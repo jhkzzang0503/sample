@@ -4,19 +4,22 @@
 #   → 사람이 PR 마다 승인 · 머지 / 취소 / 보류 중 고르고 사유를 적음 → 그대로 실행. AI 가 스스로 고르지 않는다.
 #
 #   bash scripts/review.sh brief [qa|prod]               **브리핑 표 (고정 형식) — AI 는 출력을 그대로 보여 준다** (바꾸지 않음)
-#   bash scripts/review.sh brief --dialog                선택 창 정의(JSON · 창 하나 = 한 줄 · PR 4개까지) — 그대로 선택 질문 도구에 넘긴다
+#   bash scripts/review.sh brief --dialog [questions|schema]   선택 창 정의 — 쓰는 AI 도구 형식으로 골라 그대로 넘긴다
+#        questions: {questions:[{header, options:[{label, preview}]}]} (탭 · 미리보기 · 메모) · 창 하나 = 한 줄 · PR 4개까지
+#        schema   : {message, requestedSchema:{properties:{<대상>_<이슈 번호>: enum + 카드(description), <대상>_<이슈 번호>_reason}}} · 대상 하나 = 한 줄
 #   bash scripts/review.sh list [qa|prod]                 열린 PR 브리핑 (기본: qa · prod 둘 다) — 바꾸지 않음
 #   bash scripts/review.sh show <PR 번호> [<번호> …]      브리핑 재료 — PR · 연결 이슈 본문 · 바뀐 파일 · 변경 내용 (바꾸지 않음)
-#   bash scripts/review.sh approve <PR 번호> [<번호> …]   승인 (자기 PR 은 GitHub 이 승인을 막음 → 댓글로 기록)
-#   bash scripts/review.sh reject <PR 번호> [<번호> …] --reason "사유"   취소 — PR 닫기 · 사유 댓글 (이슈 브랜치는 남김)
-#   bash scripts/review.sh hold <PR 번호> [<번호> …] --reason "사유"     보류 — PR 열어 둠 · 사유 댓글 (다음 브리핑에 표시)
+#   bash scripts/review.sh approve <qa|prod> <이슈 번호> [<번호> …]   승인 (자기 PR 은 GitHub 이 승인을 막음 → 댓글로 기록)
+#   bash scripts/review.sh reject <qa|prod> <이슈 번호> [<번호> …] --reason "사유"   취소 — PR 닫기 · 사유 댓글 (이슈 브랜치는 남김)
+#   bash scripts/review.sh hold <qa|prod> <이슈 번호> [<번호> …] --reason "사유"     보류 — PR 열어 둠 · 사유 댓글 (다음 브리핑에 표시)
+#   번호는 **이슈 번호**다 — 스크립트가 「이슈 + 대상」의 열린 PR 을 찾는다(conflict/ PR 이 있으면 그것 · 여럿이면 멈춤). PR 번호를 직접 줄 때만 pr:43
 #   --reason    사유 — PR 리뷰 의견 칸(승인 = Approve · 취소 = Request changes · 보류 = Comment)에 남김 · 이슈 댓글에도.
 #               자기 PR 은 GitHub 이 리뷰를 막아 PR 댓글로 남김 (approve 는 선택 · reject · hold 는 필수)
 #   --merge     승인한 뒤 머지까지 — qa · prod 머지는 이 명령으로만 (Merge commit · 승인 뒤 상태를 다시 읽어 머지 가능일 때만 ·
 #               브랜치 삭제: conflict/ · 이슈 → prod 는 켬 · 이슈 댓글). prod 머지 뒤 태그 · Release 는 release.sh PROD
 #   --dry-run   GitHub 을 바꾸지 않음 — 할 일만 출력
 #   예) bash scripts/review.sh list
-#       bash scripts/review.sh approve 12 15 --merge
+#       bash scripts/review.sh approve qa 41 45 --merge --reason "검수 확인"
 #
 # list 한 줄: 대상 · PR 번호 · 연결 이슈 · 제목 · 작성자 · 작성일 · 머지 가능 · 리뷰 · 혼입 · 보안 · 빌드 결과(본문 줄)
 # 브리핑은 list + 건별 show 를 읽고 지침 3.10 형식(PR 마다 표 · 배경 · 변경 · 확인)으로 쓴다.
@@ -26,19 +29,20 @@
 set -uo pipefail
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
-TGTS=() NUMS=() MERGE=0 DRY=0 REASON="" DIALOG=0
+TGTS=() NUMS=() MERGE=0 DRY=0 REASON="" DIALOG=0 DFMT=questions
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --merge) MERGE=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    --dialog) DIALOG=1; shift ;;
+    --dialog) DIALOG=1; shift; case "${1:-}" in questions|schema) DFMT="$1"; shift ;; esac ;;
     --reason) [ $# -ge 2 ] || die "--reason 뒤에 사유를 적으세요"; REASON="$2"; shift 2 ;;
     qa|prod) TGTS+=("$1"); shift ;;
-    \#[0-9]*|[0-9]*) n="${1#\#}"; [[ "$n" =~ ^[0-9]+$ ]] || die "PR 번호는 숫자만: $1"; NUMS+=("$n"); shift ;;
+    pr:[0-9]*) NUMS+=("$1"); shift ;;
+    \#[0-9]*|[0-9]*) n="${1#\#}"; [[ "$n" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자만: $1"; NUMS+=("$n"); shift ;;
     *) die "알 수 없는 인자: $1 (-h 로 사용법)" ;;
   esac
 done
@@ -125,7 +129,7 @@ if [ "$CMD" = brief ]; then
   }
   first1() { printf '%s' "$1" | tr '\n' ' ' | sed -E 's/([.。]|다\.)( |$).*/\1/'; }
   jesc() { local s="$1"; s="${s//\\/\\\\}"; s="${s//\"/\\\"}"; s="${s//$'\t'/ }"; s="${s//$'\r'/}"; s="${s//$'\n'/\\n}"; printf '%s' "$s"; }
-  : > "$TMP/md"; : > "$TMP/dlg"; cnt_all=0; cnt_fail=0; cnt_warn=0; cnt_demo=0; summary_t=""
+  : > "$TMP/md"; : > "$TMP/dlg"; : > "$TMP/dlg-schema"; cnt_all=0; cnt_fail=0; cnt_warn=0; cnt_demo=0; summary_t=""
   for t in "${TGTS[@]}"; do
     nums="$(gh_ pr list --base "$t" --state open --limit 100 --json number --jq '.[].number' | sort -n)" || die "PR 목록을 읽지 못했습니다"
     n_t="$(printf '%s\n' "$nums" | grep -c '[0-9]')"
@@ -170,8 +174,8 @@ if [ "$CMD" = brief ]; then
       sum="${area}· 파일 ${nfile}개 +${add} −${del}"
       # 검사
       ck=""; bad=0; warn=0
-      case "$mix" in *통과*) ck="✅ 혼입" ;; *실패*) ck="❌ 혼입"; bad=1 ;; *) ck="❔ 혼입"; warn=1 ;; esac
-      case "$sec" in *실패\ 0건*확인\ 0건*|*통과*확인\ 0건*) ck="$ck ✅ 보안" ;; *실패\ [1-9]*|*보안\ 검사:\ 실패*) ck="$ck ❌ 보안"; bad=1 ;;
+      case "$mix" in *생략*) ck="➖ 혼입 생략" ;; *통과*) ck="✅ 혼입" ;; *실패*) ck="❌ 혼입"; bad=1 ;; *) ck="❔ 혼입"; warn=1 ;; esac
+      case "$sec" in *생략*) ck="$ck ➖ 보안 생략" ;; *실패\ 0건*확인\ 0건*|*통과*확인\ 0건*) ck="$ck ✅ 보안" ;; *실패\ [1-9]*|*보안\ 검사:\ 실패*) ck="$ck ❌ 보안"; bad=1 ;;
         *확인\ [1-9]*) ck="$ck ⚠ 보안"; warn=1 ;; *통과*) ck="$ck ✅ 보안" ;; *) ck="$ck ❔ 보안"; warn=1 ;; esac
       case "$build" in *성공*) ck="$ck ✅ 빌드" ;; *생략*) ck="$ck ➖ 빌드 생략" ;; *실패*) ck="$ck ❌ 빌드"; bad=1 ;; esac
       # 확인할 점 (규칙으로만)
@@ -189,7 +193,9 @@ if [ "$CMD" = brief ]; then
         [ -z "$ep" ] || { add_chk "⚠ 새 API 주소: $ep — 외부 공개해도 되는지"; warn=1; }
       fi
       if [ "$t" = prod ] && [ -n "$LASTQ" ] && [ "${head#issue/}" != "$head" ]; then
-        git merge-base --is-ancestor "$sha" "$LASTQ" 2>/dev/null || { add_chk "❌ 최신 검수 $LASTQ 에 없음 — 검수 먼저"; bad=1; }
+        git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null
+        if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then add_chk "❔ 최신 검수 포함 여부 확인 못 함 (커밋을 가져오지 못함)"; warn=1
+        elif ! git merge-base --is-ancestor "$sha" "$LASTQ" 2>/dev/null; then add_chk "❌ 최신 검수 $LASTQ 에 없음 — 검수 먼저"; bad=1; fi
       fi
       [ -n "$chk" ] || chk="없음 — 검사 통과 · 규칙상 확인할 항목 없음"
       # 의견 (규칙)
@@ -199,9 +205,9 @@ if [ "$CMD" = brief ]; then
       else op="🟢 승인 권장"; fi
       ttl="#${iss:-?} ${ititle:-$title}"
       bgc="$(cut1 "${bg:-(이슈 본문 없음)}" 160)"; chg="$(cut1 "$(printf "%s" "${commits:-(PR 본문에 변경 목록 없음)}" | sed "s/ ¦ / · /g")" 160)"
-      links="${iss:+https://github.com/$(gh_repo)/issues/$iss · }$url"
+      links="${iss:+https://github.com/$(gh_repo)/issues/$iss · }$url (PR #$n)"
       {
-        echo "| $ico PR #$n | $(cell "$ttl") | 검사 | 의견 |"
+        echo "| $ico 이슈 #${iss:-?} | $(cell "${ititle:-$title}") | 검사 | 의견 |"
         echo "|:-:|---|---|:-:|"
         echo "| ↳ 요약 | $(cell "$sum") | $ck | $op |"
         echo "| ↳ 작업자 | 👤 $author · $date 작성 | | |"
@@ -216,11 +222,13 @@ if [ "$CMD" = brief ]; then
 ' "$commits" | sed 's/ ¦ /\n/g' | head -4 | while IFS= read -r l; do cut1 "$l" 34; echo; done | sed '/^$/d')"
       chgc=""; while IFS= read -r l; do [ -n "$l" ] && chgc="$chgc${chgc:+$'\n'          }$l"; done <<<"${chgl:-(없음)}"
       chkc=""; while IFS= read -r l; do [ -n "$l" ] && chkc="$chkc${chkc:+$'\n'          }$(wrapc 34 "$l")"; done <<<"$(printf '%s' "$chk" | sed 's# / #\n#g')"
-      card="$ico PR #$n · $ttl"$'\n\n'"↳ 요약   $sum"$'\n'"↳ 검사   $ck"$'\n'"↳ 의견   $op"$'\n'"↳ 작업자 👤 $author · $date"$'\n'"↳ 배경   $(wrapc 34 "$(first1 "${bg:-(이슈 본문 없음)}")")"$'\n'"↳ 변경   $chgc"$'\n'"↳ 확인   $chkc"$'\n'"↳ 링크   ${iss:+https://github.com/$(gh_repo)/issues/$iss}"$'\n'"          $url"
+      card="$ico 이슈 #${iss:-?} · ${ititle:-$title}"$'\n\n'"↳ 요약   $sum"$'\n'"↳ 검사   $ck"$'\n'"↳ 의견   $op"$'\n'"↳ 작업자 👤 $author · $date"$'\n'"↳ 배경   $(wrapc 34 "$(first1 "${bg:-(이슈 본문 없음)}")")"$'\n'"↳ 변경   $chgc"$'\n'"↳ 확인   $chkc"$'\n'"↳ 링크   ${iss:+https://github.com/$(gh_repo)/issues/$iss}"$'\n'"          $url (PR #$n)"
       card="${card//\`/}"   # 코드 표시(`)는 선택 창에서 간격을 깨므로 뺀다
       c="$(jesc "$card")"
       case "$op" in "🟢"*) key=1 ;; "🟡"*) key=2 ;; "🔴 보류 (시연용)") key=4 ;; *) key=3 ;; esac
-      q="{\"question\":\"$(jesc "$ico $t · PR #$n · $ttl (사유는 메모)")\",\"header\":\"$t #$n\",\"multiSelect\":false,\"options\":[{\"label\":\"✅ 승인 · 머지\",\"description\":\"$(jesc "$op")\",\"preview\":\"$c\"},{\"label\":\"❌ 취소\",\"description\":\"PR 닫기 · 사유는 메모\",\"preview\":\"$c\"},{\"label\":\"⏸ 보류\",\"description\":\"열어 둠 · 사유는 메모\",\"preview\":\"$c\"}]}"
+      sp="\"${t}_${iss:-pr$n}\":{\"type\":\"string\",\"title\":\"$(jesc "$t · #${iss:-?} ${ititle:-$title}")\",\"description\":\"$c\",\"enum\":[\"승인 · 머지\",\"취소\",\"보류\",\"건너뜀\"]},\"${t}_${iss:-pr$n}_reason\":{\"type\":\"string\",\"title\":\"#$n 사유\",\"description\":\"취소 · 보류는 필수 · 승인은 선택\"}"
+      printf '%s\t%05d\t%s\t%s\n' "$key" "$n" "$sp" "${t}_${iss:-pr$n}" >> "$TMP/s-$t"
+      q="{\"question\":\"$(jesc "$ico $t · 이슈 #${iss:-?} · ${ititle:-$title} (사유는 메모)")\",\"header\":\"$t · #${iss:-?}\",\"multiSelect\":false,\"options\":[{\"label\":\"✅ 승인 · 머지\",\"description\":\"$(jesc "$op")\",\"preview\":\"$c\"},{\"label\":\"❌ 취소\",\"description\":\"PR 닫기 · 사유는 메모\",\"preview\":\"$c\"},{\"label\":\"⏸ 보류\",\"description\":\"열어 둠 · 사유는 메모\",\"preview\":\"$c\"}]}"
       printf '%s\t%05d\t%s\n' "$key" "$n" "$q" >> "$TMP/q-$t"
     done
     if [ -s "$TMP/q-$t" ]; then
@@ -232,8 +240,13 @@ if [ "$CMD" = brief ]; then
       tot="$(wc -l < "$TMP/q-$t")"; rest=$(( tot % 4 ))
       [ "$rest" = 0 ] || { qs="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/q-$t" | cut -f3- | tail -n "$rest" | paste -sd, -)"; echo "{\"questions\":[$qs]}" >> "$TMP/dlg"; }
     fi
+    if [ -s "$TMP/s-$t" ]; then   # requestedSchema 형식 — 대상 하나 = 창 하나
+      props="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/s-$t" | cut -f3 | paste -sd, -)"
+      req="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/s-$t" | cut -f4 | sed 's/.*/"&"/' | paste -sd, -)"
+      echo "{\"message\":\"$(jesc "$ico $t · ${n_t}건 — 이슈마다 승인 · 머지 / 취소 / 보류 / 건너뜀을 고르고 사유를 적으세요")\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{$props},\"required\":[$req]}}" >> "$TMP/dlg-schema"
+    fi
   done
-  if [ "$DIALOG" = 1 ]; then cat "$TMP/dlg"; exit 0; fi
+  if [ "$DIALOG" = 1 ]; then [ "$DFMT" = schema ] && cat "$TMP/dlg-schema" 2>/dev/null || cat "$TMP/dlg"; exit 0; fi
   echo "## 📋 PR 브리핑 · $(date '+%Y-%m-%d %H:%M')"
   echo "> $summary_t · 검사 실패·보류 $cnt_fail · 확인 필요 $cnt_warn · 시연용 $cnt_demo · 승인 권장 $((cnt_all-cnt_fail-cnt_warn-cnt_demo))"
   echo
@@ -242,46 +255,59 @@ if [ "$CMD" = brief ]; then
 fi
 
 # ---- approve · reject · hold ----
-[ "${#NUMS[@]}" -gt 0 ] || die "PR 번호를 적으세요"
+[ "${#NUMS[@]}" -gt 0 ] || die "이슈 번호를 적으세요 — review.sh $CMD <qa|prod> <이슈 번호…>"
 NOW="$(date '+%Y-%m-%d %H:%M')"; WHY="${REASON:+ — 사유: $REASON}"
 issof() { local i; i="$(printf '%s' "$1" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
           [ -n "$i" ] || i="$(printf '%s' "$2" | grep -oE '#[0-9]+' | head -1 | tr -d '#')"; printf '%s' "$i"; }
 fail=0
-for n in "${NUMS[@]}"; do
+# 이슈 번호 → 그 대상(qa · prod)의 열린 PR. 사람은 PR 번호를 몰라도 된다
+need_t=0; for x in "${NUMS[@]}"; do case "$x" in pr:*) ;; *) need_t=1 ;; esac; done
+[ "$need_t" = 0 ] || [ "${#TGTS[@]}" = 1 ] || die "대상을 하나 적으세요 — review.sh $CMD <qa|prod> <이슈 번호…>"
+PRS=()
+for x in "${NUMS[@]}"; do
+  case "$x" in pr:*) PRS+=("${x#pr:}"); continue ;; esac
+  hits="$(gh_ pr list --base "${TGTS[0]}" --state open --limit 100 --json number,headRefName \
+    --jq ".[] | select(.headRefName | test(\"^(issue|hotfix|conflict)/$x-\")) | \"\(.number) \(.headRefName)\"")"
+  [ -n "$hits" ] || { echo "#$x → ${TGTS[0]}: 열린 PR 없음 — 건너뜀" >&2; fail=1; continue; }
+  c="$(printf '%s\n' "$hits" | grep ' conflict/')"; [ -z "$c" ] || hits="$c"   # 충돌 해결 PR 이 원래 PR 을 대신한다
+  [ "$(printf '%s\n' "$hits" | grep -c .)" = 1 ] || { echo "#$x → ${TGTS[0]}: 열린 PR 이 여럿 — 멈춤, 어느 것인지 확인: $(printf '%s\n' "$hits" | sed 's/^/PR #/' | paste -sd, -)" >&2; fail=1; continue; }
+  PRS+=("${hits%% *}")
+done
+for n in "${PRS[@]}"; do
   info="$(gh_ pr view "$n" --json state,baseRefName,author,headRefName,headRefOid,title --jq '[.state,.baseRefName,.author.login,.headRefName,.headRefOid,.title]|@tsv')" \
     || { echo "PR #$n: 읽지 못함" >&2; fail=1; continue; }
   IFS=$'\t' read -r st base author hr sha title <<<"$info"
   [ "$st" = OPEN ] || { echo "PR #$n: 열려 있지 않음($st) — 건너뜀" >&2; fail=1; continue; }
   case "$base" in qa|prod) ;; *) echo "PR #$n: 대상이 $base — 승인 대상(qa · prod)이 아님, 건너뜀" >&2; fail=1; continue ;; esac
   iss="$(issof "$hr" "$title")"
-  if [ "$DRY" = 1 ]; then echo "[--dry-run] PR #$n → $base · $title · $(case "$CMD" in approve) echo "승인$([ "$MERGE" = 1 ] && echo ' · 머지')" ;; reject) echo 취소 ;; hold) echo 보류 ;; esac)$WHY"; continue; fi
+  if [ "$DRY" = 1 ]; then echo "[--dry-run] #${iss:-?} → $base (PR #$n) · $title · $(case "$CMD" in approve) echo "승인$([ "$MERGE" = 1 ] && echo ' · 머지')" ;; reject) echo 취소 ;; hold) echo 보류 ;; esac)$WHY"; continue; fi
   if [ "$CMD" = reject ]; then
     # 리뷰 의견 칸(Request changes)에 사유 → 닫기. 자기 PR 은 GitHub 이 리뷰를 막아 닫기 댓글로
     if [ "$author" != "$ME" ]; then
       gh_ pr review "$n" --request-changes --body "릴리스 담당 취소 ($NOW)$WHY" >/dev/null || echo "주의: PR #$n 리뷰 의견 실패 — 닫기 댓글로 남김" >&2
-      gh_ pr close "$n" >/dev/null || { echo "PR #$n: 닫기 실패" >&2; fail=1; continue; }
+      gh_ pr close "$n" >/dev/null || { echo "#${iss:-?} → $base (PR #$n): 닫기 실패" >&2; fail=1; continue; }
     else
-      gh_ pr close "$n" --comment "릴리스 담당 취소 ($ME · $NOW)$WHY — 자기 PR 이라 리뷰 의견 대신 댓글" >/dev/null || { echo "PR #$n: 닫기 실패" >&2; fail=1; continue; }
+      gh_ pr close "$n" --comment "릴리스 담당 취소 ($ME · $NOW)$WHY — 자기 PR 이라 리뷰 의견 대신 댓글" >/dev/null || { echo "#${iss:-?} → $base (PR #$n): 닫기 실패" >&2; fail=1; continue; }
     fi
-    [ -z "$iss" ] || gh_ issue comment "$iss" --body "PR #$n ($hr → $base) 취소 — 릴리스 담당$WHY" >/dev/null || echo "주의: #$iss 댓글 실패" >&2
-    echo "PR #$n: 취소 (닫음) → $base$WHY"; continue
+    [ -z "$iss" ] || gh_ issue comment "$iss" --body "#$iss → $base 취소 (PR #$n · $hr) — 릴리스 담당$WHY" >/dev/null || echo "주의: #$iss 댓글 실패" >&2
+    echo "#${iss:-?} → $base (PR #$n): 취소 (닫음) → $base$WHY"; continue
   fi
   if [ "$CMD" = hold ]; then
     # 리뷰 의견 칸(Comment 리뷰)에 사유. 자기 PR 은 리뷰를 막으므로 댓글
     if [ "$author" != "$ME" ]; then
-      gh_ pr review "$n" --comment --body "릴리스 담당 보류 ($NOW)$WHY" >/dev/null || { echo "PR #$n: 리뷰 의견 실패" >&2; fail=1; continue; }
+      gh_ pr review "$n" --comment --body "릴리스 담당 보류 ($NOW)$WHY" >/dev/null || { echo "#${iss:-?} → $base (PR #$n): 리뷰 의견 실패" >&2; fail=1; continue; }
     else
-      gh_ pr comment "$n" --body "릴리스 담당 보류 ($ME · $NOW)$WHY — 자기 PR 이라 리뷰 의견 대신 댓글" >/dev/null || { echo "PR #$n: 댓글 실패" >&2; fail=1; continue; }
+      gh_ pr comment "$n" --body "릴리스 담당 보류 ($ME · $NOW)$WHY — 자기 PR 이라 리뷰 의견 대신 댓글" >/dev/null || { echo "#${iss:-?} → $base (PR #$n): 댓글 실패" >&2; fail=1; continue; }
     fi
-    echo "PR #$n: 보류 (열어 둠) → $base$WHY"; continue
+    echo "#${iss:-?} → $base (PR #$n): 보류 (열어 둠) → $base$WHY"; continue
   fi
   if [ "$author" = "$ME" ]; then
-    echo "PR #$n: 자기 PR 은 GitHub 이 승인을 막음 → 댓글로 승인 기록"
+    echo "#${iss:-?} → $base (PR #$n): 자기 PR 은 GitHub 이 승인을 막음 → 댓글로 승인 기록"
     gh_ pr comment "$n" --body "릴리스 담당 승인 ($ME · $NOW)$WHY — 자기 PR 이라 리뷰 승인 대신 기록" >/dev/null || true
   else
     gh_ pr review "$n" --approve --body "릴리스 담당 승인 ($NOW)$WHY" >/dev/null \
-      || { echo "PR #$n: 승인 실패 (권한 확인)" >&2; fail=1; continue; }
-    echo "PR #$n: 승인 완료 → $base"
+      || { echo "#${iss:-?} → $base (PR #$n): 승인 실패 (권한 확인)" >&2; fail=1; continue; }
+    echo "#${iss:-?} → $base (PR #$n): 승인 완료 → $base"
   fi
   if [ "$MERGE" = 1 ]; then
     # 승인 뒤에 다시 읽는다 — 승인 전 상태로 판단하지 않음 · 확인한 커밋(sha)이 그대로일 때만
@@ -290,14 +316,14 @@ for n in "${NUMS[@]}"; do
       IFS=$'\t' read -r mg now <<<"$(gh_ pr view "$n" --json mergeable,headRefOid --jq '[.mergeable,.headRefOid]|@tsv')"
       [ "$mg" = UNKNOWN ] || [ -z "$mg" ] || break; sleep 2
     done
-    [ "$now" = "$sha" ] || { echo "PR #$n: 승인 뒤 새 커밋이 들어옴 — 머지하지 않음 (다시 브리핑)" >&2; fail=1; continue; }
-    [ "$mg" = MERGEABLE ] || { echo "PR #$n: 머지할 수 없는 상태($mg) — 보고하고 멈춤 (충돌이면 conflict/ 임시 브랜치로)" >&2; fail=1; continue; }
+    [ "$now" = "$sha" ] || { echo "#${iss:-?} → $base (PR #$n): 승인 뒤 새 커밋이 들어옴 — 머지하지 않음 (다시 브리핑)" >&2; fail=1; continue; }
+    [ "$mg" = MERGEABLE ] || { echo "#${iss:-?} → $base (PR #$n): 머지할 수 없는 상태($mg) — 보고하고 멈춤 (충돌이면 conflict/ 임시 브랜치로)" >&2; fail=1; continue; }
     DEL=(); case "$hr" in conflict/*) DEL=(--delete-branch) ;; issue/*) [ "$base" = prod ] && DEL=(--delete-branch) ;; esac
     gh_ pr merge "$n" --merge --match-head-commit "$sha" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" \
-      || { cat "$TMP/merge.err" >&2; echo "PR #$n: 머지 실패 — 보고하고 멈춤" >&2; fail=1; continue; }
-    [ -z "$iss" ] || gh_ issue comment "$iss" --body "PR #$n ($hr → $base) 머지 — 릴리스 담당 승인 ($ME · $NOW)$WHY$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
+      || { cat "$TMP/merge.err" >&2; echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤" >&2; fail=1; continue; }
+    [ -z "$iss" ] || gh_ issue comment "$iss" --body "#$iss → $base 머지 (PR #$n · $hr) — 릴리스 담당 승인 ($ME · $NOW)$WHY$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
       || echo "주의: #$iss 댓글 실패" >&2
-    echo "PR #$n: 머지 완료 → $base$([ "${#DEL[@]}" -gt 0 ] && echo " · 소스 브랜치 $hr 삭제")"
+    echo "#${iss:-?} → $base (PR #$n): 머지 완료 → $base$([ "${#DEL[@]}" -gt 0 ] && echo " · 소스 브랜치 $hr 삭제")"
   fi
 done
 exit "$fail"
