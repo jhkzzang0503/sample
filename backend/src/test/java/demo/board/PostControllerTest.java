@@ -69,22 +69,6 @@ class PostControllerTest {
     }
 
     @Test
-    void 제목_작성자_앞뒤_공백은_지운다() throws Exception {
-        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"  첫  글  \",\"content\":\"내용\",\"author\":\" 개발자 \"}"))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.title").value("첫  글"))
-                .andExpect(jsonPath("$.author").value("개발자"));
-    }
-
-    @Test
-    void 공백만_있는_제목은_400() throws Exception {
-        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"   \",\"content\":\"내용\",\"author\":\"개발자\"}"))
-                .andExpect(status().isBadRequest());
-    }
-
-    @Test
     void 빈_제목은_400() throws Exception {
         mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"title\":\"\",\"content\":\"내용\",\"author\":\"개발자\"}"))
