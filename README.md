@@ -11,8 +11,8 @@
 | `frontend/` | React 19 · Vite · `/api` 는 8080으로 프록시 |
 | `AGENTS.md` | AI 작업 규칙 (어떤 AI 도구든 같음) |
 | `.github/` | 이슈 · PR 템플릿 |
-| `scripts/` | 검사 · 작업 시작 · PR · 릴리스 · 시연 되돌리기 (준비 중) |
-| `docs/` | AI 작업 지침 · 보안 개발 지침 (준비 중) |
+| `scripts/` | 작업 시작 · PR · 브리핑 · 승인 · 릴리스 · 빌드 · 혼입 · 보안 검사 |
+| `docs/` | AI 작업 지침 · 보안 개발 지침 (정본) |
 
 ## 실행
 
@@ -21,5 +21,8 @@ cd backend && ./gradlew bootRun          # http://localhost:8080/api/posts
 cd frontend && npm install && npm run dev  # http://localhost:5173
 ```
 
-빌드: `cd backend && ./gradlew build` · `cd frontend && npm run build`
-라이브러리를 한 번 받은 뒤에는 `./gradlew --offline build` 로 다시 받지 않는다.
+빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
+
+## 브랜치
+
+`prod`(운영 · `PROD-` 태그) · `qa`(검수 · `QAS-` 태그) · `dev`(개발). 이슈 브랜치 `issue/<번호>-<요약>` 은 `prod` 에서 만들고 같은 브랜치로 dev → qa → prod 에 PR 한다. 규칙은 위키 「정책 가이드」 · `docs/ai-work-guide.md`.
