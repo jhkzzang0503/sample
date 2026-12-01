@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# PR 한 번에 — 혼입 검사 → 보안 검사 → (qa 면) 빌드 확인 → PR 생성 → (--merge 면) 머지 → 이슈 댓글.
+# 보안 검사(check-security.sh) 실패면 PR 을 만들지 않는다. 「확인」 항목은 AI 가 판단을 PR 본문에 덧붙인다.
+# AI 작업 지침(docs/ai-work-guide.md) 3.3 · 3.4 · 3.7 · 3.8 의 PR 단계를 그대로 실행한다.
+#
+#   bash scripts/pr.sh <이슈 브랜치> <이슈 번호> <dev|qa|prod> [옵션]
+#   --merge          PR 을 만든 뒤 머지까지 (없으면 PR 만 만들고 멈춤)
+#   --temp <브랜치>  충돌 해결 임시 브랜치(conflict/…)를 소스로 PR (대상은 dev · qa 만)
+#   --base <기준>    혼입 검사 기준 (기본 origin/prod · 핫픽스는 분기한 PROD- 태그)
+#   --title <요약>   PR 제목 요약 (기본: 이슈 제목) → 「#<번호> <요약> → <대상>」
+#   --dry-run        GitHub 을 바꾸지 않음 — 혼입 검사 · 빌드 판정 · PR 내용만 출력 (빌드도 안 함)
+#   예) bash scripts/pr.sh issue/3-title-limit 3 dev --merge
+#       bash scripts/pr.sh issue/3-title-limit 3 qa --merge
+#       bash scripts/pr.sh issue/3-title-limit 3 qa --temp conflict/3-qa --merge
+#
+# qa 빌드 확인은 바뀐 쪽만 (레포 밖 임시 폴더에 빌드 · 성공만 보고 지움 · build/ 는 건드리지 않음):
+#   backend/ → BE · frontend/ → FE · scripts/build.sh → 전체 · 그 밖(문서 · 지침 등)만 → 생략
+# 「머지 후 브랜치 삭제」: conflict 임시 브랜치 · 이슈 브랜치의 prod PR 은 켬, 그 밖(이슈 브랜치 dev · qa, hotfix)은 끔.
+# 종료 코드: 0 성공 · 1 혼입 검사 · 보안 검사 · 빌드 · 머지 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
+set -uo pipefail
+
+die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+
+B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --merge) MERGE=1; shift ;;
+    --dry-run) DRY=1; shift ;;
+    --temp) [ $# -ge 2 ] || die "--temp 뒤에 임시 브랜치를 적으세요"; T="${2#origin/}"; shift 2 ;;
+    --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
+    --title) [ $# -ge 2 ] || die "--title 뒤에 요약을 적으세요"; TITLE="$2"; shift 2 ;;
+    -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
+    *) if [ -z "$B" ]; then B="${1#origin/}"; elif [ -z "$N" ]; then N="$1"; elif [ -z "$TGT" ]; then TGT="${1#origin/}"
+       else die "인자가 너무 많습니다: $1"; fi; shift ;;
+  esac
+done
+[ -n "$B" ] && [ -n "$N" ] && [ -n "$TGT" ] || { usage; die "이슈 브랜치 · 이슈 번호 · 대상(dev|qa|prod)이 필요합니다"; }
+[[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자만: $N"
+case "$TGT" in dev|qa|prod) ;; *) die "대상은 dev · qa · prod: $TGT" ;; esac
+[ -z "$T" ] || [ "$TGT" != prod ] || die "--temp 는 dev · qa 대상에만 씁니다"
+
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git 레포 안에서 실행하세요"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+
+# ---- 1. 혼입 검사 ----
+CM=("$B" "$N"); [ -z "$BASE" ] || CM+=(--base "$BASE"); [ -z "$T" ] || CM+=(--temp "$T" --target "$TGT")
+bash "$HERE/check-mix.sh" "${CM[@]}" | tee "$TMP/mix.txt"; rc="${PIPESTATUS[0]}"
+case "$rc" in 0) ;; 1) exit 1 ;; *) die "혼입 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
+MIXLINE="$(tail -1 "$TMP/mix.txt")"
+SRC="${T:-$B}"
+SHA="$(git rev-parse "origin/$SRC")" || die "origin/$SRC 를 찾을 수 없습니다"
+
+# ---- 1-2. 보안 검사 (이슈 브랜치의 추가된 줄만 · 임시 브랜치는 dev · qa 내용이 섞여 이슈 브랜치로 본다) ----
+CS="$HERE/check-security.sh"
+if [ ! -f "$CS" ] && git cat-file -e "origin/$B:scripts/check-security.sh" 2>/dev/null; then
+  CS="$TMP/check-security.sh"; git show "origin/$B:scripts/check-security.sh" > "$CS"
+fi
+if [ -f "$CS" ]; then
+  NO_FETCH=1 bash "$CS" "$B" --base "${BASE:-origin/prod}" | tee "$TMP/sec.txt"; rc="${PIPESTATUS[0]}"
+  case "$rc" in 0) ;; 1) echo "보안 검사 실패 — PR 을 만들지 않고 보고 (docs/secure-coding.md)" >&2; exit 1 ;;
+    *) die "보안 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
+  SECLINE="$(tail -1 "$TMP/sec.txt")"
+else
+  SECLINE="보안 검사: 생략 (check-security.sh 없음)"; echo "$SECLINE"
+fi
+
+# ---- 2. qa 빌드 확인 (바뀐 쪽만) ----
+BUILDLINE=""
+if [ "$TGT" = qa ]; then
+  BB="${BASE:-origin/prod}"; be=0 fe=0
+  while IFS= read -r f; do
+    case "$f" in
+      backend/*) be=1 ;;
+      frontend/*) fe=1 ;;
+      scripts/build.sh) be=1; fe=1 ;;
+    esac
+  done < <(git diff --name-only "$BB...origin/$B")
+  case "$be$fe" in 11) BOPT=(); BWHAT="전체(BE · FE)" ;; 10) BOPT=(--be); BWHAT="BE" ;; 01) BOPT=(--fe); BWHAT="FE" ;; *) BOPT=(); BWHAT="" ;; esac
+  if [ -z "$BWHAT" ]; then
+    BUILDLINE="빌드 확인: 생략 (BE · FE · 빌드 스크립트 변경 없음)"; echo "$BUILDLINE"
+  elif [ "$DRY" = 1 ]; then
+    BUILDLINE="빌드 확인: $BWHAT (--dry-run 이라 빌드하지 않음)"; echo "$BUILDLINE"
+  else
+    echo "[빌드 확인] $BWHAT · origin/$B → 임시 폴더"
+    if OUT_DIR="$TMP/build" bash "$HERE/build.sh" "${BOPT[@]}" "$B" > "$TMP/build.log" 2>&1; then
+      BUILDLINE="빌드 확인: $BWHAT 성공"; echo "$BUILDLINE"
+    else
+      tail -30 "$TMP/build.log" >&2; echo "빌드 확인: $BWHAT 실패 — PR 을 만들지 않고 보고" >&2; exit 1
+    fi
+  fi
+fi
+
+# ---- 3. PR 내용 ----
+REMOVE=0
+if [ -n "$T" ]; then REMOVE=1; elif [ "$TGT" = prod ]; then case "$B" in hotfix/*) ;; *) REMOVE=1 ;; esac; fi
+COMMITS="$(git log --no-merges --format='- %s' "${BASE:-origin/prod}..origin/$B")"
+DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}"
+
+if [ "$DRY" = 1 ]; then
+  echo; echo "[--dry-run] PR: $SRC → $TGT · 머지 후 브랜치 삭제 $([ "$REMOVE" = 1 ] && echo 켬 || echo 끔) · 머지 $([ "$MERGE" = 1 ] && echo 함 || echo 안 함)"
+  echo "제목: #$N ${TITLE:-(이슈 제목)} → $TGT"; echo "본문:"; printf '%s\n' "$DESC" | sed 's/^/  /'
+  exit 0
+fi
+
+# shellcheck disable=SC1091
+. "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
+gh_auth_check || exit 2
+[ -n "$TITLE" ] || TITLE="$(gh_ issue view "$N" --json title --jq .title)" || die "이슈 #$N 제목을 읽지 못했습니다"
+note() { gh_ issue comment "$N" --body "$1" >/dev/null || echo "주의: 이슈 댓글 실패" >&2; }
+
+# 같은 소스 → 대상의 열린 PR 이 있으면 그것을 쓴다
+PRN="$(gh_ pr list --head "$SRC" --base "$TGT" --state open --json number --jq '.[0].number // empty')"
+if [ -n "$PRN" ]; then
+  echo "열린 PR 이 이미 있음: #$PRN (새로 만들지 않음)"
+else
+  printf '%s\n' "$DESC" > "$TMP/body.md"
+  URL="$(gh_ pr create --head "$SRC" --base "$TGT" --title "#$N $TITLE → $TGT" --body-file "$TMP/body.md")" || die "PR 을 만들지 못했습니다"
+  PRN="${URL##*/}"; echo "PR #$PRN 생성: $SRC → $TGT"
+fi
+echo "$(gh_ pr view "$PRN" --json url --jq .url)"
+
+if [ "$MERGE" != 1 ]; then
+  note "PR #$PRN ($SRC → $TGT) 생성 · 머지 전"$'\n'"$MIXLINE · $SECLINE${BUILDLINE:+ · $BUILDLINE}"
+  echo "머지하지 않음 (--merge 없음)"; exit 0
+fi
+
+# ---- 4. 머지 ----
+st=""
+for _ in $(seq 1 15); do
+  st="$(gh_ pr view "$PRN" --json mergeable --jq .mergeable)"
+  case "$st" in MERGEABLE) break ;; UNKNOWN|"") sleep 2 ;; *) break ;; esac
+done
+if [ "$st" != MERGEABLE ]; then
+  note "PR #$PRN ($SRC → $TGT) 생성 · 머지 못 함 (상태 $st)"
+  echo "머지할 수 없는 상태: $st — 보고하고 멈춤 (충돌이면 conflict/ 임시 브랜치로)" >&2; exit 1
+fi
+DEL=(); [ "$REMOVE" = 1 ] && DEL=(--delete-branch)
+# sha 고정 — 확인 뒤 들어온 커밋은 머지하지 않는다
+gh_ pr merge "$PRN" --merge --match-head-commit "$SHA" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" || { cat "$TMP/merge.err" >&2; echo "머지 실패 — 보고하고 멈춤" >&2; exit 1; }
+MC="$(gh_ pr view "$PRN" --json mergeCommit --jq '.mergeCommit.oid // empty')"
+note "PR #$PRN ($SRC → $TGT) 머지 완료 · 머지 커밋 ${MC:0:9}"$'\n'"$MIXLINE · $SECLINE${BUILDLINE:+ · $BUILDLINE}"
+echo "머지 완료: PR #$PRN → $TGT · 머지 커밋 ${MC:0:9}$([ "$REMOVE" = 1 ] && echo " · 소스 브랜치 $SRC 삭제")"

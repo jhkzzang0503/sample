@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# 릴리스 한 번에 — QAS: 태그 → 빌드 → Release 기록 → 포함 이슈 댓글
+#                  PROD: 범위 이슈 prod PR · 머지 → 태그 → 빌드 → Release 기록 → 이슈 닫기
+# AI 작업 지침(docs/ai-work-guide.md) 3.5 · 3.7 · 6장을 그대로 실행한다.
+#
+#   bash scripts/release.sh QAS [YYYYMMDD]                     qa 최신 커밋으로 검수 릴리스
+#   bash scripts/release.sh PROD <번호> [<번호> …] [YYYYMMDD]   릴리스 담당이 지정한 운영 범위(이슈 번호)로 운영 릴리스
+#   --dry-run   GitHub · git · 빌드를 바꾸지 않음 — 태그 이름 · 포함 · 빠짐 · 확인 결과만 출력
+#   YYYYMMDD    배포일 (기본: 오늘)
+#   예) bash scripts/release.sh QAS 20261204
+#       bash scripts/release.sh PROD 3 5 20261221
+#
+# PROD 는 시작 전에 모두 확인하고, 하나라도 안 맞으면 아무것도 바꾸지 않고 멈춘다:
+#   범위의 각 이슈 브랜치(origin/issue/<번호>-*)가 하나뿐이고 · 최신 QAS- 태그에 들어 있는지.
+# 빌드 결과는 원래 레포 폴더의 build/qas · build/prod.
+# 반영 · 결과 칸은 비워 둔다 (릴리스 담당).
+# 종료 코드: 0 성공 · 1 확인 · 머지 · 태그 · 빌드 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
+set -uo pipefail
+
+die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+
+KIND="" DAY="" DRY=0 NUMS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --dry-run) DRY=1; shift ;;
+    QAS|PROD) [ -z "$KIND" ] || die "종류는 하나만"; KIND="$1"; shift ;;
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) [ -z "$DAY" ] || die "날짜는 하나만"; DAY="$1"; shift ;;
+    \#[0-9]*|[0-9]*) n="${1#\#}"; [[ "$n" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자만: $1"; NUMS+=("$n"); shift ;;
+    *) die "알 수 없는 인자: $1 (-h 로 사용법)" ;;
+  esac
+done
+[ -n "$KIND" ] || { usage; die "QAS 또는 PROD 를 적으세요"; }
+if [ "$KIND" = PROD ]; then [ "${#NUMS[@]}" -gt 0 ] || die "PROD 는 릴리스 담당이 지정한 운영 범위(이슈 번호)가 필요합니다" 1
+else [ "${#NUMS[@]}" = 0 ] || die "QAS 에는 이슈 번호를 적지 않습니다 (qa 최신 커밋 전체)"; fi
+DAY="${DAY:-$(date +%Y%m%d)}"
+
+git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+MAIN="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" && pwd)"
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+case "$KIND" in QAS) BR=qa; ENV=qas; PREVWORD="직전 검수" ;; PROD) BR=prod; ENV=prod; PREVWORD="직전 운영" ;; esac
+
+git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
+lasttag() { git ls-remote --tags --refs origin "refs/tags/$1-*" | sed 's#.*refs/tags/##' | grep -E "^$1-[0-9]{8}-[0-9]{2}$" | sort | tail -1; }
+fetchtag() { [ -z "$1" ] || git fetch --quiet origin "refs/tags/$1:refs/tags/$1" 2>/dev/null || git rev-parse --verify --quiet "refs/tags/$1" >/dev/null || die "태그 $1 를 가져오지 못했습니다"; }
+issues() { git log --no-merges --format=%s "$1" | grep -oE '^#[0-9]+' | tr -d '#' | sort -nu | tr '\n' ' ' | sed 's/ $//'; }
+PREV="$(lasttag "$KIND")"; fetchtag "$PREV"
+
+# ---- 1. 확인 (아무것도 바꾸기 전) ----
+BRANCHES=()
+if [ "$KIND" = QAS ]; then
+  if [ -n "$PREV" ] && [ "$(git rev-parse "$PREV^{commit}")" = "$(git rev-parse origin/qa)" ]; then
+    die "qa 가 직전 검수 $PREV 이후 바뀌지 않았습니다 — 새 QAS 를 만들 필요 없음" 1
+  fi
+  INC="$(issues origin/prod..origin/qa)"
+  [ -n "$INC" ] || die "qa 에 prod 에 없는 이슈가 없습니다" 1
+else
+  LASTQ="$(lasttag QAS)"; [ -n "$LASTQ" ] || die "원격에 QAS- 태그가 없습니다 — 검수 릴리스 먼저" 1
+  fetchtag "$LASTQ"
+  for n in "${NUMS[@]}"; do
+    hits="$(git ls-remote --heads origin "refs/heads/issue/$n-*" | sed 's#.*refs/heads/##')"
+    [ -n "$hits" ] || die "#$n 이슈 브랜치(origin/issue/$n-*)가 없습니다 (이미 prod 반영 · 이름 확인)" 1
+    [ "$(printf '%s\n' "$hits" | wc -l)" = 1 ] || die "#$n 이슈 브랜치가 여러 개입니다: $(echo $hits)" 1
+    git merge-base --is-ancestor "origin/$hits" "$LASTQ" || die "#$n ($hits) 이 최신 검수 $LASTQ 에 들어 있지 않습니다 — qa 반영 · QAS 릴리스 먼저" 1
+    BRANCHES+=("$hits")
+  done
+  INC="${NUMS[*]}"
+fi
+echo "[$KIND] 기준 origin/$BR · $PREVWORD ${PREV:-없음} · 포함: $(printf '#%s ' $INC)"
+
+if [ "$DRY" = 1 ]; then
+  if [ "$KIND" = PROD ]; then
+    for i in "${!NUMS[@]}"; do bash "$HERE/pr.sh" "${BRANCHES[$i]}" "${NUMS[$i]}" prod --merge --dry-run | grep -E '혼입 검사:|^\[--dry-run\]' || exit 1; done
+    OUT="$(issues origin/prod..origin/qa)"
+    LEFT=""; for x in $OUT; do case " $INC " in *" $x "*) ;; *) LEFT="$LEFT #$x" ;; esac; done
+    echo "빠짐(qa 에만 있음):${LEFT:- 없음}"
+  fi
+  echo "[--dry-run] 다음 태그: $(bash "$HERE/next-tag.sh" "$KIND" "$DAY" 2>/dev/null) · 빌드 → build/$ENV · Release 기록 · 이슈 $([ "$KIND" = PROD ] && echo 닫기 || echo 댓글)"
+  exit 0
+fi
+
+# shellcheck disable=SC1091
+. "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
+gh_auth_check || exit 2
+note() { gh_ issue comment "$1" --body "$2" >/dev/null || echo "주의: #$1 댓글 실패" >&2; }
+
+# ---- 2. (PROD) 범위 이슈 prod PR · 머지 ----
+declare -A PRNO=()
+LEFT=""
+if [ "$KIND" = PROD ]; then
+  for i in "${!NUMS[@]}"; do
+    n="${NUMS[$i]}"
+    bash "$HERE/pr.sh" "${BRANCHES[$i]}" "$n" prod --merge | tee "$TMP/pr-$n.txt"; rc="${PIPESTATUS[0]}"
+    [ "$rc" = 0 ] || die "#$n prod 반영 실패 (종료 코드 $rc) — 여기서 멈춤 · 앞의 이슈는 이미 prod 에 머지됨" 1
+    PRNO[$n]="$(grep -oE '^머지 완료: PR #[0-9]+' "$TMP/pr-$n.txt" | grep -oE '[0-9]+$')"
+  done
+  git fetch --quiet --prune origin || die "git fetch 실패"
+  OUT="$(issues origin/prod..origin/qa)"
+  for x in $OUT; do case " $INC " in *" $x "*) ;; *) LEFT="$LEFT #$x" ;; esac; done
+fi
+
+# ---- 3. 태그 ----
+INCLINE=""
+for n in $INC; do
+  t="$(gh_ issue view "$n" --json title --jq .title 2>/dev/null)" || t=""
+  INCLINE="$INCLINE${INCLINE:+, }#$n${t:+ $t}${PRNO[$n]:+ (PR #${PRNO[$n]})}"
+done
+printf '%s\n\n포함: %s\n' "$KIND 릴리스 ($DAY)" "$INCLINE" > "$TMP/tagmsg.txt"
+bash "$HERE/next-tag.sh" "$KIND" "$DAY" --create -F "$TMP/tagmsg.txt" --push | tee "$TMP/tag.txt"; rc="${PIPESTATUS[0]}"
+[ "$rc" = 0 ] || die "태그 생성 · push 실패 (종료 코드 $rc)" 1
+TAG="$(sed -n 's/^태그 생성: \([A-Z]*-[0-9]*-[0-9]*\) .*/\1/p' "$TMP/tag.txt")"
+[ -n "$TAG" ] || die "만든 태그 이름을 읽지 못했습니다"
+SHA8="$(git rev-parse --short=8 "$TAG^{commit}")"
+
+# ---- 4. 빌드 ----
+echo "[빌드] $TAG → build/$ENV"
+if ! bash "$HERE/build.sh" "$TAG" > "$TMP/build.log" 2>&1; then
+  tail -30 "$TMP/build.log" >&2
+  die "빌드 실패 — 태그 $TAG 는 남아 있음 (지우지 않음 · 고친 뒤 새 번호로)" 1
+fi
+OUTD="$MAIN/build/$ENV"
+grep -q "commit=$(git rev-parse "$TAG^{commit}")" "$OUTD/build-info.txt" 2>/dev/null || die "빌드 결과의 커밋이 태그와 다릅니다 ($OUTD/build-info.txt)" 1
+art() { local f="$OUTD/$1" s; s="$(grep -E "[ *]$1\$" "$OUTD/SHA256SUMS.txt" | cut -d' ' -f1)"
+        printf '%s · %s KB · sha256 %s' "$1" "$(( $(wc -c < "$f") / 1024 ))" "$s"; }
+A1="$(art board-demo-backend.jar)"; A2="$(art board-demo-frontend.tar.gz)"
+echo "빌드 성공: $A1"; echo "           $A2"
+
+# ---- 5. Release 기록 (6장 형식) ----
+if [ -n "$PREV" ]; then CHG="$(git log --no-merges --format='%s' "$PREV..$TAG" | head -30 | sed 's/^/  - /')"
+else CHG="  - (원격 첫 $KIND 태그)"; fi
+{
+  echo "## $TAG"
+  echo "- 기준: $BR @ $SHA8 · $PREVWORD ${PREV:-없음}"
+  echo "- 포함: $INCLINE"
+  [ "$KIND" = PROD ] && echo "- 빠짐:${LEFT:- 없음}"
+  echo "- 혼입 검사: 통과 · 보안 검사: 통과 · 빌드: 성공"
+  echo "- 변경 내역:"; echo "$CHG"
+  echo "- 산출물"; echo "  - $A1"; echo "  - $A2"
+  echo "- 반영: ______ · 결과 ______   ← 릴리스 담당이 채움"
+} > "$TMP/rel.md"
+gh_ release create "$TAG" --title "$TAG" --notes-file "$TMP/rel.md" --verify-tag "$OUTD/board-demo-backend.jar" "$OUTD/board-demo-frontend.tar.gz" >/dev/null \
+  || die "Release 기록 실패 — 태그 · 빌드는 끝남" 1
+echo "Release 기록: https://github.com/$(gh_repo)/releases/tag/$TAG"
+
+# ---- 6. 이슈 ----
+for n in $INC; do
+  if [ "$KIND" = QAS ]; then
+    note "$n" "검수 릴리스 $TAG 에 포함 (qa @ $SHA8). 릴리스 담당: 검수 환경 반영"
+  else
+    note "$n" "prod 반영 완료 — PR #${PRNO[$n]:-?} · 태그 $TAG · Release 기록. 릴리스 담당: 운영 반영 · 확인"
+    gh_ issue close "$n" >/dev/null || echo "주의: #$n 닫기 실패" >&2
+  fi
+done
+
+echo
+echo "완료: $TAG · 다음은 릴리스 담당 — $([ "$KIND" = PROD ] && echo '운영 반영 · 확인' || echo '검수 환경 반영')"
+exit 0
