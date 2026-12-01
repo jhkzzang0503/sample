@@ -49,6 +49,7 @@ if [ "$CMD" = list ]; then
     if [ -z "$rows" ]; then echo "  (열린 PR 없음)"; continue; fi
     printf '%s\n' "$rows" | while IFS=$'\t' read -r num head title author since mg rv checks; do
       iss="$(printf '%s' "$head" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\#\2#p')"
+      [ -n "$iss" ] || iss="$(printf '%s' "$title" | grep -oE '#[0-9]+' | head -1)"
       printf '  - PR #%s · %s · %s · 작성 %s · %s · 머지 %s · 리뷰 %s\n' "$num" "${iss:-?}" "$title" "$author" "$since" \
         "$([ "$mg" = MERGEABLE ] && echo 가능 || echo "$mg")" "$rv"
       printf '      검사: %s\n' "${checks:-(본문에 검사 결과 없음 — scripts/pr.sh 로 올린 PR 이 아님)}"
