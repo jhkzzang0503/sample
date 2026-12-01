@@ -14,11 +14,13 @@
 #   범위의 각 이슈 브랜치(origin/issue/<번호>-*)가 하나뿐이고 · 최신 QAS- 태그에 들어 있는지.
 # 빌드 결과는 원래 레포 폴더의 build/qas · build/prod.
 # 반영 · 결과 칸은 비워 둔다 (릴리스 담당).
+# Release 는 초안으로 만들고 산출물을 하나씩 올린 뒤(실패하면 3번까지 다시) 크기를 확인하고 공개한다.
+#   끝내 실패하면 초안을 남기고 이어서 할 명령을 출력한다. 공개할 때 PROD 는 Latest · QAS 는 Latest 아님.
 # 종료 코드: 0 성공 · 1 확인 · 머지 · 태그 · 빌드 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
 set -uo pipefail
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
 
 KIND="" DAY="" DRY=0 NUMS=()
 while [ $# -gt 0 ]; do
@@ -140,8 +142,32 @@ else CHG="  - (원격 첫 $KIND 태그)"; fi
   echo "- 산출물"; echo "  - $A1"; echo "  - $A2"
   echo "- 반영: ______ · 결과 ______   ← 릴리스 담당이 채움"
 } > "$TMP/rel.md"
-gh_ release create "$TAG" --title "$TAG" --notes-file "$TMP/rel.md" --verify-tag "$OUTD/board-demo-backend.jar" "$OUTD/board-demo-frontend.tar.gz" >/dev/null \
-  || die "Release 기록 실패 — 태그 · 빌드는 끝남" 1
+# 큰 산출물(jar)은 업로드가 끊기기 쉽다 → 초안 → 산출물 하나씩(실패하면 다시 시도) → 크기 확인 → 공개
+ARTS=(board-demo-backend.jar board-demo-frontend.tar.gz)
+[ "$KIND" = PROD ] && LATEST="--latest" || LATEST="--latest=false"
+resume() {   # 끝내 실패했을 때 사람이 이어서 할 명령 (원래 레포 폴더에서)
+  echo "이어서 할 명령 (원래 레포 폴더에서):" >&2
+  local f; for f in "$@"; do echo "  gh release upload $TAG build/$ENV/$f --clobber" >&2; done
+  echo "  gh release edit $TAG --draft=false $LATEST" >&2
+  echo "  그다음 이슈 $(printf '#%s ' $INC)$([ "$KIND" = PROD ] && echo '댓글 · 닫기' || echo '댓글') (지침 3.5 · 3.7)" >&2
+}
+gh_ release create "$TAG" --draft --title "$TAG" --notes-file "$TMP/rel.md" --verify-tag >/dev/null \
+  || die "Release 초안 생성 실패 — 태그 · 빌드는 끝남" 1
+for k in "${!ARTS[@]}"; do
+  f="${ARTS[$k]}"; ok=0
+  for try in 1 2 3; do
+    gh_ release upload "$TAG" "$OUTD/$f" --clobber >/dev/null 2>"$TMP/up.err" && { ok=1; break; }
+    echo "  업로드 실패 ($try/3) $f — $(head -1 "$TMP/up.err" | cut -c1-160)" >&2
+    [ "$try" = 3 ] || sleep "$(( try * ${UPLOAD_WAIT:-5} ))"
+  done
+  [ "$ok" = 1 ] || { resume "${ARTS[@]:$k}"; die "산출물 업로드 실패: $f — Release $TAG 는 초안으로 남음 (태그 · 빌드는 끝남)" 1; }
+done
+for f in "${ARTS[@]}"; do
+  want="$(wc -c < "$OUTD/$f" | tr -d ' ')"
+  got="$(gh_ release view "$TAG" --json assets --jq ".assets[] | select(.name==\"$f\") | .size")"
+  [ "$want" = "$got" ] || { resume "$f"; die "산출물 크기가 다릅니다: $f (로컬 $want · Release ${got:-없음}) — 초안으로 남음" 1; }
+done
+gh_ release edit "$TAG" --draft=false $LATEST >/dev/null || { resume; die "Release 공개 실패 — 초안으로 남음" 1; }
 echo "Release 기록: https://github.com/$(gh_repo)/releases/tag/$TAG"
 
 # ---- 6. 이슈 ----
