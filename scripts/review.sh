@@ -115,6 +115,15 @@ if [ "$CMD" = brief ]; then
   cell() { printf '%s' "$1" | tr '\n\t' '  ' | sed 's/|/\\|/g'; }                     # 표 칸 (| 이스케이프)
   cut1() { local s; s="$(printf '%s' "$1" | tr '\n\t' '  ' | sed 's/  */ /g; s/^ //; s/ $//')"
            [ "${#s}" -le "$2" ] && printf '%s' "$s" || printf '%s…' "${s:0:$2}"; }
+  wrapc() {  # wrapc <너비> <텍스트> — 카드용 줄바꿈 (이어지는 줄은 10칸 들여쓰기)
+    local w="$1" t; t="$(printf '%s' "$2" | tr '\n\t' '  ' | sed 's/  */ /g; s/^ //; s/ $//')"; local out="" line=""
+    for word in $t; do
+      if [ -z "$line" ]; then line="$word"; elif [ $(( ${#line} + 1 + ${#word} )) -le "$w" ]; then line="$line $word"
+      else out="$out${out:+$'\n'          }$line"; line="$word"; fi
+    done
+    printf '%s' "$out${out:+${line:+$'\n'          }}$line"
+  }
+  first1() { printf '%s' "$1" | tr '\n' ' ' | sed -E 's/([.。]|다\.)( |$).*/\1/'; }
   jesc() { local s="$1"; s="${s//\\/\\\\}"; s="${s//\"/\\\"}"; s="${s//$'\t'/ }"; s="${s//$'\r'/}"; s="${s//$'\n'/\\n}"; printf '%s' "$s"; }
   : > "$TMP/md"; : > "$TMP/dlg"; cnt_all=0; cnt_fail=0; cnt_warn=0; cnt_demo=0; summary_t=""
   for t in "${TGTS[@]}"; do
@@ -135,7 +144,7 @@ if [ "$CMD" = brief ]; then
         "sec=\((.body // "") | [scan("보안 검사: [^\n]*")] | first // "")",
         "build=\((.body // "") | [scan("빌드 확인: [^\n]*")] | first // "")",
         "hold=\([.comments[]?, .reviews[]? | .body | select(startswith("릴리스 담당 보류")) | gsub("\n"; " ")] | last // "")",
-        "commits=\([.commits[].messageHeadline | select(startswith("Merge ") | not) | sub("^#[0-9]+ "; "")] | join(" · "))",
+        "commits=\([.commits[].messageHeadline | select(startswith("Merge ") | not) | sub("^#[0-9]+ "; "")] | join(" ¦ "))",
         (.files[] | "file=\(.path)")' > "$TMP/pr.kv" 2>/dev/null || { echo "PR #$n: 읽지 못함" >&2; continue; }
       kv() { sed -n "s/^$1=//p" "$TMP/pr.kv" | head -1; }
       title="$(kv title)"; author="$(kv author)"; date="$(kv date)"; head="$(kv head)"; sha="$(kv sha)"; mg="$(kv mg)"
@@ -189,7 +198,7 @@ if [ "$CMD" = brief ]; then
       elif [ "$warn" = 1 ]; then op="🟡 확인 후"; cnt_warn=$((cnt_warn+1))
       else op="🟢 승인 권장"; fi
       ttl="#${iss:-?} ${ititle:-$title}"
-      bgc="$(cut1 "${bg:-(이슈 본문 없음)}" 160)"; chg="$(cut1 "${commits:-(PR 본문에 변경 목록 없음)}" 160)"
+      bgc="$(cut1 "${bg:-(이슈 본문 없음)}" 160)"; chg="$(cut1 "$(printf "%s" "${commits:-(PR 본문에 변경 목록 없음)}" | sed "s/ ¦ / · /g")" 160)"
       links="${iss:+https://github.com/$(gh_repo)/issues/$iss · }$url"
       {
         echo "| $ico PR #$n | $(cell "$ttl") | 검사 | 의견 |"
@@ -203,13 +212,24 @@ if [ "$CMD" = brief ]; then
         echo
       } >> "$TMP/md"
       # 선택 창 카드 (모든 선택지에 같은 카드)
-      card="$ico PR #$n · $ttl"$'\n\n'"↳ 요약   $sum"$'\n'"↳ 검사   $ck"$'\n'"↳ 의견   $op"$'\n'"↳ 작업자 👤 $author · $date"$'\n'"↳ 배경   $(cut1 "${bg:-(이슈 본문 없음)}" 110)"$'\n'"↳ 변경   $(cut1 "${commits:-(없음)}" 110)"$'\n'"↳ 확인   $(cut1 "$chk" 110)"$'\n'"↳ 링크   ${iss:+https://github.com/$(gh_repo)/issues/$iss}"$'\n'"         $url"
+      chgl="$(printf '%s' "$commits" | sed 's/ ¦ /\n/g' | head -4 | while IFS= read -r l; do cut1 "$l" 34; echo; done | sed '/^$/d')"
+      chgc=""; while IFS= read -r l; do [ -n "$l" ] && chgc="$chgc${chgc:+$'\n'          }$l"; done <<<"${chgl:-(없음)}"
+      chkc=""; while IFS= read -r l; do [ -n "$l" ] && chkc="$chkc${chkc:+$'\n'          }$(wrapc 34 "$l")"; done <<<"$(printf '%s' "$chk" | sed 's# / #\n#g')"
+      card="$ico PR #$n · $ttl"$'\n\n'"↳ 요약   $sum"$'\n'"↳ 검사   $ck"$'\n'"↳ 의견   $op"$'\n'"↳ 작업자 👤 $author · $date"$'\n'"↳ 배경   $(wrapc 34 "$(first1 "${bg:-(이슈 본문 없음)}")")"$'\n'"↳ 변경   $chgc"$'\n'"↳ 확인   $chkc"$'\n'"↳ 링크   ${iss:+https://github.com/$(gh_repo)/issues/$iss}"$'\n'"          $url"
       c="$(jesc "$card")"
+      case "$op" in "🟢"*) key=1 ;; "🟡"*) key=2 ;; "🔴 보류 (시연용)") key=4 ;; *) key=3 ;; esac
       q="{\"question\":\"$(jesc "$ico $t · PR #$n · $ttl (사유는 메모)")\",\"header\":\"$t #$n\",\"multiSelect\":false,\"options\":[{\"label\":\"✅ 승인 · 머지\",\"description\":\"$(jesc "$op")\",\"preview\":\"$c\"},{\"label\":\"❌ 취소\",\"description\":\"PR 닫기 · 사유는 메모\",\"preview\":\"$c\"},{\"label\":\"⏸ 보류\",\"description\":\"열어 둠 · 사유는 메모\",\"preview\":\"$c\"}]}"
-      qs="$qs${qs:+,}$q"; nq=$((nq+1))
-      if [ "$nq" = 4 ]; then echo "{\"questions\":[$qs]}" >> "$TMP/dlg"; qs=""; nq=0; fi
+      printf '%s\t%05d\t%s\n' "$key" "$n" "$q" >> "$TMP/q-$t"
     done
-    [ -z "$qs" ] || echo "{\"questions\":[$qs]}" >> "$TMP/dlg"
+    if [ -s "$TMP/q-$t" ]; then
+      sort -t$'\t' -k1,1n -k2,2n "$TMP/q-$t" | cut -f3- | while IFS= read -r q; do
+        qs="$qs${qs:+,}$q"; nq=$((nq+1))
+        if [ "$nq" = 4 ]; then echo "{\"questions\":[$qs]}" >> "$TMP/dlg"; qs=""; nq=0; fi
+      done
+      # while 이 subshell 이라 남은 것은 다시 계산
+      tot="$(wc -l < "$TMP/q-$t")"; rest=$(( tot % 4 ))
+      [ "$rest" = 0 ] || { qs="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/q-$t" | cut -f3- | tail -n "$rest" | paste -sd, -)"; echo "{\"questions\":[$qs]}" >> "$TMP/dlg"; }
+    fi
   done
   if [ "$DIALOG" = 1 ]; then cat "$TMP/dlg"; exit 0; fi
   echo "## 📋 PR 브리핑 · $(date '+%Y-%m-%d %H:%M')"
