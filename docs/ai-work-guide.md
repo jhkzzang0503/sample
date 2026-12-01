@@ -177,13 +177,15 @@ bash scripts/review.sh brief --dialog questions   # 선택 창 정의 — 탭 ·
 bash scripts/review.sh brief --dialog schema      # 선택 창 정의 — message + requestedSchema 형식 AI 도구
 bash scripts/review.sh list                    # (참고) 한 줄 목록
 bash scripts/review.sh show 23 24              # 건별 재료 — 연결 이슈 본문 · 바뀐 파일 · 변경 내용 (바꾸지 않음)
-bash scripts/review.sh approve 23 --merge --reason "사유"   # 승인 · 머지 (사유 선택)
-bash scripts/review.sh reject 24 --reason "사유"            # 취소 — PR 닫기 (사유 필수)
-bash scripts/review.sh hold 25 --reason "사유"              # 보류 — 열어 둠 (사유 필수 · 다음 브리핑에 ⏸ 표시)
+bash scripts/review.sh approve qa 41 45 --merge --reason "사유"   # 승인 · 머지 — 대상 + **이슈 번호** (사유 선택)
+bash scripts/review.sh reject qa 46 --reason "사유"              # 취소 — PR 닫기 (사유 필수)
+bash scripts/review.sh hold prod 13 --reason "사유"              # 보류 — 열어 둠 (사유 필수 · 다음 브리핑에 ⏸ 표시)
 ```
 
+**번호는 이슈 번호 기준이다.** 사람은 「#41 qa 승인」처럼 이슈와 대상으로 고르고, 스크립트가 그 이슈 · 대상의 열린 PR 을 찾아 승인 · 머지한다(conflict/ PR 이 있으면 그것 · 여럿이면 멈추고 묻는다). PR 번호는 링크 줄에만 나온다 — AI가 만든 번호라 사람이 확인하기 어렵기 때문이다. 이슈 하나는 qa 에서 한 번 · prod 에서 한 번 고른다(dev 는 고르지 않음). PR 번호를 직접 줄 때만 `pr:43`.
+
 1. **브리핑 = 선택 창.** 쓰는 AI 도구의 선택 질문 형식에 맞는 출력을 골라 **그대로** 넘긴다 — `brief --dialog questions`(탭 · 미리보기 · 메모 · 한 줄 = 창 하나 · PR 4개까지) 또는 `brief --dialog schema`(`message` + `requestedSchema` · 대상 하나 = 한 줄 · PR 마다 선택 필드(승인 · 머지 / 취소 / 보류 / 건너뜀, 설명에 카드)와 사유 필드). **AI가 형식을 변환하지 않는다** — 두 형식 모두 스크립트가 만든다. 어느 형식도 맞지 않는 도구면 멈추고 보고한다(스크립트에 형식 추가). AI가 카드를 다시 쓰거나 줄이거나 꾸미지 않는다(형식이 매번 달라지는 것을 막는다).
-   - PR 하나 = 탭 하나(승인 권장 → 확인 후 → 보류 → 시연용 순서), 선택지 ✅ 승인 · 머지 / ❌ 취소 / ⏸ 보류, 선택지마다 그 PR 의 브리핑 카드(요약 · 검사 · 의견 · 작업자 · 배경 · 변경 · 확인 · 링크).
+   - 이슈 하나 = 탭 하나(탭 이름 `qa · #41`)(승인 권장 → 확인 후 → 보류 → 시연용 순서), 선택지 ✅ 승인 · 머지 / ❌ 취소 / ⏸ 보류, 선택지마다 그 PR 의 브리핑 카드(요약 · 검사 · 의견 · 작업자 · 배경 · 변경 · 확인 · 링크).
    - 카드 내용(배경 = 이슈 본문 첫 문장 · 변경 = PR 커밋 · 검사 아이콘 · 의견 · 확인할 점)은 스크립트가 규칙으로 채운다.
 2. 채팅에는 **한 줄 요약만**(건수 · 승인 권장 · 확인 필요 · 시연용). 표가 필요하다고 하면 `review.sh brief` 출력을 그대로 붙인다.
 3. **답 읽기** — 선택지 → 명령, **메모(notes) 또는 사유 필드(`pr_<번호>_reason`) → 사유**(`--reason`). 「건너뜀」 = 아무것도 하지 않음.
