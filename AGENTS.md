@@ -38,11 +38,11 @@
 | 할 일 | 쓰는 것 |
 |---|---|
 | 작업 시작 (이슈 · 브랜치 · 작업 폴더 · 새 AI 세션) | `bash scripts/start.sh <번호> <요약>` · 새 이슈는 `start.sh new <요약> --title … --body-file …` · 이어서 `start.sh open <번호>` |
-| PR (혼입 · 보안 검사 → PR → 머지 → 이슈 댓글) | `bash scripts/pr.sh <이슈 브랜치> <번호> <dev · qa · prod> --merge` · 충돌은 `--temp conflict/<번호>-dev` · 핫픽스는 `--base <분기한 PROD- 태그>` |
+| PR (혼입 · 보안 검사 → PR → 이슈 댓글 · dev 는 머지까지) | `bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge` · qa · prod 는 `--merge` 없이 올리기만(머지는 릴리스 담당 · 아래 브리핑) · 충돌은 `--temp conflict/<번호>-dev` · 핫픽스는 `--base <분기한 PROD- 태그>` |
 | 혼입 검사만 | `bash scripts/check-mix.sh <이슈 브랜치> <번호>` |
 | 보안 검사만 | `bash scripts/check-security.sh <브랜치>` (push 뒤 브랜치 이름으로) |
-| 검수 · 운영 릴리스 | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (PROD 는 운영 범위 필수) |
-| PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh list` · 건별 `show <번호…>` → 지침 3.10 형식(PR 마다 표 · 배경 · 변경 · 확인 · 전체 링크)으로 브리핑 → 대상(qa · prod)별 체크 목록으로 사람이 고름 → `review.sh approve <번호…> [--merge]` (AI가 스스로 고르지 않음) |
+| 검수 · 운영 릴리스 | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (PROD 는 운영 범위 필수 · prod 에 **머지된** 범위만 태그 · Release — 머지는 하지 않음) |
+| PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief --dialog` 그대로 선택 창 = 브리핑(**다시 쓰지 않음**) → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → `review.sh approve --merge` · `reject` · `hold` `--reason` (사유는 PR 댓글 · AI가 스스로 고르지 않음) |
 | 태그 번호만 | `bash scripts/next-tag.sh <QAS 또는 PROD> [날짜]` |
 | 빌드 | `bash scripts/build.sh <브랜치 또는 태그>` |
 | GitHub 로그인 확인 | `gh auth status` · 안 돼 있으면 사람에게 `gh auth login` 요청 (AI가 대신 로그인하지 않음) |
@@ -54,7 +54,7 @@
 1. `dev` · `qa` → `prod` 머지, 이슈 브랜치에 `dev` · `qa` 머지
 2. 보호 브랜치(`prod` · `qa` · `dev`)에 직접 push, force push, push 된 히스토리 재작성
 3. 태그 삭제 · 이동 — 잘못 만든 태그는 새 번호로 다시
-4. 릴리스 담당의 운영 범위 지정 없이 `prod` 머지
+4. 릴리스 담당이 체크해서 고르지 않은 `qa` · `prod` 머지 (운영 범위 지정 = prod PR 승인 · 머지, 지침 3.10)
 5. 검사 실패를 무시한 머지 · 검사 스크립트를 고쳐 피하기
 6. 비밀값(비밀번호 · 키 · 토큰)을 레포 · 커밋 · PR · 이슈 · 릴리스 기록 · 위키 · 채팅에 쓰기 — 키 이름으로만 말한다
 7. 산출물 파일 이름 변경 (`board-demo-backend.jar` · `board-demo-frontend.tar.gz` 고정)
