@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# 보안 검사 — PR 머지 전에 이 브랜치에서 추가된 줄만 보고 보안 개발 지침 위반 · 확인 대상을 찾는다.
+# 보안 개발 지침(docs/secure-coding.md) 2장. 항목 번호는 SEC-001 ~ 021 (보안 개발 지침).
+#
+#   bash scripts/check-security.sh <브랜치>                 origin/<브랜치> 를 기준(origin/prod)과 비교
+#   bash scripts/check-security.sh <브랜치> --base <기준>   핫픽스는 분기한 PROD- 태그
+#   bash scripts/check-security.sh HEAD                    push 전에 지금 커밋(HEAD)으로 미리 보기
+#
+# 실패: 비밀값 · 키 파일 · 로그에 비밀값 · printStackTrace → 머지하지 않는다
+# 확인: 사람이 보고 판단해 PR 본문에 적는다 (실패 아님)
+# 비밀값으로 잡힌 줄은 내용을 출력하지 않는다 (파일:줄만).
+# 브랜치는 origin 기준으로 본다 (시작할 때 git fetch). NO_FETCH=1 이면 fetch 생략.
+# 출력 마지막 줄은 PR 본문에 붙일 「보안 검사: …」 한 줄.
+# 종료 코드: 0 통과 · 1 실패(머지하지 않음) · 2 인자 · git 오류
+set -euo pipefail
+
+die()  { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
+# WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
+if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
+  die "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요"
+fi
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; }
+
+B="" BASE="origin/prod"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
+    -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
+    *) [ -z "$B" ] || die "인자가 너무 많습니다: $1"; B="${1#origin/}"; shift ;;
+  esac
+done
+[ -n "$B" ] || { usage; die "검사할 브랜치가 필요합니다"; }
+
+git rev-parse --git-dir >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
+git remote get-url origin >/dev/null 2>&1 || die "origin 원격이 없습니다"
+if [ "${NO_FETCH:-}" != 1 ]; then
+  git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
+  git fetch --quiet --tags origin 2>/dev/null || printf '주의: 일부 태그를 받지 못했습니다 (로컬 태그가 origin 과 다름)\n' >&2
+fi
+
+ref_ok() { git rev-parse --verify --quiet "$1^{commit}" >/dev/null; }
+if [ "$B" = HEAD ]; then REF=HEAD; else REF="origin/$B"; fi
+ref_ok "$BASE" || die "기준을 찾을 수 없습니다: $BASE"
+ref_ok "$REF"  || die "origin 에 브랜치가 없습니다: $B (push 했는지 확인 · push 전이면 HEAD)"
+
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+ADDED="$TMP/added"   # 파일<TAB>줄<TAB>내용 — 기준에서 갈라진 뒤 추가된 줄만
+git -c core.quotePath=false diff -U0 --no-color --no-ext-diff "$BASE...$REF" | awk '
+  /^\+\+\+ /   { f = ($0 == "+++ /dev/null") ? "" : substr($0, 7); next }
+  /^@@/        { match($0, /\+[0-9]+/); n = substr($0, RSTART + 1, RLENGTH - 1) + 0; next }
+  /^\+/        { if (f != "") printf "%s\t%d\t%s\n", f, n, substr($0, 2); n++; next }
+' > "$ADDED"
+NEWFILES="$(git -c core.quotePath=false diff --name-only --diff-filter=AR "$BASE...$REF")"
+CHANGED="$(git -c core.quotePath=false diff --name-only "$BASE...$REF")"
+
+# 이 검사 자체와 지침 문서는 패턴 설명이 들어 있어 제외
+SELF='^(scripts/check-security\.sh|docs/secure-coding\.md)$'
+TEST='(^backend/src/test/|\.test\.(ts|tsx|js)$|\.spec\.(ts|tsx|js)$|/__tests__/|(^|/)tests?/|(^|/)test_[^/]*\.py$|_test\.py$)'
+MAIN='^(backend/src/main/|frontend/src/|frontend/public/)'
+
+NFAIL=0 NCHK=0 SCC_LIST=""
+note_scc() { case " $SCC_LIST " in *" $1 "*) ;; *) SCC_LIST="$SCC_LIST $1" ;; esac; }
+
+# scan <실패|확인> <SCC> <제목> <파일 정규식> <제외 파일 정규식> <줄 정규식> [<제외 줄 정규식>] [ci] [hide]
+#   ci   : 대소문자 무시 (정규식은 소문자로 적는다)
+#   hide : 줄 내용을 출력하지 않는다 (비밀값)
+scan() {
+  local level="$1" scc="$2" title="$3" fre="$4" xre="$5" lre="$6" nre="${7:-}" ci="${8:-}" hide="${9:-}" hits n
+  # 정규식은 환경 변수로 넘긴다 (awk -v 는 \. \$ 같은 역슬래시를 풀어 버림)
+  hits="$(FRE="$fre" XRE="$xre" LRE="$lre" NRE="$nre" CI="$ci" SELFRE="$SELF" awk -F'\t' '
+    BEGIN { fre = ENVIRON["FRE"]; xre = ENVIRON["XRE"]; lre = ENVIRON["LRE"]; nre = ENVIRON["NRE"]; ci = ENVIRON["CI"]; self = ENVIRON["SELFRE"] }
+    { f = $1; t = $0; sub(/^[^\t]*\t[^\t]*\t/, "", t); s = (ci == "ci") ? tolower(t) : t }
+    f ~ self { next }
+    fre != "" && f !~ fre { next }
+    xre != "" && f ~ xre { next }
+    s ~ lre && (nre == "" || s !~ nre) { print f "\t" $2 "\t" t }
+  ' "$ADDED")"
+  [ -n "$hits" ] || return 0
+  n="$(printf '%s\n' "$hits" | wc -l | tr -d ' ')"
+  if [ "$level" = 실패 ]; then NFAIL=$((NFAIL + n)); printf '  ✗ [실패] %s %s — %s건\n' "$scc" "$title" "$n"
+  else NCHK=$((NCHK + n)); note_scc "$scc"; printf '  ? [확인] %s %s — %s건\n' "$scc" "$title" "$n"; fi
+  if [ "$hide" = hide ]; then
+    printf '%s\n' "$hits" | awk -F'\t' '{ printf "      %s:%s (내용은 출력하지 않음)\n", $1, $2 }'
+  else
+    printf '%s\n' "$hits" | awk -F'\t' '{ t = $3; gsub(/^[ \t]+/, "", t); if (length(t) > 140) t = substr(t, 1, 140) "…"; printf "      %s:%s  %s\n", $1, $2, t }'
+  fi
+}
+
+echo "[보안 검사] $REF · 기준 $BASE · 추가된 줄 $(wc -l < "$ADDED" | tr -d ' ')줄"
+
+# ---- 실패 ----
+# SEC-010 비밀값: 따옴표 안 값 · 설정 기본값 · 키 · 토큰 형식
+secret_scan() {   # secret_scan <실패|확인> <제목> <파일 정규식> <제외 파일 정규식>
+  scan "$1" SEC-010 "$2" "$3" "$4" \
+  '(password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)["'"'"']?[ \t]*[:=][ \t]*["'"'"'][^"'"'"' \t$<{]{6,}["'"'"']|(password|passwd|secret|token)[a-z_.-]*[ \t]*:[ \t]*\$\{[a-z0-9_.]+:[^}]{4,}\}|-----begin [a-z ]*private key-----|akia[0-9a-z]{16}|glpat-[0-9a-z_-]{20}|_authtoken=[^$ \t]' \
+  '(example|sample|dummy|changeme|placeholder|<[^>]*>|\$\{[a-z0-9_.]+\}|\*\*\*)' ci hide
+}
+secret_scan 실패 "비밀값으로 보이는 문자열" "" "$TEST"
+# 시험 코드의 가짜 값은 흔하다 → 확인 (진짜 값이면 지운다)
+secret_scan 확인 "시험 코드의 비밀값 형태 (가짜 값인지 확인)" "$TEST" ""
+# SEC-010 키 · 비밀 파일 추가
+KEYF="$(printf '%s\n' "$NEWFILES" | grep -E '(^|/)(\.env(\.[a-z]+)?|id_rsa[^/]*|[^/]*\.(pem|key|p12|pfx|jks|keystore))$' | grep -vE '\.example$' || true)"
+if [ -n "$KEYF" ]; then
+  n="$(printf '%s\n' "$KEYF" | wc -l | tr -d ' ')"; NFAIL=$((NFAIL + n))
+  printf '  ✗ [실패] SEC-010 키 · 비밀 파일 추가 — %s건\n' "$n"; printf '%s\n' "$KEYF" | sed 's/^/      /'
+fi
+# SEC-021 로그에 비밀값
+scan 실패 SEC-021 "로그에 비밀번호 · 토큰" '\.(java|kt|ts|tsx|js)$' "" \
+  '(log|logger)\.(trace|debug|info|warn|error)\(.*(password|passwd|secret|token|authorization)' "" ci hide
+# SEC-015 스택 출력
+scan 실패 SEC-015 "printStackTrace" '\.java$' "$TEST" 'printStackTrace\('
+
+# ---- 확인 ----
+scan 확인 SEC-002 "MyBatis \${} 문자열 치환 (사용자 입력이 닿지 않는지)" '\.xml$' "" '\$\{' '^[ \t]*(<!--|[-*])'
+scan 확인 SEC-002 "SQL 문자열 연결" '\.java$' "$TEST" '"[ \t]*(SELECT|INSERT|UPDATE|DELETE|EXEC|MERGE)[ \t][^"]*"[ \t]*\+|\+[ \t]*"[^"]*[ \t](WHERE|AND|OR|SET|VALUES|FROM)[ \t]'
+scan 확인 SEC-002 "HTML 직접 삽입 · eval" '\.(ts|tsx|js|jsx)$' "$TEST" 'dangerouslySetInnerHTML|\.innerHTML[ \t]*=|(^|[^.a-zA-Z_])eval\(|new Function\('
+scan 확인 SEC-001 "@Valid 없는 @RequestBody" '\.java$' "$TEST" '@RequestBody' '@Valid'
+scan 확인 SEC-003 "파일 업로드 처리" '\.java$' "$TEST" 'MultipartFile'
+scan 확인 SEC-015 "응답에 예외 메시지" '\.java$' "$TEST" '(ResponseEntity|ApiErrorResponse|\.body\().*(getMessage\(|getLocalizedMessage\(|rootMessage\()'
+scan 확인 SEC-017 "운영 코드에 개발 · 로컬 주소" "$MAIN" "$TEST" 'localhost|127\.0\.0\.1|amazonaws\.com|nip\.io|//10\.[0-9]+\.[0-9]+\.[0-9]+' '^[ \t]*(//|\*|#)'
+scan 확인 SEC-017 "디버그 출력" "$MAIN" "$TEST" 'System\.(out|err)\.print|console\.(log|debug)\('
+scan 확인 SEC-018 "브라우저로 내려가는 config.js 주석" '(^|/)config\.js$' "" '^[ \t]*(//|/\*|\*)'
+DEPF="$(printf '%s\n' "$CHANGED" | grep -E '(^|/)(build\.gradle(\.kts)?|settings\.gradle(\.kts)?|package\.json|gradle/libs\.versions\.toml)$' || true)"
+if [ -n "$DEPF" ]; then
+  n="$(printf '%s\n' "$DEPF" | wc -l | tr -d ' ')"; NCHK=$((NCHK + n)); note_scc SEC-020
+  printf '  ? [확인] SEC-020 라이브러리 설정 변경 (추가 · 버전 변경이면 PR 에 적고 QAS 전 스캔) — %s건\n' "$n"
+  printf '%s\n' "$DEPF" | sed 's/^/      /'
+fi
+
+[ "$NFAIL$NCHK" = 00 ] && echo "  ✓ 걸린 항목 없음"
+SCC_LIST="${SCC_LIST# }"; SCC_LIST="${SCC_LIST// / · }"
+DETAIL="실패 ${NFAIL}건 · 확인 ${NCHK}건${SCC_LIST:+: $SCC_LIST}"
+echo
+if [ "$NFAIL" = 0 ]; then
+  echo "보안 검사: 통과 ($DETAIL)"; exit 0
+else
+  echo "보안 검사: 실패 ($DETAIL)"; exit 1
+fi
