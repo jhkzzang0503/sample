@@ -217,6 +217,7 @@ if [ "$CMD" = brief ]; then
       chgc=""; while IFS= read -r l; do [ -n "$l" ] && chgc="$chgc${chgc:+$'\n'          }$l"; done <<<"${chgl:-(없음)}"
       chkc=""; while IFS= read -r l; do [ -n "$l" ] && chkc="$chkc${chkc:+$'\n'          }$(wrapc 34 "$l")"; done <<<"$(printf '%s' "$chk" | sed 's# / #\n#g')"
       card="$ico PR #$n · $ttl"$'\n\n'"↳ 요약   $sum"$'\n'"↳ 검사   $ck"$'\n'"↳ 의견   $op"$'\n'"↳ 작업자 👤 $author · $date"$'\n'"↳ 배경   $(wrapc 34 "$(first1 "${bg:-(이슈 본문 없음)}")")"$'\n'"↳ 변경   $chgc"$'\n'"↳ 확인   $chkc"$'\n'"↳ 링크   ${iss:+https://github.com/$(gh_repo)/issues/$iss}"$'\n'"          $url"
+      card="${card//\`/}"   # 코드 표시(`)는 선택 창에서 간격을 깨므로 뺀다
       c="$(jesc "$card")"
       case "$op" in "🟢"*) key=1 ;; "🟡"*) key=2 ;; "🔴 보류 (시연용)") key=4 ;; *) key=3 ;; esac
       q="{\"question\":\"$(jesc "$ico $t · PR #$n · $ttl (사유는 메모)")\",\"header\":\"$t #$n\",\"multiSelect\":false,\"options\":[{\"label\":\"✅ 승인 · 머지\",\"description\":\"$(jesc "$op")\",\"preview\":\"$c\"},{\"label\":\"❌ 취소\",\"description\":\"PR 닫기 · 사유는 메모\",\"preview\":\"$c\"},{\"label\":\"⏸ 보류\",\"description\":\"열어 둠 · 사유는 메모\",\"preview\":\"$c\"}]}"
