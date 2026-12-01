@@ -4,19 +4,22 @@
 #   → 고른 번호만 approve. AI 가 스스로 고르지 않는다.
 #
 #   bash scripts/review.sh list [qa|prod]                 열린 PR 브리핑 (기본: qa · prod 둘 다) — 바꾸지 않음
+#   bash scripts/review.sh show <PR 번호> [<번호> …]      브리핑 재료 — PR · 연결 이슈 본문 · 바뀐 파일 · 변경 내용 (바꾸지 않음)
 #   bash scripts/review.sh approve <PR 번호> [<번호> …]   고른 PR 승인 (자기 PR 은 GitHub 이 승인을 막음 → 머지 승인으로 기록)
 #   --merge     승인한 뒤 머지까지 (Merge commit · 머지 가능 상태일 때만)
 #   --dry-run   GitHub 을 바꾸지 않음 — 할 일만 출력
 #   예) bash scripts/review.sh list
 #       bash scripts/review.sh approve 12 15 --merge
 #
-# 브리핑 한 줄: 대상 · PR 번호 · 연결 이슈 · 제목 · 작성자 · 경과 · 머지 가능 · 혼입 · 보안 검사 결과(본문 「검사 결과」 줄)
+# list 한 줄: 대상 · PR 번호 · 연결 이슈 · 제목 · 작성자 · 작성일 · 머지 가능 · 리뷰 · 혼입 · 보안 · 빌드 결과(본문 줄)
+# 브리핑은 list + 건별 show 를 읽고 지침 3.10 형식(PR 마다 표 · 배경 · 변경 · 확인)으로 쓴다.
+# SHOW_LINES  show 의 변경 내용 최대 줄 수 (기본 120)
 # prod PR 은 승인 = 운영 범위 지정이다 (지침 1장 6). 승인 권한은 실행한 사람의 gh 로그인 권한 — 없으면 GitHub 이 막는다.
 # 종료 코드: 0 성공 · 1 승인 · 머지 실패(보고하고 멈춤) · 2 인자 · GitHub 오류
 set -uo pipefail
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 TGTS=() NUMS=() MERGE=0 DRY=0
@@ -30,7 +33,7 @@ while [ $# -gt 0 ]; do
     *) die "알 수 없는 인자: $1 (-h 로 사용법)" ;;
   esac
 done
-case "$CMD" in list|approve) ;; -h|--help|"") usage; exit 0 ;; *) die "명령은 list 또는 approve: $CMD" ;; esac
+case "$CMD" in list|show|approve) ;; -h|--help|"") usage; exit 0 ;; *) die "명령은 list · show · approve: $CMD" ;; esac
 [ "${#TGTS[@]}" -gt 0 ] || TGTS=(qa prod)
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -44,19 +47,50 @@ if [ "$CMD" = list ]; then
   for t in "${TGTS[@]}"; do
     echo; echo "## → $t"
     rows="$(gh_ pr list --base "$t" --state open --json number,title,author,createdAt,headRefName,body,mergeable,reviewDecision \
-      --jq '.[] | [ (.number|tostring), .headRefName, .title, .author.login, .createdAt[0:10], .mergeable, (.reviewDecision // "-"),
-                   ((.body // "") | [scan("(?:혼입 검사|보안 검사|빌드 확인): [^\n]*")] | join(" / ")) ] | @tsv')" || die "PR 목록을 읽지 못했습니다"
+      --jq 'sort_by(.number) | .[] | [ (.number|tostring), .headRefName, .title, .author.login, .createdAt[0:10], .mergeable, .reviewDecision,
+                   ((.body // "") | [scan("(?:혼입 검사|보안 검사|빌드 확인): [^\n]*")] | join(" / ")) ]
+                 | map(if . == null or . == "" then "-" else . end) | @tsv')" || die "PR 목록을 읽지 못했습니다"
     if [ -z "$rows" ]; then echo "  (열린 PR 없음)"; continue; fi
     printf '%s\n' "$rows" | while IFS=$'\t' read -r num head title author since mg rv checks; do
       iss="$(printf '%s' "$head" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\#\2#p')"
       [ -n "$iss" ] || iss="$(printf '%s' "$title" | grep -oE '#[0-9]+' | head -1)"
       printf '  - PR #%s · %s · %s · 작성 %s · %s · 머지 %s · 리뷰 %s\n' "$num" "${iss:-?}" "$title" "$author" "$since" \
-        "$([ "$mg" = MERGEABLE ] && echo 가능 || echo "$mg")" "$rv"
+        "$([ "$mg" = MERGEABLE ] && echo 가능 || echo "$mg")" "$([ "$rv" = APPROVED ] && echo 승인됨 || echo 아직)"
+      [ "$checks" = - ] && checks=""
       printf '      검사: %s\n' "${checks:-(본문에 검사 결과 없음 — scripts/pr.sh 로 올린 PR 이 아님)}"
     done
   done
   echo; echo "고를 때: 대상(qa · prod)별로 승인할 PR 번호를 고른다 → bash scripts/review.sh approve <번호…> [--merge]"
   exit 0
+fi
+
+if [ "$CMD" = show ]; then
+  [ "${#NUMS[@]}" -gt 0 ] || die "볼 PR 번호를 적으세요"
+  sfail=0
+  for n in "${NUMS[@]}"; do
+    gh_ pr view "$n" --json number,title,author,createdAt,baseRefName,headRefName,url,body,mergeable,reviewDecision,additions,deletions,files --jq '
+      "PR #\(.number) · \(.title)",
+      "대상: \(.headRefName) → \(.baseRefName) · 작성 \(.author.login) · \(.createdAt[0:10]) · 머지 \(.mergeable) · 리뷰 \(if (.reviewDecision // "") == "" then "아직" else .reviewDecision end) · +\(.additions) -\(.deletions)",
+      "PR: \(.url)",
+      "검사: \((.body // "") | [scan("(?:혼입 검사|보안 검사|빌드 확인): [^\n]*")] | join(" / "))",
+      "@@files",
+      (.files[] | "  \(.path)  +\(.additions) -\(.deletions)")' > "$TMP/pr.txt" || { echo "PR #$n: 읽지 못함" >&2; sfail=1; continue; }
+    head="$(sed -n '2s/^대상: \([^ ]*\) .*/\1/p' "$TMP/pr.txt")"; title="$(sed -n '1s/^PR #[0-9]* · //p' "$TMP/pr.txt")"
+    iss="$(printf '%s' "$head" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
+    [ -n "$iss" ] || iss="$(printf '%s' "$title" | grep -oE '#[0-9]+' | head -1 | tr -d '#')"
+    echo "=================================================================="
+    sed '/^@@files$/,$d' "$TMP/pr.txt"
+    if [ -n "$iss" ]; then
+      echo; echo "--- 이슈 #$iss"
+      gh_ issue view "$iss" --json title,url,body --jq '"제목: \(.title)\n주소: \(.url)\n\n\(.body // "(본문 없음)")"' 2>/dev/null || echo "(이슈를 읽지 못함)"
+    fi
+    echo; echo "--- 바뀐 파일"
+    sed '1,/^@@files$/d' "$TMP/pr.txt"
+    echo; echo "--- 변경 내용 (앞 ${SHOW_LINES:-120}줄)"
+    gh_ pr diff "$n" 2>/dev/null | grep -vE '^(index |diff --git )' | head -n "${SHOW_LINES:-120}"
+    echo
+  done
+  exit "$sfail"
 fi
 
 # ---- approve ----
