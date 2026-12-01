@@ -8,7 +8,8 @@
 #   bash scripts/review.sh approve <PR 번호> [<번호> …]   승인 (자기 PR 은 GitHub 이 승인을 막음 → 댓글로 기록)
 #   bash scripts/review.sh reject <PR 번호> [<번호> …] --reason "사유"   취소 — PR 닫기 · 사유 댓글 (이슈 브랜치는 남김)
 #   bash scripts/review.sh hold <PR 번호> [<번호> …] --reason "사유"     보류 — PR 열어 둠 · 사유 댓글 (다음 브리핑에 표시)
-#   --reason    사유 — PR · 이슈 댓글에 남김 (approve 는 선택 · reject · hold 는 필수)
+#   --reason    사유 — PR 리뷰 의견 칸(승인 = Approve · 취소 = Request changes · 보류 = Comment)에 남김 · 이슈 댓글에도.
+#               자기 PR 은 GitHub 이 리뷰를 막아 PR 댓글로 남김 (approve 는 선택 · reject · hold 는 필수)
 #   --merge     승인한 뒤 머지까지 — qa · prod 머지는 이 명령으로만 (Merge commit · 승인 뒤 상태를 다시 읽어 머지 가능일 때만 ·
 #               브랜치 삭제: conflict/ · 이슈 → prod 는 켬 · 이슈 댓글). prod 머지 뒤 태그 · Release 는 release.sh PROD
 #   --dry-run   GitHub 을 바꾸지 않음 — 할 일만 출력
@@ -23,7 +24,7 @@
 set -uo pipefail
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 TGTS=() NUMS=() MERGE=0 DRY=0 REASON=""
@@ -53,10 +54,10 @@ if [ "$CMD" = list ]; then
   echo "PR 브리핑 — $(date '+%Y-%m-%d %H:%M') · 승인 계정: $ME"
   for t in "${TGTS[@]}"; do
     echo; echo "## → $t"
-    rows="$(gh_ pr list --base "$t" --state open --json number,title,author,createdAt,headRefName,body,mergeable,reviewDecision,comments \
+    rows="$(gh_ pr list --base "$t" --state open --json number,title,author,createdAt,headRefName,body,mergeable,reviewDecision,comments,reviews \
       --jq 'sort_by(.number) | .[] | [ (.number|tostring), .headRefName, .title, .author.login, .createdAt[0:10], .mergeable, .reviewDecision,
                    ((.body // "") | [scan("(?:혼입 검사|보안 검사|빌드 확인): [^\n]*")] | join(" / ")),
-                   ([.comments[]? | .body | select(startswith("릴리스 담당 보류")) | gsub("\n"; " ")] | last) ]
+                   ([.comments[]?, .reviews[]? | .body | select(startswith("릴리스 담당 보류")) | gsub("\n"; " ")] | last) ]
                  | map(if . == null or . == "" then "-" else . end) | @tsv')" || die "PR 목록을 읽지 못했습니다"
     if [ -z "$rows" ]; then echo "  (열린 PR 없음)"; continue; fi
     printf '%s\n' "$rows" | while IFS=$'\t' read -r num head title author since mg rv checks held; do
@@ -117,12 +118,23 @@ for n in "${NUMS[@]}"; do
   iss="$(issof "$hr" "$title")"
   if [ "$DRY" = 1 ]; then echo "[--dry-run] PR #$n → $base · $title · $(case "$CMD" in approve) echo "승인$([ "$MERGE" = 1 ] && echo ' · 머지')" ;; reject) echo 취소 ;; hold) echo 보류 ;; esac)$WHY"; continue; fi
   if [ "$CMD" = reject ]; then
-    gh_ pr close "$n" --comment "릴리스 담당 취소 ($ME · $NOW)$WHY" >/dev/null || { echo "PR #$n: 닫기 실패" >&2; fail=1; continue; }
+    # 리뷰 의견 칸(Request changes)에 사유 → 닫기. 자기 PR 은 GitHub 이 리뷰를 막아 닫기 댓글로
+    if [ "$author" != "$ME" ]; then
+      gh_ pr review "$n" --request-changes --body "릴리스 담당 취소 ($NOW)$WHY" >/dev/null || echo "주의: PR #$n 리뷰 의견 실패 — 닫기 댓글로 남김" >&2
+      gh_ pr close "$n" >/dev/null || { echo "PR #$n: 닫기 실패" >&2; fail=1; continue; }
+    else
+      gh_ pr close "$n" --comment "릴리스 담당 취소 ($ME · $NOW)$WHY — 자기 PR 이라 리뷰 의견 대신 댓글" >/dev/null || { echo "PR #$n: 닫기 실패" >&2; fail=1; continue; }
+    fi
     [ -z "$iss" ] || gh_ issue comment "$iss" --body "PR #$n ($hr → $base) 취소 — 릴리스 담당$WHY" >/dev/null || echo "주의: #$iss 댓글 실패" >&2
     echo "PR #$n: 취소 (닫음) → $base$WHY"; continue
   fi
   if [ "$CMD" = hold ]; then
-    gh_ pr comment "$n" --body "릴리스 담당 보류 ($ME · $NOW)$WHY" >/dev/null || { echo "PR #$n: 댓글 실패" >&2; fail=1; continue; }
+    # 리뷰 의견 칸(Comment 리뷰)에 사유. 자기 PR 은 리뷰를 막으므로 댓글
+    if [ "$author" != "$ME" ]; then
+      gh_ pr review "$n" --comment --body "릴리스 담당 보류 ($NOW)$WHY" >/dev/null || { echo "PR #$n: 리뷰 의견 실패" >&2; fail=1; continue; }
+    else
+      gh_ pr comment "$n" --body "릴리스 담당 보류 ($ME · $NOW)$WHY — 자기 PR 이라 리뷰 의견 대신 댓글" >/dev/null || { echo "PR #$n: 댓글 실패" >&2; fail=1; continue; }
+    fi
     echo "PR #$n: 보류 (열어 둠) → $base$WHY"; continue
   fi
   if [ "$author" = "$ME" ]; then
