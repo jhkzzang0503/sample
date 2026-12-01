@@ -32,6 +32,11 @@ class PostControllerTest {
     }
 
     @Test
+    void 없는_글은_404() throws Exception {
+        mvc.perform(get("/api/posts/999999")).andExpect(status().isNotFound());
+    }
+
+    @Test
     void 빈_제목은_400() throws Exception {
         mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"title\":\"\",\"content\":\"내용\",\"author\":\"개발자\"}"))
