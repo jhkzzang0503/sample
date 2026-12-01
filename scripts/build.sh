@@ -4,6 +4,7 @@
 #
 #   bash scripts/build.sh <브랜치 또는 태그>      dev → build/dev/ · QAS-* → build/qas/ · PROD-* → build/prod/
 #   OUT_DIR=<폴더> bash scripts/build.sh <브랜치>   결과 폴더 지정 (qa 빌드 확인용 · build/ 를 건드리지 않음)
+#   bash scripts/build.sh refs/pull/<PR 번호>/merge   GitHub 가 계산한 PR 머지 결과를 빌드 (qa 빌드 확인 · #56)
 #   --be · --fe   한쪽만 빌드
 #
 # 로컬 브랜치를 바꾸지 않는다(git checkout 하지 않음). push 되지 않은 커밋은 빌드되지 않는다.
@@ -35,7 +36,10 @@ OUT="${OUT_DIR:-$MAIN/build/$ENV}"
 
 git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
 git fetch --quiet --tags origin 2>/dev/null || true
-if git rev-parse --verify --quiet "refs/tags/$REF" >/dev/null; then SRC="refs/tags/$REF"
+if [ "${REF#refs/}" != "$REF" ]; then   # refs/pull/N/merge 등 — 서버가 계산한 ref 를 가져와 빌드
+  git fetch --quiet origin "+$REF:refs/build-check/head" || die "origin 에서 $REF 를 가져오지 못했습니다"
+  SRC="refs/build-check/head"
+elif git rev-parse --verify --quiet "refs/tags/$REF" >/dev/null; then SRC="refs/tags/$REF"
 elif git rev-parse --verify --quiet "origin/$REF" >/dev/null; then SRC="origin/$REF"
 else die "origin 에 $REF 브랜치 · 태그가 없습니다 (push 했는지 확인)"; fi
 COMMIT="$(git rev-parse "$SRC^{commit}")"
