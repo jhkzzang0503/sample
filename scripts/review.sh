@@ -212,7 +212,8 @@ if [ "$CMD" = brief ]; then
         echo
       } >> "$TMP/md"
       # 선택 창 카드 (모든 선택지에 같은 카드)
-      chgl="$(printf '%s' "$commits" | sed 's/ ¦ /\n/g' | head -4 | while IFS= read -r l; do cut1 "$l" 34; echo; done | sed '/^$/d')"
+      chgl="$(printf '%s
+' "$commits" | sed 's/ ¦ /\n/g' | head -4 | while IFS= read -r l; do cut1 "$l" 34; echo; done | sed '/^$/d')"
       chgc=""; while IFS= read -r l; do [ -n "$l" ] && chgc="$chgc${chgc:+$'\n'          }$l"; done <<<"${chgl:-(없음)}"
       chkc=""; while IFS= read -r l; do [ -n "$l" ] && chkc="$chkc${chkc:+$'\n'          }$(wrapc 34 "$l")"; done <<<"$(printf '%s' "$chk" | sed 's# / #\n#g')"
       card="$ico PR #$n · $ttl"$'\n\n'"↳ 요약   $sum"$'\n'"↳ 검사   $ck"$'\n'"↳ 의견   $op"$'\n'"↳ 작업자 👤 $author · $date"$'\n'"↳ 배경   $(wrapc 34 "$(first1 "${bg:-(이슈 본문 없음)}")")"$'\n'"↳ 변경   $chgc"$'\n'"↳ 확인   $chkc"$'\n'"↳ 링크   ${iss:+https://github.com/$(gh_repo)/issues/$iss}"$'\n'"          $url"
