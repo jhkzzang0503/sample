@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# 혼입 검사 — PR 머지 전에 이슈 브랜치에 다른 이슈 · dev · qa 커밋이 섞이지 않았는지 본다.
+# 형상관리 AI 작업 지침(docs/ai-work-guide.md) 4장의 ①~⑤를 그대로 실행한다.
+#
+#   bash scripts/check-mix.sh <이슈 브랜치> <이슈 번호>                           이슈 브랜치 PR (4.1)
+#   bash scripts/check-mix.sh <이슈 브랜치> <이슈 번호> --temp <임시 브랜치> --target <dev|qa>
+#                                                                                   임시 브랜치 PR (4.2)
+#   --base <기준>   ①~③의 기준 (기본 origin/prod · 핫픽스는 분기한 PROD- 태그)
+#   예) bash scripts/check-mix.sh issue/81-save-error 81
+#       bash scripts/check-mix.sh issue/81-save-error 81 --temp conflict/81-qa --target qa
+#       bash scripts/check-mix.sh hotfix/90-login-fail 90 --base PROD-20261204-01 --temp conflict/90-qa --target qa
+#
+# 브랜치는 origin 기준으로 본다 (push 된 것만 · 시작할 때 git fetch). NO_FETCH=1 이면 fetch 생략.
+# 출력 마지막 줄은 PR 본문에 붙일 「혼입 검사: …」 한 줄 (지침 4.3 형식).
+# 종료 코드: 0 통과 · 1 실패(머지하지 않음) · 2 인자 · git 오류
+set -euo pipefail
+
+die()  { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
+# WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
+if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
+  die "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요"
+fi
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+
+B="" N="" BASE="origin/prod" T="" TGT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --base)   [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
+    --temp)   [ $# -ge 2 ] || die "--temp 뒤에 임시 브랜치를 적으세요"; T="${2#origin/}"; shift 2 ;;
+    --target) [ $# -ge 2 ] || die "--target 뒤에 dev 또는 qa 를 적으세요"; TGT="${2#origin/}"; shift 2 ;;
+    -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
+    *) if [ -z "$B" ]; then B="${1#origin/}"; elif [ -z "$N" ]; then N="$1"; else die "인자가 너무 많습니다: $1"; fi; shift ;;
+  esac
+done
+[ -n "$B" ] && [ -n "$N" ] || { usage; die "이슈 브랜치와 이슈 번호가 필요합니다"; }
+[[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자만: $N"
+if [ -n "$T$TGT" ]; then
+  [ -n "$T" ] && [ -n "$TGT" ] || die "--temp 와 --target 은 같이 적습니다"
+  case "$TGT" in dev|qa) ;; *) die "--target 은 dev 또는 qa: $TGT" ;; esac
+fi
+
+git rev-parse --git-dir >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
+git remote get-url origin >/dev/null 2>&1 || die "origin 원격이 없습니다"
+if [ "${NO_FETCH:-}" != 1 ]; then
+  git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
+  # 태그는 따로 — 로컬에만 있는 다른 태그 하나 때문에 멈추지 않게 (기준 태그는 아래에서 확인)
+  git fetch --quiet --tags origin 2>/dev/null || printf '주의: 일부 태그를 받지 못했습니다 (로컬 태그가 origin 과 다름)
+' >&2
+fi
+
+ref_ok() { git rev-parse --verify --quiet "$1^{commit}" >/dev/null; }
+ref_ok "$BASE"          || die "기준을 찾을 수 없습니다: $BASE"
+ref_ok "origin/$B"      || die "origin 에 이슈 브랜치가 없습니다: $B (push 했는지 확인)"
+[ -z "$T" ] || ref_ok "origin/$T"   || die "origin 에 임시 브랜치가 없습니다: $T"
+[ -z "$T" ] || ref_ok "origin/$TGT" || die "origin 에 대상 브랜치가 없습니다: $TGT"
+
+FAIL=0
+bad() { printf '  ✗ %s\n' "$1"; FAIL=1; }
+ok()  { printf '  ✓ %s\n' "$1"; }
+
+echo "[혼입 검사] 이슈 브랜치 origin/$B · #$N · 기준 $BASE"
+
+# ① 머지가 아닌 커밋은 전부 이 이슈 번호 (#81 이 #810 과 섞이지 않게 숫자 경계)
+O1="$(git log --format='%h %s' --no-merges "$BASE..origin/$B" | grep -vE "#$N([^0-9]|$)" || true)"
+C1=0; [ -z "$O1" ] || C1="$(printf '%s\n' "$O1" | wc -l | tr -d ' ')"
+if [ "$C1" = 0 ]; then ok "① 다른 이슈 커밋 0건"; else bad "① 다른 이슈 커밋 ${C1}건"; printf '%s\n' "$O1" | sed 's/^/      /'; fi
+
+# ② 머지 커밋은 기준을 받아 온 것만
+O2=""
+while read -r c p1 p2 rest; do
+  [ -n "${c:-}" ] || continue
+  if [ -n "${rest:-}" ] || ! git merge-base --is-ancestor "$p2" "$BASE"; then O2="$O2$(git log -1 --format='%h %s' "$c")"$'\n'; fi
+done < <(git log --merges --format='%H %P' "$BASE..origin/$B")
+O2="${O2%$'\n'}"
+C2=0; [ -z "$O2" ] || C2="$(printf '%s\n' "$O2" | wc -l | tr -d ' ')"
+if [ "$C2" = 0 ]; then ok "② 기준이 아닌 머지 0건"; else bad "② 기준이 아닌 머지 ${C2}건 (dev · qa 를 머지했는지 확인)"; printf '%s\n' "$O2" | sed 's/^/      /'; fi
+
+# ③ 시작점 — 첫 커밋의 부모가 기준 안
+F="$(git rev-list --reverse --no-merges "$BASE..origin/$B" | head -1)"
+if [ -z "$F" ]; then R3="커밋 없음"; bad "③ 이 이슈의 커밋이 없습니다 — PR 하지 않고 보고"
+elif git merge-base --is-ancestor "$F^" "$BASE"; then R3="OK"; ok "③ 시작점 OK"
+else R3="기준 밖"; bad "③ 시작점이 기준 밖 (dev · qa 에서 분기했는지 확인)"; fi
+
+# ④ 바뀐 파일 — 판단은 사람이 (목록을 보고에 붙임)
+FILES="$(git diff --name-only "$BASE...origin/$B")"
+NF=0; [ -z "$FILES" ] || NF="$(printf '%s\n' "$FILES" | wc -l | tr -d ' ')"
+echo "  ④ 바뀐 파일 ${NF}개 — 이슈 내용과 맞는지 확인:"
+git diff --stat "$BASE...origin/$B" | sed 's/^/      /'
+
+SUMMARY="이슈 브랜치 ① ${C1}건 · ② ${C2}건 · ③ ${R3} · 변경 파일 ${NF}개"
+
+# ⑤ 임시 브랜치 (4.2)
+if [ -n "$T" ]; then
+  echo "[혼입 검사] 임시 브랜치 origin/$T → $TGT"
+  R51="X"; R52="?"; R53="-"
+  if git merge-base --is-ancestor "origin/$B" "origin/$T"; then R51="OK"; ok "⑤-1 임시 브랜치가 이슈 브랜치 전체를 담음"
+  else bad "⑤-1 이슈 브랜치가 임시 브랜치를 만든 뒤 바뀜 — 임시 브랜치를 다시 만든다"; fi
+
+  X="$(git rev-list "origin/$T" "^origin/$B" "^origin/$TGT")"
+  R52=0; [ -z "$X" ] || R52="$(printf '%s\n' "$X" | wc -l | tr -d ' ')"
+  if [ "$R52" = 1 ]; then ok "⑤-2 따로 들어간 커밋은 머지 1건"
+  else bad "⑤-2 이슈 · 대상 브랜치에 없는 커밋 ${R52}건 (1이어야 함) — 충돌은 머지 커밋 안에서만 풀고 임시 브랜치를 다시 만든다"
+    [ -z "$X" ] || git log --no-walk --format='%h %s' $X | sed 's/^/      /'
+  fi
+
+  if [ "$R52" = 1 ]; then
+    BT="$(git rev-parse "origin/$B")"
+    R53="$(for q in $(git log -1 --format='%P' "$X"); do
+             if [ "$q" = "$BT" ]; then echo B
+             elif git merge-base --is-ancestor "$q" "origin/$TGT"; then echo T; else echo X; fi
+           done | sort | tr '\n' ' ' | sed 's/ $//')"
+    if [ "$R53" = "B T" ]; then ok "⑤-3 머지의 두 부모: 이슈 브랜치 끝 · 대상 브랜치 안"
+    else bad "⑤-3 머지의 부모가 「B T」가 아님 ($R53)"; fi
+  fi
+  SUMMARY="$SUMMARY / 임시 브랜치 ⑤ ${R51} · ${R52} · ${R53}"
+fi
+
+echo
+if [ "$FAIL" = 0 ]; then echo "혼입 검사: 통과 ($SUMMARY)"; exit 0
+else echo "혼입 검사: 실패 ($SUMMARY) — 머지하지 않고 보고"; exit 1; fi
