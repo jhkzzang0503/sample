@@ -37,7 +37,8 @@ public class PostController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public Post create(@Valid @RequestBody PostRequest req) {
-        return posts.save(new Post(req.title(), req.content(), req.author()));
+        // 제목 · 작성자 앞뒤 공백은 지운다 (#45). 공백만 있으면 @NotBlank 가 400 으로 막는다
+        return posts.save(new Post(req.title().strip(), req.content(), req.author().strip()));
     }
 
     @DeleteMapping("/{id}")
