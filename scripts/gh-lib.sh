@@ -8,7 +8,8 @@ if command -v gh >/dev/null 2>&1; then GH=gh
 elif [ -x "/c/Program Files/GitHub CLI/gh.exe" ]; then GH="/c/Program Files/GitHub CLI/gh.exe"
 else printf 'ERROR: gh(GitHub CLI) 가 없습니다 — 설치 후 사람이 gh auth login\n' >&2; return 2 2>/dev/null || exit 2
 fi
-gh_() { "$GH" "$@"; }
+# gh 가 붙이는 안내(hint) 문구는 걸러 낸다 (오류 메시지는 그대로)
+gh_() { "$GH" "$@" 2> >(grep -vE '^hint:|gh event listen|^  - (It prints|Add `--timeout|Events carry|It misses|See `gh event|Event subscriptions)' >&2); }
 
 gh_auth_check() {
   gh_ auth status >/dev/null 2>&1 || { printf 'ERROR: GitHub 로그인이 필요합니다 — 사람이 직접 실행: gh auth login\n' >&2; return 2; }
