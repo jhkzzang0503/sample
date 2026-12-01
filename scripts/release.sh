@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 릴리스 한 번에 — QAS: 태그 → 빌드 → Release 기록 → 포함 이슈 댓글
-#                  PROD: 범위 이슈 prod PR · 머지 → 태그 → 빌드 → Release 기록 → 이슈 닫기
+#                  PROD: 범위 이슈가 prod 에 머지됐는지 확인 → 태그 → 빌드 → Release 기록 → 이슈 닫기
+#                        (prod PR · 머지는 하지 않는다 — 릴리스 담당이 「PR 브리핑해」 → review.sh approve --merge 로 먼저)
 # AI 작업 지침(docs/ai-work-guide.md) 3.5 · 3.7 · 6장을 그대로 실행한다.
 #
 #   bash scripts/release.sh QAS [YYYYMMDD]                     qa 최신 커밋으로 검수 릴리스
@@ -11,7 +12,8 @@
 #       bash scripts/release.sh PROD 3 5 20261221
 #
 # PROD 는 시작 전에 모두 확인하고, 하나라도 안 맞으면 아무것도 바꾸지 않고 멈춘다:
-#   범위의 각 이슈 브랜치(origin/issue/<번호>-*)가 하나뿐이고 · 최신 QAS- 태그에 들어 있는지.
+#   범위의 각 이슈 prod PR 이 머지됐는지(열려 있으면 멈춤) · 이슈 브랜치 PR 은 최신 QAS- 태그에 들어 있었는지 ·
+#   직전 PROD- 이후 prod 에 범위 밖 이슈가 머지돼 있지 않은지.
 # 빌드 결과는 원래 레포 폴더의 build/qas · build/prod.
 # 반영 · 결과 칸은 비워 둔다 (릴리스 담당).
 # Release 는 초안으로 만들고 산출물을 하나씩 올린 뒤(실패하면 3번까지 다시) 크기를 확인하고 공개한다.
@@ -20,7 +22,7 @@
 set -uo pipefail
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 
 KIND="" DAY="" DRY=0 NUMS=()
 while [ $# -gt 0 ]; do
@@ -52,6 +54,7 @@ PREV="$(lasttag "$KIND")"; fetchtag "$PREV"
 
 # ---- 1. 확인 (아무것도 바꾸기 전) ----
 BRANCHES=()
+declare -A PRNO=()
 if [ "$KIND" = QAS ]; then
   if [ -n "$PREV" ] && [ "$(git rev-parse "$PREV^{commit}")" = "$(git rev-parse origin/qa)" ]; then
     die "qa 가 직전 검수 $PREV 이후 바뀌지 않았습니다 — 새 QAS 를 만들 필요 없음" 1
@@ -61,20 +64,35 @@ if [ "$KIND" = QAS ]; then
 else
   LASTQ="$(lasttag QAS)"; [ -n "$LASTQ" ] || die "원격에 QAS- 태그가 없습니다 — 검수 릴리스 먼저" 1
   fetchtag "$LASTQ"
+  # shellcheck disable=SC1091
+  . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
+  gh_auth_check || exit 2
+  gh_ pr list --base prod --state all --limit 300 --json number,headRefName,headRefOid,state \
+    --jq '.[] | [(.number|tostring), .headRefName, .headRefOid, .state] | @tsv' > "$TMP/prodprs.tsv" || die "prod PR 목록을 읽지 못했습니다"
   for n in "${NUMS[@]}"; do
-    hits="$(git ls-remote --heads origin "refs/heads/issue/$n-*" | sed 's#.*refs/heads/##')"
-    [ -n "$hits" ] || die "#$n 이슈 브랜치(origin/issue/$n-*)가 없습니다 (이미 prod 반영 · 이름 확인)" 1
-    [ "$(printf '%s\n' "$hits" | wc -l)" = 1 ] || die "#$n 이슈 브랜치가 여러 개입니다: $(echo $hits)" 1
-    git merge-base --is-ancestor "origin/$hits" "$LASTQ" || die "#$n ($hits) 이 최신 검수 $LASTQ 에 들어 있지 않습니다 — qa 반영 · QAS 릴리스 먼저" 1
-    BRANCHES+=("$hits")
+    hits="$(awk -F'\t' -v n="$n" '$2 ~ "^(issue|hotfix)/" n "-" && $4 != "CLOSED"' "$TMP/prodprs.tsv")"
+    open="$(printf '%s\n' "$hits" | awk -F'\t' '$4=="OPEN"{print "#"$1}' | tr '\n' ' ')"
+    [ -z "$open" ] || die "#$n prod PR ${open% }이 아직 머지 전입니다 — 릴리스 담당이 「PR 브리핑해」 → 승인 · 머지 먼저 (지침 3.10)" 1
+    row="$(printf '%s\n' "$hits" | awk -F'\t' '$4=="MERGED"' | sort -n | tail -1)"
+    [ -n "$row" ] || die "#$n prod PR 이 없습니다 — pr.sh <이슈 브랜치> $n prod 로 올리고 브리핑 · 승인 · 머지 먼저" 1
+    IFS=$'\t' read -r prn hr hsha _ <<<"$row"
+    git merge-base --is-ancestor "$hsha" origin/prod 2>/dev/null || die "#$n PR #$prn 커밋이 origin/prod 에 없습니다" 1
+    case "$hr" in issue/*)
+      git merge-base --is-ancestor "$hsha" "$LASTQ" || die "#$n PR #$prn ($hr) 이 최신 검수 $LASTQ 에 들어 있지 않았습니다 — 검수 없이 prod 에 머지됨, 보고" 1 ;;
+    esac
+    PRNO[$n]="$prn"
   done
+  # 직전 운영 이후 prod 에 들어온 이슈 = 범위와 같아야 한다
+  INPROD="$(issues "${PREV:+$PREV..}origin/prod")"
+  for x in $INPROD; do case " ${NUMS[*]} " in *" $x "*) ;; *) die "prod 에 범위 밖 이슈 #$x 가 머지돼 있습니다 (직전 운영 ${PREV:-없음} 이후) — 범위를 다시 지정하거나 보고" 1 ;; esac; done
+  for n in "${NUMS[@]}"; do case " $INPROD " in *" $n "*) ;; *) die "#$n 은 직전 운영 $PREV 에 이미 들어 있습니다 — 범위 확인" 1 ;; esac; done
   INC="${NUMS[*]}"
 fi
 echo "[$KIND] 기준 origin/$BR · $PREVWORD ${PREV:-없음} · 포함: $(printf '#%s ' $INC)"
 
 if [ "$DRY" = 1 ]; then
   if [ "$KIND" = PROD ]; then
-    for i in "${!NUMS[@]}"; do bash "$HERE/pr.sh" "${BRANCHES[$i]}" "${NUMS[$i]}" prod --merge --dry-run | grep -E '혼입 검사:|^\[--dry-run\]' || exit 1; done
+    for n in "${NUMS[@]}"; do echo "  #$n → prod 머지됨 (PR #${PRNO[$n]})"; done
     OUT="$(issues origin/prod..origin/qa)"
     LEFT=""; for x in $OUT; do case " $INC " in *" $x "*) ;; *) LEFT="$LEFT #$x" ;; esac; done
     echo "빠짐(qa 에만 있음):${LEFT:- 없음}"
@@ -88,17 +106,9 @@ fi
 gh_auth_check || exit 2
 note() { gh_ issue comment "$1" --body "$2" >/dev/null || echo "주의: #$1 댓글 실패" >&2; }
 
-# ---- 2. (PROD) 범위 이슈 prod PR · 머지 ----
-declare -A PRNO=()
+# ---- 2. (PROD) 빠짐: qa 에는 있으나 범위에 없는 이슈 ----
 LEFT=""
 if [ "$KIND" = PROD ]; then
-  for i in "${!NUMS[@]}"; do
-    n="${NUMS[$i]}"
-    bash "$HERE/pr.sh" "${BRANCHES[$i]}" "$n" prod --merge | tee "$TMP/pr-$n.txt"; rc="${PIPESTATUS[0]}"
-    [ "$rc" = 0 ] || die "#$n prod 반영 실패 (종료 코드 $rc) — 여기서 멈춤 · 앞의 이슈는 이미 prod 에 머지됨" 1
-    PRNO[$n]="$(grep -oE '^머지 완료: PR #[0-9]+' "$TMP/pr-$n.txt" | grep -oE '[0-9]+$')"
-  done
-  git fetch --quiet --prune origin || die "git fetch 실패"
   OUT="$(issues origin/prod..origin/qa)"
   for x in $OUT; do case " $INC " in *" $x "*) ;; *) LEFT="$LEFT #$x" ;; esac; done
 fi

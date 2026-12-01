@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# PR 한 번에 — 혼입 검사 → 보안 검사 → (qa 면) 빌드 확인 → PR 생성 → (--merge 면) 머지 → 이슈 댓글.
+# PR 한 번에 — 혼입 검사 → 보안 검사 → (qa 면) 빌드 확인 → PR 생성 → (dev 에 --merge 면) 머지 → 이슈 댓글.
+# qa · prod PR 은 올리기만 한다 — 머지는 릴리스 담당이 「PR 브리핑해」 → review.sh approve --merge 로 (지침 3.10).
 # 보안 검사(check-security.sh) 실패면 PR 을 만들지 않는다. 「확인」 항목은 AI 가 판단을 PR 본문에 덧붙인다.
 # AI 작업 지침(docs/ai-work-guide.md) 3.3 · 3.4 · 3.7 · 3.8 의 PR 단계를 그대로 실행한다.
 #
 #   bash scripts/pr.sh <이슈 브랜치> <이슈 번호> <dev|qa|prod> [옵션]
-#   --merge          PR 을 만든 뒤 머지까지 (없으면 PR 만 만들고 멈춤)
+#   --merge          PR 을 만든 뒤 머지까지 — dev 만 (qa · prod 는 거부: 릴리스 담당 승인 · 머지)
 #   --temp <브랜치>  충돌 해결 임시 브랜치(conflict/…)를 소스로 PR (대상은 dev · qa 만)
 #   --base <기준>    혼입 검사 기준 (기본 origin/prod · 핫픽스는 분기한 PROD- 태그)
 #   --title <요약>   PR 제목 요약 (기본: 이슈 제목) → 「#<번호> <요약> → <대상>」
 #   --dry-run        GitHub 을 바꾸지 않음 — 혼입 검사 · 빌드 판정 · PR 내용만 출력 (빌드도 안 함)
 #   예) bash scripts/pr.sh issue/3-title-limit 3 dev --merge
-#       bash scripts/pr.sh issue/3-title-limit 3 qa --merge
-#       bash scripts/pr.sh issue/3-title-limit 3 qa --temp conflict/3-qa --merge
+#       bash scripts/pr.sh issue/3-title-limit 3 qa                         (qa PR 만 · 머지는 릴리스 담당)
+#       bash scripts/pr.sh issue/3-title-limit 3 qa --temp conflict/3-qa
 #
 # qa 빌드 확인은 바뀐 쪽만 (레포 밖 임시 폴더에 빌드 · 성공만 보고 지움 · build/ 는 건드리지 않음):
 #   backend/ → BE · frontend/ → FE · scripts/build.sh → 전체 · 그 밖(문서 · 지침 등)만 → 생략
-# 「머지 후 브랜치 삭제」: conflict 임시 브랜치 · 이슈 브랜치의 prod PR 은 켬, 그 밖(이슈 브랜치 dev · qa, hotfix)은 끔.
+# 「머지 후 브랜치 삭제」: conflict 임시 브랜치는 켬, 그 밖은 끔 (qa · prod 머지의 삭제 규칙은 review.sh 가 적용).
 # 종료 코드: 0 성공 · 1 혼입 검사 · 보안 검사 · 빌드 · 머지 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
 set -uo pipefail
 
@@ -40,6 +41,9 @@ done
 [[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자만: $N"
 case "$TGT" in dev|qa|prod) ;; *) die "대상은 dev · qa · prod: $TGT" ;; esac
 [ -z "$T" ] || [ "$TGT" != prod ] || die "--temp 는 dev · qa 대상에만 씁니다"
+if [ "$MERGE" = 1 ] && [ "$TGT" != dev ]; then
+  die "$TGT 머지는 릴리스 담당이 합니다 — PR 만 올리고(--merge 빼고) 「PR 브리핑해」 → review.sh approve --merge (지침 3.10)"
+fi
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git 레포 안에서 실행하세요"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -123,8 +127,9 @@ fi
 echo "$(gh_ pr view "$PRN" --json url --jq .url)"
 
 if [ "$MERGE" != 1 ]; then
-  note "PR #$PRN ($SRC → $TGT) 생성 · 머지 전"$'\n'"$MIXLINE · $SECLINE${BUILDLINE:+ · $BUILDLINE}"
-  echo "머지하지 않음 (--merge 없음)"; exit 0
+  WAIT=""; [ "$TGT" = dev ] || WAIT=" · 릴리스 담당 브리핑 · 승인 대기"
+  note "PR #$PRN ($SRC → $TGT) 생성 · 머지 전$WAIT"$'\n'"$MIXLINE · $SECLINE${BUILDLINE:+ · $BUILDLINE}"
+  echo "머지하지 않음$([ "$TGT" = dev ] && echo ' (--merge 없음)' || echo ' — 릴리스 담당이 「PR 브리핑해」 → 승인 · 머지 (지침 3.10)')"; exit 0
 fi
 
 # ---- 4. 머지 ----
