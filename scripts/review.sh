@@ -6,7 +6,8 @@
 #   bash scripts/review.sh list [qa|prod]                 열린 PR 브리핑 (기본: qa · prod 둘 다) — 바꾸지 않음
 #   bash scripts/review.sh show <PR 번호> [<번호> …]      브리핑 재료 — PR · 연결 이슈 본문 · 바뀐 파일 · 변경 내용 (바꾸지 않음)
 #   bash scripts/review.sh approve <PR 번호> [<번호> …]   고른 PR 승인 (자기 PR 은 GitHub 이 승인을 막음 → 머지 승인으로 기록)
-#   --merge     승인한 뒤 머지까지 (Merge commit · 머지 가능 상태일 때만)
+#   --merge     승인한 뒤 머지까지 — qa · prod 머지는 이 명령으로만 (Merge commit · 승인 뒤 상태를 다시 읽어 머지 가능일 때만 ·
+#               브랜치 삭제: conflict/ · 이슈 → prod 는 켬 · 이슈 댓글). prod 머지 뒤 태그 · Release 는 release.sh PROD
 #   --dry-run   GitHub 을 바꾸지 않음 — 할 일만 출력
 #   예) bash scripts/review.sh list
 #       bash scripts/review.sh approve 12 15 --merge
@@ -19,7 +20,7 @@
 set -uo pipefail
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 TGTS=() NUMS=() MERGE=0 DRY=0
@@ -37,6 +38,7 @@ case "$CMD" in list|show|approve) ;; -h|--help|"") usage; exit 0 ;; *) die "명�
 [ "${#TGTS[@]}" -gt 0 ] || TGTS=(qa prod)
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
 gh_auth_check || exit 2
@@ -97,9 +99,9 @@ fi
 [ "${#NUMS[@]}" -gt 0 ] || die "승인할 PR 번호를 적으세요"
 fail=0
 for n in "${NUMS[@]}"; do
-  info="$(gh_ pr view "$n" --json state,baseRefName,author,mergeable,headRefOid,title --jq '[.state,.baseRefName,.author.login,.mergeable,.headRefOid,.title]|@tsv')" \
+  info="$(gh_ pr view "$n" --json state,baseRefName,author,headRefName,headRefOid,title --jq '[.state,.baseRefName,.author.login,.headRefName,.headRefOid,.title]|@tsv')" \
     || { echo "PR #$n: 읽지 못함" >&2; fail=1; continue; }
-  IFS=$'\t' read -r st base author mg sha title <<<"$info"
+  IFS=$'\t' read -r st base author hr sha title <<<"$info"
   [ "$st" = OPEN ] || { echo "PR #$n: 열려 있지 않음($st) — 건너뜀" >&2; fail=1; continue; }
   case "$base" in qa|prod) ;; *) echo "PR #$n: 대상이 $base — 승인 대상(qa · prod)이 아님, 건너뜀" >&2; fail=1; continue ;; esac
   if [ "$DRY" = 1 ]; then echo "[--dry-run] PR #$n → $base · $title · 승인$([ "$MERGE" = 1 ] && echo ' · 머지')"; continue; fi
@@ -112,9 +114,22 @@ for n in "${NUMS[@]}"; do
     echo "PR #$n: 승인 완료 → $base"
   fi
   if [ "$MERGE" = 1 ]; then
-    [ "$mg" = MERGEABLE ] || { echo "PR #$n: 머지할 수 없는 상태($mg) — 보고하고 멈춤" >&2; fail=1; continue; }
-    gh_ pr merge "$n" --merge --match-head-commit "$sha" >/dev/null || { echo "PR #$n: 머지 실패" >&2; fail=1; continue; }
-    echo "PR #$n: 머지 완료 → $base"
+    # 승인 뒤에 다시 읽는다 — 승인 전 상태로 판단하지 않음 · 확인한 커밋(sha)이 그대로일 때만
+    mg="" now=""
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      IFS=$'\t' read -r mg now <<<"$(gh_ pr view "$n" --json mergeable,headRefOid --jq '[.mergeable,.headRefOid]|@tsv')"
+      [ "$mg" = UNKNOWN ] || [ -z "$mg" ] || break; sleep 2
+    done
+    [ "$now" = "$sha" ] || { echo "PR #$n: 승인 뒤 새 커밋이 들어옴 — 머지하지 않음 (다시 브리핑)" >&2; fail=1; continue; }
+    [ "$mg" = MERGEABLE ] || { echo "PR #$n: 머지할 수 없는 상태($mg) — 보고하고 멈춤 (충돌이면 conflict/ 임시 브랜치로)" >&2; fail=1; continue; }
+    DEL=(); case "$hr" in conflict/*) DEL=(--delete-branch) ;; issue/*) [ "$base" = prod ] && DEL=(--delete-branch) ;; esac
+    gh_ pr merge "$n" --merge --match-head-commit "$sha" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" \
+      || { cat "$TMP/merge.err" >&2; echo "PR #$n: 머지 실패 — 보고하고 멈춤" >&2; fail=1; continue; }
+    iss="$(printf '%s' "$hr" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
+    [ -n "$iss" ] || iss="$(printf '%s' "$title" | grep -oE '#[0-9]+' | head -1 | tr -d '#')"
+    [ -z "$iss" ] || gh_ issue comment "$iss" --body "PR #$n ($hr → $base) 머지 — 릴리스 담당 승인 ($ME · $(date '+%Y-%m-%d %H:%M'))$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
+      || echo "주의: #$iss 댓글 실패" >&2
+    echo "PR #$n: 머지 완료 → $base$([ "${#DEL[@]}" -gt 0 ] && echo " · 소스 브랜치 $hr 삭제")"
   fi
 done
 exit "$fail"
