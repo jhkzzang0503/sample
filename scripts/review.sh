@@ -4,7 +4,9 @@
 #   → 사람이 PR 마다 승인 · 머지 / 취소 / 보류 중 고르고 사유를 적음 → 그대로 실행. AI 가 스스로 고르지 않는다.
 #
 #   bash scripts/review.sh brief [qa|prod]               **브리핑 표 (고정 형식) — AI 는 출력을 그대로 보여 준다** (바꾸지 않음)
-#   bash scripts/review.sh brief --dialog                선택 창 정의(JSON · 창 하나 = 한 줄 · PR 4개까지) — 그대로 선택 질문 도구에 넘긴다
+#   bash scripts/review.sh brief --dialog [questions|schema]   선택 창 정의 — 쓰는 AI 도구 형식으로 골라 그대로 넘긴다
+#        questions: {questions:[{header, options:[{label, preview}]}]} (탭 · 미리보기 · 메모) · 창 하나 = 한 줄 · PR 4개까지
+#        schema   : {message, requestedSchema:{properties:{pr_<번호>: enum + 카드(description), pr_<번호>_reason}}} · 대상 하나 = 한 줄
 #   bash scripts/review.sh list [qa|prod]                 열린 PR 브리핑 (기본: qa · prod 둘 다) — 바꾸지 않음
 #   bash scripts/review.sh show <PR 번호> [<번호> …]      브리핑 재료 — PR · 연결 이슈 본문 · 바뀐 파일 · 변경 내용 (바꾸지 않음)
 #   bash scripts/review.sh approve <PR 번호> [<번호> …]   승인 (자기 PR 은 GitHub 이 승인을 막음 → 댓글로 기록)
@@ -26,16 +28,16 @@
 set -uo pipefail
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
-TGTS=() NUMS=() MERGE=0 DRY=0 REASON="" DIALOG=0
+TGTS=() NUMS=() MERGE=0 DRY=0 REASON="" DIALOG=0 DFMT=questions
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --merge) MERGE=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    --dialog) DIALOG=1; shift ;;
+    --dialog) DIALOG=1; shift; case "${1:-}" in questions|schema) DFMT="$1"; shift ;; esac ;;
     --reason) [ $# -ge 2 ] || die "--reason 뒤에 사유를 적으세요"; REASON="$2"; shift 2 ;;
     qa|prod) TGTS+=("$1"); shift ;;
     \#[0-9]*|[0-9]*) n="${1#\#}"; [[ "$n" =~ ^[0-9]+$ ]] || die "PR 번호는 숫자만: $1"; NUMS+=("$n"); shift ;;
@@ -125,7 +127,7 @@ if [ "$CMD" = brief ]; then
   }
   first1() { printf '%s' "$1" | tr '\n' ' ' | sed -E 's/([.。]|다\.)( |$).*/\1/'; }
   jesc() { local s="$1"; s="${s//\\/\\\\}"; s="${s//\"/\\\"}"; s="${s//$'\t'/ }"; s="${s//$'\r'/}"; s="${s//$'\n'/\\n}"; printf '%s' "$s"; }
-  : > "$TMP/md"; : > "$TMP/dlg"; cnt_all=0; cnt_fail=0; cnt_warn=0; cnt_demo=0; summary_t=""
+  : > "$TMP/md"; : > "$TMP/dlg"; : > "$TMP/dlg-schema"; cnt_all=0; cnt_fail=0; cnt_warn=0; cnt_demo=0; summary_t=""
   for t in "${TGTS[@]}"; do
     nums="$(gh_ pr list --base "$t" --state open --limit 100 --json number --jq '.[].number' | sort -n)" || die "PR 목록을 읽지 못했습니다"
     n_t="$(printf '%s\n' "$nums" | grep -c '[0-9]')"
@@ -170,8 +172,8 @@ if [ "$CMD" = brief ]; then
       sum="${area}· 파일 ${nfile}개 +${add} −${del}"
       # 검사
       ck=""; bad=0; warn=0
-      case "$mix" in *통과*) ck="✅ 혼입" ;; *실패*) ck="❌ 혼입"; bad=1 ;; *) ck="❔ 혼입"; warn=1 ;; esac
-      case "$sec" in *실패\ 0건*확인\ 0건*|*통과*확인\ 0건*) ck="$ck ✅ 보안" ;; *실패\ [1-9]*|*보안\ 검사:\ 실패*) ck="$ck ❌ 보안"; bad=1 ;;
+      case "$mix" in *생략*) ck="➖ 혼입 생략" ;; *통과*) ck="✅ 혼입" ;; *실패*) ck="❌ 혼입"; bad=1 ;; *) ck="❔ 혼입"; warn=1 ;; esac
+      case "$sec" in *생략*) ck="$ck ➖ 보안 생략" ;; *실패\ 0건*확인\ 0건*|*통과*확인\ 0건*) ck="$ck ✅ 보안" ;; *실패\ [1-9]*|*보안\ 검사:\ 실패*) ck="$ck ❌ 보안"; bad=1 ;;
         *확인\ [1-9]*) ck="$ck ⚠ 보안"; warn=1 ;; *통과*) ck="$ck ✅ 보안" ;; *) ck="$ck ❔ 보안"; warn=1 ;; esac
       case "$build" in *성공*) ck="$ck ✅ 빌드" ;; *생략*) ck="$ck ➖ 빌드 생략" ;; *실패*) ck="$ck ❌ 빌드"; bad=1 ;; esac
       # 확인할 점 (규칙으로만)
@@ -189,7 +191,9 @@ if [ "$CMD" = brief ]; then
         [ -z "$ep" ] || { add_chk "⚠ 새 API 주소: $ep — 외부 공개해도 되는지"; warn=1; }
       fi
       if [ "$t" = prod ] && [ -n "$LASTQ" ] && [ "${head#issue/}" != "$head" ]; then
-        git merge-base --is-ancestor "$sha" "$LASTQ" 2>/dev/null || { add_chk "❌ 최신 검수 $LASTQ 에 없음 — 검수 먼저"; bad=1; }
+        git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null
+        if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then add_chk "❔ 최신 검수 포함 여부 확인 못 함 (커밋을 가져오지 못함)"; warn=1
+        elif ! git merge-base --is-ancestor "$sha" "$LASTQ" 2>/dev/null; then add_chk "❌ 최신 검수 $LASTQ 에 없음 — 검수 먼저"; bad=1; fi
       fi
       [ -n "$chk" ] || chk="없음 — 검사 통과 · 규칙상 확인할 항목 없음"
       # 의견 (규칙)
@@ -220,6 +224,8 @@ if [ "$CMD" = brief ]; then
       card="${card//\`/}"   # 코드 표시(`)는 선택 창에서 간격을 깨므로 뺀다
       c="$(jesc "$card")"
       case "$op" in "🟢"*) key=1 ;; "🟡"*) key=2 ;; "🔴 보류 (시연용)") key=4 ;; *) key=3 ;; esac
+      sp="\"pr_$n\":{\"type\":\"string\",\"title\":\"$(jesc "$t #$n · $ttl")\",\"description\":\"$c\",\"enum\":[\"승인 · 머지\",\"취소\",\"보류\",\"건너뜀\"]},\"pr_${n}_reason\":{\"type\":\"string\",\"title\":\"#$n 사유\",\"description\":\"취소 · 보류는 필수 · 승인은 선택\"}"
+      printf '%s\t%05d\t%s\n' "$key" "$n" "$sp" >> "$TMP/s-$t"
       q="{\"question\":\"$(jesc "$ico $t · PR #$n · $ttl (사유는 메모)")\",\"header\":\"$t #$n\",\"multiSelect\":false,\"options\":[{\"label\":\"✅ 승인 · 머지\",\"description\":\"$(jesc "$op")\",\"preview\":\"$c\"},{\"label\":\"❌ 취소\",\"description\":\"PR 닫기 · 사유는 메모\",\"preview\":\"$c\"},{\"label\":\"⏸ 보류\",\"description\":\"열어 둠 · 사유는 메모\",\"preview\":\"$c\"}]}"
       printf '%s\t%05d\t%s\n' "$key" "$n" "$q" >> "$TMP/q-$t"
     done
@@ -232,8 +238,13 @@ if [ "$CMD" = brief ]; then
       tot="$(wc -l < "$TMP/q-$t")"; rest=$(( tot % 4 ))
       [ "$rest" = 0 ] || { qs="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/q-$t" | cut -f3- | tail -n "$rest" | paste -sd, -)"; echo "{\"questions\":[$qs]}" >> "$TMP/dlg"; }
     fi
+    if [ -s "$TMP/s-$t" ]; then   # requestedSchema 형식 — 대상 하나 = 창 하나
+      props="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/s-$t" | cut -f3- | paste -sd, -)"
+      req="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/s-$t" | cut -f2 | sed 's/^0*//; s/.*/"pr_&"/' | paste -sd, -)"
+      echo "{\"message\":\"$(jesc "$ico $t · ${n_t}건 — PR 마다 승인 · 머지 / 취소 / 보류 / 건너뜀을 고르고 사유를 적으세요")\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{$props},\"required\":[$req]}}" >> "$TMP/dlg-schema"
+    fi
   done
-  if [ "$DIALOG" = 1 ]; then cat "$TMP/dlg"; exit 0; fi
+  if [ "$DIALOG" = 1 ]; then [ "$DFMT" = schema ] && cat "$TMP/dlg-schema" 2>/dev/null || cat "$TMP/dlg"; exit 0; fi
   echo "## 📋 PR 브리핑 · $(date '+%Y-%m-%d %H:%M')"
   echo "> $summary_t · 검사 실패·보류 $cnt_fail · 확인 필요 $cnt_warn · 시연용 $cnt_demo · 승인 권장 $((cnt_all-cnt_fail-cnt_warn-cnt_demo))"
   echo
