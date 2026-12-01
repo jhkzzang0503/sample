@@ -42,7 +42,7 @@
 | 혼입 검사만 | `bash scripts/check-mix.sh <이슈 브랜치> <번호>` |
 | 보안 검사만 | `bash scripts/check-security.sh <브랜치>` (push 뒤 브랜치 이름으로) |
 | 검수 · 운영 릴리스 | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (PROD 는 운영 범위 필수 · prod 에 **머지된** 범위만 태그 · Release — 머지는 하지 않음) |
-| PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh list` · 건별 `show <번호…>` → 지침 3.10 형식(PR 마다 표 · 배경 · 변경 · 확인 · 전체 링크)으로 브리핑 → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → `review.sh approve --merge` · `reject` · `hold` `--reason` (사유는 PR 댓글 · AI가 스스로 고르지 않음) |
+| PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief` 출력 그대로 브리핑(**다시 쓰지 않음**) → `brief --dialog` 그대로 선택 창 → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → `review.sh approve --merge` · `reject` · `hold` `--reason` (사유는 PR 댓글 · AI가 스스로 고르지 않음) |
 | 태그 번호만 | `bash scripts/next-tag.sh <QAS 또는 PROD> [날짜]` |
 | 빌드 | `bash scripts/build.sh <브랜치 또는 태그>` |
 | GitHub 로그인 확인 | `gh auth status` · 안 돼 있으면 사람에게 `gh auth login` 요청 (AI가 대신 로그인하지 않음) |
