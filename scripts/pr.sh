@@ -16,6 +16,8 @@
 #
 # qa 빌드 확인 (#56): PR 을 초안으로 올리고 GitHub 가 계산한 머지 결과(refs/pull/N/merge)를 BE · FE 둘 다 빌드 → 통과하면 초안 해제:
 #   실패 · 충돌이면 초안으로 두고 멈춤 (브리핑에 ❌ draft). 레포 밖 임시 폴더에 빌드 · build/ 는 건드리지 않음
+# qa · prod PR 을 올린 뒤 마지막 줄 「다음: …」 — 계정이 릴리스 담당(maintain)이면 바로 PR 브리핑 선택 창, 개발자(write)면 PR 요청까지.
+#   릴리스(QAS · PROD)는 「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만 (지침 0장 · 3.10).
 # 「머지 후 브랜치 삭제」: conflict 임시 브랜치는 켬, 그 밖은 끔 (qa · prod 머지의 삭제 규칙은 review.sh 가 적용).
 # 종료 코드: 0 성공 · 1 혼입 검사 · 보안 검사 · 빌드 · 머지 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
 set -uo pipefail
@@ -130,7 +132,16 @@ fi
 if [ "$MERGE" != 1 ]; then
   WAIT=""; [ "$TGT" = dev ] || WAIT=" · 릴리스 담당 브리핑 · 승인 대기"
   note "PR #$PRN ($SRC → $TGT) 생성 · 머지 전$WAIT"$'\n'"$MIXLINE · $SECLINE${BUILDLINE:+ · $BUILDLINE}"
-  echo "머지하지 않음$([ "$TGT" = dev ] && echo ' (--merge 없음)' || echo ' — 릴리스 담당이 「PR 브리핑해」 → 승인 · 머지 (지침 3.10)')"; exit 0
+  if [ "$TGT" = dev ]; then echo "머지하지 않음 (--merge 없음)"; exit 0; fi
+  # 다음 할 일은 지시한 계정의 권한으로 정한다 — AI 가 승인하지 않는다 (지침 0장 · 3.10)
+  ROLE="$(gh_ api "repos/$(gh_repo)" --jq '.permissions | if (.admin or .maintain) then "maintain" else "write" end' 2>/dev/null)"
+  if [ "$ROLE" = maintain ]; then
+    echo "다음: 이 계정은 릴리스 담당(maintain) — 지금 「PR 브리핑」 선택 창을 띄워 사람이 고른 것만 승인 · 머지 (review.sh brief --dialog · AI 가 고르지 않음 · 지침 3.10)"
+  else
+    echo "다음: PR 요청까지 — 릴리스 담당의 브리핑 · 승인을 기다림 (이 계정은 qa · prod 승인 권한 없음 · 지침 3.10)"
+  fi
+  echo "릴리스(QAS · PROD)는 머지 뒤에도 만들지 않음 — 「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만"
+  exit 0
 fi
 
 # ---- 4. 머지 ----
