@@ -46,6 +46,7 @@
 | 보안 검사만 | `bash scripts/check-security.sh <브랜치>` (push 뒤 브랜치 이름으로) · 핫픽스는 `--base <분기한 PROD- 태그>` · 「확인」 항목은 판단을 PR 본문에 적음 |
 | 검수 · 운영 릴리스 (**「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만**) | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (PROD 는 운영 범위 필수 · prod 에 **머지된** 범위만 태그 · Release — 머지는 하지 않음) |
 | PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief --dialog [questions|schema]` 그대로 선택 창 = 브리핑(**다시 쓰지 않음**) → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → `review.sh approve <qa|prod> <이슈 번호> --merge` · `reject` · `hold` `--reason` (**이슈 번호 기준** · PR 번호는 몰라도 됨) (사유는 PR 댓글 · AI가 스스로 고르지 않음) |
+| 프로젝트 관리 (PM) | 요청서는 `docs/requests/` → 「요청서 접수해」 · 「계획 세워」 · 「이번 주 시작해」 · 「오늘 브리핑」 · 「주간보고 써」 · 「요건 바뀌었어」 · 「완료 보고 써」 (지침 10장 · 이슈는 그 주 것만 · 범위 · 일정 · 변경은 사람이 확정) |
 | 태그 번호만 | `bash scripts/next-tag.sh <QAS 또는 PROD> [날짜]` |
 | 빌드 | `bash scripts/build.sh <브랜치 또는 태그>` |
 | GitHub 로그인 확인 | `gh auth status` · 안 돼 있으면 사람에게 `gh auth login` 요청 (AI가 대신 로그인하지 않음) |
