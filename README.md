@@ -23,6 +23,21 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 
 빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
 
+## Windows 에서 실행
+
+스크립트(`scripts/*.sh`)는 **Git Bash 의 `bash`** 로 실행한다. PowerShell · cmd 에서 `bash` 가 WSL 로 잡히면 스크립트가 멈추고 안내한다. 셋 중 하나로 한다.
+
+1. Git Bash 창에서 실행한다.
+2. PowerShell · 처음 한 번 — Git 의 bash 를 사용자 PATH 맨 앞에 추가(이미 있으면 그대로). 새 창부터 적용된다.
+   ```powershell
+   $g = 'C:\Program Files\Git\bin'; $u = [Environment]::GetEnvironmentVariable('Path','User')
+   if (($u -split ';') -notcontains $g) { [Environment]::SetEnvironmentVariable('Path', "$g;$u", 'User') }
+   ```
+   `Linux` 가 나오면 WSL 의 `bash` 가 시스템 PATH(`C:\Windows\System32`)에 있어 사용자 PATH 설정이 앞서지 못하는 PC다. 그때는 1 또는 3.
+3. `scripts\sh <스크립트> [인자…]` — 레포의 `scripts/sh.cmd` 가 Git Bash 로 실행한다. 예) `scripts\sh scripts/check-mix.sh issue/3-title-limit 3`
+
+JDK 21 · Node 22 를 설치하지 않은 PC 는 공유 폴더의 `tools.zip` 을 레포 최상위 `tools/` 에 풀어 두면 빌드 스크립트가 먼저 쓴다(`scripts/use-tools.sh` · git 에 올리지 않음).
+
 ## 브랜치
 
 `prod`(운영 · `PROD-` 태그) · `qa`(검수 · `QAS-` 태그) · `dev`(개발). 이슈 브랜치 `issue/<번호>-<요약>` 은 `prod` 에서 만들고 같은 브랜치로 dev → qa → prod 에 PR 한다. 규칙은 위키 「정책 가이드」 · `docs/ai-work-guide.md`.

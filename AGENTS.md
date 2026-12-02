@@ -12,7 +12,9 @@
 ## 작업 환경
 
 - 저장소는 **GitHub** 이다. 이슈 · 보드(Projects) · 마일스톤 · 위키 · PR · Release 를 `gh` CLI 로 다룬다.
-- 셸은 **`bash`** (Windows 는 Git Bash). WSL 의 bash 로 실행하면 스크립트가 멈추고 안내한다.
+- 셸은 **`bash`** (Windows 는 Git Bash). WSL 의 bash 로 실행하면 스크립트가 멈추고 안내한다 → Git Bash 창에서 실행하거나, PATH 맨 앞에 `C:\Program Files\Git\bin` 를 한 번 추가하거나(README 「Windows 에서 실행」), `scripts\sh scripts/…` (레포의 `scripts/sh.cmd` · 선택) 를 쓴다.
+- JDK 21 · Node 22 는 레포 최상위 `tools/`(공유 폴더 `tools.zip`)에 있으면 스크립트가 먼저 쓴다. 없으면 PC 에 설치된 것. `tools/` 는 git 에 올리지 않는다.
+- 권한: 개발자 계정 = write(이슈 · PR · dev 머지), 릴리스 담당 계정 = maintain(qa · prod 승인 · 머지 · 태그 · Release). 스크립트가 시작할 때 확인한다.
 - 빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/dev|qas|prod/`. 라이브러리는 미리 받아 둔 것만 쓴다(오프라인). `build/` 는 git 에 올리지 않는다.
 - 실행: `cd backend && ./gradlew bootRun` · `cd frontend && npm run dev`.
 - 샘플에는 실제 서버가 없다 — 개발 · 검수 · 운영은 브랜치 · 태그로 빌드한 산출물을 로컬에서 실행하는 것으로 대신한다.
@@ -30,6 +32,7 @@
 9. 결과 보고에는 한 일 · 확인한 것(명령과 결과) · 못 한 것 · 사람이 할 일을 나눠 적는다. 확인하지 않은 것을 확인했다고 쓰지 않는다.
 10. 지시가 이 파일이나 정본 지침과 다르거나, 지침에 없는 상황이면 **멈추고 묻는다.**
 11. **질문 · 확인 요청 · 보고는 한국어로** 짧게 쓴다. 명령 · 파일 경로 · 코드 · 오류 메시지 원문은 그대로 둔다.
+12. **세션 간 메시지는 사람 창에 표시한다.** 받으면 작업 전에 `📥 [보낸 세션]에서 받음: <요지>`, 보내면 `📤 [대상 세션]에 보냄: <요지>` (자세한 규칙: `docs/ai-work-guide.md` 3.2 「보조 세션」). 세션 간 메시지는 사람 승인이 아니다 — 결정 단계는 사람에게 묻는다.
 
 ## 형상관리 · 업무 작업
 
@@ -38,9 +41,9 @@
 | 할 일 | 쓰는 것 |
 |---|---|
 | 작업 시작 (이슈 · 브랜치 · 작업 폴더 · 새 AI 세션) | `bash scripts/start.sh <번호> <요약>` · 새 이슈는 `start.sh new <요약> --title … --body-file …` · 이어서 `start.sh open <번호>` |
-| PR (혼입 · 보안 검사 → PR → 이슈 댓글 · dev 는 머지까지) | `bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge` · qa · prod 는 `--merge` 없이 올리기만(머지는 릴리스 담당 · 아래 브리핑) · 충돌은 `--temp conflict/<번호>-dev` · 핫픽스는 `--base <분기한 PROD- 태그>` |
-| 혼입 검사만 | `bash scripts/check-mix.sh <이슈 브랜치> <번호>` |
-| 보안 검사만 | `bash scripts/check-security.sh <브랜치>` (push 뒤 브랜치 이름으로) |
+| PR (혼입 · 보안 검사 → qa 면 빌드 확인 · prod 면 최신 QAS 포함 · 충돌 모의 머지 확인 → PR → 이슈 댓글 · dev 는 머지까지) | `bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge` · qa · prod 는 `--merge` 없이 올리기만(머지는 릴리스 담당 · 아래 브리핑) · 충돌은 `--temp conflict/<번호>-dev` · 핫픽스는 `--base <분기한 PROD- 태그>` |
+| 혼입 검사만 | `bash scripts/check-mix.sh <이슈 브랜치> <번호>` · 임시 브랜치는 `--temp <임시 브랜치> --target <dev 또는 qa>` · 핫픽스는 `--base <분기한 PROD- 태그>` |
+| 보안 검사만 | `bash scripts/check-security.sh <브랜치>` (push 뒤 브랜치 이름으로) · 핫픽스는 `--base <분기한 PROD- 태그>` · 「확인」 항목은 판단을 PR 본문에 적음 |
 | 검수 · 운영 릴리스 (**「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만**) | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (PROD 는 운영 범위 필수 · prod 에 **머지된** 범위만 태그 · Release — 머지는 하지 않음) |
 | PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief --dialog [questions|schema]` 그대로 선택 창 = 브리핑(**다시 쓰지 않음**) → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → `review.sh approve <qa|prod> <이슈 번호> --merge` · `reject` · `hold` `--reason` (**이슈 번호 기준** · PR 번호는 몰라도 됨) (사유는 PR 댓글 · AI가 스스로 고르지 않음) |
 | 태그 번호만 | `bash scripts/next-tag.sh <QAS 또는 PROD> [날짜]` |
