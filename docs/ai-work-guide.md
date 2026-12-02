@@ -109,7 +109,7 @@ bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" -
 bash scripts/start.sh open 3                                                   # #3 이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
 ```
 
-1. `git fetch origin`
+1. `git fetch origin` — 이어서 원래 레포 폴더가 prod 이고 fast-forward 되면 최신 `origin/prod` 로 맞춘다(`start` · `open` · 이슈 세션이 옛 지침을 읽지 않게). prod 가 아님 · 추적 파일 미커밋 변경 · 갈라짐이면 바꾸지 않고 경고만, 추적 안 된 파일은 그대로.
 2. **반드시 `origin/prod` 에서**, **이슈별 작업 폴더(git worktree)** 로 브랜치를 만든다 — `../ax-wt/<번호>`. 원래 레포 폴더는 빌드 · 태그용.
    - 이슈 세션은 작업 폴더에서 시작한다 — 첫 지시에 원래 레포 폴더의 AGENTS.md 를 읽으라는 문장이 들어 있다(도구별 설정 · 환경변수 없음).
    - **작업지시서** `ax-wt/handoff-<번호>.md` (레포 밖)를 만들고, 새 세션은 그것을 읽고 시작한다. 요구사항(이슈) · 지침(원래 레포 폴더)은 복사하지 않고 가리킨다. 세션을 끝내거나 넘기기 전에 「현재 상태」 · 「다음 할 일」을 갱신한다.
