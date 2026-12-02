@@ -118,9 +118,64 @@ fi
 # ---- brief — 브리핑 표 · 선택 창을 고정 형식으로 만든다 (AI 가 다시 쓰지 않는다 · 지침 3.10) ----
 if [ "$CMD" = brief ]; then
   export LC_ALL=C.UTF-8   # 한글을 글자 단위로 자르기
-  git fetch --quiet origin 2>/dev/null || true
-  LASTQ="$(git ls-remote --tags --refs origin 'refs/tags/QAS-*' | sed 's#.*refs/tags/##' | grep -E '^QAS-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
-  [ -z "$LASTQ" ] || git fetch --quiet origin "refs/tags/$LASTQ:refs/tags/$LASTQ" 2>/dev/null || true
+  # 속도(#62): GitHub 조회를 PR 마다 하지 않고 모아서 한 번에 — 열린 PR 전부(GraphQL 1번) · 연결 이슈 전부(1번) ·
+  # 새 API 확인용 diff 는 동시에. 최신 QAS 태그는 로컬에 있으면 fetch 생략. 출력(표 · 선택 창)은 그대로.
+  REPO="$(gh_repo)" || die "origin 주소를 읽지 못했습니다"
+  git ls-remote --tags --refs origin 'refs/tags/QAS-*' > "$TMP/qtags" 2>/dev/null &
+  qpid=$!
+  gq='query($o:String!,$r:String!){repository(owner:$o,name:$r){'
+  for t in "${TGTS[@]}"; do
+    gq="$gq b_$t: pullRequests(baseRefName:\"$t\", states:OPEN, first:100){nodes{number title url createdAt headRefName headRefOid mergeable isDraft additions deletions author{login} body labels(first:50){nodes{name}} comments(last:100){nodes{body}} reviews(last:100){nodes{body}} commits(first:250){nodes{commit{messageHeadline}}} files(first:100){nodes{path}}}}"
+  done
+  gq="$gq}}"
+  gh_ api graphql -f query="$gq" -F o="${REPO%%/*}" -F r="${REPO#*/}" --jq '
+    .data.repository | to_entries[] | (.key | ltrimstr("b_")) as $t | .value.nodes[] |
+      "@@@@PR \($t) \(.number)",
+      "title=\(.title)", "author=\(.author.login // "ghost")", "date=\(.createdAt[5:10] | sub("-"; "/"))", "head=\(.headRefName)",
+      "sha=\(.headRefOid)", "mg=\(.mergeable)", "draft=\(.isDraft)", "add=\(.additions)", "del=\(.deletions)", "url=\(.url)",
+      "demo=\([.labels.nodes[].name] | index("시연용") != null)",
+      "mix=\((.body // "") | [scan("혼입 검사: [^\n]*")] | first // "")",
+      "sec=\((.body // "") | [scan("보안 검사: [^\n]*")] | first // "")",
+      "build=\((.body // "") | [scan("빌드 확인: [^\n]*")] | first // "")",
+      "hold=\([.comments.nodes[]?, .reviews.nodes[]? | .body | select(startswith("릴리스 담당 보류")) | gsub("\n"; " ")] | last // "")",
+      "commits=\([.commits.nodes[].commit.messageHeadline | select(startswith("Merge ") | not) | sub("^#[0-9]+ "; "")] | join(" ¦ "))",
+      (.files.nodes[] | "file=\(.path)")' > "$TMP/prs.txt" || die "PR 목록을 읽지 못했습니다"
+  # PR 마다 파일 하나 (pr-<번호>.kv) · 대상별 번호 목록 (nums-<대상>)
+  awk -v d="$TMP" '/^@@@@PR /{f=d "/pr-" $3 ".kv"; print $3 >> (d "/nums-" $2); printf "" > f; next} {print >> f}' "$TMP/prs.txt"
+  # 연결 이슈 번호 · 새 API 확인이 필요한 PR (BE 운영 코드) — 한 번 훑기
+  ISSN=(); BEPR=()
+  for f in "$TMP"/pr-*.kv; do
+    [ -e "$f" ] || continue
+    n="${f##*/pr-}"; n="${n%.kv}"; h="" tl="" be=0
+    while IFS= read -r l; do
+      case "$l" in head=*) [ -n "$h" ] || h="${l#head=}" ;; title=*) [ -n "$tl" ] || tl="${l#title=}" ;; file=backend/src/main/*) be=1 ;; esac
+    done < "$f"
+    i=""; [[ "$h" =~ ^(issue|hotfix|conflict)/([0-9]+)- ]] && i="${BASH_REMATCH[2]}"
+    [ -n "$i" ] || { [[ "$tl" =~ \#([0-9]+) ]] && i="${BASH_REMATCH[1]}"; }
+    [ -z "$i" ] || ISSN+=("$i")
+    [ "$be" = 0 ] || BEPR+=("$n")
+  done
+  # 새 API 확인용 diff — 동시에
+  for n in "${BEPR[@]+"${BEPR[@]}"}"; do gh_ pr diff "$n" > "$TMP/diff-$n" 2>/dev/null & done
+  # 연결 이슈 — 한 번에 (실패하면 그 이슈만 하나씩)
+  if [ "${#ISSN[@]}" -gt 0 ]; then
+    iq='query($o:String!,$r:String!){repository(owner:$o,name:$r){'
+    for i in $(printf '%s\n' "${ISSN[@]}" | sort -un); do iq="$iq i$i: issueOrPullRequest(number:$i){... on Issue{number title body}}"; done
+    iq="$iq}}"
+    gh_ api graphql -f query="$iq" -F o="${REPO%%/*}" -F r="${REPO#*/}" --jq '
+      .data.repository | to_entries[] | select(.value.number != null) | .value |
+        "@@@@ISS \(.number)", "ititle=\(.title)", "@@", (.body // "")' > "$TMP/iss-all.txt" 2>/dev/null || true
+    awk -v d="$TMP" '/^@@@@ISS /{f=d "/iss-" $2 ".txt"; printf "" > f; next} {print >> f}' "$TMP/iss-all.txt"
+    for i in $(printf '%s\n' "${ISSN[@]}" | sort -un); do
+      [ -e "$TMP/iss-$i.txt" ] || gh_ issue view "$i" --json title,body --jq '"ititle=\(.title)", "@@", (.body // "")' > "$TMP/iss-$i.txt" 2>/dev/null || true
+    done
+  fi
+  wait "$qpid" 2>/dev/null || true
+  LASTQ="$(sed 's#.*refs/tags/##' "$TMP/qtags" | grep -E '^QAS-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
+  if [ -n "$LASTQ" ] && ! git rev-parse --verify --quiet "refs/tags/$LASTQ" >/dev/null; then
+    git fetch --quiet origin "refs/tags/$LASTQ:refs/tags/$LASTQ" 2>/dev/null || true
+  fi
+  wait
   cell() { printf '%s' "$1" | tr '\n\t' '  ' | sed 's/|/\\|/g'; }                     # 표 칸 (| 이스케이프)
   cut1() { local s; s="$(printf '%s' "$1" | tr '\n\t' '  ' | sed 's/  */ /g; s/^ //; s/ $//')"
            [ "${#s}" -le "$2" ] && printf '%s' "$s" || printf '%s…' "${s:0:$2}"; }
@@ -134,9 +189,31 @@ if [ "$CMD" = brief ]; then
   }
   first1() { printf '%s' "$1" | tr '\n' ' ' | sed -E 's/([.。]|다\.)( |$).*/\1/'; }
   jesc() { local s="$1"; s="${s//\\/\\\\}"; s="${s//\"/\\\"}"; s="${s//$'\t'/ }"; s="${s//$'\r'/}"; s="${s//$'\n'/\\n}"; printf '%s' "$s"; }
+  # 위 함수와 같은 결과를 변수로 (속도 · #62). 지역 변수는 __ 로 시작(부른 쪽 변수 이름과 겹치면 값이 사라짐).
+  sq_v() { local __q="${2//[$'\n\t']/ }"; while [[ "$__q" == *"  "* ]]; do __q="${__q//  / }"; done
+           __q="${__q# }"; __q="${__q% }"; printf -v "$1" '%s' "$__q"; }                      # tr '\n\t' '  ' | sed 's/  */ /g; s/^ //; s/ $//'
+  cell_v() { local __e="${2//[$'\n\t']/ }" __bar='\|'; __e="${__e//|/$__bar}"; printf -v "$1" '%s' "$__e"; }
+  cut1_v() { local __c; sq_v __c "$2"; if [ "${#__c}" -le "$3" ]; then printf -v "$1" '%s' "$__c"; else printf -v "$1" '%s…' "${__c:0:$3}"; fi; }
+  wrapc_v() { local __w="$2" __t __o="" __l=""; sq_v __t "$3"
+    for word in $__t; do
+      if [ -z "$__l" ]; then __l="$word"; elif [ $(( ${#__l} + 1 + ${#word} )) -le "$__w" ]; then __l="$__l $word"
+      else __o="$__o${__o:+$'\n'          }$__l"; __l="$word"; fi
+    done
+    printf -v "$1" '%s' "$__o${__o:+${__l:+$'\n'          }}$__l"; }
+  first1_v() { local __f="${2//$'\n'/ }" __o="" __r; __r="$__f"   # 처음으로 뒤가 공백 · 끝인 [.。] 까지
+    local __p1 __p2 __p __d
+    while :; do
+      __p1="${__r%%.*}"; __p2="${__r%%。*}"
+      [ "$__p1" != "$__r" ] || [ "$__p2" != "$__r" ] || break
+      if [ "${#__p1}" -le "${#__p2}" ]; then __p="$__p1" __d="."; else __p="$__p2" __d="。"; fi
+      __o="$__o$__p$__d"; __r="${__r:$(( ${#__p} + 1 ))}"
+      if [ -z "$__r" ] || [ "${__r:0:1}" = " " ]; then printf -v "$1" '%s' "$__o"; return; fi
+    done
+    printf -v "$1" '%s' "$__f"; }
+  jesc_v() { local __j="$2"; __j="${__j//\\/\\\\}"; __j="${__j//\"/\\\"}"; __j="${__j//$'\t'/ }"; __j="${__j//$'\r'/}"; __j="${__j//$'\n'/\\n}"; printf -v "$1" '%s' "$__j"; }
   : > "$TMP/md"; : > "$TMP/dlg"; : > "$TMP/dlg-schema"; cnt_all=0; cnt_fail=0; cnt_warn=0; cnt_demo=0; summary_t=""
   for t in "${TGTS[@]}"; do
-    nums="$(gh_ pr list --base "$t" --state open --limit 100 --json number --jq '.[].number' | sort -n)" || die "PR 목록을 읽지 못했습니다"
+    nums="$(sort -n "$TMP/nums-$t" 2>/dev/null)"
     n_t="$(printf '%s\n' "$nums" | grep -c '[0-9]')"
     summary_t="$summary_t${summary_t:+ · }$t ${n_t}건"
     if [ "$t" = qa ]; then { echo "### 🟡 qa · 검수 반영 (${n_t}건)"; echo; } >> "$TMP/md"
@@ -145,37 +222,56 @@ if [ "$CMD" = brief ]; then
     ico="$([ "$t" = qa ] && echo 🟡 || echo 🔴)"; qs=""; nq=0
     for n in $nums; do
       cnt_all=$((cnt_all+1))
-      gh_ pr view "$n" --json number,title,author,createdAt,headRefName,headRefOid,body,mergeable,isDraft,additions,deletions,files,labels,comments,reviews,commits,url --jq '
-        "title=\(.title)", "author=\(.author.login)", "date=\(.createdAt[5:10] | sub("-"; "/"))", "head=\(.headRefName)",
-        "sha=\(.headRefOid)", "mg=\(.mergeable)", "draft=\(.isDraft)", "add=\(.additions)", "del=\(.deletions)", "url=\(.url)",
-        "demo=\([.labels[].name] | index("시연용") != null)",
-        "mix=\((.body // "") | [scan("혼입 검사: [^\n]*")] | first // "")",
-        "sec=\((.body // "") | [scan("보안 검사: [^\n]*")] | first // "")",
-        "build=\((.body // "") | [scan("빌드 확인: [^\n]*")] | first // "")",
-        "hold=\([.comments[]?, .reviews[]? | .body | select(startswith("릴리스 담당 보류")) | gsub("\n"; " ")] | last // "")",
-        "commits=\([.commits[].messageHeadline | select(startswith("Merge ") | not) | sub("^#[0-9]+ "; "")] | join(" ¦ "))",
-        (.files[] | "file=\(.path)")' > "$TMP/pr.kv" 2>/dev/null || { echo "PR #$n: 읽지 못함" >&2; continue; }
-      kv() { sed -n "s/^$1=//p" "$TMP/pr.kv" | head -1; }
-      title="$(kv title)"; author="$(kv author)"; date="$(kv date)"; head="$(kv head)"; sha="$(kv sha)"; mg="$(kv mg)"
-      draft="$(kv draft)"; add="$(kv add)"; del="$(kv del)"; url="$(kv url)"; demo="$(kv demo)"; mix="$(kv mix)"; sec="$(kv sec)"
-      build="$(kv build)"; hold="$(kv hold)"; commits="$(kv commits)"; files="$(sed -n 's/^file=//p' "$TMP/pr.kv")"
-      nfile="$(printf '%s\n' "$files" | grep -c .)"
-      iss="$(printf '%s' "$head" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
-      [ -n "$iss" ] || iss="$(printf '%s' "$title" | grep -oE '#[0-9]+' | head -1 | tr -d '#')"
+      [ -s "$TMP/pr-$n.kv" ] || { echo "PR #$n: 읽지 못함" >&2; continue; }
+      title="" author="" date="" head="" sha="" mg="" draft="" add="" del="" url="" demo="" mix="" sec="" build="" hold="" commits="" files=""
+      while IFS= read -r l; do
+        case "$l" in
+          title=*) title="${title:-${l#title=}}" ;; author=*) author="${author:-${l#author=}}" ;; date=*) date="${date:-${l#date=}}" ;;
+          head=*) head="${head:-${l#head=}}" ;; sha=*) sha="${sha:-${l#sha=}}" ;; mg=*) mg="${mg:-${l#mg=}}" ;;
+          draft=*) draft="${draft:-${l#draft=}}" ;; add=*) add="${add:-${l#add=}}" ;; del=*) del="${del:-${l#del=}}" ;;
+          url=*) url="${url:-${l#url=}}" ;; demo=*) demo="${demo:-${l#demo=}}" ;; mix=*) mix="${mix:-${l#mix=}}" ;;
+          sec=*) sec="${sec:-${l#sec=}}" ;; build=*) build="${build:-${l#build=}}" ;; hold=*) hold="${hold:-${l#hold=}}" ;;
+          commits=*) commits="${commits:-${l#commits=}}" ;; file=*) files="$files${files:+$'\n'}${l#file=}" ;;
+        esac
+      done < "$TMP/pr-$n.kv"
+      nfile=0 f_doc=0 f_fe=0 f_be=0 f_test=0 f_cfg=0 f_lib=0 f_yml=0
+      while IFS= read -r f; do
+        [ -n "$f" ] || continue; nfile=$((nfile+1))
+        [[ "$f" =~ ^(docs/|README|.*\.md$) ]] && f_doc=1
+        [[ "$f" == frontend/* ]] && f_fe=1
+        [[ "$f" == backend/src/main/* ]] && f_be=1
+        [[ "$f" == backend/src/test/* ]] && f_test=1
+        [[ "$f" =~ ^(scripts/|\.github/|AGENTS\.md|.*\.gradle$|.*package(-lock)?\.json$|.*application.*\.ya?ml$) ]] && f_cfg=1
+        [[ "$f" =~ (^|/)build\.gradle$|(^|/)package(-lock)?\.json$ ]] && f_lib=1
+        [[ "$f" =~ application.*\.ya?ml$ ]] && f_yml=1
+      done <<<"$files"
+      iss=""; [[ "$head" =~ ^(issue|hotfix|conflict)/([0-9]+)- ]] && iss="${BASH_REMATCH[2]}"
+      [ -n "$iss" ] || { [[ "$title" =~ \#([0-9]+) ]] && iss="${BASH_REMATCH[1]}"; }
       ititle="" bg=""
-      if [ -n "$iss" ]; then
-        gh_ issue view "$iss" --json title,body --jq '"ititle=\(.title)", "@@", (.body // "")' > "$TMP/iss.txt" 2>/dev/null || true
-        ititle="$(sed -n 's/^ititle=//p' "$TMP/iss.txt" | head -1)"
-        bg="$(sed '1,/^@@$/d' "$TMP/iss.txt" | awk '/^## *배경/{f=1;next} /^## /{if(f)exit} f' | grep -v '^\s*$')"
-        [ -n "$bg" ] || bg="$(sed '1,/^@@$/d' "$TMP/iss.txt" | grep -vE '^\s*$|^#' | head -2)"
+      if [ -n "$iss" ] && [ -e "$TMP/iss-$iss.txt" ]; then
+        # = sed -n 's/^ititle=//p' | head -1 · 본문(@@ 다음)의 「## 배경」 절에서 빈 줄 뺀 것 · 없으면 빈 줄 · # 줄 뺀 앞 2줄
+        inb=0 inbg=0 donebg=0 fb=0 bgf=""
+        while IFS= read -r l || [ -n "$l" ]; do
+          if [ "$inb" = 0 ]; then
+            [ -n "$ititle" ] || [[ "$l" != ititle=* ]] || ititle="${l#ititle=}"
+            [ "$l" = "@@" ] && inb=1; continue
+          fi
+          if [ "$donebg" = 0 ]; then
+            if [ "$inbg" = 0 ]; then [[ "$l" =~ ^##\ *배경 ]] && inbg=1
+            elif [[ "$l" == "## "* ]]; then donebg=1
+            elif ! [[ "$l" =~ ^[[:space:]]*$ ]]; then bg="$bg${bg:+$'\n'}$l"; fi
+          fi
+          if [ "$fb" -lt 2 ] && ! [[ "$l" =~ ^[[:space:]]*$ ]] && [[ "$l" != "#"* ]]; then bgf="$bgf${bgf:+$'\n'}$l"; fb=$((fb+1)); fi
+        done < "$TMP/iss-$iss.txt"
+        [ -n "$bg" ] || bg="$bgf"
       fi
       # 영향 아이콘
       area=""
-      printf '%s\n' "$files" | grep -qE '^(docs/|README|.*\.md$)' && area="$area📄 문서 "
-      printf '%s\n' "$files" | grep -q '^frontend/' && area="$area🖥 FE "
-      printf '%s\n' "$files" | grep -q '^backend/src/main/' && area="$area⚙ BE "
-      printf '%s\n' "$files" | grep -q '^backend/src/test/' && area="$area🧪 테스트 "
-      printf '%s\n' "$files" | grep -qE '^(scripts/|\.github/|AGENTS\.md|.*\.gradle$|.*package(-lock)?\.json$|.*application.*\.ya?ml$)' && area="$area🔧 스크립트·설정 "
+      [ "$f_doc" = 1 ] && area="$area📄 문서 "
+      [ "$f_fe" = 1 ] && area="$area🖥 FE "
+      [ "$f_be" = 1 ] && area="$area⚙ BE "
+      [ "$f_test" = 1 ] && area="$area🧪 테스트 "
+      [ "$f_cfg" = 1 ] && area="$area🔧 스크립트·설정 "
       sum="${area}· 파일 ${nfile}개 +${add} −${del}"
       # 검사
       ck=""; bad=0; warn=0
@@ -191,10 +287,10 @@ if [ "$CMD" = brief ]; then
       [ "$draft" = true ] && { add_chk "❌ draft"; bad=1; }
       case "$mg" in CONFLICTING) add_chk "❌ 충돌 — conflict/ 임시 브랜치로"; bad=1 ;; UNKNOWN) add_chk "머지 가능 여부 계산 중(GitHub) — 머지할 때 다시 확인" ;; esac
       case "$sec" in *확인\ [1-9]*) add_chk "⚠ 보안 「확인」 항목 — PR 본문의 판단 확인" ;; esac
-      printf '%s\n' "$files" | grep -qE '(^|/)build\.gradle$|(^|/)package(-lock)?\.json$' && { add_chk "⚠ 라이브러리 변경"; warn=1; }
-      printf '%s\n' "$files" | grep -qE 'application.*\.ya?ml$' && { add_chk "⚠ 설정 변경"; warn=1; }
-      if printf '%s\n' "$files" | grep -q '^backend/src/main/'; then
-        ep="$(gh_ pr diff "$n" 2>/dev/null | grep -E '^\+.*@(Get|Post|Put|Delete|Patch)Mapping' | grep -oE '"[^"]*"' | tr -d '"' | paste -sd, -)"
+      [ "$f_lib" = 1 ] && { add_chk "⚠ 라이브러리 변경"; warn=1; }
+      [ "$f_yml" = 1 ] && { add_chk "⚠ 설정 변경"; warn=1; }
+      if [ "$f_be" = 1 ]; then
+        ep="$(cat "$TMP/diff-$n" 2>/dev/null | grep -E '^\+.*@(Get|Post|Put|Delete|Patch)Mapping' | grep -oE '"[^"]*"' | tr -d '"' | paste -sd, -)"
         [ -z "$ep" ] || { add_chk "⚠ 새 API 주소: $ep — 외부 공개해도 되는지"; warn=1; }
       fi
       if [ "$t" = prod ] && [ -n "$LASTQ" ] && [ "${head#issue/}" != "$head" ]; then
@@ -209,27 +305,39 @@ if [ "$CMD" = brief ]; then
       elif [ "$warn" = 1 ]; then op="🟡 확인 후"; cnt_warn=$((cnt_warn+1))
       else op="🟢 승인 권장"; fi
       ttl="#${iss:-?} ${ititle:-$title}"
-      bgc="$(cut1 "${bg:-(이슈 본문 없음)}" 160)"; chg="$(cut1 "$(printf "%s" "${commits:-(PR 본문에 변경 목록 없음)}" | sed "s/ ¦ / · /g")" 160)"
-      links="${iss:+https://github.com/$(gh_repo)/issues/$iss · }$url (PR #$n)"
+      cut1_v bgc "${bg:-(이슈 본문 없음)}" 160; cm="${commits:-(PR 본문에 변경 목록 없음)}"; cut1_v chg "${cm// ¦ / · }" 160
+      cell_v c_t "${ititle:-$title}"; cell_v c_sum "$sum"; cell_v c_bg "$bgc"; cell_v c_chg "$chg"; cell_v c_chk "$chk"
+      links="${iss:+https://github.com/$REPO/issues/$iss · }$url (PR #$n)"
       {
-        echo "| $ico 이슈 #${iss:-?} | $(cell "${ititle:-$title}") | 검사 | 의견 |"
+        echo "| $ico 이슈 #${iss:-?} | $c_t | 검사 | 의견 |"
         echo "|:-:|---|---|:-:|"
-        echo "| ↳ 요약 | $(cell "$sum") | $ck | $op |"
+        echo "| ↳ 요약 | $c_sum | $ck | $op |"
         echo "| ↳ 작업자 | 👤 $author · $date 작성 | | |"
-        echo "| ↳ 배경 | $(cell "$bgc") | | |"
-        echo "| ↳ 변경 | $(cell "$chg") | | |"
-        echo "| ↳ 확인 | $(cell "$chk") | | |"
+        echo "| ↳ 배경 | $c_bg | | |"
+        echo "| ↳ 변경 | $c_chg | | |"
+        echo "| ↳ 확인 | $c_chk | | |"
         echo "| ↳ 링크 | $links | | |"
         echo
       } >> "$TMP/md"
       # 선택 창 카드 (모든 선택지에 같은 카드)
-      chgl="$(printf '%s
-' "$commits" | sed 's/ ¦ /\n/g' | head -4 | while IFS= read -r l; do cut1 "$l" 34; echo; done | sed '/^$/d')"
-      chgc=""; while IFS= read -r l; do [ -n "$l" ] && chgc="$chgc${chgc:+$'\n'          }$l"; done <<<"${chgl:-(없음)}"
-      chkc=""; while IFS= read -r l; do [ -n "$l" ] && chkc="$chkc${chkc:+$'\n'          }$(wrapc 34 "$l")"; done <<<"$(printf '%s' "$chk" | sed 's# / #\n#g')"
-      card="$ico 이슈 #${iss:-?} · ${ititle:-$title}"$'\n\n'"↳ 요약   $sum"$'\n'"↳ 검사   $ck"$'\n'"↳ 의견   $op"$'\n'"↳ 작업자 👤 $author · $date"$'\n'"↳ 배경   $(wrapc 34 "$(first1 "${bg:-(이슈 본문 없음)}")")"$'\n'"↳ 변경   $chgc"$'\n'"↳ 확인   $chkc"$'\n'"↳ 링크   ${iss:+https://github.com/$(gh_repo)/issues/$iss}"$'\n'"          $url (PR #$n)"
+      # 변경: 커밋 앞 4개 · 34자 (= sed 's/ ¦ /\n/g' | head -4 | cut1 34 · 빈 줄 뺌)
+      chgc=""; rest="$commits"; k=0
+      while [ "$k" -lt 4 ]; do
+        k=$((k+1))
+        if [[ "$rest" == *" ¦ "* ]]; then l="${rest%%" ¦ "*}"; rest="${rest#*" ¦ "}"; else l="$rest"; rest=""; k=4; fi
+        cut1_v l "$l" 34; [ -n "$l" ] && chgc="$chgc${chgc:+$'\n'          }$l"
+      done
+      [ -n "$chgc" ] || chgc="(없음)"
+      # 확인: " / " 로 나눠 34자 줄바꿈
+      chkc=""; rest="$chk"
+      while [ -n "$rest" ]; do
+        if [[ "$rest" == *" / "* ]]; then l="${rest%%" / "*}"; rest="${rest#*" / "}"; else l="$rest"; rest=""; fi
+        [ -n "$l" ] && { wrapc_v l 34 "$l"; chkc="$chkc${chkc:+$'\n'          }$l"; }
+      done
+      first1_v bgl "${bg:-(이슈 본문 없음)}"; wrapc_v bgl 34 "$bgl"
+      card="$ico 이슈 #${iss:-?} · ${ititle:-$title}"$'\n\n'"↳ 요약   $sum"$'\n'"↳ 검사   $ck"$'\n'"↳ 의견   $op"$'\n'"↳ 작업자 👤 $author · $date"$'\n'"↳ 배경   $bgl"$'\n'"↳ 변경   $chgc"$'\n'"↳ 확인   $chkc"$'\n'"↳ 링크   ${iss:+https://github.com/$REPO/issues/$iss}"$'\n'"          $url (PR #$n)"
       card="${card//\`/}"   # 코드 표시(`)는 선택 창에서 간격을 깨므로 뺀다
-      c="$(jesc "$card")"
+      jesc_v c "$card"
       case "$op" in "🟢"*) key=1 ;; "🟡"*) key=2 ;; "🔴 보류 (시연용)") key=4 ;; *) key=3 ;; esac
       sp="\"${t}_${iss:-pr$n}\":{\"type\":\"string\",\"title\":\"$(jesc "$t · #${iss:-?} ${ititle:-$title}")\",\"description\":\"$c\",\"enum\":[\"승인 · 머지\",\"취소\",\"보류\",\"건너뜀\"]},\"${t}_${iss:-pr$n}_reason\":{\"type\":\"string\",\"title\":\"#$n 사유\",\"description\":\"취소 · 보류는 필수 · 승인은 선택\"}"
       printf '%s\t%05d\t%s\t%s\n' "$key" "$n" "$sp" "${t}_${iss:-pr$n}" >> "$TMP/s-$t"
