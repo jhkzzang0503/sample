@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { createPost, deletePost, listPosts, Post } from './api';
+import { formatDate } from './formatDate';
 
 export default function App() {
   const [posts, setPosts] = useState<Post[]>([]);
@@ -45,7 +46,7 @@ export default function App() {
         {posts.map((p) => (
           <li key={p.id} className="card">
             <button className="title" onClick={() => setOpen(open === p.id ? null : p.id)}>{p.title}</button>
-            <span className="meta">{p.author} · {p.createdAt.slice(0, 16).replace('T', ' ')}</span>
+            <span className="meta" title={formatDate(p.createdAt).full}>{p.author} · {formatDate(p.createdAt).short}</span>
             {open === p.id && (
               <div className="body">
                 <p>{p.content}</p>

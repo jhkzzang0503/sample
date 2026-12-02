@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PR 한 번에 — 혼입 검사 → 보안 검사 → (qa 면) 빌드 확인 → (prod 면) 최신 QAS 포함 · 충돌 모의 머지 확인 → PR 생성 → (dev 에 --merge 면) 머지 → 이슈 댓글.
+# PR 한 번에 — 혼입 검사 → 보안 검사 → (prod 면) 최신 QAS 포함 · 충돌 모의 머지 확인 → PR 생성 → (qa 면) 머지 결과 빌드 확인 → (dev 에 --merge 면) 머지 → 이슈 댓글.
 # qa · prod PR 은 올리기만 한다 — 머지는 릴리스 담당이 「PR 브리핑해」 → review.sh approve --merge 로 (지침 3.10).
 # 보안 검사(check-security.sh) 실패면 PR 을 만들지 않는다. 「확인」 항목은 AI 가 판단을 PR 본문에 덧붙인다.
 # AI 작업 지침(docs/ai-work-guide.md) 3.3 · 3.4 · 3.7 · 3.8 의 PR 단계를 그대로 실행한다.
@@ -14,8 +14,8 @@
 #       bash scripts/pr.sh issue/3-title-limit 3 qa                         (qa PR 만 · 머지는 릴리스 담당)
 #       bash scripts/pr.sh issue/3-title-limit 3 qa --temp conflict/3-qa
 #
-# qa 빌드 확인은 바뀐 쪽만 (레포 밖 임시 폴더에 빌드 · 성공만 보고 지움 · build/ 는 건드리지 않음):
-#   backend/ → BE · frontend/ → FE · scripts/build.sh → 전체 · 그 밖(문서 · 지침 등)만 → 생략
+# qa 빌드 확인 (#56): PR 을 초안으로 올리고 GitHub 가 계산한 머지 결과(refs/pull/N/merge)를 BE · FE 둘 다 빌드 → 통과하면 초안 해제:
+#   실패 · 충돌이면 초안으로 두고 멈춤 (브리핑에 ❌ draft). 레포 밖 임시 폴더에 빌드 · build/ 는 건드리지 않음
 # prod PR 사전 확인 (PR 을 만들기 전): ① 이슈 브랜치(issue/…)가 최신 QAS- 태그에 들어 있어야 함 (핫픽스는 해당 없음)
 #   ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않고 멈춤
 #   → 충돌이면 지침 3.7 순서: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod
@@ -78,31 +78,11 @@ else
   SECLINE="보안 검사: 생략 (check-security.sh 없음)"; echo "$SECLINE"
 fi
 
-# ---- 2. qa 빌드 확인 (바뀐 쪽만) ----
+# ---- 2. qa 빌드 확인 — PR 을 초안으로 올린 뒤 GitHub 가 계산한 머지 결과(refs/pull/N/merge)를 빌드 (#56) ----
+# 이슈 브랜치만 빌드하거나 로컬에서 머지해 빌드하면, 서버가 실제로 만드는 머지 결과의 깨짐을 못 본다
+# (#53: 같은 변경이 prod 를 거쳐 다시 들어와 GitHub 머지에서 테스트가 두 번 들어감 — 로컬 git 머지는 멀쩡했음).
 BUILDLINE=""
-if [ "$TGT" = qa ]; then
-  BB="${BASE:-origin/prod}"; be=0 fe=0
-  while IFS= read -r f; do
-    case "$f" in
-      backend/*) be=1 ;;
-      frontend/*) fe=1 ;;
-      scripts/build.sh) be=1; fe=1 ;;
-    esac
-  done < <(git diff --name-only "$BB...origin/$B")
-  case "$be$fe" in 11) BOPT=(); BWHAT="전체(BE · FE)" ;; 10) BOPT=(--be); BWHAT="BE" ;; 01) BOPT=(--fe); BWHAT="FE" ;; *) BOPT=(); BWHAT="" ;; esac
-  if [ -z "$BWHAT" ]; then
-    BUILDLINE="빌드 확인: 생략 (BE · FE · 빌드 스크립트 변경 없음)"; echo "$BUILDLINE"
-  elif [ "$DRY" = 1 ]; then
-    BUILDLINE="빌드 확인: $BWHAT (--dry-run 이라 빌드하지 않음)"; echo "$BUILDLINE"
-  else
-    echo "[빌드 확인] $BWHAT · origin/$B → 임시 폴더"
-    if OUT_DIR="$TMP/build" bash "$HERE/build.sh" "${BOPT[@]}" "$B" > "$TMP/build.log" 2>&1; then
-      BUILDLINE="빌드 확인: $BWHAT 성공"; echo "$BUILDLINE"
-    else
-      tail -30 "$TMP/build.log" >&2; echo "빌드 확인: $BWHAT 실패 — PR 을 만들지 않고 보고" >&2; exit 1
-    fi
-  fi
-fi
+if [ "$TGT" = qa ] && [ "$DRY" = 1 ]; then BUILDLINE="빌드 확인: qa 머지 결과 · 전체(BE · FE) (--dry-run 이라 빌드하지 않음)"; echo "$BUILDLINE"; fi
 
 # ---- 3. PR 내용 ----
 REMOVE=0
@@ -156,10 +136,31 @@ if [ -n "$PRN" ]; then
   echo "열린 PR 이 이미 있음: #$PRN (새로 만들지 않음)"
 else
   printf '%s\n' "$DESC" > "$TMP/body.md"
-  URL="$(gh_ pr create --head "$SRC" --base "$TGT" --title "#$N $TITLE → $TGT" --body-file "$TMP/body.md")" || die "PR 을 만들지 못했습니다"
+  DRAFT=(); [ "$TGT" = qa ] && DRAFT=(--draft)   # qa 는 머지 결과 빌드가 통과할 때까지 초안
+  URL="$(gh_ pr create "${DRAFT[@]}" --head "$SRC" --base "$TGT" --title "#$N $TITLE → $TGT" --body-file "$TMP/body.md")" || die "PR 을 만들지 못했습니다"
   PRN="${URL##*/}"; echo "PR #$PRN 생성: $SRC → $TGT"
 fi
 echo "$(gh_ pr view "$PRN" --json url --jq .url)"
+
+if [ "$TGT" = qa ]; then
+  mg=""
+  for _ in $(seq 1 30); do mg="$(gh_ pr view "$PRN" --json mergeable --jq .mergeable)"; [ "$mg" = UNKNOWN ] || [ -z "$mg" ] || break; sleep 2; done
+  if [ "$mg" = CONFLICTING ]; then
+    note "PR #$PRN ($SRC → qa) 초안 · qa 와 충돌 — conflict/$N-qa 임시 브랜치로 (지침 3.4)"
+    echo "빌드 확인: qa 와 충돌 — PR 은 초안으로 둠 · conflict/$N-qa 임시 브랜치로" >&2; exit 1
+  fi
+  echo "[빌드 확인] PR #$PRN 의 qa 머지 결과(GitHub 계산 · refs/pull/$PRN/merge) · 전체(BE · FE) → 임시 폴더"
+  if OUT_DIR="$TMP/build" bash "$HERE/build.sh" "refs/pull/$PRN/merge" > "$TMP/build.log" 2>&1; then
+    BUILDLINE="빌드 확인: qa 머지 결과 · 전체(BE · FE) 성공"; echo "$BUILDLINE"
+    printf '%s\n- %s\n' "$DESC" "$BUILDLINE" > "$TMP/body.md"
+    gh_ pr edit "$PRN" --body-file "$TMP/body.md" >/dev/null || echo "주의: PR 본문 갱신 실패" >&2
+    gh_ pr ready "$PRN" >/dev/null || echo "주의: 초안 해제 실패" >&2
+  else
+    tail -30 "$TMP/build.log" >&2
+    note "PR #$PRN ($SRC → qa) 초안 · qa 머지 결과 빌드 실패 — 보고하고 멈춤"
+    echo "빌드 확인: qa 머지 결과 실패 — PR 은 초안으로 두고 보고" >&2; exit 1
+  fi
+fi
 
 if [ "$MERGE" != 1 ]; then
   WAIT=""; [ "$TGT" = dev ] || WAIT=" · 릴리스 담당 브리핑 · 승인 대기"
