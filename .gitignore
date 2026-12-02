@@ -21,3 +21,6 @@ Thumbs.db
 
 # 빌드 결과
 build/
+
+# 무설치 도구 (공유 폴더 tools.zip 을 풀어 둠 · scripts/use-tools.sh)
+tools/
