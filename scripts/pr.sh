@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PR 한 번에 — 혼입 검사 → 보안 검사 → PR 생성 → (qa 면) 머지 결과 빌드 확인 → (dev 에 --merge 면) 머지 → 이슈 댓글.
+# PR 한 번에 — 혼입 검사 → 보안 검사 → (prod 면) 최신 QAS 포함 · 충돌 모의 머지 확인 → PR 생성 → (qa 면) 머지 결과 빌드 확인 → (dev 에 --merge 면) 머지 → 이슈 댓글.
 # qa · prod PR 은 올리기만 한다 — 머지는 릴리스 담당이 「PR 브리핑해」 → review.sh approve --merge 로 (지침 3.10).
 # 보안 검사(check-security.sh) 실패면 PR 을 만들지 않는다. 「확인」 항목은 AI 가 판단을 PR 본문에 덧붙인다.
 # AI 작업 지침(docs/ai-work-guide.md) 3.3 · 3.4 · 3.7 · 3.8 의 PR 단계를 그대로 실행한다.
@@ -16,14 +16,21 @@
 #
 # qa 빌드 확인 (#56): PR 을 초안으로 올리고 GitHub 가 계산한 머지 결과(refs/pull/N/merge)를 BE · FE 둘 다 빌드 → 통과하면 초안 해제:
 #   실패 · 충돌이면 초안으로 두고 멈춤 (브리핑에 ❌ draft). 레포 밖 임시 폴더에 빌드 · build/ 는 건드리지 않음
+# prod PR 사전 확인 (PR 을 만들기 전): ① 이슈 브랜치(issue/…)가 최신 QAS- 태그에 들어 있어야 함 (핫픽스는 해당 없음)
+#   ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않고 멈춤
+#   → 충돌이면 지침 3.7 순서: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod
 # qa · prod PR 을 올린 뒤 마지막 줄 「다음: …」 — 계정이 릴리스 담당(maintain)이면 바로 PR 브리핑 선택 창, 개발자(write)면 PR 요청까지.
 #   릴리스(QAS · PROD)는 「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만 (지침 0장 · 3.10).
 # 「머지 후 브랜치 삭제」: conflict 임시 브랜치는 켬, 그 밖은 끔 (qa · prod 머지의 삭제 규칙은 review.sh 가 적용).
 # 종료 코드: 0 성공 · 1 혼입 검사 · 보안 검사 · 빌드 · 머지 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
 set -uo pipefail
+# WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
+if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
+  printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; exit 2
+fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0
 while [ $# -gt 0 ]; do
@@ -85,6 +92,33 @@ if [ -n "$T" ]; then REMOVE=1; elif [ "$TGT" = prod ]; then case "$B" in hotfix/
 COMMITS="$(git log --no-merges --format='- %s' "${BASE:-origin/prod}..origin/$B")"
 DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}"
 
+# ---- 3-2. prod PR 사전 확인 (PR 을 만들기 전 · --dry-run 에서도) ----
+# ① 이슈 브랜치가 최신 QAS- 태그에 들어 있어야 한다(검수 없이 prod 로 가는 것 막기 · 핫픽스는 해당 없음)
+# ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않는다 → 지침 3.7 「prod 충돌 처리 순서」
+if [ "$TGT" = prod ]; then
+  case "$B" in
+    issue/*)
+      LASTQ="$(git ls-remote --tags --refs origin 'refs/tags/QAS-*' | sed 's#.*refs/tags/##' | grep -E '^QAS-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
+      [ -n "$LASTQ" ] || { echo "원격에 QAS- 태그가 없습니다 — 검수 릴리스 먼저" >&2; exit 1; }
+      git fetch --quiet origin "refs/tags/$LASTQ:refs/tags/$LASTQ" 2>/dev/null || git rev-parse --verify --quiet "refs/tags/$LASTQ" >/dev/null \
+        || die "태그 $LASTQ 를 가져오지 못했습니다"
+      git merge-base --is-ancestor "origin/$B" "$LASTQ" \
+        || { echo "origin/$B 가 최신 검수 $LASTQ 에 들어 있지 않습니다 — qa 반영 · QAS 릴리스 먼저" >&2; exit 1; }
+      echo "prod 사전 확인: 최신 검수 $LASTQ 에 포함" ;;
+    *) echo "prod 사전 확인: 최신 QAS 포함 확인 생략 ($B — 이슈 브랜치 아님)" ;;
+  esac
+  if mt="$(git merge-tree --write-tree --name-only origin/prod "origin/$SRC" 2>&1)"; then
+    echo "prod 사전 확인: origin/prod 와 충돌 없음 (모의 머지)"
+  else
+    mrc=$?
+    if [ "$mrc" = 1 ]; then
+      printf '%s\n' "$mt" | sed -n '2,$p' | sed '/^$/,$d' | sed 's/^/  충돌 파일: /' >&2
+      echo "origin/prod 와 충돌 — PR 을 만들지 않고 멈춤. 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod PR (지침 3.7)" >&2; exit 1
+    fi
+    printf '%s\n' "$mt" | head -5 >&2; die "충돌 모의 머지를 실행하지 못했습니다 (git merge-tree · 종료 코드 $mrc)"
+  fi
+fi
+
 if [ "$DRY" = 1 ]; then
   echo; echo "[--dry-run] PR: $SRC → $TGT · 머지 후 브랜치 삭제 $([ "$REMOVE" = 1 ] && echo 켬 || echo 끔) · 머지 $([ "$MERGE" = 1 ] && echo 함 || echo 안 함)"
   echo "제목: #$N ${TITLE:-(이슈 제목)} → $TGT"; echo "본문:"; printf '%s\n' "$DESC" | sed 's/^/  /'
@@ -94,6 +128,7 @@ fi
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
 gh_auth_check || exit 2
+gh_need_perm write "PR 생성" || exit 2
 [ -n "$TITLE" ] || TITLE="$(gh_ issue view "$N" --json title --jq .title)" || die "이슈 #$N 제목을 읽지 못했습니다"
 note() { gh_ issue comment "$N" --body "$1" >/dev/null || echo "주의: 이슈 댓글 실패" >&2; }
 

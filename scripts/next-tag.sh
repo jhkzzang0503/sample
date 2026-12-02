@@ -15,7 +15,7 @@ set -euo pipefail
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
-  die "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요"
+  die "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용"
 fi
 usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
 
