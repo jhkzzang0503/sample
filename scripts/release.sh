@@ -20,6 +20,10 @@
 #   끝내 실패하면 초안을 남기고 이어서 할 명령을 출력한다. 공개할 때 PROD 는 Latest · QAS 는 Latest 아님.
 # 종료 코드: 0 성공 · 1 확인 · 머지 · 태그 · 빌드 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
 set -uo pipefail
+# WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
+if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
+  printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; exit 2
+fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -104,6 +108,7 @@ fi
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
 gh_auth_check || exit 2
+[ "$DRY" = 1 ] || gh_need_perm maintain "$KIND 릴리스(태그 · Release)" || exit 2
 note() { gh_ issue comment "$1" --body "$2" >/dev/null || echo "주의: #$1 댓글 실패" >&2; }
 
 # ---- 2. (PROD) 빠짐: qa 에는 있으나 범위에 없는 이슈 ----
