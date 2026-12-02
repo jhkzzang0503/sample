@@ -27,6 +27,10 @@
 # prod PR 은 승인 = 운영 범위 지정이다 (지침 1장 6). 승인 권한은 실행한 사람의 gh 로그인 권한 — 없으면 GitHub 이 막는다.
 # 종료 코드: 0 성공 · 1 승인 · 머지 실패(보고하고 멈춤) · 2 인자 · GitHub 오류
 set -uo pipefail
+# WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
+if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
+  printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; exit 2
+fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -55,6 +59,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
 gh_auth_check || exit 2
+case "$CMD" in approve|reject|hold) [ "$DRY" = 1 ] || gh_need_perm maintain "qa · prod PR $CMD(릴리스 담당)" || exit 2 ;; esac
 ME="$(gh_ api user --jq .login)" || die "로그인 계정을 읽지 못했습니다"
 
 if [ "$CMD" = list ]; then
