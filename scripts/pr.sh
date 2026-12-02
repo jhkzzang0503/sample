@@ -19,6 +19,8 @@
 # prod PR 사전 확인 (PR 을 만들기 전): ① 이슈 브랜치(issue/…)가 최신 QAS- 태그에 들어 있어야 함 (핫픽스는 해당 없음)
 #   ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않고 멈춤
 #   → 충돌이면 지침 3.7 순서: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod
+# qa · prod PR 을 올린 뒤 마지막 줄 「다음: …」 — 계정이 릴리스 담당(maintain)이면 바로 PR 브리핑 선택 창, 개발자(write)면 PR 요청까지.
+#   릴리스(QAS · PROD)는 「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만 (지침 0장 · 3.10).
 # 「머지 후 브랜치 삭제」: conflict 임시 브랜치는 켬, 그 밖은 끔 (qa · prod 머지의 삭제 규칙은 review.sh 가 적용).
 #   --temp 는 시작 전에 그 conflict 브랜치가 어느 작업 폴더에 체크아웃돼 있는지 보고, 있으면 멈춰 되돌리는 명령을 안내 (#100)
 # 종료 코드: 0 성공 · 1 혼입 검사 · 보안 검사 · 빌드 · 머지 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
@@ -29,7 +31,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0
 while [ $# -gt 0 ]; do
@@ -101,6 +103,7 @@ DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결�
 # ---- 3-2. prod PR 사전 확인 (PR 을 만들기 전 · --dry-run 에서도) ----
 # ① 이슈 브랜치가 최신 QAS- 태그에 들어 있어야 한다(검수 없이 prod 로 가는 것 막기 · 핫픽스는 해당 없음)
 # ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않는다 → 지침 3.7 「prod 충돌 처리 순서」
+# ③ (GitHub 연결 뒤) 함께 열린 다른 prod PR 이 먼저 머지되면 충돌하는지 — 경고만 (#92)
 if [ "$TGT" = prod ]; then
   case "$B" in
     issue/*)
@@ -138,6 +141,19 @@ gh_need_perm write "PR 생성" || exit 2
 [ -n "$TITLE" ] || TITLE="$(gh_ issue view "$N" --json title --jq .title)" || die "이슈 #$N 제목을 읽지 못했습니다"
 note() { gh_ issue comment "$N" --body "$1" >/dev/null || echo "주의: 이슈 댓글 실패" >&2; }
 
+# ③ 함께 열린 다른 prod PR 이 먼저 머지되면 충돌하는지 (#92 · 경고만 · PR 은 만든다 — 머지 순서는 릴리스 담당이 정함)
+if [ "$TGT" = prod ]; then
+  while IFS=$'	' read -r on ohr osha; do
+    [ -n "$on" ] && [ "$ohr" != "$SRC" ] || continue
+    git cat-file -e "$osha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$on/head" 2>/dev/null
+    git_after_conflict origin/prod "$osha" "origin/$SRC"
+    case $? in
+      0) echo "⚠ prod 사전 확인: 열린 prod PR #$on ($ohr) 이 먼저 머지되면 이 PR 은 충돌 — 머지 순서는 릴리스 담당이 정하고, 나중 것은 지침 3.7 순서로 다시" ;;
+      2) echo "prod 사전 확인: 열린 prod PR #$on ($ohr) 과의 차례 머지는 판단 못 함 (그 PR 이 prod 와 충돌 · 커밋 없음)" ;;
+    esac
+  done < <(gh_ pr list --base prod --state open --limit 100 --json number,headRefName,headRefOid,labels              --jq '.[] | select([.labels[].name] | index("시연용") | not) | [(.number|tostring), .headRefName, .headRefOid] | @tsv' 2>/dev/null)
+fi
+
 # 같은 소스 → 대상의 열린 PR 이 있으면 그것을 쓴다
 PRN="$(gh_ pr list --head "$SRC" --base "$TGT" --state open --json number --jq '.[0].number // empty')"
 if [ -n "$PRN" ]; then
@@ -173,7 +189,16 @@ fi
 if [ "$MERGE" != 1 ]; then
   WAIT=""; [ "$TGT" = dev ] || WAIT=" · 릴리스 담당 브리핑 · 승인 대기"
   note "PR #$PRN ($SRC → $TGT) 생성 · 머지 전$WAIT"$'\n'"$MIXLINE · $SECLINE${BUILDLINE:+ · $BUILDLINE}"
-  echo "머지하지 않음$([ "$TGT" = dev ] && echo ' (--merge 없음)' || echo ' — 릴리스 담당이 「PR 브리핑해」 → 승인 · 머지 (지침 3.10)')"; exit 0
+  if [ "$TGT" = dev ]; then echo "머지하지 않음 (--merge 없음)"; exit 0; fi
+  # 다음 할 일은 지시한 계정의 권한으로 정한다 — AI 가 승인하지 않는다 (지침 0장 · 3.10)
+  ROLE="$(gh_ api "repos/$(gh_repo)" --jq '.permissions | if (.admin or .maintain) then "maintain" else "write" end' 2>/dev/null)"
+  if [ "$ROLE" = maintain ]; then
+    echo "다음: 이 계정은 릴리스 담당(maintain) — 지금 「PR 브리핑」 선택 창을 띄워 사람이 고른 것만 승인 · 머지 (review.sh brief --dialog · AI 가 고르지 않음 · 지침 3.10)"
+  else
+    echo "다음: PR 요청까지 — 릴리스 담당의 브리핑 · 승인을 기다림 (이 계정은 qa · prod 승인 권한 없음 · 지침 3.10)"
+  fi
+  echo "릴리스(QAS · PROD)는 머지 뒤에도 만들지 않음 — 「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만"
+  exit 0
 fi
 
 # ---- 4. 머지 ----

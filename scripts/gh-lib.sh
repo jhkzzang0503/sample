@@ -93,3 +93,16 @@ gh_wt_guard() {
   done
   return 0
 }
+
+# 함께 열린 PR 끼리 충돌 예고 (#92) — git_after_conflict <기준> <먼저 머지될 커밋> <나중 커밋>
+#   기준에 「먼저」를 머지한 다음 「나중」을 머지하면 충돌하는지 모의 머지로 본다(브랜치 · ref 는 바꾸지 않음).
+#   종료 코드: 0 충돌 · 1 충돌 없음 · 2 판단 못 함(먼저 것이 기준과 충돌 · 커밋 없음)
+git_after_conflict() {
+  local b="$1" a="$2" c="$3" t m
+  t="$(git merge-tree --write-tree "$b" "$a" 2>/dev/null)" || return 2
+  t="${t%%$'
+'*}"
+  m="$(git commit-tree "$t" -p "$b" -p "$a" -m "모의 머지" 2>/dev/null)" || return 2
+  git merge-tree --write-tree --name-only "$m" "$c" >/dev/null 2>&1
+  case $? in 1) return 0 ;; 0) return 1 ;; *) return 2 ;; esac
+}
