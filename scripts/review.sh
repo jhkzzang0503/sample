@@ -387,12 +387,16 @@ for x in "${NUMS[@]}"; do
   PRS+=("${hits%% *}")
 done
 for n in "${PRS[@]}"; do
-  info="$(gh_ pr view "$n" --json state,baseRefName,author,headRefName,headRefOid,title --jq '[.state,.baseRefName,.author.login,.headRefName,.headRefOid,.title]|@tsv')" \
+  info="$(gh_ pr view "$n" --json state,baseRefName,author,headRefName,headRefOid,title,labels --jq '[.state,.baseRefName,.author.login,.headRefName,.headRefOid,([.labels[].name] | index("시연용") != null | tostring),.title]|@tsv')" \
     || { echo "PR #$n: 읽지 못함" >&2; fail=1; continue; }
-  IFS=$'\t' read -r st base author hr sha title <<<"$info"
+  IFS=$'\t' read -r st base author hr sha demo title <<<"$info"
   [ "$st" = OPEN ] || { echo "PR #$n: 열려 있지 않음($st) — 건너뜀" >&2; fail=1; continue; }
   case "$base" in qa|prod) ;; *) echo "PR #$n: 대상이 $base — 승인 대상(qa · prod)이 아님, 건너뜀" >&2; fail=1; continue ;; esac
   iss="$(issof "$hr" "$title")"
+  # 시연용 PR 은 선택 창에서 승인을 골라도 승인 · 머지하지 않는다 (지침 3.10) — 취소 · 보류는 그대로
+  if [ "$CMD" = approve ] && [ "$demo" = true ]; then
+    echo "#${iss:-?} → $base (PR #$n): 시연용 라벨 PR — 승인 · 머지하지 않음. 정말 반영하려면 사람이 시연용 라벨을 뗀 뒤 다시 브리핑 (지침 3.10)" >&2; fail=1; continue
+  fi
   if [ "$DRY" = 1 ]; then echo "[--dry-run] #${iss:-?} → $base (PR #$n) · $title · $(case "$CMD" in approve) echo "승인$([ "$MERGE" = 1 ] && echo ' · 머지')" ;; reject) echo 취소 ;; hold) echo 보류 ;; esac)$WHY"; continue; fi
   if [ "$CMD" = reject ]; then
     # 리뷰 의견 칸(Request changes)에 사유 → 닫기. 자기 PR 은 GitHub 이 리뷰를 막아 닫기 댓글로
