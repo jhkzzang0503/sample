@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # 이슈 작업 시작 한 번에 — (new 면) 이슈 생성 → origin/prod 에서 이슈 브랜치 · 이슈별 작업 폴더(worktree) → push → 이슈 댓글
-#   → 작업지시서 → 새 창 AI 세션. AI 작업 지침(docs/ai-work-guide.md) 3.1 · 3.2 를 그대로 실행한다.
+#   → 작업지시서 → 「새 이슈 세션에 줄 첫 지시」 출력. AI 작업 지침(docs/ai-work-guide.md) 3.1 · 3.2 를 그대로 실행한다.
+#   스크립트는 AI 도구를 실행하지 않는다 — 원래 세션의 AI 가 자기 도구의 세션 만들기 기능으로 작업 폴더에 이슈 세션을 만들고
+#   이 첫 지시를 준다. 기능이 없으면 첫 지시를 사람에게 보여 주고 사람이 그 폴더에서 직접 연다 (PC 설정 없음).
 #
-#   bash scripts/start.sh <이슈 번호> <요약>                                 있는 이슈로 시작
-#   bash scripts/start.sh new <요약> --title "제목" --body-file <파일>        이슈를 만들고 시작 (본문은 3.1 형식)
-#   bash scripts/start.sh open <번호> [--new]                               그 이슈 AI 세션을 새 창에서 이어서 열기 (--new: 작업지시서로 새 세션)
+#   bash scripts/start.sh <이슈 번호> <요약> [--from <원래 세션 ID>]                       있는 이슈로 시작
+#   bash scripts/start.sh new <요약> --title "제목" --body-file <파일> [--from <ID>]        이슈를 만들고 시작 (본문은 3.1 형식)
+#   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
+#   --from <ID>     원래 세션 ID — 작업지시서 2장 · 첫 지시에 넣는다(이슈 세션의 질문 · 보고가 갈 곳).
+#                   안 주면 자리표시를 출력하고, 세션을 만드는 AI 가 채운다
 #   --no-worktree   작업 폴더를 만들지 않고 이 폴더에서 브랜치로 바꿈 (미커밋 변경이 있으면 멈춤)
-#   --no-open       새 창을 열지 않음 — 지금 세션에서 진행할 때 (열 명령만 출력)
-#   --auto          새 세션을 승인 질문 없이 끝까지 진행 (금지 사항은 그대로). 안 주면 새 창이 (y/N) 을 묻는다 (기본 N)
 #   --dry-run       GitHub · git 을 바꾸지 않음 — 만들 이름 · 위치만 출력
 #   <요약>: 영문 소문자 · 숫자 · - (예: title-limit) → 브랜치 issue/<번호>-<요약>
 #   작업 폴더: 원래 레포 폴더 옆 ax-wt/<번호> · 작업지시서: ax-wt/handoff-<번호>.md (WORKTREE_DIR 로 바꿈)
-#   AI 세션: 환경변수 AI_CMD(쓰는 AI 도구의 실행 명령) · AI_AUTO_ARGS(자동 진행 옵션) · AI_PROMPT_ARG(첫 지시를 넘기는 옵션).
-#            쓰는 AI 도구가 바뀌면 이 값만 바꾼다. AI_CMD 가 없으면 창을 열지 않고 할 일만 출력한다.
-#   예) bash scripts/start.sh 3 title-limit
+#   예) bash scripts/start.sh 3 title-limit --from 1a2b3c4d
 #       bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file /tmp/3.md
 # 종료 코드: 0 성공 · 1 이미 있음(브랜치 · 폴더) · 2 인자 · git · GitHub 오류
 set -uo pipefail
@@ -23,16 +23,16 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
-N="" SLUG="" TITLE="" BODY="" WT=1 DRY=0 OPEN=1 NEWS=0 AUTO=0
+N="" SLUG="" TITLE="" BODY="" WT=1 DRY=0 NEWS=0 FROM=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --no-worktree) WT=0; shift ;;
-    --no-open) OPEN=0; shift ;;
     --new) NEWS=1; shift ;;
-    --auto) AUTO=1; shift ;;
+    --from) [ $# -ge 2 ] || die "--from 뒤에 원래 세션 ID 를 적으세요"; FROM="$2"; shift 2 ;;
+    --no-open|--auto) die "$1 은 없앤 옵션입니다 — 스크립트는 창 · AI 도구를 열지 않고 첫 지시만 출력합니다 (지침 3.2)" ;;
     --dry-run) DRY=1; shift ;;
     --title) [ $# -ge 2 ] || die "--title 뒤에 제목을 적으세요"; TITLE="$2"; shift 2 ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODY="$2"; shift 2 ;;
@@ -40,6 +40,7 @@ while [ $# -gt 0 ]; do
     *) if [ -z "$N" ]; then N="$1"; elif [ -z "$SLUG" ]; then SLUG="$1"; else die "인자가 너무 많습니다: $1"; fi; shift ;;
   esac
 done
+[ -z "$FROM" ] || [[ "$FROM" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] || die "--from 은 원래 세션 ID(영문 · 숫자 · . _ : - · 4~128자)만: $FROM"
 MODE=start
 if [ "$N" = open ]; then
   [[ "$SLUG" =~ ^[0-9]+$ ]] || die "open 뒤에 이슈 번호를 적으세요: ${SLUG:-없음}"
@@ -79,26 +80,23 @@ sync_main() {
   echo "원래 레포 폴더: prod $old → $new"
 }
 
-# 새 창(Windows Terminal · PowerShell)에서 그 폴더의 AI 세션을 연다. 원래 레포 폴더의 AGENTS.md 도 함께 읽게 한다.
-# open_session <폴더> <이슈 번호> <첫 지시>
-open_session() {
-  local dirw inst prompt ps enc sel
-  dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"; prompt="$3"
-  if [ -z "${AI_CMD:-}" ] || [ "$OPEN" = 0 ] || [ "$DRY" = 1 ] || ! command -v wt.exe >/dev/null 2>&1 || ! command -v iconv >/dev/null 2>&1; then
-    [ "$OPEN" = 1 ] && [ "$DRY" = 0 ] && [ -z "${AI_CMD:-}" ] && echo "주의: AI_CMD(쓰는 AI 도구의 실행 명령)가 없어 새 창을 열지 않습니다" >&2
-    echo "AI 세션: 작업 폴더 $dirw 에서 AI 도구를 열고 이렇게 지시하세요 —"
-    echo "  「$prompt」"
-    echo "  (원래 레포 폴더 $inst 의 AGENTS.md 도 읽게 할 것)"
-    return 0
-  fi
-  if [ "$AUTO" = 1 ]; then sel="\$a = '${AI_AUTO_ARGS:-}'"
-  else sel="\$a = ''; if ((Read-Host '자동 진행할까요? 승인 질문 없이 끝까지 (y/N)') -match '^[yY]') { \$a = '${AI_AUTO_ARGS:-}' }"; fi
-  ps="Set-Location '${dirw//\'/\'\'}'"$'\n'"$sel"$'\n'"Invoke-Expression (\"${AI_CMD} \" + \$a + \" ${AI_PROMPT_ARG:-} '${prompt//\'/\'\'}'\")"
-  # 새 창은 이 Git Bash 의 환경변수를 물려받는다 → 경로 변환 변수를 지우고 PATH 를 Windows 값으로 되돌린다 (curl 오류 23 방지)
-  local clean="Remove-Item Env:MSYS2_ARG_CONV_EXCL, Env:MSYSTEM -ErrorAction SilentlyContinue"$'\n'"\$env:PATH = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')"
-  enc="$(printf '%s\n%s' "$clean" "$ps" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)" || die "새 창 명령을 만들지 못했습니다"
-  MSYS2_ARG_CONV_EXCL='*' wt.exe -d "$dirw" --title "issue-$2" powershell -NoExit -EncodedCommand "$enc" || die "새 창을 열지 못했습니다 (wt.exe)"
-  echo "새 창에서 AI 세션을 열었습니다: issue-$2 ($dirw)"
+# 원래 세션 ID — 없으면 자리표시 (세션을 만드는 AI 가 자기 세션 ID 로 채운다)
+FROMV="${FROM:-<원래 세션 ID — 이 지시를 주는 세션이 채움>}"
+
+# 새 이슈 세션에 줄 첫 지시를 출력한다. 스크립트는 AI 도구를 열지 않는다(지침 3.2 「새 세션」).
+# print_first <폴더> <이슈 번호> <제목> <할 일>
+print_first() {
+  local dirw inst; dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"
+  echo "$3"
+  echo "------------------------------------------------------------"
+  echo "작업 폴더: $dirw (이슈 #$2)"
+  echo "먼저 원래 레포 폴더 $inst 의 AGENTS.md 를 읽고 따를 것."
+  echo "$4"
+  echo "원래 세션 ID: $FROMV"
+  echo "질문 · 확인 요청 · 결과 보고는 사람에게 묻지 말고 원래 세션으로 보낼 것 — 보고의 「사람이 할 일」 자리는 「원래 세션의 지시 대기」 (AGENTS 12 · 지침 3.2 「소통 규칙」)."
+  echo "------------------------------------------------------------"
+  echo "원래 세션: 자기 AI 도구의 세션 만들기 기능으로 작업 폴더 $dirw 에 이슈 세션을 만들고 위 지시를 준다."
+  echo "  기능이 없거나 작업 폴더가 그 도구의 신뢰 폴더가 아니면 위 지시를 사람에게 보여 주고, 사람이 그 폴더에서 직접 연다."
 }
 
 # 작업지시서 (레포 밖 · 이 PC 경로). 요구사항 · 지침은 복사하지 않고 정본(GitHub 이슈 · 원래 레포 폴더)을 가리킨다.
@@ -112,17 +110,21 @@ write_handoff() {
 - 지침: 원래 레포 폴더의 AGENTS.md · docs/ai-work-guide.md (형상관리 작업 전 읽음).
   작업 폴더의 지침이 원래 레포 폴더 것과 다르면 원래 레포 폴더 것을 따른다.
 
-## 2. 경로 (이 PC)
+## 2. 경로 (이 PC) · 원래 세션
 - 원래 레포 폴더: $(winpath "$MAIN")
 - 작업 폴더: $(winpath "$DIR")
 - 브랜치: $B (origin/prod @ $BASE_SHA 에서 시작)
+- 원래 세션 ID: $FROMV
+- **질문은 원래 세션으로** — 질문 · 확인 요청 · 결과 보고는 사람에게 직접 묻지 않고 위 원래 세션에 세션 간 메시지로 보낸다.
+  로그인 · 비밀번호 · 토큰 입력처럼 사람이 해야 하는 일도 원래 세션이 사람에게 안내한다.
 
 ## 3. 현재 상태
 - $1
 
 ## 4. 다음 할 일
 1. 1장의 지침과 이슈 #$N 본문 · 댓글을 읽는다.
-2. 요구사항 · 완료 조건 · 바꿀 파일(예상) · 진행 상태를 짧게 정리해 보고하고 멈춘다. 개발 · 커밋 · push · PR 은 지시받을 때만.
+2. 요구사항 · 완료 조건 · 바꿀 파일(예상) · 진행 상태를 짧게 정리해 **원래 세션에 보고**하고 멈춘다. 개발 · 커밋 · push · PR 은 지시받을 때만.
+3. 최종 보고는 AGENTS 9번 형식(한 일 · 확인한 것 · 못 한 것 · 사람이 할 일)으로 원래 세션에 보내고, 「사람이 할 일」 자리에는 「원래 세션의 지시 대기」를 쓴다 — 필요한 사람 일은 원래 세션이 사람에게 안내한다.
 
 ## 5. 이 문서 갱신 (AI)
 - 세션을 끝내거나 다른 창 · 세션으로 넘기기 전에 3장(한 일 · 커밋 여부 · 확인 결과 · 결정 대기)과 4장(다음 할 일)을 고친다.
@@ -153,7 +155,12 @@ if [ "$MODE" = open ]; then
     ITITLE="(제목 · 요구사항은 GitHub 이슈 #$N)"
     write_handoff "작업지시서가 없어 다시 만듦. 브랜치 커밋 $(git rev-list --count "origin/prod..$B" 2>/dev/null || echo '?')개 · 미커밋 변경 $(git -C "$DIR" status --porcelain | wc -l | tr -d ' ')건. 진행 내용은 이슈 #$N 댓글 · git log 로 확인."
   fi
-  open_session "$DIR" "$N" "$(winpath "$HF") 작업지시서를 다시 읽고(3장 · 4장 갱신분 포함) 4장 「다음 할 일」을 진행해"
+  if [ "$NEWS" = 1 ]; then
+    print_first "$DIR" "$N" "새 이슈 세션에 줄 첫 지시 (#$N 이어서 · 새 세션):" "$(winpath "$HF") 작업지시서를 읽고(3장 · 4장 갱신분 포함) 4장 「다음 할 일」을 진행해."
+  else
+    echo "이어서 할 지시 (#$N 이슈 세션에 그대로 보냄):"
+    echo "  「$(winpath "$HF") 작업지시서를 다시 읽고(3장 · 4장 갱신분 포함) 4장 「다음 할 일」을 진행해. 질문 · 보고는 원래 세션($FROMV)으로.」"
+  fi
   exit 0
 fi
 
@@ -214,7 +221,6 @@ if [ -e "$HF" ]; then echo "작업지시서가 이미 있어 그대로 둡니다
 else write_handoff "작업 시작. 아직 변경 없음."; fi
 
 echo
-echo "작업 폴더: $(winpath "$DIR")"
-open_session "$DIR" "$N" "$(winpath "$HF") 작업지시서를 읽고 4장 「다음 할 일」을 진행해"
-echo "이어서 열 때: bash scripts/start.sh open $N"
+print_first "$DIR" "$N" "새 이슈 세션에 줄 첫 지시 (#$N):" "$(winpath "$HF") 작업지시서를 읽고 4장 「다음 할 일」을 진행해."
+echo "이어서 지시할 때: bash scripts/start.sh open $N (새 세션으로: open $N --new)"
 exit 0
