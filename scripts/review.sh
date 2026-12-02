@@ -17,6 +17,8 @@
 #               자기 PR 은 GitHub 이 리뷰를 막아 PR 댓글로 남김 (approve 는 선택 · reject · hold 는 필수)
 #   --merge     승인한 뒤 머지까지 — qa · prod 머지는 이 명령으로만 (Merge commit · 승인 뒤 상태를 다시 읽어 머지 가능일 때만 ·
 #               브랜치 삭제: conflict/ · 이슈 → prod 는 켬 · 이슈 댓글). prod 머지 뒤 태그 · Release 는 release.sh PROD
+#               브랜치를 지우기 전에 작업 폴더 확인(#100): conflict/ 가 체크아웃돼 있거나 미커밋 변경이면 멈춤 ·
+#               prod 머지의 이슈 작업 폴더는 깨끗하면 git worktree remove 후 진행
 #   --dry-run   GitHub 을 바꾸지 않음 — 할 일만 출력
 #   예) bash scripts/review.sh list
 #       bash scripts/review.sh approve qa 41 45 --merge --reason "검수 확인"
@@ -33,7 +35,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 TGTS=() NUMS=() MERGE=0 DRY=0 REASON="" DIALOG=0 DFMT=questions
@@ -55,7 +57,11 @@ case "$CMD" in reject|hold) [ -n "$REASON" ] || die "$CMD 는 사유가 필요�
 [ "${#TGTS[@]}" -gt 0 ] || TGTS=(qa prod)
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"
+# 임시 폴더 정리 (#102) — 남은 백그라운드 작업을 기다리고, 다른 프로세스가 폴더를 잠깐 잡고 있으면(Windows: Device or resource busy)
+# 0.5초 간격으로 다시 지운다. 끝내 못 지우면 주의 한 줄만 낸다. 종료 코드는 바꾸지 않는다.
+rm_tmp() { local i; wait 2>/dev/null; for i in 1 2 3 4 5 6; do rm -rf "$TMP" 2>/dev/null; [ -e "$TMP" ] || return 0; sleep 0.5; done; echo "주의: 임시 폴더를 지우지 못함 $TMP" >&2; }
+trap rm_tmp EXIT
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
 gh_auth_check || exit 2
@@ -214,6 +220,25 @@ if [ "$CMD" = brief ]; then
   : > "$TMP/md"; : > "$TMP/dlg"; : > "$TMP/dlg-schema"; cnt_all=0; cnt_fail=0; cnt_warn=0; cnt_demo=0; summary_t=""
   for t in "${TGTS[@]}"; do
     nums="$(sort -n "$TMP/nums-$t" 2>/dev/null)"
+    # 같은 이슈 · 대상에 conflict/ PR 이 열려 있으면 원 PR 은 뺀다 — conflict PR 머지로 함께 머지된다 (#92)
+    declare -A CONF=() ORIG=() SHA=() DEMO=(); keep=""
+    for n in $nums; do
+      h="" s="" d=""
+      while IFS= read -r l; do case "$l" in head=*) h="${h:-${l#head=}}" ;; sha=*) s="${s:-${l#sha=}}" ;; demo=*) d="${d:-${l#demo=}}" ;; esac; done < "$TMP/pr-$n.kv"
+      SHA[$n]="$s"; DEMO[$n]="$d"
+      [[ "$h" =~ ^conflict/([0-9]+)- ]] && CONF[${BASH_REMATCH[1]}]="$n"
+    done
+    for n in $nums; do
+      h=""; while IFS= read -r l; do case "$l" in head=*) h="${l#head=}"; break ;; esac; done < "$TMP/pr-$n.kv"
+      if [[ "$h" =~ ^issue/([0-9]+)- ]] && [ -n "${CONF[${BASH_REMATCH[1]}]:-}" ]; then ORIG[${BASH_REMATCH[1]}]="$n"; continue; fi
+      keep="$keep${keep:+$'
+'}$n"
+    done
+    nums="$keep"
+    # prod: 함께 열린 PR 끼리 차례 머지 충돌 (시연용 제외) — 커밋이 없으면 가져온다
+    if [ "$t" = prod ]; then
+      for n in $nums; do git cat-file -e "${SHA[$n]}^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null; done
+    fi
     n_t="$(printf '%s\n' "$nums" | grep -c '[0-9]')"
     summary_t="$summary_t${summary_t:+ · }$t ${n_t}건"
     if [ "$t" = qa ]; then { echo "### 🟡 qa · 검수 반영 (${n_t}건)"; echo; } >> "$TMP/md"
@@ -287,6 +312,13 @@ if [ "$CMD" = brief ]; then
       [ "$draft" = true ] && { add_chk "❌ draft"; bad=1; }
       case "$mg" in CONFLICTING) add_chk "❌ 충돌 — conflict/ 임시 브랜치로"; bad=1 ;; UNKNOWN) add_chk "머지 가능 여부 계산 중(GitHub) — 머지할 때 다시 확인" ;; esac
       case "$sec" in *확인\ [1-9]*) add_chk "⚠ 보안 「확인」 항목 — PR 본문의 판단 확인" ;; esac
+      [[ "$head" =~ ^conflict/ ]] && [ -n "$iss" ] && [ -n "${ORIG[$iss]:-}" ] && add_chk "원 PR #${ORIG[$iss]} 은 이 PR 머지로 함께 머지됨"
+      if [ "$t" = prod ] && [ "$demo" != true ]; then
+        for m in $nums; do
+          [ "$m" != "$n" ] && [ "${DEMO[$m]}" != true ] || continue
+          git_after_conflict origin/prod "${SHA[$m]}" "$sha" && { add_chk "⚠ PR #$m 이 먼저 머지되면 충돌 — 머지 순서 확인 · 나중 것은 3.7 순서로 다시"; warn=1; }
+        done
+      fi
       [ "$f_lib" = 1 ] && { add_chk "⚠ 라이브러리 변경"; warn=1; }
       [ "$f_yml" = 1 ] && { add_chk "⚠ 설정 변경"; warn=1; }
       if [ "$f_be" = 1 ]; then
@@ -305,6 +337,7 @@ if [ "$CMD" = brief ]; then
       elif [ "$warn" = 1 ]; then op="🟡 확인 후"; cnt_warn=$((cnt_warn+1))
       else op="🟢 승인 권장"; fi
       ttl="#${iss:-?} ${ititle:-$title}"
+      [ -n "$commits" ] || commits="머지 커밋만 — 기준 받기 · 충돌 해결 (이슈 변경은 이미 $t 에 있음)"
       cut1_v bgc "${bg:-(이슈 본문 없음)}" 160; cm="${commits:-(PR 본문에 변경 목록 없음)}"; cut1_v chg "${cm// ¦ / · }" 160
       cell_v c_t "${ititle:-$title}"; cell_v c_sum "$sum"; cell_v c_bg "$bgc"; cell_v c_chg "$chg"; cell_v c_chk "$chk"
       links="${iss:+https://github.com/$REPO/issues/$iss · }$url (PR #$n)"
@@ -397,6 +430,17 @@ for n in "${PRS[@]}"; do
   if [ "$CMD" = approve ] && [ "$demo" = true ]; then
     echo "#${iss:-?} → $base (PR #$n): 시연용 라벨 PR — 승인 · 머지하지 않음. 정말 반영하려면 사람이 시연용 라벨을 뗀 뒤 다시 브리핑 (지침 3.10)" >&2; fail=1; continue
   fi
+  # 소스 브랜치를 지우는 머지면 작업 폴더 확인 (#100) — conflict/ 체크아웃 · 미커밋 변경이면 승인 전에 멈춤
+  DEL=(); WTG=0; IB=""
+  if [ "$CMD" = approve ] && [ "$MERGE" = 1 ]; then
+    case "$hr" in conflict/*) DEL=(--delete-branch) ;; issue/*) [ "$base" = prod ] && DEL=(--delete-branch) ;; esac
+  fi
+  if [ "${#DEL[@]}" -gt 0 ]; then
+    WTG=1; case "$hr" in conflict/*) IB="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/${iss:-x}-*" 2>/dev/null | sed 's#^origin/##')"
+                                     [ "$(printf '%s' "$IB" | grep -c .)" = 1 ] || IB="" ;; esac
+    gh_wt_guard "$([ "$DRY" = 1 ] && echo plan || echo check)" "$hr" "$IB" \
+      || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
+  fi
   if [ "$DRY" = 1 ]; then echo "[--dry-run] #${iss:-?} → $base (PR #$n) · $title · $(case "$CMD" in approve) echo "승인$([ "$MERGE" = 1 ] && echo ' · 머지')" ;; reject) echo 취소 ;; hold) echo 보류 ;; esac)$WHY"; continue; fi
   if [ "$CMD" = reject ]; then
     # 리뷰 의견 칸(Request changes)에 사유 → 닫기. 자기 PR 은 GitHub 이 리뷰를 막아 닫기 댓글로
@@ -435,7 +479,8 @@ for n in "${PRS[@]}"; do
     done
     [ "$now" = "$sha" ] || { echo "#${iss:-?} → $base (PR #$n): 승인 뒤 새 커밋이 들어옴 — 머지하지 않음 (다시 브리핑)" >&2; fail=1; continue; }
     [ "$mg" = MERGEABLE ] || { echo "#${iss:-?} → $base (PR #$n): 머지할 수 없는 상태($mg) — 보고하고 멈춤 (충돌이면 conflict/ 임시 브랜치로)" >&2; fail=1; continue; }
-    DEL=(); case "$hr" in conflict/*) DEL=(--delete-branch) ;; issue/*) [ "$base" = prod ] && DEL=(--delete-branch) ;; esac
+    [ "$WTG" = 0 ] || gh_wt_guard apply "$hr" "$IB" \
+      || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
     gh_ pr merge "$n" --merge --match-head-commit "$sha" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" \
       || { cat "$TMP/merge.err" >&2; echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤" >&2; fail=1; continue; }
     [ -z "$iss" ] || gh_ issue comment "$iss" --body "#$iss → $base 머지 (PR #$n · $hr) — 릴리스 담당 승인 ($ME · $NOW)$WHY$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
