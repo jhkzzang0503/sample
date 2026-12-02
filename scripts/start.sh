@@ -64,6 +64,22 @@ MAIN="$(cd "$(dirname "$COMMON")" && pwd)"            # 원래 레포 폴더 (wo
 WTBASE="${WORKTREE_DIR:-$(dirname "$MAIN")/ax-wt}"
 winpath() { cygpath -w "$1" 2>/dev/null || printf '%s' "$1"; }
 
+# 원래 레포 폴더를 최신 origin/prod 로 맞춘다 — 이슈 세션이 거기서 읽는 AGENTS.md · 지침이 옛것이 아니게 (#101).
+# prod 브랜치 · 추적 파일 미커밋 변경 없음 · fast-forward 가능할 때만. 아니면 바꾸지 않고 경고만(진행은 계속). 추적 안 된 파일은 그대로.
+sync_main() {
+  local cur old new
+  old="$(git -C "$MAIN" rev-parse --short=9 HEAD 2>/dev/null)" || return 0
+  new="$(git -C "$MAIN" rev-parse --short=9 origin/prod 2>/dev/null)" || return 0
+  [ "$old" = "$new" ] && return 0
+  cur="$(git -C "$MAIN" branch --show-current 2>/dev/null)"
+  if [ "$cur" != prod ]; then echo "주의: 원래 레포 폴더가 prod 가 아니라(${cur:-detached}) 최신 prod 로 맞추지 않습니다 — 지침이 옛것일 수 있음" >&2; return 0; fi
+  if [ -n "$(git -C "$MAIN" status --porcelain --untracked-files=no)" ]; then echo "주의: 원래 레포 폴더에 커밋하지 않은 변경이 있어 최신 prod 로 맞추지 않습니다 (prod $old · origin/prod $new)" >&2; return 0; fi
+  if ! git -C "$MAIN" merge-base --is-ancestor HEAD origin/prod; then echo "주의: 원래 레포 폴더 prod 가 origin/prod 와 갈라져 맞추지 않습니다 (prod $old · origin/prod $new)" >&2; return 0; fi
+  if [ "$DRY" = 1 ]; then echo "[--dry-run] 원래 레포 폴더: prod $old → $new (맞출 예정)"; return 0; fi
+  git -C "$MAIN" merge --quiet --ff-only origin/prod >/dev/null 2>&1 || { echo "주의: 원래 레포 폴더를 최신 prod 로 맞추지 못했습니다 (prod $old · origin/prod $new)" >&2; return 0; }
+  echo "원래 레포 폴더: prod $old → $new"
+}
+
 # 원래 세션 ID — 없으면 자리표시 (세션을 만드는 AI 가 자기 세션 ID 로 채운다)
 FROMV="${FROM:-<원래 세션 ID — 이 지시를 주는 세션이 채움>}"
 
@@ -119,6 +135,7 @@ EOF
 
 if [ "$MODE" = open ]; then
   git worktree prune 2>/dev/null
+  git fetch --quiet origin 2>/dev/null && sync_main
   DIR="$WTBASE/$N"; B=""
   if [ ! -d "$DIR" ]; then
     B="$(git for-each-ref --format='%(refname:short)' "refs/heads/issue/$N-*" | head -1)"
@@ -150,6 +167,7 @@ fi
 git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
 git rev-parse --verify --quiet origin/prod >/dev/null || die "origin/prod 를 찾을 수 없습니다"
 BASE_SHA="$(git rev-parse --short=9 origin/prod)"
+sync_main
 if [ "$WT" = 0 ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   die "이 폴더에 커밋하지 않은 변경이 있습니다 — 작업 폴더(worktree)로 시작하거나 정리 후 다시" 1
 fi
