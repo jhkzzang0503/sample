@@ -2,11 +2,6 @@ import { FormEvent, useEffect, useState } from 'react';
 import { createPost, deletePost, listPosts, Post } from './api';
 import { formatDate } from './formatDate';
 
-// 제목은 100자까지 (#133). 서버와 같게 코드포인트로 센다 — 한글 · 이모지도 한 글자.
-const TITLE_MAX = 100;
-const countChars = (s: string) => Array.from(s).length;
-const cutChars = (s: string, max: number) => Array.from(s).slice(0, max).join('');
-
 /** 페이지 버튼 번호 (0부터). 처음 · 끝 · 현재 ±2 만 보이고 사이는 '…' (#134). */
 function pageItems(current: number, total: number): (number | '…')[] {
   const items: (number | '…')[] = [];
@@ -16,6 +11,11 @@ function pageItems(current: number, total: number): (number | '…')[] {
   }
   return items;
 }
+
+// 제목은 100자까지 (#133). 서버와 같게 코드포인트로 센다 — 한글 · 이모지도 한 글자.
+const TITLE_MAX = 100;
+const countChars = (s: string) => Array.from(s).length;
+const cutChars = (s: string, max: number) => Array.from(s).slice(0, max).join('');
 
 export default function App() {
   const [posts, setPosts] = useState<Post[]>([]);
