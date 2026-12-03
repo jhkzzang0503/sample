@@ -55,7 +55,11 @@ case "$CMD" in reject|hold) [ -n "$REASON" ] || die "$CMD 는 사유가 필요�
 [ "${#TGTS[@]}" -gt 0 ] || TGTS=(qa prod)
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"
+# 임시 폴더 정리 (#102) — 남은 백그라운드 작업을 기다리고, 다른 프로세스가 폴더를 잠깐 잡고 있으면(Windows: Device or resource busy)
+# 0.5초 간격으로 다시 지운다. 끝내 못 지우면 주의 한 줄만 낸다. 종료 코드는 바꾸지 않는다.
+rm_tmp() { local i; wait 2>/dev/null; for i in 1 2 3 4 5 6; do rm -rf "$TMP" 2>/dev/null; [ -e "$TMP" ] || return 0; sleep 0.5; done; echo "주의: 임시 폴더를 지우지 못함 $TMP" >&2; }
+trap rm_tmp EXIT
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
 gh_auth_check || exit 2
