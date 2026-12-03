@@ -1,7 +1,7 @@
 package demo.board;
 
 import jakarta.validation.Valid;
-import java.util.List;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -23,10 +24,22 @@ public class PostController {
         this.posts = posts;
     }
 
-    /** 목록. 페이지 나누기는 일부러 없다 — 시연 이슈로 남겨 둔다. */
+    static final int MAX_SIZE = 50;
+
+    /**
+     * 목록 한 페이지 (#134). 최신 글부터, page 는 0부터, size 는 1~50.
+     * page · size 없이 부르면 첫 10개. 마지막 페이지를 넘는 page 는 빈 목록.
+     */
     @GetMapping
-    public List<Post> list() {
-        return posts.findAllByOrderByIdDesc();
+    public PostPage list(@RequestParam(defaultValue = "0") int page,
+                         @RequestParam(defaultValue = "10") int size) {
+        if (page < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 는 0 이상이어야 합니다");
+        }
+        if (size < 1 || size > MAX_SIZE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 는 1~" + MAX_SIZE + " 이어야 합니다");
+        }
+        return PostPage.of(posts.findAllByOrderByIdDesc(PageRequest.of(page, size)));
     }
 
     @GetMapping("/{id}")

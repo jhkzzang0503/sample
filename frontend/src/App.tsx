@@ -2,6 +2,16 @@ import { FormEvent, useEffect, useState } from 'react';
 import { createPost, deletePost, listPosts, Post } from './api';
 import { formatDate } from './formatDate';
 
+/** 페이지 버튼 번호 (0부터). 처음 · 끝 · 현재 ±2 만 보이고 사이는 '…' (#134). */
+function pageItems(current: number, total: number): (number | '…')[] {
+  const items: (number | '…')[] = [];
+  for (let i = 0; i < total; i++) {
+    if (i === 0 || i === total - 1 || Math.abs(i - current) <= 2) items.push(i);
+    else if (items[items.length - 1] !== '…') items.push('…');
+  }
+  return items;
+}
+
 // 제목은 100자까지 (#133). 서버와 같게 코드포인트로 센다 — 한글 · 이모지도 한 글자.
 const TITLE_MAX = 100;
 const countChars = (s: string) => Array.from(s).length;
@@ -9,12 +19,25 @@ const cutChars = (s: string, max: number) => Array.from(s).slice(0, max).join(''
 
 export default function App() {
   const [posts, setPosts] = useState<Post[]>([]);
+  const [page, setPage] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+  const [loaded, setLoaded] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState({ title: '', content: '', author: '' });
 
-  const load = () => listPosts().then(setPosts).catch((e) => setError(e.message));
-  useEffect(() => { load(); }, []);
+  // 마지막 페이지를 넘으면(글을 지워 페이지가 줄었을 때) 마지막 페이지로 돌아간다
+  const load = (p: number = page): Promise<void> =>
+    listPosts(p)
+      .then((r): Promise<void> | void => {
+        if (r.content.length === 0 && r.totalPages > 0 && p >= r.totalPages) return load(r.totalPages - 1);
+        setPosts(r.content);
+        setPage(r.page);
+        setTotalPages(r.totalPages);
+        setLoaded(true);
+      })
+      .catch((e) => setError(e.message));
+  useEffect(() => { load(0); }, []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -22,7 +45,7 @@ export default function App() {
     try {
       await createPost(form);
       setForm({ title: '', content: '', author: form.author });
-      load();
+      load(0); // 새 글은 첫 페이지 맨 위
     } catch (err) {
       setError((err as Error).message);
     }
@@ -50,6 +73,8 @@ export default function App() {
         {error && <p className="error">{error}</p>}
       </form>
 
+      {loaded && posts.length === 0 && <p className="empty">글이 없습니다</p>}
+
       <ul className="list">
         {posts.map((p) => (
           <li key={p.id} className="card">
@@ -64,6 +89,20 @@ export default function App() {
           </li>
         ))}
       </ul>
+
+      {totalPages > 0 && (
+        <nav className="pager">
+          <button className="page" disabled={page === 0} onClick={() => load(page - 1)}>이전</button>
+          {pageItems(page, totalPages).map((it, i) =>
+            it === '…' ? (
+              <span key={`gap${i}`} className="gap">…</span>
+            ) : (
+              <button key={it} className={it === page ? 'page current' : 'page'} onClick={() => load(it)}>{it + 1}</button>
+            ),
+          )}
+          <button className="page" disabled={page >= totalPages - 1} onClick={() => load(page + 1)}>다음</button>
+        </nav>
+      )}
     </main>
   );
 }
