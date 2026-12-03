@@ -106,3 +106,16 @@ git_after_conflict() {
   git merge-tree --write-tree --name-only "$m" "$c" >/dev/null 2>&1
   case $? in 1) return 0 ;; 0) return 1 ;; *) return 2 ;; esac
 }
+
+# prod 에 머지됐지만 PROD- 태그가 없는 이슈 (#165) — 브리핑 참고용. 릴리스를 권하지 않는다(규칙은 그대로 · 운영 범위는 릴리스 담당이 정함).
+#   gh_prod_untagged — 마지막 PROD- 태그 이후 origin/prod 에 들어온 이슈 번호를 「#1 #2」로 출력 (없거나 PROD- 태그가 아직 없으면 아무것도 출력하지 않음)
+#   prod 로 머지된 이슈 = 커밋 제목이 #번호 로 시작하는 비머지 커밋. 원격은 origin 의 prod · 태그를 본다(로컬 태그가 없으면 가져옴).
+gh_prod_untagged() {
+  local last
+  git fetch --quiet origin prod 2>/dev/null || true
+  git rev-parse --verify --quiet origin/prod >/dev/null || return 0
+  last="$(git ls-remote --tags --refs origin 'refs/tags/PROD-*' 2>/dev/null | sed 's#.*refs/tags/##' | grep -E '^PROD-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
+  [ -n "$last" ] || return 0
+  git rev-parse --verify --quiet "refs/tags/$last" >/dev/null || git fetch --quiet origin "refs/tags/$last:refs/tags/$last" 2>/dev/null || return 0
+  git log --no-merges --format=%s "$last..origin/prod" | grep -oE '^#[0-9]+' | sort -u -t'#' -k2,2n | tr '\n' ' ' | sed 's/ $//' || true
+}

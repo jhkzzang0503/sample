@@ -14,8 +14,9 @@
 #       bash scripts/pr.sh issue/3-title-limit 3 qa                         (qa PR 만 · 머지는 릴리스 담당)
 #       bash scripts/pr.sh issue/3-title-limit 3 qa --temp conflict/3-qa
 #
-# qa 빌드 확인 (#56): PR 을 초안으로 올리고 GitHub 가 계산한 머지 결과(refs/pull/N/merge)를 BE · FE 둘 다 빌드 → 통과하면 초안 해제:
-#   실패 · 충돌이면 초안으로 두고 멈춤 (브리핑에 ❌ draft). 레포 밖 임시 폴더에 빌드 · build/ 는 건드리지 않음
+# qa 빌드 확인 (#56 · #165): PR 을 초안으로 올리고 GitHub 가 계산한 머지 결과(refs/pull/N/merge)를 「깨지는지」만 빠르게 검사 → 통과하면 초안 해제:
+#   바뀐 쪽만 — BE 바뀜 compileJava · FE 바뀜 tsc --incremental · 문서 · 스크립트만이면 건너뜀 (scripts/check-build.sh · 레포 밖 고정 검사 폴더 재사용)
+#   실패 · 충돌이면 초안으로 두고 멈춤 (브리핑에 ❌ draft). 배포용 전체 빌드는 release.sh 에서만 · build/ 는 건드리지 않음
 # prod PR 사전 확인 (PR 을 만들기 전): ① 이슈 브랜치(issue/…)가 최신 QAS- 태그에 들어 있어야 함 (핫픽스는 해당 없음)
 #   ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않고 멈춤
 #   → 충돌이면 지침 3.7 순서: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod
@@ -92,7 +93,7 @@ fi
 # 이슈 브랜치만 빌드하거나 로컬에서 머지해 빌드하면, 서버가 실제로 만드는 머지 결과의 깨짐을 못 본다
 # (#53: 같은 변경이 prod 를 거쳐 다시 들어와 GitHub 머지에서 테스트가 두 번 들어감 — 로컬 git 머지는 멀쩡했음).
 BUILDLINE=""
-if [ "$TGT" = qa ] && [ "$DRY" = 1 ]; then BUILDLINE="빌드 확인: qa 머지 결과 · 전체(BE · FE) (--dry-run 이라 빌드하지 않음)"; echo "$BUILDLINE"; fi
+if [ "$TGT" = qa ] && [ "$DRY" = 1 ]; then BUILDLINE="빌드 확인: qa 머지 결과 · 바뀐 쪽만 (--dry-run 이라 검사하지 않음)"; echo "$BUILDLINE"; fi
 
 # ---- 3. PR 내용 ----
 REMOVE=0
@@ -173,9 +174,10 @@ if [ "$TGT" = qa ]; then
     note "PR #$PRN ($SRC → qa) 초안 · qa 와 충돌 — conflict/$N-qa 임시 브랜치로 (지침 3.4)"
     echo "빌드 확인: qa 와 충돌 — PR 은 초안으로 둠 · conflict/$N-qa 임시 브랜치로" >&2; exit 1
   fi
-  echo "[빌드 확인] PR #$PRN 의 qa 머지 결과(GitHub 계산 · refs/pull/$PRN/merge) · 전체(BE · FE) → 임시 폴더"
-  if OUT_DIR="$TMP/build" bash "$HERE/build.sh" "refs/pull/$PRN/merge" > "$TMP/build.log" 2>&1; then
-    BUILDLINE="빌드 확인: qa 머지 결과 · 전체(BE · FE) 성공"; echo "$BUILDLINE"
+  echo "[빌드 확인] PR #$PRN 의 qa 머지 결과(GitHub 계산 · refs/pull/$PRN/merge) · 바뀐 쪽만 → 고정 검사 폴더"
+  if bash "$HERE/check-build.sh" "refs/pull/$PRN/merge" origin/qa > "$TMP/build.log" 2>&1; then
+    cat "$TMP/build.log"
+    BUILDLINE="빌드 확인: qa 머지 결과 · $(tail -1 "$TMP/build.log" | sed 's/^검사 결과: //')"; echo "$BUILDLINE"
     printf '%s\n- %s\n' "$DESC" "$BUILDLINE" > "$TMP/body.md"
     gh_ pr edit "$PRN" --body-file "$TMP/body.md" >/dev/null || echo "주의: PR 본문 갱신 실패" >&2
     gh_ pr ready "$PRN" >/dev/null || echo "주의: 초안 해제 실패" >&2
