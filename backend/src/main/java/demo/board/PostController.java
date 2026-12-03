@@ -1,6 +1,7 @@
 package demo.board;
 
 import jakarta.validation.Valid;
+import java.util.Map;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -40,6 +41,12 @@ public class PostController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 는 1~" + MAX_SIZE + " 이어야 합니다");
         }
         return PostPage.of(posts.findAllByOrderByIdDesc(PageRequest.of(page, size)));
+    }
+
+    /** 전체 글 수. */
+    @GetMapping("/count")
+    public Map<String, Long> count() {
+        return Map.of("count", posts.count());
     }
 
     @GetMapping("/{id}")
