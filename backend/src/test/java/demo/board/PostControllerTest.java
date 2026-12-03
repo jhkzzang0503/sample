@@ -1,5 +1,6 @@
 package demo.board;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -123,6 +124,23 @@ class PostControllerTest {
     }
 
     @Test
+    void 글_개수는_쓰면_늘고_지우면_준다() throws Exception {
+        long before = posts.count();
+        mvc.perform(get("/api/posts/count")).andExpect(status().isOk()).andExpect(jsonPath("$.count").value(before));
+
+        Post saved = posts.save(new Post("개수 확인", "내용", "개발자"));
+        mvc.perform(get("/api/posts/count")).andExpect(jsonPath("$.count").value(before + 1));
+
+        mvc.perform(delete("/api/posts/" + saved.getId())).andExpect(status().isNoContent());
+        mvc.perform(get("/api/posts/count")).andExpect(jsonPath("$.count").value(before));
+    }
+
+    @Test
+    void 없는_글은_404() throws Exception {
+        mvc.perform(get("/api/posts/999999")).andExpect(status().isNotFound());
+    }
+
+    @Test
     void 제목_작성자_앞뒤_공백은_지운다() throws Exception {
         mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"title\":\"  첫  글  \",\"content\":\"내용\",\"author\":\" 개발자 \"}"))
@@ -142,6 +160,40 @@ class PostControllerTest {
     void 빈_제목은_400() throws Exception {
         mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"title\":\"\",\"content\":\"내용\",\"author\":\"개발자\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    private static String body(String title) {
+        return "{\"title\":\"" + title + "\",\"content\":\"내용\",\"author\":\"개발자\"}";
+    }
+
+    @Test
+    void 제목_100자는_저장된다() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("가".repeat(100))))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void 제목_101자는_400과_안내() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("가".repeat(101))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("제목은 100자 이하로 입력하세요"));
+    }
+
+    @Test
+    void 앞뒤_공백은_지운_뒤_센다() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("  " + "a".repeat(100) + "  ")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.title").value("a".repeat(100)));
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("  " + "a".repeat(101) + "  ")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 이모지도_한_글자로_센다() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("😀".repeat(100))))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("😀".repeat(101))))
                 .andExpect(status().isBadRequest());
     }
 }
