@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# 릴리스 한 번에 — QAS: 태그 → 빌드 → Release 기록 → 포함 이슈 댓글
-#                  PROD: 범위 이슈가 prod 에 머지됐는지 확인 → 태그 → 빌드 → Release 기록 → 이슈 닫기
+# 릴리스 한 번에 — QAS: 빌드 → (성공하면) 태그 → Release 기록 → 포함 이슈 댓글
+#                  PROD: 범위 이슈가 prod 에 머지됐는지 확인 → 빌드 → (성공하면) 태그 → Release 기록 → 이슈 닫기
+#   빌드가 실패하면 태그를 만들지 않고, 오류가 난 파일을 바꾼 이슈 번호를 보여 준다 (#165).
 #                        (prod PR · 머지는 하지 않는다 — 릴리스 담당이 「PR 브리핑해」 → review.sh approve --merge 로 먼저)
 # AI 작업 지침(docs/ai-work-guide.md) 3.5 · 3.7 · 6장을 그대로 실행한다.
 #
@@ -26,7 +27,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
 
 KIND="" DAY="" DRY=0 NUMS=()
 while [ $# -gt 0 ]; do
@@ -59,6 +60,21 @@ lasttag() { git ls-remote --tags --refs origin "refs/tags/$1-*" | sed 's#.*refs/
 fetchtag() { [ -z "$1" ] || git fetch --quiet origin "refs/tags/$1:refs/tags/$1" 2>/dev/null || git rev-parse --verify --quiet "refs/tags/$1" >/dev/null || die "태그 $1 를 가져오지 못했습니다"; }
 issues() { git log --no-merges --format=%s "$1" | grep -oE '^#[0-9]+' | tr -d '#' | sort -nu | tr '\n' ' ' | sed 's/ $//'; }
 PREV="$(lasttag "$KIND")"; fetchtag "$PREV"
+
+# 빌드 로그에서 오류가 난 소스 파일을 찾아, 그 파일을 바꾼 이슈 번호(커밋 제목의 #번호)를 보여 준다 (범위: 직전 태그 이후)
+blame_issues() {
+  local log="$1" range="$2" f files hit
+  tr '\\' '/' < "$log" > "$log.n"; log="$log.n"   # Windows 경로(\)를 / 로
+  files="$( { grep -oE '(backend|frontend)/src/[^ :()]+\.(java|tsx?|css)' "$log"
+              grep -oE '(^|[ /])src/[^ :(]+\.tsx?\(' "$log" | sed -E 's#^[ /]##; s#\($##; s#^#frontend/#'
+            } | sort -u)"
+  [ -n "$files" ] || { echo "  (로그에서 오류 파일을 찾지 못함 — 빌드 로그를 보고 직접 확인)"; return 0; }
+  while IFS= read -r f; do
+    hit="$(git log --no-merges --format=%s "$range" -- "$f" 2>/dev/null | grep -oE '^#[0-9]+' | sort -u | tr '\n' ' ')"
+    echo "  $f ← ${hit:-(범위 안에서 #번호 커밋 없음)}"
+  done <<<"$files"
+  return 0
+}
 
 # ---- 1. 확인 (아무것도 바꾸기 전) ----
 BRANCHES=()
@@ -105,7 +121,7 @@ if [ "$DRY" = 1 ]; then
     LEFT=""; for x in $OUT; do case " $INC " in *" $x "*) ;; *) LEFT="$LEFT #$x" ;; esac; done
     echo "빠짐(qa 에만 있음):${LEFT:- 없음}"
   fi
-  echo "[--dry-run] 다음 태그: $(bash "$HERE/next-tag.sh" "$KIND" "$DAY" 2>/dev/null) · 빌드 → build/$ENV · Release 기록 · 이슈 $([ "$KIND" = PROD ] && echo 닫기 || echo 댓글)"
+  echo "[--dry-run] 다음 태그: $(bash "$HERE/next-tag.sh" "$KIND" "$DAY" 2>/dev/null) · 빌드(태그 전) → build/$ENV · 성공하면 태그 · Release 기록 · 이슈 $([ "$KIND" = PROD ] && echo 닫기 || echo 댓글)"
   exit 0
 fi
 
@@ -122,25 +138,30 @@ if [ "$KIND" = PROD ]; then
   for x in $OUT; do case " $INC " in *" $x "*) ;; *) LEFT="$LEFT #$x" ;; esac; done
 fi
 
-# ---- 3. 태그 ----
+# ---- 3. 빌드 (태그 전 · #165) — 깨끗한 전체 빌드가 성공해야 태그를 만든다. 실패하면 태그 없음 ----
+COMMIT="$(git rev-parse "origin/$BR")"
+PLAN="$(bash "$HERE/next-tag.sh" "$KIND" "$DAY" 2>/dev/null)" || die "다음 태그 번호를 정하지 못했습니다"
+echo "[빌드] origin/$BR @ ${COMMIT:0:8} (태그 전 · 성공하면 $PLAN) → build/$ENV"
+if ! BUILD_ENV="$ENV" BUILD_LABEL="$PLAN" bash "$HERE/build.sh" "$COMMIT" > "$TMP/build.log" 2>&1; then
+  tail -30 "$TMP/build.log" >&2
+  echo "오류가 난 파일을 바꾼 이슈:" >&2
+  blame_issues "$TMP/build.log" "${PREV:+$PREV..}$COMMIT" >&2
+  die "빌드 실패 — 태그를 만들지 않았습니다 (고친 뒤 다시 · 위 이슈 확인)" 1
+fi
+
+# ---- 4. 태그 (빌드한 커밋 그대로 · 그사이 qa · prod 가 움직였으면 태그하지 않음) ----
 INCLINE=""
 for n in $INC; do
   t="$(gh_ issue view "$n" --json title --jq .title 2>/dev/null)" || t=""
   INCLINE="$INCLINE${INCLINE:+, }#$n${t:+ $t}${PRNO[$n]:+ (PR #${PRNO[$n]})}"
 done
 printf '%s\n\n포함: %s\n' "$KIND 릴리스 ($DAY)" "$INCLINE" > "$TMP/tagmsg.txt"
-bash "$HERE/next-tag.sh" "$KIND" "$DAY" --create -F "$TMP/tagmsg.txt" --push | tee "$TMP/tag.txt"; rc="${PIPESTATUS[0]}"
-[ "$rc" = 0 ] || die "태그 생성 · push 실패 (종료 코드 $rc)" 1
+bash "$HERE/next-tag.sh" "$KIND" "$DAY" --create --commit "$COMMIT" -F "$TMP/tagmsg.txt" --push | tee "$TMP/tag.txt"; rc="${PIPESTATUS[0]}"
+[ "$rc" = 0 ] || die "태그 생성 · push 실패 (종료 코드 $rc) — 빌드는 끝남" 1
 TAG="$(sed -n 's/^태그 생성: \([A-Z]*-[0-9]*-[0-9]*\) .*/\1/p' "$TMP/tag.txt")"
 [ -n "$TAG" ] || die "만든 태그 이름을 읽지 못했습니다"
+[ "$TAG" = "$PLAN" ] || echo "주의: 태그 번호가 예상($PLAN)과 다릅니다 — build-info 의 ref 는 $PLAN, 태그는 $TAG" >&2
 SHA8="$(git rev-parse --short=8 "$TAG^{commit}")"
-
-# ---- 4. 빌드 ----
-echo "[빌드] $TAG → build/$ENV"
-if ! bash "$HERE/build.sh" "$TAG" > "$TMP/build.log" 2>&1; then
-  tail -30 "$TMP/build.log" >&2
-  die "빌드 실패 — 태그 $TAG 는 남아 있음 (지우지 않음 · 고친 뒤 새 번호로)" 1
-fi
 OUTD="$MAIN/build/$ENV"
 grep -q "commit=$(git rev-parse "$TAG^{commit}")" "$OUTD/build-info.txt" 2>/dev/null || die "빌드 결과의 커밋이 태그와 다릅니다 ($OUTD/build-info.txt)" 1
 art() { local f="$OUTD/$1" s; s="$(grep -E "[ *]$1\$" "$OUTD/SHA256SUMS.txt" | cut -d' ' -f1)"

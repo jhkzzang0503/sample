@@ -5,6 +5,8 @@
 #   bash scripts/build.sh <브랜치 또는 태그>      dev → build/dev/ · QAS-* → build/qas/ · PROD-* → build/prod/
 #   OUT_DIR=<폴더> bash scripts/build.sh <브랜치>   결과 폴더 지정 (qa 빌드 확인용 · build/ 를 건드리지 않음)
 #   bash scripts/build.sh refs/pull/<PR 번호>/merge   GitHub 가 계산한 PR 머지 결과를 빌드 (qa 빌드 확인 · #56)
+#   bash scripts/build.sh <커밋 40자리>   태그를 만들기 전에 그 커밋을 빌드 (release.sh · #165 — 성공해야 태그)
+#   BUILD_ENV=<qas|prod>   결과 폴더 종류를 지정 (커밋으로 빌드할 때) · BUILD_LABEL=<이름>   build-info 의 ref (예: 만들 태그 이름)
 #   --be · --fe   한쪽만 빌드
 #
 # 로컬 브랜치를 바꾸지 않는다(git checkout 하지 않음). push 되지 않은 커밋은 빌드되지 않는다.
@@ -21,7 +23,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 REF="" BE=1 FE=1
 while [ $# -gt 0 ]; do
@@ -38,6 +40,7 @@ done
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git 레포 안에서 실행하세요"
 MAIN="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" && pwd)"   # 원래 레포 폴더
 case "$REF" in QAS-*) ENV=qas ;; PROD-*) ENV=prod ;; *) ENV=dev ;; esac
+case "${BUILD_ENV:-}" in ""|dev|qas|prod) ENV="${BUILD_ENV:-$ENV}" ;; *) die "BUILD_ENV 는 dev · qas · prod: $BUILD_ENV" ;; esac
 OUT="${OUT_DIR:-$MAIN/build/$ENV}"
 
 git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
@@ -45,6 +48,7 @@ git fetch --quiet --tags origin 2>/dev/null || true
 if [ "${REF#refs/}" != "$REF" ]; then   # refs/pull/N/merge 등 — 서버가 계산한 ref 를 가져와 빌드
   git fetch --quiet origin "+$REF:refs/build-check/head" || die "origin 에서 $REF 를 가져오지 못했습니다"
   SRC="refs/build-check/head"
+elif [[ "$REF" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$REF^{commit}" 2>/dev/null; then SRC="$REF"
 elif git rev-parse --verify --quiet "refs/tags/$REF" >/dev/null; then SRC="refs/tags/$REF"
 elif git rev-parse --verify --quiet "origin/$REF" >/dev/null; then SRC="origin/$REF"
 else die "origin 에 $REF 브랜치 · 태그가 없습니다 (push 했는지 확인)"; fi
@@ -71,7 +75,7 @@ fi
 
 {
   echo "env=$ENV"
-  echo "ref=$REF"
+  echo "ref=${BUILD_LABEL:-$REF}"
   echo "commit=$COMMIT"
   echo "builtAt=$(date '+%Y-%m-%dT%H:%M:%S%z')"
   echo "java=$(java -version 2>&1 | head -1)"

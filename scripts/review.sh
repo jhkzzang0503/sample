@@ -395,6 +395,11 @@ if [ "$CMD" = brief ]; then
   if [ "$DIALOG" = 1 ]; then [ "$DFMT" = schema ] && cat "$TMP/dlg-schema" 2>/dev/null || cat "$TMP/dlg"; exit 0; fi
   echo "## 📋 PR 브리핑 · $(date '+%Y-%m-%d %H:%M')"
   echo "> $summary_t · 검사 실패·보류 $cnt_fail · 확인 필요 $cnt_warn · 시연용 $cnt_demo · 승인 권장 $((cnt_all-cnt_fail-cnt_warn-cnt_demo))"
+  # 참고 한 줄 (#165) — prod 머지 · PROD 태그 없음 (해당 있을 때만 · 릴리스를 권하지 않음)
+  case " ${TGTS[*]} " in *" prod "*)
+    UT="$(gh_prod_untagged)"
+    [ -z "$UT" ] || echo "> ℹ 참고 — prod 머지 · PROD 태그 없음: $UT (운영 범위는 릴리스 담당이 지정 · 지침 3.10)" ;;
+  esac
   echo
   cat "$TMP/md"
   exit 0
