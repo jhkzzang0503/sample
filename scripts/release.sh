@@ -47,7 +47,11 @@ DAY="${DAY:-$(date +%Y%m%d)}"
 git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 MAIN="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" && pwd)"
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"
+# 임시 폴더 정리 (#102) — 남은 백그라운드 작업을 기다리고, 다른 프로세스가 폴더를 잠깐 잡고 있으면(Windows: Device or resource busy)
+# 0.5초 간격으로 다시 지운다. 끝내 못 지우면 주의 한 줄만 낸다. 종료 코드는 바꾸지 않는다.
+rm_tmp() { local i; wait 2>/dev/null; for i in 1 2 3 4 5 6; do rm -rf "$TMP" 2>/dev/null; [ -e "$TMP" ] || return 0; sleep 0.5; done; echo "주의: 임시 폴더를 지우지 못함 $TMP" >&2; }
+trap rm_tmp EXIT
 case "$KIND" in QAS) BR=qa; ENV=qas; PREVWORD="직전 검수" ;; PROD) BR=prod; ENV=prod; PREVWORD="직전 운영" ;; esac
 
 git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
