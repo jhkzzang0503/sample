@@ -8,6 +8,7 @@
 1. [`README.md`](README.md) — 무엇을 하는 레포인가 · 실행 방법
 2. 이 파일 — 작업 환경과 규칙
 3. 작업별 정본 — 형상관리 · 이슈 · 일정 · 진척 · 빌드는 [`docs/ai-work-guide.md`](docs/ai-work-guide.md), 보안은 [`docs/secure-coding.md`](docs/secure-coding.md) — 코드를 만들거나 고칠 때 항상. 사람용 설명은 GitHub 위키(정책 0~9장).
+4. sample 레포 운영 — 목적 · 내부망 회신 반영 · 시연 준비(sample2) · 지침 변경은 운영까지 · 규칙은 레포에: [`docs/ai-work-guide.md`](docs/ai-work-guide.md) 11장.
 
 ## 작업 환경
 
