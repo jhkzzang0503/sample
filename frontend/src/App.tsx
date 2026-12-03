@@ -12,6 +12,11 @@ function pageItems(current: number, total: number): (number | '…')[] {
   return items;
 }
 
+// 제목은 100자까지 (#133). 서버와 같게 코드포인트로 센다 — 한글 · 이모지도 한 글자.
+const TITLE_MAX = 100;
+const countChars = (s: string) => Array.from(s).length;
+const cutChars = (s: string, max: number) => Array.from(s).slice(0, max).join('');
+
 export default function App() {
   const [posts, setPosts] = useState<Post[]>([]);
   const [page, setPage] = useState(0);
@@ -56,7 +61,10 @@ export default function App() {
       <h1>게시판</h1>
 
       <form onSubmit={submit} className="card">
-        <input placeholder="제목" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+        <div className="field">
+          <input placeholder="제목" value={form.title} onChange={(e) => setForm({ ...form, title: cutChars(e.target.value, TITLE_MAX) })} />
+          <span className="counter">{TITLE_MAX - countChars(form.title)}자 남음</span>
+        </div>
         <textarea placeholder="내용" rows={3} value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} />
         <div className="row">
           <input placeholder="작성자" value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} />

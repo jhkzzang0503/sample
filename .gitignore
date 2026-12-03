@@ -24,3 +24,6 @@ build/
 
 # 무설치 도구 (공유 폴더 tools.zip 을 풀어 둠 · scripts/use-tools.sh)
 tools/
+
+# 요청서 접수함 (「요청서 접수해」가 docs/requests/ 로 옮긴다 · 지침 10.2)
+docs/requests/inbox/
