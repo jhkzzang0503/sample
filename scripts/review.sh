@@ -214,6 +214,25 @@ if [ "$CMD" = brief ]; then
   : > "$TMP/md"; : > "$TMP/dlg"; : > "$TMP/dlg-schema"; cnt_all=0; cnt_fail=0; cnt_warn=0; cnt_demo=0; summary_t=""
   for t in "${TGTS[@]}"; do
     nums="$(sort -n "$TMP/nums-$t" 2>/dev/null)"
+    # 같은 이슈 · 대상에 conflict/ PR 이 열려 있으면 원 PR 은 뺀다 — conflict PR 머지로 함께 머지된다 (#92)
+    declare -A CONF=() ORIG=() SHA=() DEMO=(); keep=""
+    for n in $nums; do
+      h="" s="" d=""
+      while IFS= read -r l; do case "$l" in head=*) h="${h:-${l#head=}}" ;; sha=*) s="${s:-${l#sha=}}" ;; demo=*) d="${d:-${l#demo=}}" ;; esac; done < "$TMP/pr-$n.kv"
+      SHA[$n]="$s"; DEMO[$n]="$d"
+      [[ "$h" =~ ^conflict/([0-9]+)- ]] && CONF[${BASH_REMATCH[1]}]="$n"
+    done
+    for n in $nums; do
+      h=""; while IFS= read -r l; do case "$l" in head=*) h="${l#head=}"; break ;; esac; done < "$TMP/pr-$n.kv"
+      if [[ "$h" =~ ^issue/([0-9]+)- ]] && [ -n "${CONF[${BASH_REMATCH[1]}]:-}" ]; then ORIG[${BASH_REMATCH[1]}]="$n"; continue; fi
+      keep="$keep${keep:+$'
+'}$n"
+    done
+    nums="$keep"
+    # prod: 함께 열린 PR 끼리 차례 머지 충돌 (시연용 제외) — 커밋이 없으면 가져온다
+    if [ "$t" = prod ]; then
+      for n in $nums; do git cat-file -e "${SHA[$n]}^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null; done
+    fi
     n_t="$(printf '%s\n' "$nums" | grep -c '[0-9]')"
     summary_t="$summary_t${summary_t:+ · }$t ${n_t}건"
     if [ "$t" = qa ]; then { echo "### 🟡 qa · 검수 반영 (${n_t}건)"; echo; } >> "$TMP/md"
@@ -287,6 +306,13 @@ if [ "$CMD" = brief ]; then
       [ "$draft" = true ] && { add_chk "❌ draft"; bad=1; }
       case "$mg" in CONFLICTING) add_chk "❌ 충돌 — conflict/ 임시 브랜치로"; bad=1 ;; UNKNOWN) add_chk "머지 가능 여부 계산 중(GitHub) — 머지할 때 다시 확인" ;; esac
       case "$sec" in *확인\ [1-9]*) add_chk "⚠ 보안 「확인」 항목 — PR 본문의 판단 확인" ;; esac
+      [[ "$head" =~ ^conflict/ ]] && [ -n "$iss" ] && [ -n "${ORIG[$iss]:-}" ] && add_chk "원 PR #${ORIG[$iss]} 은 이 PR 머지로 함께 머지됨"
+      if [ "$t" = prod ] && [ "$demo" != true ]; then
+        for m in $nums; do
+          [ "$m" != "$n" ] && [ "${DEMO[$m]}" != true ] || continue
+          git_after_conflict origin/prod "${SHA[$m]}" "$sha" && { add_chk "⚠ PR #$m 이 먼저 머지되면 충돌 — 머지 순서 확인 · 나중 것은 3.7 순서로 다시"; warn=1; }
+        done
+      fi
       [ "$f_lib" = 1 ] && { add_chk "⚠ 라이브러리 변경"; warn=1; }
       [ "$f_yml" = 1 ] && { add_chk "⚠ 설정 변경"; warn=1; }
       if [ "$f_be" = 1 ]; then
@@ -305,6 +331,7 @@ if [ "$CMD" = brief ]; then
       elif [ "$warn" = 1 ]; then op="🟡 확인 후"; cnt_warn=$((cnt_warn+1))
       else op="🟢 승인 권장"; fi
       ttl="#${iss:-?} ${ititle:-$title}"
+      [ -n "$commits" ] || commits="머지 커밋만 — 기준 받기 · 충돌 해결 (이슈 변경은 이미 $t 에 있음)"
       cut1_v bgc "${bg:-(이슈 본문 없음)}" 160; cm="${commits:-(PR 본문에 변경 목록 없음)}"; cut1_v chg "${cm// ¦ / · }" 160
       cell_v c_t "${ititle:-$title}"; cell_v c_sum "$sum"; cell_v c_bg "$bgc"; cell_v c_chg "$chg"; cell_v c_chk "$chk"
       links="${iss:+https://github.com/$REPO/issues/$iss · }$url (PR #$n)"
