@@ -5,6 +5,7 @@
 #   bash scripts/next-tag.sh <QAS|PROD> [YYYYMMDD]                    다음 태그 이름만 출력 (기본 날짜: 오늘)
 #   bash scripts/next-tag.sh <QAS|PROD> [YYYYMMDD] --create -m "메시지"   origin/qa · origin/prod 최신 커밋에 태그 생성 (push 안 함)
 #   bash scripts/next-tag.sh ... --create -m "메시지" --push            만들고 origin 에 push
+#   --commit <커밋>  (--create) 이 커밋에 태그 — origin/qa · origin/prod 최신 커밋과 같을 때만 (release.sh: 빌드한 커밋에 그대로 태그 · #165)
 #   -F <파일>  메시지를 파일에서 읽음 (-m 대신 · 포함 이슈 · 릴리스 요약)
 #
 # 날짜는 배포일. 번호는 origin 에 있는 같은 날짜 태그의 최댓값 + 1 (없으면 01).
@@ -17,15 +18,16 @@ die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   die "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용"
 fi
-usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; }
 
-KIND="" DAY="" CREATE=0 PUSH=0 MSG="" MSGFILE=""
+KIND="" DAY="" CREATE=0 PUSH=0 MSG="" MSGFILE="" WANT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --create) CREATE=1; shift ;;
     --push)   PUSH=1; shift ;;
     -m) [ $# -ge 2 ] || die "-m 뒤에 메시지를 적으세요"; MSG="$2"; shift 2 ;;
+    --commit) [ $# -ge 2 ] || die "--commit 뒤에 커밋을 적으세요"; WANT="$2"; shift 2 ;;
     -F) [ $# -ge 2 ] || die "-F 뒤에 파일을 적으세요"; MSGFILE="$2"; shift 2 ;;
     QAS|PROD) [ -z "$KIND" ] || die "종류는 하나만"; KIND="$1"; shift ;;
     [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) [ -z "$DAY" ] || die "날짜는 하나만"; DAY="$1"; shift ;;
@@ -63,6 +65,9 @@ case "$KIND" in QAS) SRC=qa ;; PROD) SRC=prod ;; esac
 git rev-parse --verify --quiet "origin/$SRC^{commit}" >/dev/null || die "origin/$SRC 를 찾을 수 없습니다"
 git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null && die "로컬에 이미 $TAG 태그가 있습니다 (지우지 말고 확인 후 보고)" 1
 COMMIT="$(git rev-parse "origin/$SRC")"
+if [ -n "$WANT" ]; then   # 빌드한 커밋 이후 qa · prod 가 움직였으면 태그하지 않는다
+  [ "$(git rev-parse --verify --quiet "$WANT^{commit}" || echo none)" = "$COMMIT" ] || die "origin/$SRC 가 $WANT 에서 움직였습니다 (지금 ${COMMIT:0:8}) — 태그하지 않음 · 처음부터 다시" 1
+fi
 
 if [ -n "$MSG" ]; then git tag -a "$TAG" -m "$MSG" "$COMMIT"; else git tag -a "$TAG" -F "$MSGFILE" "$COMMIT"; fi
 echo "태그 생성: $TAG → origin/$SRC @ $(git rev-parse --short=8 "$COMMIT")"
