@@ -13,6 +13,7 @@
 ## 작업 환경
 
 - 저장소는 **GitHub** 이다. 이슈 · 보드(Projects) · 마일스톤 · 위키 · PR · Release 를 `gh` CLI 로 다룬다.
+- **레포 이름은 로컬 폴더 이름과 다를 수 있다.** 시작할 때 `git remote get-url origin`(또는 `gh repo view`)으로 확인하고, 폴더 이름으로 레포 · 위키 주소를 짐작하지 않는다. 위키 주소는 origin 주소에서 `.git` 을 뗀 것 + `.wiki.git` (스크립트는 `scripts/gh-lib.sh` 의 `gh_repo` · `gh_wiki_url`). 구체적인 이름 · 소유자는 문서에 적지 않는다.
 - 셸은 **`bash`** (Windows 는 Git Bash). WSL 의 bash 로 실행하면 스크립트가 멈추고 안내한다 → Git Bash 창에서 실행하거나, PATH 맨 앞에 `C:\Program Files\Git\bin` 를 한 번 추가하거나(README 「Windows 에서 실행」), `scripts\sh scripts/…` (레포의 `scripts/sh.cmd` · 선택) 를 쓴다.
 - JDK 21 · Node 22 는 레포 최상위 `tools/`(공유 폴더 `tools.zip`)에 있으면 스크립트가 먼저 쓴다. 없으면 PC 에 설치된 것. `tools/` 는 git 에 올리지 않는다.
 - 권한: 개발자 계정 = write(이슈 · PR · dev 머지), 릴리스 담당 계정 = maintain(qa · prod 승인 · 머지 · 태그 · Release). 스크립트가 시작할 때 확인한다.
