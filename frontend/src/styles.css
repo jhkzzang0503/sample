@@ -13,3 +13,9 @@ button.title { background: none; color: inherit; padding: 0; font-weight: 700; t
 .meta { display: block; color: #6b7686; font-size: .85rem; margin-top: 4px; }
 .body p { white-space: pre-wrap; }
 .error { color: #c53030; margin: 0; }
+.empty { color: #6b7686; text-align: center; }
+.pager { display: flex; justify-content: center; align-items: center; gap: 4px; margin-top: 8px; }
+button.page { background: #fff; color: #1c2433; border: 1px solid #cdd2db; padding: 4px 10px; }
+button.page.current { background: #2556c4; color: #fff; border-color: #2556c4; }
+button.page:disabled { color: #aab1bd; cursor: default; }
+.gap { color: #6b7686; padding: 0 4px; }
