@@ -49,13 +49,14 @@
 
 | 할 일 | 쓰는 것 |
 |---|---|
-| 작업 시작 (이슈 · 브랜치 · 작업 폴더 · 새 이슈 세션에 줄 첫 지시 출력) | `bash scripts/start.sh <번호> <요약> [--from <원래 세션 ID>]` · 새 이슈는 `start.sh new <요약> --title … --body-file …` · 이어서 `start.sh open <번호> [--new]`. 세션은 원래 세션 AI 가 자기 도구의 세션 만들기 기능으로 만든다 · 기능이 없으면 첫 지시를 사람에게 보여 줌 · PC 설정 없음 |
-| PR (혼입 · 보안 검사 → qa 면 빌드 확인 · prod 면 최신 QAS 포함 · 충돌 모의 머지 확인 → PR → 이슈 댓글 · dev 는 머지까지) | `bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge` · qa · prod 는 `--merge` 없이 올리기만(머지는 릴리스 담당 · 아래 브리핑) · 충돌은 `--temp conflict/<번호>-dev` · 핫픽스는 `--base <분기한 PROD- 태그>` |
+| 작업 시작 (이슈 · 브랜치 · 작업 폴더 · 새 이슈 세션에 줄 첫 지시 출력) | `bash scripts/start.sh <번호> <요약> [--from <원래 세션 ID>]` · 새 이슈는 `start.sh new <요약> --title … --body-file …` · 이어서 `start.sh open <번호> [--new]`. 세션은 원래 세션 AI 가 **새 터미널 창**에서 자기 도구를 자동 진행으로 열어 만든다(도구 고유 명령 · 옵션 · 모델은 레포에 적지 않음) · 안 되면 세션 만들기 기능 · 없으면 첫 지시를 사람에게 보여 줌 · PC 설정 없음 |
+| PR (혼입 · 보안 검사 → qa 면 바뀐 쪽만 빠른 빌드 확인 · prod 면 최신 QAS 포함 · 충돌 모의 머지 확인 → PR → 이슈 댓글 · dev 는 머지까지) | `bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge` · qa · prod 는 `--merge` 없이 올리기만(머지는 릴리스 담당 · 아래 브리핑) · 충돌은 `--temp conflict/<번호>-dev` · 핫픽스는 `--base <분기한 PROD- 태그>` |
 | 혼입 검사만 | `bash scripts/check-mix.sh <이슈 브랜치> <번호>` · 임시 브랜치는 `--temp <임시 브랜치> --target <dev 또는 qa>` · 핫픽스는 `--base <분기한 PROD- 태그>` |
 | 보안 검사만 | `bash scripts/check-security.sh <브랜치>` (push 뒤 브랜치 이름으로) · 핫픽스는 `--base <분기한 PROD- 태그>` · 「확인」 항목은 판단을 PR 본문에 적음 |
-| 검수 · 운영 릴리스 (**「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만**) | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (PROD 는 운영 범위 필수 · prod 에 **머지된** 범위만 태그 · Release — 머지는 하지 않음) |
+| 검수 · 운영 릴리스 (**「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만**) | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (전체 빌드 **성공 뒤** 태그 · Release — 실패하면 태그 없음 · PROD 는 운영 범위 필수 · prod 에 **머지된** 범위만 — 머지는 하지 않음) |
 | PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief --dialog [questions|schema]` 그대로 선택 창 = 브리핑(**다시 쓰지 않음**) → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → `review.sh approve <qa|prod> <이슈 번호> --merge` · `reject` · `hold` `--reason` (**이슈 번호 기준** · PR 번호는 몰라도 됨) (사유는 PR 댓글 · AI가 스스로 고르지 않음) |
 | 프로젝트 관리 (PM) | 요청서는 접수함 `docs/requests/inbox/` → 「요청서 접수해」 · 「계획 세워」 · 「이번 주 시작해」 · 「오늘 브리핑」 · 「주간보고 써」 · 「요건 바뀌었어」 · 「완료 보고 써」 (지침 10장 · 이슈는 그 주 것만 · 범위 · 일정 · 변경은 사람이 확정) |
+| 스크립트 시험 (스크립트를 고칠 때마다) | `bash scripts/test-scripts.sh [judge\|check\|release\|brief]` — 레포 밖 임시 레포 · 가짜 gh |
 | 태그 번호만 | `bash scripts/next-tag.sh <QAS 또는 PROD> [날짜]` |
 | 빌드 | `bash scripts/build.sh <브랜치 또는 태그>` |
 | GitHub 로그인 확인 | `gh auth status` · 안 돼 있으면 사람에게 `gh auth login` 요청 (AI가 대신 로그인하지 않음) |
