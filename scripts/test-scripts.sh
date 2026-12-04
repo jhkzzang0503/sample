@@ -11,6 +11,7 @@
 #   check    qa 검사 실행 — 건너뜀 · 바뀐 쪽만 실행 · 컴파일 실패 · 타입 오류 · 검사 폴더 깨짐(종료 코드 1) · 폴더 재사용
 #   release  release.sh — 빌드 실패면 태그 없음 + 오류 파일을 바꾼 이슈 번호 · 성공이면 빌드 → 태그 → Release
 #   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만)
+#            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -163,9 +164,52 @@ t_brief() {
   cd "$HERE" || true
 }
 
+t_approval() {
+  echo "[brief] 브리핑 대상과 승인 · 머지 연결"
+  mkrepo approval || { bad "승인 시험 레포 준비 실패"; return; }
+  local work="$W/approval/work" stub="$W/approval/stub" sha other
+  sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  other=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  mkdir -p "$stub"
+  cat > "$stub/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api repos/test/sample") echo maintain ;;
+  "api repos/test/sample/pulls/43/reviews")
+    [[ " $* " == *" event=APPROVE "* && " $* " == *" commit_id=$STUB_HEAD "* ]] || exit 1
+    echo "리뷰 SHA 확인" >&2 ;;
+  "pr view")
+    [ "$3" = 43 ] || exit 1
+    case "$*" in
+      *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_HEAD" ;;
+      *) printf '%s\t%s\tauthor\tissue/41-demo\t%s\tfalse\t제목\n' "${STUB_STATE:-OPEN}" "${STUB_BASE:-qa}" "$STUB_HEAD" ;;
+    esac ;;
+  "pr merge")
+    [[ " $* " == *" --match-head-commit $STUB_HEAD "* ]] || exit 1 ;;
+  "issue comment") exit 0 ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$stub/gh"
+  (
+    cd "$work" || exit 1
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH" STUB_HEAD="$sha"
+    check "동일 PR · HEAD → 승인 · 머지" 0 "머지 완료" "" -- bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    check "다른 HEAD → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- bash scripts/review.sh approve qa pr:43 --head "$other" --merge
+    check "브리핑 PR 대신 다른 PR 탐색 금지" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_STATE=CLOSED bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    check "대상 브랜치 변경 → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_BASE=prod bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    check "브리핑 없이 이슈 번호 승인 금지" 2 "브리핑의 승인 대상" "" -- bash scripts/review.sh approve qa 41 --merge
+    [ "$FAIL" = "$before" ]
+  ) || { bad "브리핑 대상과 승인 · 머지 연결"; return; }
+  PASS=$((PASS+5))
+}
+
 case "$WHAT" in all|judge) t_judge ;; esac
 case "$WHAT" in all|check) t_check ;; esac
 case "$WHAT" in all|release) t_release ;; esac
-case "$WHAT" in all|brief) t_brief ;; esac
+case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval ;; esac
 echo; echo "결과: 통과 $PASS · 실패 $FAIL"
 [ "$FAIL" = 0 ]
