@@ -204,7 +204,7 @@ cat build/<env>/SHA256SUMS.txt         # 스크립트가 만들고 검증까지 
    - `origin/prod` 와 **충돌 모의 머지**(`git merge-tree`)에 충돌이 없음
    - (경고만 · PR 은 만든다) 함께 열린 다른 prod PR 이 **먼저 머지되면 충돌**하는지 차례 모의 머지 — 「⚠ prod 사전 확인: 열린 prod PR #m … 이 먼저 머지되면 충돌」이 나오면 보고에 적는다. 브리핑 카드에도 같은 ⚠ 가 나오고, 머지 순서는 릴리스 담당이 정한다. 나중 것이 충돌하면 아래 순서로 다시.
    - **prod 충돌 처리 순서**: 이슈 브랜치에 `origin/prod` 머지(3.2의 5번 · 충돌은 그 머지 커밋 안에서 해결) → push → qa PR(`pr.sh … qa`) · 릴리스 담당 승인 · 머지(3.10) → QAS 릴리스(3.5) → prod PR 다시.
-2. **운영 범위 지정 = prod PR 승인 · 머지** — 릴리스 담당이 「PR 브리핑해」 → prod 체크 → `review.sh approve <번호…> --merge`(3.10). 이슈 브랜치는 이때 삭제된다.
+2. **운영 범위 지정 = prod PR 승인 · 머지** — 릴리스 담당이 「PR 브리핑해」 → prod 체크 → `review.sh approve prod pr:<PR 번호> --head <전체 SHA> --merge`(3.10). 이슈 브랜치는 이때 삭제된다.
 3. **운영 릴리스** — 사람이 「운영 릴리스 만들어줘(: #<번호>, …)」라고 **따로 요청했을 때만** `bash scripts/release.sh PROD <번호> [<번호> …] [배포일]`. prod 머지 직후에 만들거나 묻지 않는다. PR 을 만들거나 머지하지 않는다. 시작 전에 모두 확인하고 하나라도 안 맞으면 아무것도 바꾸지 않고 멈춘다:
    - 범위 이슈마다 prod PR 이 **머지됐는지**(열려 있으면 「머지 전」으로 멈춤)
    - 이슈 브랜치 PR 이 **최신 `QAS-` 태그에 들어 있었는지**(검수 없이 prod 에 들어간 것 막기)
@@ -238,12 +238,12 @@ bash scripts/review.sh brief --dialog questions   # 선택 창 정의 — 탭 ·
 bash scripts/review.sh brief --dialog schema      # 선택 창 정의 — message + requestedSchema 형식 AI 도구
 bash scripts/review.sh list                    # (참고) 한 줄 목록
 bash scripts/review.sh show 23 24              # 건별 재료 — 연결 이슈 본문 · 바뀐 파일 · 변경 내용 (바꾸지 않음)
-bash scripts/review.sh approve qa 41 45 --merge --reason "사유"   # 승인 · 머지 — 대상 + **이슈 번호** (사유 선택)
+bash scripts/review.sh approve qa pr:43 --head "$BRIEF_HEAD" --merge --reason "사유"  # BRIEF_HEAD 에 브리핑 카드의 전체 SHA를 넣는다
 bash scripts/review.sh reject qa 46 --reason "사유"              # 취소 — PR 닫기 (사유 필수)
 bash scripts/review.sh hold prod 13 --reason "사유"              # 보류 — 열어 둠 (사유 필수 · 다음 브리핑에 ⏸ 표시)
 ```
 
-**번호는 이슈 번호 기준이다.** 사람은 「#41 qa 승인」처럼 이슈와 대상으로 고르고, 스크립트가 그 이슈 · 대상의 열린 PR 을 찾아 승인 · 머지한다(conflict/ PR 이 있으면 그것 · 여럿이면 멈추고 묻는다). PR 번호는 링크 줄에만 나온다 — AI가 만든 번호라 사람이 확인하기 어렵기 때문이다. 이슈 하나는 qa 에서 한 번 · prod 에서 한 번 고른다(dev 는 고르지 않음). PR 번호를 직접 줄 때만 `pr:43`.
+사람은 이슈 번호와 대상(qa · prod)으로 고른다. AI는 승인 명령을 PR마다 한 번 실행하며, **해당 카드의 승인 대상 줄에 나온 브랜치·PR 번호·전체 HEAD SHA**를 그대로 전달한다. 승인 실행 중 새 SHA를 조회해 넘기지 않는다. PR이 닫혔거나 대상 브랜치나 HEAD가 달라졌으면 다시 브리핑해 선택을 받는다. 취소와 보류에는 이슈 번호를 쓸 수 있다.
 
 1. **브리핑 = 선택 창.** 쓰는 AI 도구의 선택 질문 형식에 맞는 출력을 골라 **그대로** 넘긴다 — `brief --dialog questions`(탭 · 미리보기 · 메모 · 한 줄 = 창 하나 · PR 4개까지) 또는 `brief --dialog schema`(`message` + `requestedSchema` · 대상 하나 = 한 줄 · PR 마다 선택 필드(승인 · 머지 / 취소 / 보류 / 건너뜀, 설명에 카드)와 사유 필드). **AI가 형식을 변환하지 않는다** — 두 형식 모두 스크립트가 만든다. 어느 형식도 맞지 않는 도구면 멈추고 보고한다(스크립트에 형식 추가). AI가 카드를 다시 쓰거나 줄이거나 꾸미지 않는다(형식이 매번 달라지는 것을 막는다).
    - 이슈 하나 = 탭 하나(탭 이름 `qa · #41`) — 같은 이슈 · 대상에 원 PR 과 `conflict/` PR 이 함께 열려 있으면 conflict PR 만 나온다(원 PR 은 conflict PR 머지로 함께 머지됨 · 「확인」에 표시)(승인 권장 → 확인 후 → 보류 → 시연용 순서), 선택지 ✅ 승인 · 머지 / ❌ 취소 / ⏸ 보류, 선택지마다 그 PR 의 브리핑 카드(요약 · 검사 · 의견 · 작업자 · 배경 · 변경 · 확인 · 링크).
@@ -255,7 +255,7 @@ bash scripts/review.sh hold prod 13 --reason "사유"              # 보류 — 
    - 선택 기능이 없는 도구면 「#33 승인: 사유 · #25 보류: 사유」처럼 답받는다.
 4. 고른 대로 실행한다 — 사유는 **PR 리뷰 의견 칸**(승인 = Approve · 취소 = Request changes 후 닫기 · 보류 = Comment)과 이슈 댓글로 GitHub 에 남는다. 자기 PR 은 GitHub 이 리뷰를 막아 PR 댓글로 남긴다.
    - qa 머지가 끝난 이슈의 이슈 세션은 닫는다(3.2) — 원래 세션이 닫고, 닫을 수 없으면 사람에게 그 창을 닫으라고 안내한다. 작업 폴더는 남긴다.
-   - ✅ `review.sh approve <번호> --merge [--reason "사유"]` · ❌ `review.sh reject <번호> --reason "사유"`(PR 닫기 · 이슈 브랜치는 남김) · ⏸ `review.sh hold <번호> --reason "사유"`(열어 둠)
+   - ✅ `review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge [--reason "사유"]` · ❌ `review.sh reject <qa|prod> <이슈 번호> --reason "사유"`(PR 닫기 · 이슈 브랜치는 남김) · ⏸ `review.sh hold <qa|prod> <이슈 번호> --reason "사유"`(열어 둠)
    - **prod 승인 = 운영 범위 지정**이다(1장 6). prod PR 이 고른 범위 밖 이슈를 담고 있으면 승인하지 않고 보고한다.
    - 자기가 올린 PR 은 GitHub 이 리뷰 승인을 막는다 → 스크립트가 「릴리스 담당 승인」 댓글로 기록한다.
 5. 결과(승인 · 머지 / 취소 / 보류된 PR 과 사유)를 5장 형식으로 보고한다.
