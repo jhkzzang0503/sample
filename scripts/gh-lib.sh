@@ -26,6 +26,12 @@ gh_repo() {
   u="${u%.git}"; u="${u#*github.com[:/]}"; printf '%s' "$u"
 }
 
+# origin 의 위키 주소 — <origin 주소에서 .git 뗀 것>.wiki.git (https · ssh 모두). 레포 이름은 폴더 이름과 다를 수 있어 폴더로 짐작하지 않는다.
+gh_wiki_url() {
+  local u; u="$(git remote get-url origin 2>/dev/null)" || return 2
+  printf '%s.wiki.git' "${u%.git}"
+}
+
 # 권한 확인 — gh_need_perm <write|maintain> [하는 일]
 #   write    = 개발자 (이슈 · 브랜치 push · PR · dev 머지)
 #   maintain = 릴리스 담당 (qa · prod 승인 · 머지 · QAS- / PROD- 태그 · Release)

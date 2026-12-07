@@ -13,6 +13,7 @@
 ## 작업 환경
 
 - 저장소는 **GitHub** 이다. 이슈 · 보드(Projects) · 마일스톤 · 위키 · PR · Release 를 `gh` CLI 로 다룬다.
+- **레포 이름은 로컬 폴더 이름과 다를 수 있다.** 시작할 때 `git remote get-url origin`(또는 `gh repo view`)으로 확인하고, 폴더 이름으로 레포 · 위키 주소를 짐작하지 않는다. 위키 주소는 origin 주소에서 `.git` 을 뗀 것 + `.wiki.git` (스크립트는 `scripts/gh-lib.sh` 의 `gh_repo` · `gh_wiki_url`). 구체적인 이름 · 소유자는 문서에 적지 않는다.
 - 셸은 **`bash`** (Windows 는 Git Bash). WSL 의 bash 로 실행하면 스크립트가 멈추고 안내한다 → Git Bash 창에서 실행하거나, PATH 맨 앞에 `C:\Program Files\Git\bin` 를 한 번 추가하거나(README 「Windows 에서 실행」), `scripts\sh scripts/…` (레포의 `scripts/sh.cmd` · 선택) 를 쓴다.
 - JDK 21 · Node 22 는 레포 최상위 `tools/`(공유 폴더 `tools.zip`)에 있으면 스크립트가 먼저 쓴다. 없으면 PC 에 설치된 것. `tools/` 는 git 에 올리지 않는다.
 - 권한: 개발자 계정 = write(이슈 · PR · dev 머지), 릴리스 담당 계정 = maintain(qa · prod 승인 · 머지 · 태그 · Release). 스크립트가 시작할 때 확인한다.
@@ -55,7 +56,7 @@
 | 혼입 검사만 | `bash scripts/check-mix.sh <이슈 브랜치> <번호>` · 임시 브랜치는 `--temp <임시 브랜치> --target <dev 또는 qa>` · 핫픽스는 `--base <분기한 PROD- 태그>` |
 | 보안 검사만 | `bash scripts/check-security.sh <브랜치>` (push 뒤 브랜치 이름으로) · 핫픽스는 `--base <분기한 PROD- 태그>` · 「확인」 항목은 판단을 PR 본문에 적음 |
 | 검수 · 운영 릴리스 (**「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만**) | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (전체 빌드 **성공 뒤** 태그 · Release — 실패하면 태그 없음 · PROD 는 운영 범위 필수 · prod 에 **머지된** 범위만 — 머지는 하지 않음) |
-| PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief --dialog [questions|schema]` 그대로 선택 창 = 브리핑(**다시 쓰지 않음**) → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → 승인 시 카드의 값 그대로 `review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge` · 취소와 보류는 기존 이슈 번호와 `--reason` 사용 (AI가 스스로 고르지 않음) |
+| PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief --dialog [questions|schema|mobile]` 그대로 선택 창(모바일 원격 화면이면 `--dialog mobile`) = 브리핑(**다시 쓰지 않음**) → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → 승인 시 카드의 값 그대로 `review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge` · 취소와 보류는 기존 이슈 번호와 `--reason` 사용 (AI가 스스로 고르지 않음) |
 | 프로젝트 관리 (PM) | 요청서는 접수함 `docs/requests/inbox/` → 「요청서 접수해」 · 「계획 세워」 · 「이번 주 시작해」 · 「오늘 브리핑」 · 「주간보고 써」 · 「요건 바뀌었어」 · 「완료 보고 써」 (지침 10장 · 이슈는 그 주 것만 · 범위 · 일정 · 변경은 사람이 확정) |
 | 스크립트 시험 (스크립트를 고칠 때마다) | `bash scripts/test-scripts.sh [judge\|check\|release\|brief]` — 레포 밖 임시 레포 · 가짜 gh |
 | 태그 번호만 | `bash scripts/next-tag.sh <QAS 또는 PROD> [날짜]` |
