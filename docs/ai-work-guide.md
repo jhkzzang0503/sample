@@ -236,6 +236,8 @@ qa · prod 로 올라온 PR 을 릴리스 담당이 **대화 세션 안에서** 
 bash scripts/review.sh brief                   # 브리핑 표 — 고정 형식 (바꾸지 않음)
 bash scripts/review.sh brief --dialog questions   # 선택 창 정의 — 탭 · 미리보기 · 메모를 쓰는 AI 도구
 bash scripts/review.sh brief --dialog schema      # 선택 창 정의 — message + requestedSchema 형식 AI 도구
+bash scripts/review.sh brief --dialog mobile      # 선택 창 정의 — 모바일 원격 화면 (미리보기 칸 없이 카드를 질문 본문에)
+bash scripts/review.sh brief qa 41 --dialog mobile   # 번호를 적으면 그 PR 만 (이슈 번호 또는 pr:<PR 번호>)
 bash scripts/review.sh list                    # (참고) 한 줄 목록
 bash scripts/review.sh show 23 24              # 건별 재료 — 연결 이슈 본문 · 바뀐 파일 · 변경 내용 (바꾸지 않음)
 bash scripts/review.sh approve qa pr:43 --head "$BRIEF_HEAD" --merge --reason "사유"  # BRIEF_HEAD 에 브리핑 카드의 전체 SHA를 넣는다
@@ -245,7 +247,7 @@ bash scripts/review.sh hold prod 13 --reason "사유"              # 보류 — 
 
 사람은 이슈 번호와 대상(qa · prod)으로 고른다. AI는 승인 명령을 PR마다 한 번 실행하며, **해당 카드의 승인 대상 줄에 나온 브랜치·PR 번호·전체 HEAD SHA**를 그대로 전달한다. 승인 실행 중 새 SHA를 조회해 넘기지 않는다. PR이 닫혔거나 대상 브랜치나 HEAD가 달라졌으면 다시 브리핑해 선택을 받는다. 취소와 보류에는 이슈 번호를 쓸 수 있다.
 
-1. **브리핑 = 선택 창.** 쓰는 AI 도구의 선택 질문 형식에 맞는 출력을 골라 **그대로** 넘긴다 — `brief --dialog questions`(탭 · 미리보기 · 메모 · 한 줄 = 창 하나 · PR 4개까지) 또는 `brief --dialog schema`(`message` + `requestedSchema` · 대상 하나 = 한 줄 · PR 마다 선택 필드(승인 · 머지 / 취소 / 보류 / 건너뜀, 설명에 카드)와 사유 필드). **AI가 형식을 변환하지 않는다** — 두 형식 모두 스크립트가 만든다. 어느 형식도 맞지 않는 도구면 멈추고 보고한다(스크립트에 형식 추가). AI가 카드를 다시 쓰거나 줄이거나 꾸미지 않는다(형식이 매번 달라지는 것을 막는다).
+1. **브리핑 = 선택 창.** 쓰는 AI 도구의 선택 질문 형식에 맞는 출력을 골라 **그대로** 넘긴다 — `brief --dialog questions`(탭 · 미리보기 · 메모 · 한 줄 = 창 하나 · PR 4개까지) 또는 `brief --dialog schema`(`message` + `requestedSchema` · 대상 하나 = 한 줄 · PR 마다 선택 필드(승인 · 머지 / 취소 / 보류 / 건너뜀, 설명에 카드)와 사유 필드). **모바일 원격 화면이면 `brief --dialog mobile`** — 모바일에서는 미리보기(preview) 칸이 보이지 않으므로 카드를 질문 본문에 넣는다(questions 와 같은 틀 · preview 없음 · PR 하나 = 질문 하나 = 한 줄 · 약 40자 줄바꿈 · 선택지 ✅ 승인 · 머지 / ⏸ 보류 / ❌ 취소 / ⏭ 건너뜀 · 승인 대상 줄은 대상 · PR 번호 · 전체 HEAD SHA 를 줄바꿈 없이). **AI가 형식을 변환하지 않는다** — 세 형식 모두 스크립트가 만든다. 어느 형식도 맞지 않는 도구면 멈추고 보고한다(스크립트에 형식 추가). AI가 카드를 다시 쓰거나 줄이거나 꾸미지 않는다(형식이 매번 달라지는 것을 막는다).
    - 이슈 하나 = 탭 하나(탭 이름 `qa · #41`) — 같은 이슈 · 대상에 원 PR 과 `conflict/` PR 이 함께 열려 있으면 conflict PR 만 나온다(원 PR 은 conflict PR 머지로 함께 머지됨 · 「확인」에 표시)(승인 권장 → 확인 후 → 보류 → 시연용 순서), 선택지 ✅ 승인 · 머지 / ❌ 취소 / ⏸ 보류, 선택지마다 그 PR 의 브리핑 카드(요약 · 검사 · 의견 · 작업자 · 배경 · 변경 · 확인 · 링크).
    - 카드 내용(배경 = 이슈 본문 첫 문장 · 변경 = PR 커밋 · 검사 아이콘 · 의견 · 확인할 점)은 스크립트가 규칙으로 채운다.
 2. 채팅에는 **한 줄 요약만**(건수 · 승인 권장 · 확인 필요 · 시연용). 표가 필요하다고 하면 `review.sh brief` 출력을 그대로 붙인다.
