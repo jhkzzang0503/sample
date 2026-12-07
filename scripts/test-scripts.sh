@@ -215,6 +215,7 @@ t_mobile() {
   sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   mkdir -p "$stub"
   cat > "$stub/gh" <<'STUB'
+#!/usr/bin/env bash
 case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
