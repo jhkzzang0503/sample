@@ -41,13 +41,6 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 
 빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
 
-산출물로 실행 (검수 · 운영 확인 — 위키 정책 4장 「반영」과 같음):
-
-```bash
-java -jar build/<env>/board-demo-backend.jar                       # http://localhost:8080/api/posts
-mkdir -p /tmp/web && tar -xzf build/<env>/board-demo-frontend.tar.gz -C /tmp/web   # index.html · assets/ → 정적 서버로 열기
-```
-
 ## Windows 에서 실행
 
 스크립트(`scripts/*.sh`)는 **Git Bash 의 `bash`** 로 실행한다. PowerShell · cmd 에서 `bash` 가 WSL 로 잡히면 스크립트가 멈추고 안내한다. 셋 중 하나로 한다.
