@@ -12,11 +12,12 @@
 #   release  release.sh — 빌드 실패면 태그 없음 + 오류 파일을 바꾼 이슈 번호 · 성공이면 빌드 → 태그 → Release
 #   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만)
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
+#            모바일 선택 창(--dialog mobile) — 카드를 질문 본문에 · 선택지 4개 · 약 40자 줄바꿈 · 기존 형식 그대로
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WHAT="${1:-all}"
-case "$WHAT" in all|judge|check|release|brief) ;; -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
+case "$WHAT" in all|judge|check|release|brief) ;; -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
 
 W="$(mktemp -d)" || exit 2
 trap 'rm -rf "$W"' EXIT
@@ -207,9 +208,96 @@ EOF
   PASS=$((PASS+5))
 }
 
+t_mobile() {
+  echo "[brief] 모바일 선택 창 (--dialog mobile) — 카드를 질문 본문에 · 기존 형식은 그대로"
+  mkrepo mobile || { bad "모바일 시험 레포 준비 실패"; return; }
+  local work="$W/mobile/work" stub="$W/mobile/stub" sha
+  sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  mkdir -p "$stub"
+  cat > "$stub/gh" <<'STUB'
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api graphql")
+    case "$*" in
+      *pullRequests*)
+        [ "${STUB_EMPTY:-0}" = 1 ] && exit 0
+        cat <<'K'
+@@@@PR qa 43
+title=#41 모바일 브리핑 선택 창 형식 추가와 아주 긴 제목이 줄바꿈되는지 보기 위한 문장
+author=dev1
+date=12/07
+head=issue/41-mobile-brief
+sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+mg=MERGEABLE
+draft=false
+add=120
+del=8
+url=https://github.com/test/sample/pull/43
+demo=false
+mix=혼입 검사: 통과
+sec=보안 검사: 통과 · 실패 0건 · 확인 0건
+build=빌드 확인: 성공
+hold=
+commits=review.sh brief 에 --dialog mobile 형식 추가 (카드를 질문 본문에) ¦ 시험 사례 추가 ¦ 문서 갱신 ¦ 다섯째 ¦ 여섯째
+file=scripts/review.sh
+file=docs/ai-work-guide.md
+@@@@PR qa 44
+title=#42 시연용 변경
+author=dev2
+date=12/06
+head=issue/42-demo
+sha=cccccccccccccccccccccccccccccccccccccccc
+mg=MERGEABLE
+draft=false
+add=1
+del=0
+url=https://github.com/test/sample/pull/44
+demo=true
+mix=혼입 검사: 통과
+sec=보안 검사: 통과 · 실패 0건 · 확인 0건
+build=
+hold=
+commits=시연 문구 `코드` 바꿈
+file=frontend/src/main.ts
+K
+        ;;
+      *issueOrPullRequest*)
+        printf '@@@@ISS 41\nititle=PR 브리핑 모바일용 선택 창 형식 추가\n@@\n## 배경\n모바일(원격 화면)에서는 브리핑 선택 창의 미리보기 칸이 보이지 않아, 카드를 보고 승인할 수 없다. 둘째 문장.\n## 할 일\n- x\n@@@@ISS 42\nititle=시연용 변경\n@@\n시연 "따옴표" 준비.\n' ;;
+    esac ;;
+  "pr diff") exit 0 ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "$stub/gh"
+  (
+    cd "$work" || exit 1
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    check "mobile — 승인 대상 줄에 대상 · PR · 전체 SHA" 0 "승인 대상 qa · PR #43 · HEAD $sha" "" -- bash scripts/review.sh brief qa --dialog mobile
+    m="$OUT"
+    [ "$(printf '%s\n' "$m" | grep -c '^{"questions":\[{"question":')" = 2 ] && ok "mobile — PR 하나 = 질문 하나 (창 2개)" || bad "mobile 창 수가 다름" "$m"
+    printf '%s' "$m" | grep -q '"preview"' && bad "mobile 에 preview 칸이 있음" || ok "mobile — preview 칸 없음"
+    printf '%s' "$m" | grep -qF '"label":"✅ 승인 · 머지"' && printf '%s' "$m" | grep -qF '"label":"⏸ 보류"' \
+      && printf '%s' "$m" | grep -qF '"label":"❌ 취소"' && printf '%s' "$m" | grep -qF '"label":"⏭ 건너뜀"' \
+      && ok "mobile — 선택지 승인 · 보류 · 취소 · 건너뜀" || bad "mobile 선택지가 다름" "$m"
+    long="$(printf '%s\n' "$m" | sed 's/","header".*//; s/^{"questions":\[{"question":"//; s/\\n/\n/g' | grep -vE '승인 대상|https://' \
+      | LC_ALL=C.UTF-8 bash -c 'while IFS= read -r l; do [ "${#l}" -le 42 ] || printf "%s (%s자)\n" "$l" "${#l}"; done')"
+    [ -z "$long" ] && ok "mobile — 카드 줄은 약 40자에서 줄바꿈 (승인 대상 · 링크 줄 제외)" || bad "mobile 카드에 긴 줄" "$long"
+    check "mobile — 시연용 PR 은 보류 의견" 0 "🔴 보류 (시연용)" "" -- bash scripts/review.sh brief qa 42 --dialog mobile
+    check "mobile — 번호를 적으면 그 PR 만" 0 "qa · #42" "qa · #41" -- bash scripts/review.sh brief qa 42 --dialog mobile
+    check "mobile — 열린 PR 없음 → 출력 없음" 0 "" "questions" -- env STUB_EMPTY=1 bash scripts/review.sh brief --dialog mobile
+    check "mobile — 잘못된 형식 이름은 인자 오류" 2 "알 수 없는 인자" "" -- bash scripts/review.sh brief --dialog mobil
+    check "questions — 기존대로 preview 칸 · 선택지 3개" 0 '"preview":' "건너뜀" -- bash scripts/review.sh brief qa --dialog questions
+    check "schema — 기존대로 requestedSchema" 0 '"requestedSchema"' '"questions"' -- bash scripts/review.sh brief qa --dialog schema
+    [ "$FAIL" = "$before" ]
+  ) || { bad "모바일 선택 창"; return; }
+  PASS=$((PASS+11))
+}
+
 case "$WHAT" in all|judge) t_judge ;; esac
 case "$WHAT" in all|check) t_check ;; esac
 case "$WHAT" in all|release) t_release ;; esac
-case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval ;; esac
+case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_mobile ;; esac
 echo; echo "결과: 통과 $PASS · 실패 $FAIL"
 [ "$FAIL" = 0 ]
