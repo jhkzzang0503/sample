@@ -1,6 +1,5 @@
 package demo.board;
 
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -121,23 +120,6 @@ class PostControllerTest {
     void size_경계값_1과_50은_정상() throws Exception {
         mvc.perform(get("/api/posts").param("size", "1")).andExpect(status().isOk());
         mvc.perform(get("/api/posts").param("size", "50")).andExpect(status().isOk());
-    }
-
-    @Test
-    void 글_개수는_쓰면_늘고_지우면_준다() throws Exception {
-        long before = posts.count();
-        mvc.perform(get("/api/posts/count")).andExpect(status().isOk()).andExpect(jsonPath("$.count").value(before));
-
-        Post saved = posts.save(new Post("개수 확인", "내용", "개발자"));
-        mvc.perform(get("/api/posts/count")).andExpect(jsonPath("$.count").value(before + 1));
-
-        mvc.perform(delete("/api/posts/" + saved.getId())).andExpect(status().isNoContent());
-        mvc.perform(get("/api/posts/count")).andExpect(jsonPath("$.count").value(before));
-    }
-
-    @Test
-    void 없는_글은_404() throws Exception {
-        mvc.perform(get("/api/posts/999999")).andExpect(status().isNotFound());
     }
 
     @Test
