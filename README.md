@@ -9,6 +9,13 @@
 | 구현한다 | 형상관리(브랜치 · 태그 · 릴리스) · GitHub 기능(이슈 · 보드 · 마일스톤 · 위키 · PR · Release) · 스크립트(`scripts/`) · AI 작업 규칙(`AGENTS.md` · `docs/ai-work-guide.md`) |
 | 뺀다 | AX 고유 내용만 — 내부망 GitLab 주소 · 배포통제 · Nexus · 업무 도메인 |
 
+### sample 과 sample2 의 역할
+
+| 레포 | 역할 |
+|---|---|
+| **sample** (이 레포) | 시연 프로젝트(게시판 고도화)를 **먼저 처음부터 끝까지 리허설**하며 지침 · 스크립트를 다듬는 곳 |
+| **sample2** | 리허설 결과를 받아 **시연 날 요청서 접수부터 시작**하는 시연용 레포 |
+
 내부망 회신 반영 · 시연 준비(sample2) · 지침 변경을 운영까지 반영하는 방식은 `docs/ai-work-guide.md` 11장.
 
 개발만이 아니라 **이슈 · 일정 · 진척 · 형상관리 · 기록**까지 AI에게 맡기는 방식을 보여 주는 시연용 레포다.
@@ -33,6 +40,13 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 ```
 
 빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
+
+산출물로 실행 (검수 · 운영 확인 — 위키 정책 4장 「반영」과 같음):
+
+```bash
+java -jar build/<env>/board-demo-backend.jar                       # http://localhost:8080/api/posts
+mkdir -p /tmp/web && tar -xzf build/<env>/board-demo-frontend.tar.gz -C /tmp/web   # index.html · assets/ → 정적 서버로 열기
+```
 
 ## Windows 에서 실행
 
