@@ -4,9 +4,12 @@
 #   → 사람이 PR 마다 승인 · 머지 / 취소 / 보류 중 고르고 사유를 적음 → 그대로 실행. AI 가 스스로 고르지 않는다.
 #
 #   bash scripts/review.sh brief [qa|prod]               **브리핑 표 (고정 형식) — AI 는 출력을 그대로 보여 준다** (바꾸지 않음)
-#   bash scripts/review.sh brief --dialog [questions|schema]   선택 창 정의 — 쓰는 AI 도구 형식으로 골라 그대로 넘긴다
+#   bash scripts/review.sh brief [qa|prod] [번호…]        번호를 적으면 그 PR 만 — 이슈 번호 또는 pr:<PR 번호>
+#   bash scripts/review.sh brief --dialog [questions|schema|mobile]   선택 창 정의 — 쓰는 AI 도구 형식으로 골라 그대로 넘긴다
 #        questions: {questions:[{header, options:[{label, preview}]}]} (탭 · 미리보기 · 메모) · 창 하나 = 한 줄 · PR 4개까지
 #        schema   : {message, requestedSchema:{properties:{<대상>_<이슈 번호>: enum + 카드(description), <대상>_<이슈 번호>_reason}}} · 대상 하나 = 한 줄
+#        mobile   : questions 와 같은 틀 · 미리보기(preview) 칸 없이 카드를 질문 본문에 (모바일 원격 화면) · 약 40자 줄바꿈 ·
+#                   PR 하나 = 질문 하나 · 선택지 ✅ 승인 · 머지 / ⏸ 보류 / ❌ 취소 / ⏭ 건너뜀 · 승인 대상 줄은 줄바꿈 없음
 #   bash scripts/review.sh list [qa|prod]                 열린 PR 브리핑 (기본: qa · prod 둘 다) — 바꾸지 않음
 #   bash scripts/review.sh show <PR 번호> [<번호> …]      브리핑 재료 — PR · 연결 이슈 본문 · 바뀐 파일 · 변경 내용 (바꾸지 않음)
 #   bash scripts/review.sh approve <qa|prod> pr:<PR 번호> --head <브리핑 SHA>   승인 (자기 PR 은 댓글로 기록)
@@ -35,7 +38,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 TGTS=() NUMS=() MERGE=0 DRY=0 REASON="" DIALOG=0 DFMT=questions EXPECTED_HEAD=""
@@ -45,7 +48,7 @@ while [ $# -gt 0 ]; do
     --merge) MERGE=1; shift ;;
     --dry-run) DRY=1; shift ;;
     --head) [ $# -ge 2 ] && [ -z "$EXPECTED_HEAD" ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]] || die "--head 에 브리핑의 전체 SHA 하나를 적으세요"; EXPECTED_HEAD="$2"; shift 2 ;;
-    --dialog) DIALOG=1; shift; case "${1:-}" in questions|schema) DFMT="$1"; shift ;; esac ;;
+    --dialog) DIALOG=1; shift; case "${1:-}" in questions|schema|mobile) DFMT="$1"; shift ;; esac ;;
     --reason) [ $# -ge 2 ] || die "--reason 뒤에 사유를 적으세요"; REASON="$2"; shift 2 ;;
     qa|prod) TGTS+=("$1"); shift ;;
     pr:[0-9]*) NUMS+=("$1"); shift ;;
@@ -238,6 +241,13 @@ if [ "$CMD" = brief ]; then
     for n in $nums; do
       h=""; while IFS= read -r l; do case "$l" in head=*) h="${l#head=}"; break ;; esac; done < "$TMP/pr-$n.kv"
       if [[ "$h" =~ ^issue/([0-9]+)- ]] && [ -n "${CONF[${BASH_REMATCH[1]}]:-}" ]; then ORIG[${BASH_REMATCH[1]}]="$n"; continue; fi
+      if [ "${#NUMS[@]}" -gt 0 ]; then   # 번호를 적으면 그 PR 만 (이슈 번호 · pr:<PR 번호>)
+        tl=""; while IFS= read -r l; do case "$l" in title=*) tl="${l#title=}"; break ;; esac; done < "$TMP/pr-$n.kv"
+        i=""; [[ "$h" =~ ^(issue|hotfix|conflict)/([0-9]+)- ]] && i="${BASH_REMATCH[2]}"
+        [ -n "$i" ] || { [[ "$tl" =~ \#([0-9]+) ]] && i="${BASH_REMATCH[1]}"; }
+        hit=0; for x in "${NUMS[@]}"; do [ "$x" = "pr:$n" ] || [ "$x" = "$i" ] && hit=1; done
+        [ "$hit" = 1 ] || continue
+      fi
       keep="$keep${keep:+$'
 '}$n"
     done
@@ -383,6 +393,29 @@ if [ "$CMD" = brief ]; then
       printf '%s\t%05d\t%s\t%s\n' "$key" "$n" "$sp" "${t}_${iss:-pr$n}" >> "$TMP/s-$t"
       q="{\"question\":\"$(jesc "$ico $t · 이슈 #${iss:-?} · ${ititle:-$title} (사유는 메모)")\",\"header\":\"$t · #${iss:-?}\",\"multiSelect\":false,\"options\":[{\"label\":\"✅ 승인 · 머지\",\"description\":\"$(jesc "$op")\",\"preview\":\"$c\"},{\"label\":\"❌ 취소\",\"description\":\"PR 닫기 · 사유는 메모\",\"preview\":\"$c\"},{\"label\":\"⏸ 보류\",\"description\":\"열어 둠 · 사유는 메모\",\"preview\":\"$c\"}]}"
       printf '%s\t%05d\t%s\n' "$key" "$n" "$q" >> "$TMP/q-$t"
+      # 모바일 선택 창 — preview 칸이 안 보이므로 카드를 질문 본문에 · 값은 30자(들여쓰기 포함 약 40자)에서 줄바꿈
+      if [ "$DFMT" = mobile ]; then
+        mw=30; mchg=""; rest="$commits"; k=0
+        while [ "$k" -lt 4 ]; do
+          k=$((k+1))
+          if [[ "$rest" == *" ¦ "* ]]; then l="${rest%%" ¦ "*}"; rest="${rest#*" ¦ "}"; else l="$rest"; rest=""; k=4; fi
+          cut1_v l "$l" "$mw"; [ -n "$l" ] && mchg="$mchg${mchg:+$'\n'          }$l"
+        done
+        [ -n "$mchg" ] || mchg="(없음)"
+        mchk=""; rest="$chk"
+        while [ -n "$rest" ]; do
+          if [[ "$rest" == *" / "* ]]; then l="${rest%%" / "*}"; rest="${rest#*" / "}"; else l="$rest"; rest=""; fi
+          [ -n "$l" ] && { wrapc_v l "$mw" "$l"; mchk="$mchk${mchk:+$'\n'          }$l"; }
+        done
+        first1_v mbg "${bg:-(이슈 본문 없음)}"; wrapc_v mbg "$mw" "$mbg"
+        wrapc_v msum "$mw" "$sum"; wrapc_v mck "$mw" "$ck"; wrapc_v mop "$mw" "$op"
+        wrapc_v mttl 40 "$ico $t · 이슈 #${iss:-?} · ${ititle:-$title}"; mttl="${mttl//$'\n'          /$'\n'}"
+        mcard="$mttl"$'\n\n'"↳ 요약   $msum"$'\n'"↳ 검사   $mck"$'\n'"↳ 의견   $mop"$'\n'"↳ 작업자 👤 $author · $date"$'\n'"↳ 배경   $mbg"$'\n'"↳ 변경   $mchg"$'\n'"↳ 확인   $mchk"$'\n'"↳ 링크   ${iss:+https://github.com/$REPO/issues/$iss}"$'\n'"          $url"$'\n'"↳ 승인 대상 $t · PR #$n · HEAD $sha"$'\n\n'"보류 · 취소 사유는 메모"
+        mcard="${mcard//\`/}"
+        jesc_v mc "$mcard"
+        mq="{\"question\":\"$mc\",\"header\":\"$t · #${iss:-?}\",\"multiSelect\":false,\"options\":[{\"label\":\"✅ 승인 · 머지\",\"description\":\"$(jesc "$op")\"},{\"label\":\"⏸ 보류\",\"description\":\"열어 둠 · 사유는 메모\"},{\"label\":\"❌ 취소\",\"description\":\"PR 닫기 · 사유는 메모\"},{\"label\":\"⏭ 건너뜀\",\"description\":\"이번에는 고르지 않음\"}]}"
+        printf '%s\t%05d\t%s\n' "$key" "$n" "$mq" >> "$TMP/m-$t"
+      fi
     done
     if [ -s "$TMP/q-$t" ]; then
       sort -t$'\t' -k1,1n -k2,2n "$TMP/q-$t" | cut -f3- | while IFS= read -r q; do
@@ -393,13 +426,19 @@ if [ "$CMD" = brief ]; then
       tot="$(wc -l < "$TMP/q-$t")"; rest=$(( tot % 4 ))
       [ "$rest" = 0 ] || { qs="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/q-$t" | cut -f3- | tail -n "$rest" | paste -sd, -)"; echo "{\"questions\":[$qs]}" >> "$TMP/dlg"; }
     fi
+    if [ -s "$TMP/m-$t" ]; then   # 모바일 — PR 하나 = 질문 하나 = 창 하나 (한 줄)
+      sort -t$'\t' -k1,1n -k2,2n "$TMP/m-$t" | cut -f3- | sed 's/.*/{"questions":[&]}/' >> "$TMP/dlg-mobile"
+    fi
     if [ -s "$TMP/s-$t" ]; then   # requestedSchema 형식 — 대상 하나 = 창 하나
       props="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/s-$t" | cut -f3 | paste -sd, -)"
       req="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/s-$t" | cut -f4 | sed 's/.*/"&"/' | paste -sd, -)"
       echo "{\"message\":\"$(jesc "$ico $t · ${n_t}건 — 이슈마다 승인 · 머지 / 취소 / 보류 / 건너뜀을 고르고 사유를 적으세요")\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{$props},\"required\":[$req]}}" >> "$TMP/dlg-schema"
     fi
   done
-  if [ "$DIALOG" = 1 ]; then [ "$DFMT" = schema ] && cat "$TMP/dlg-schema" 2>/dev/null || cat "$TMP/dlg"; exit 0; fi
+  if [ "$DIALOG" = 1 ]; then
+    case "$DFMT" in schema) cat "$TMP/dlg-schema" 2>/dev/null ;; mobile) cat "$TMP/dlg-mobile" 2>/dev/null ;; *) cat "$TMP/dlg" ;; esac
+    exit 0
+  fi
   echo "## 📋 PR 브리핑 · $(date '+%Y-%m-%d %H:%M')"
   echo "> $summary_t · 검사 실패·보류 $cnt_fail · 확인 필요 $cnt_warn · 시연용 $cnt_demo · 승인 권장 $((cnt_all-cnt_fail-cnt_warn-cnt_demo))"
   # 참고 한 줄 (#165) — prod 머지 · PROD 태그 없음 (해당 있을 때만 · 릴리스를 권하지 않음)
