@@ -4,7 +4,7 @@
 # (gh 는 가짜, 컴파일 · 타입 검사는 CHECK_BE_CMD · CHECK_FE_CMD 로 대신).
 #
 #   bash scripts/test-scripts.sh            전체
-#   bash scripts/test-scripts.sh <이름>      해당 묶음만 — judge · check · release · brief
+#   bash scripts/test-scripts.sh <이름>      해당 묶음만 — judge · check · release · brief · wiki
 #
 # 묶음:
 #   judge    qa 검사 「바뀐 쪽 판단」 — 문서만 · BE 만 · FE 만 · 둘 다
@@ -13,11 +13,12 @@
 #   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만)
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
 #            모바일 선택 창(--dialog mobile) — 카드를 질문 본문에 · 선택지 4개 · 약 40자 줄바꿈 · 기존 형식 그대로
+#   wiki     gh_wiki_url — origin(https · ssh · .git 없음)에서 <주소>.wiki.git 만들기 · origin 없으면 실패
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WHAT="${1:-all}"
-case "$WHAT" in all|judge|check|release|brief) ;; -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
+case "$WHAT" in all|judge|check|release|brief|wiki) ;; -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
 
 W="$(mktemp -d)" || exit 2
 trap 'rm -rf "$W"' EXIT
@@ -296,9 +297,29 @@ STUB
   PASS=$((PASS+11))
 }
 
+# ============================================================ wiki
+t_wiki() {
+  echo "[wiki] 위키 주소 — origin 에서 읽기 (폴더 이름과 무관)"
+  local R="$W/wiki-folder-other-name"; mkdir -p "$R" && git -C "$R" init -q || { bad "시험 레포 준비 실패"; return; }
+  cd "$R" || return
+  # shellcheck disable=SC1091
+  . "$HERE/gh-lib.sh" 2>/dev/null || { bad "gh-lib.sh 를 불러오지 못함"; cd "$HERE" || true; return; }
+  check "origin 없으면 실패(종료 코드 2)" 2 "" "" -- gh_wiki_url
+  git remote add origin https://github.com/own/proj.git
+  check "https · .git → .wiki.git" 0 "https://github.com/own/proj.wiki.git" "" -- gh_wiki_url
+  [ "$OUT" = "https://github.com/own/proj.wiki.git" ] && ok "https 출력이 정확함" || bad "https 출력이 다름: $OUT"
+  git remote set-url origin git@github.com:own/proj.git
+  [ "$(gh_wiki_url)" = "git@github.com:own/proj.wiki.git" ] && ok "ssh 출력이 정확함" || bad "ssh 출력이 다름: $(gh_wiki_url)"
+  git remote set-url origin https://github.com/own/proj
+  [ "$(gh_wiki_url)" = "https://github.com/own/proj.wiki.git" ] && ok ".git 없는 origin 도 정확함" || bad ".git 없는 출력이 다름: $(gh_wiki_url)"
+  [ "$(gh_repo)" = "own/proj" ] && ok "gh_repo 는 폴더 이름이 아니라 origin 의 owner/repo" || bad "gh_repo 이상: $(gh_repo)"
+  cd "$HERE" || true
+}
+
 case "$WHAT" in all|judge) t_judge ;; esac
 case "$WHAT" in all|check) t_check ;; esac
 case "$WHAT" in all|release) t_release ;; esac
 case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_mobile ;; esac
+case "$WHAT" in all|wiki) t_wiki ;; esac
 echo; echo "결과: 통과 $PASS · 실패 $FAIL"
 [ "$FAIL" = 0 ]
