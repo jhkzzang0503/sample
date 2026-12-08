@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# 충돌 해결 임시 브랜치 (conflict/<번호>-<dev|qa>) 만들기 · 머지 · 마무리 — AI 작업 지침(docs/ai-work-guide.md) 3.3-3 · 3.4-3 · 3.15 의 손 절차를 명령 두 번으로 줄인다.
+# dev · qa 에만 있는 다른 이슈와 충돌할 때 쓴다 (origin/prod 와도 충돌하면 임시 브랜치가 아니라 이슈 브랜치에 prod 를 머지 — 3.2의 5번 · 3.15).
+#
+#   bash scripts/conflict-merge.sh <번호> <dev|qa>            작업 폴더(레포 밖)를 만들고 origin/<대상> 을 머지한다.
+#                                                            충돌이 남으면 「직접 풀 파일」과 「rerere 로 풀린 파일」을 나눠 보여 주고 멈춘다(종료 3).
+#                                                            충돌이 없으면 바로 --finish 단계로 간다
+#   bash scripts/conflict-merge.sh <번호> <dev|qa> --finish  충돌 표시가 남았는지 확인 → 머지 커밋(충돌은 머지 커밋 안에서만) → push → 작업 폴더 정리
+#                                                            → pr.sh --temp 로 임시 브랜치 PR (혼입 검사 4.2 · 보안 검사 포함 · 머지는 하지 않음)
+#        --no-pr  (시작 · --finish 둘 다)                      PR 을 만들지 않고 push 까지만 (실행할 pr.sh 명령을 출력)
+#   bash scripts/conflict-merge.sh <번호> <dev|qa> --abort   진행 중인 머지만 취소하고 작업 폴더를 지운다. 브랜치는 지우지 않는다
+# 작업 폴더: 원래 레포 폴더 옆 ax-conflict/<번호>-<대상> (CONFLICT_DIR 로 바꿈) — 이슈 작업 폴더(ax-wt)에서 풀지 않는다(#100)
+# rerere: 한 번 푼 충돌을 기억한다(git config rerere.enabled true — 이 스크립트가 레포 설정에만 켬 · autoupdate 는 켜지 않음). 재사용된 파일도 확인한 뒤 --finish.
+#   재사용분은 `git -C <작업 폴더> rerere diff <파일>` 로 어떻게 풀었는지 본다 · 잘못 풀렸으면 `git rerere forget <파일>` 로 그 기록만 지우고 다시 푼다.
+# 같은 이름의 임시 브랜치나 작업 폴더가 이미 있으면 멈추고 알린다 — 지우거나 덮어쓰지 않는다. Git 2.38 이상 필요.
+# 종료 코드: 0 완료 · 1 사용법 · 입력 오류 · 2 git · 혼입 검사 · push · PR 실패 · 3 충돌 해결 필요
+set -uo pipefail
+if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
+  printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; exit 2
+fi
+die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+
+N="" TGT="" MODE=start NOPR=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --finish) MODE=finish; shift ;;
+    --abort) MODE=abort; shift ;;
+    --no-pr) NOPR=1; shift ;;
+    -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
+    *) if [ -z "$N" ]; then N="${1#\#}"; elif [ -z "$TGT" ]; then TGT="${1#origin/}"; else die "인자가 너무 많습니다: $1"; fi; shift ;;
+  esac
+done
+[ -n "$N" ] && [ -n "$TGT" ] || { usage; die "이슈 번호와 대상(dev|qa)이 필요합니다"; }
+[[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자만: $N"
+case "$TGT" in dev|qa) ;; *) die "대상은 dev · qa 만 (prod 충돌은 이슈 브랜치에 prod 를 머지 — 지침 3.2의 5번): $TGT" ;; esac
+[ "$NOPR" = 0 ] || [ "$MODE" != abort ] || die "--no-pr 은 --abort 와 같이 쓰지 않습니다"
+
+# Git 2.38 이상 (merge-tree --write-tree) — 낮으면 멈춘다 (우회 없음)
+gv="$(git --version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')"
+read -r gmaj gmin <<< "$gv"
+if [ "${gmaj:-0}" -lt 2 ] || { [ "${gmaj:-0}" = 2 ] && [ "${gmin:-0}" -lt 38 ]; }; then die "Git 2.38 이상으로 올려야 함 (지금 $(git --version)) — 아무것도 바꾸지 않았습니다" 2; fi
+
+git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+COMMON="$(git rev-parse --path-format=absolute --git-common-dir)" || die "git 폴더를 찾지 못했습니다" 2
+MAIN="$(cd "$(dirname "$COMMON")" && pwd)"
+CB="conflict/$N-$TGT"
+DIR="${CONFLICT_DIR:-$(dirname "$MAIN")/ax-conflict}/$N-$TGT"
+git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)" 2
+
+IB="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$N-*" | head -1)"
+unmerged() { git -C "$DIR" diff --name-only --diff-filter=U; }
+
+if [ "$MODE" = abort ]; then
+  [ -d "$DIR" ] || die "작업 폴더가 없습니다: $DIR — 취소할 것이 없음"
+  git -C "$DIR" merge --abort 2>/dev/null || true
+  git worktree remove --force "$DIR" 2>/dev/null || die "작업 폴더를 지우지 못했습니다: $DIR" 2
+  echo "머지 취소 · 작업 폴더 정리: $DIR (브랜치 $CB 는 그대로 — 필요 없으면 직접 지움)"
+  exit 0
+fi
+
+if [ "$MODE" = start ]; then
+  [ -n "$IB" ] || die "origin/issue/$N-… 이슈 브랜치가 없습니다 — push 했는지 확인"
+  git rev-parse --verify --quiet "refs/heads/$CB" >/dev/null && die "로컬에 $CB 브랜치가 이미 있습니다 — 지우거나 덮어쓰지 않음. 쓰던 것이면 --finish · 필요 없으면 --abort 후 직접 정리"
+  [ -z "$(git ls-remote --heads origin "refs/heads/$CB")" ] || die "원격에 $CB 브랜치가 이미 있습니다 — 지우거나 덮어쓰지 않음. 이전 PR 이 끝났는지 확인"
+  [ ! -e "$DIR" ] || die "작업 폴더가 이미 있습니다: $DIR — 지우거나 덮어쓰지 않음"
+  git rev-parse --verify --quiet "origin/$TGT" >/dev/null || die "origin/$TGT 를 찾을 수 없습니다" 2
+  [ "$(git config --get rerere.enabled || true)" = true ] || { git config rerere.enabled true && echo "rerere 켬: 이 레포 설정(.git/config)에만 — 한 번 푼 충돌을 기억함"; }
+  mkdir -p "$(dirname "$DIR")" || die "작업 폴더 위치를 만들 수 없습니다" 2
+  git worktree add --quiet --no-track -b "$CB" "$DIR" "$IB" || die "작업 폴더 생성 실패" 2
+  echo "임시 브랜치 $CB ← $IB · 작업 폴더 $DIR"
+  if git -C "$DIR" merge --no-ff --no-edit "origin/$TGT" >/dev/null 2>&1; then
+    echo "origin/$TGT 머지: 충돌 없음 — 바로 마무리합니다"
+    MODE=finish
+  else
+    remaining="$(git -C "$DIR" rerere remaining 2>/dev/null)"
+    all="$(unmerged)"
+    reused="$(comm -23 <(printf '%s\n' "$all" | sort) <(printf '%s\n' "$remaining" | sort))"
+    echo "충돌: origin/$TGT 머지에서 충돌이 남았습니다 (작업 폴더 $DIR)"
+    echo "직접 풀 파일:"; if [ -n "$remaining" ]; then printf '%s\n' "$remaining" | sed 's/^/  - /'; else echo "  (없음)"; fi
+    echo "rerere 로 풀린 파일 (확인만 — git -C \"$DIR\" rerere diff <파일>):"; if [ -n "$reused" ]; then printf '%s\n' "$reused" | sed 's/^/  - /'; else echo "  (없음)"; fi
+    echo "풀고 나면: 파일을 저장하고 bash scripts/conflict-merge.sh $N $TGT --finish  (충돌은 머지 커밋 안에서만 풀고, 이슈 브랜치에 dev · qa 를 머지하지 않음)"
+    exit 3
+  fi
+fi
+
+# ---- --finish ----
+[ -d "$DIR" ] || {
+  if git rev-parse --verify --quiet "refs/heads/$CB" >/dev/null; then die "작업 폴더가 없습니다: $DIR — $CB 는 이미 있으니 직접 확인"; fi
+  die "작업 폴더가 없습니다: $DIR — 먼저 bash scripts/conflict-merge.sh $N $TGT"
+}
+git -C "$DIR" rev-parse --verify --quiet "refs/heads/$CB" >/dev/null || die "작업 폴더가 $CB 가 아닙니다: $DIR"
+[ "$(git -C "$DIR" symbolic-ref --short HEAD 2>/dev/null)" = "$CB" ] || die "작업 폴더의 브랜치가 $CB 가 아닙니다: $DIR"
+reused_list=""
+if git -C "$DIR" rev-parse --verify --quiet MERGE_HEAD >/dev/null; then
+  all="$(unmerged)"
+  # 충돌 표시가 남았는지
+  left=""
+  for f in $all; do
+    if grep -qE '^(<<<<<<<|>>>>>>>) ' "$DIR/$f" 2>/dev/null || grep -qE '^=======$' "$DIR/$f" 2>/dev/null; then left="$left $f"; fi
+  done
+  if [ -n "$left" ]; then echo "충돌 표시(<<<<<<< · ======= · >>>>>>>)가 남은 파일 — 풀고 다시:" >&2; for f in $left; do echo "  - $f" >&2; done; exit 3; fi
+  remaining="$(git -C "$DIR" rerere remaining 2>/dev/null)"
+  reused_list="$(comm -23 <(printf '%s\n' "$all" | sort) <(printf '%s\n' "$remaining" | sort))"
+  for f in $all; do git -C "$DIR" add -- "$f" || die "git add 실패: $f" 2; done
+  git -C "$DIR" commit --no-edit >/dev/null 2>&1 || die "머지 커밋을 만들지 못했습니다 — 작업 폴더 $DIR 에서 git status 확인" 2
+  echo "머지 커밋: $(git -C "$DIR" rev-parse --short HEAD) · 충돌 해결은 이 머지 커밋 안에만"
+fi
+[ -z "$(git -C "$DIR" status --porcelain)" ] || die "작업 폴더에 커밋하지 않은 변경이 있습니다 — 확인 후 다시: $DIR" 2
+git -C "$DIR" push --quiet -u origin "$CB" 2>&1 | sed 's/^/  /' >&2
+[ "${PIPESTATUS[0]}" = 0 ] || die "push 실패: $CB" 2
+echo "push: $CB"
+git worktree remove "$DIR" 2>/dev/null || die "작업 폴더를 지우지 못했습니다: $DIR — PR 전에 지워야 합니다 (#100)" 2
+echo "작업 폴더 정리: $DIR"
+[ -n "$IB" ] || IB="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$N-*" | head -1)"
+IBN="${IB#origin/}"
+if [ "$NOPR" = 1 ]; then
+  echo "PR 은 만들지 않음 — 다음: bash scripts/pr.sh $IBN $N $TGT --temp $CB$([ "$TGT" = dev ] && echo ' --merge')"
+  exit 0
+fi
+PR_EXTRA=""
+[ -z "$reused_list" ] || PR_EXTRA="## rerere 로 풀린 파일"$'\n'"$(printf '%s\n' "$reused_list" | sed 's/^/- /')"
+export PR_EXTRA
+echo "PR: bash scripts/pr.sh $IBN $N $TGT --temp $CB (머지는 하지 않음 — dev 는 지침 3.3 · qa 는 릴리스 담당 브리핑 3.10)"
+bash "$HERE/pr.sh" "$IBN" "$N" "$TGT" --temp "$CB"; rc=$?
+[ "$rc" = 0 ] || { echo "PR 단계 실패(종료 코드 $rc) — 위 출력 확인 (혼입 검사 4.2 · 보안 검사 · GitHub)" >&2; exit 2; }

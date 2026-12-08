@@ -4,7 +4,7 @@
 # (gh 는 가짜, 컴파일 · 타입 검사는 CHECK_BE_CMD · CHECK_FE_CMD 로 대신).
 #
 #   bash scripts/test-scripts.sh            전체
-#   bash scripts/test-scripts.sh <이름>      해당 묶음만 — judge · check · release · brief · wiki · issues
+#   bash scripts/test-scripts.sh <이름>      해당 묶음만 — judge · check · release · brief · wiki · issues · conflict
 #
 # 묶음:
 #   judge    qa 검사 「바뀐 쪽 판단」 — 문서만 · BE 만 · FE 만 · 둘 다
@@ -14,12 +14,13 @@
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
 #            모바일 선택 창(--dialog mobile) — 카드를 질문 본문에 · 선택지 4개 · 약 40자 줄바꿈 · 기존 형식 그대로
 #   wiki     gh_wiki_url — origin(https · ssh · .git 없음)에서 <주소>.wiki.git 만들기 · origin 없으면 실패
-#   issues   issues.sh — 구역 나눈 목록 · 완료 판정(prod 커밋) · 기간 조회 · 범위 밖 · 릴리스 담당 전용 조회 · 담당자 변경 권한 · 확인 · 댓글
+#   issues   issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 페이지 처리 · overlap (가짜 gh)
+#   conflict conflict-merge.sh · pr.sh 사전 충돌 확인 · rerere (실제 git)
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WHAT="${1:-all}"
-case "$WHAT" in all|judge|check|release|brief|wiki|issues) ;; -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
+case "$WHAT" in all|judge|check|release|brief|wiki|issues|conflict) ;; -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
 
 W="$(mktemp -d)" || exit 2
 trap 'rm -rf "$W"' EXIT
@@ -56,7 +57,7 @@ mkrepo() {   # mkrepo <폴더이름>  → $W/<이름>/origin.git · $W/<이름>/
     git checkout -q -b qa; git push -q origin qa ) || return 1
 }
 branch() {   # branch <작업 레포> <새 브랜치> <기준> <파일> <커밋 제목>  (파일 끝에 한 줄 추가 → 커밋 → origin push)
-  ( cd "$1" && git checkout -q -b "$2" "$3" && echo "// $2" >> "$4" && git add -A && git commit -qm "$5" && git push -q origin "$2" ) || return 1
+  ( cd "$1" && git checkout -q -b "$2" "$3" && echo "// $2" >> "$4" && git add -A && git commit -qm "$5" && git push -q origin "$2" 2>/dev/null ) || return 1
 }
 
 # ============================================================ judge
@@ -318,89 +319,228 @@ t_wiki() {
 }
 
 # ============================================================ issues
-t_issues() {
-  echo "[issues] 이슈 조회 범위 · 담당자 변경 (issues.sh · #204) — 가짜 gh · 개발자 dev1 · dev2 · dev3 · 릴리스 담당 rel"
-  mkrepo issues || { bad "시험 레포 준비 실패"; return; }
-  local work="$W/issues/work" stub="$W/issues/stub" old
-  mkdir -p "$stub"
-  old="$(date -d 2026-01-05 +%s)"
-  # 번호 · 상태 · 생성자 · 담당자 · 라벨 · 마감 · 수정 · 생성 · 닫힘 · 수정일 · 제목 (issues.sh 의 ROW 와 같은 모양)
-  {
-    printf '1\topen\tdev1\tdev2\t기능\t2026-12-10\t%s\t%s\t\t2026-01-05\t운영 반영된 일\n' "$old" "$old"
-    printf '2\topen\tdev1\tdev1\t\t\t%s\t%s\t\t2026-01-05\t검수 중인 일\n' "$old" "$old"
-    printf '3\topen\tdev1\tdev2\t\t\t%s\t%s\t\t2026-01-05\t개발 반영된 일\n' "$old" "$old"
-    printf '4\topen\tdev2\t\t\t\t%s\t%s\t\t2026-01-05\t담당 없는 일\n' "$old" "$old"
-    printf '5\tclosed\tdev2\tdev2\t\t\t%s\t%s\t%s\t2026-01-05\t닫힌 일\n' "$old" "$old" "$old"
-    printf '6\topen\tdev3\tdev3\t\t\t%s\t%s\t\t2026-01-05\t남의 일\n' "$old" "$old"
-  } > "$stub/issues.tsv"
+# 가짜 gh — 이슈 · 마일스톤 · 댓글을 파일로 흉내 낸다 (PATCH · POST 는 파일을 바꾸고 log 에 남김)
+mkissues_stub() {   # mkissues_stub <폴더>
+  local stub="$1"; mkdir -p "$stub"
   cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 D="$(dirname "$0")"
-case "$*" in
-  "auth status") exit 0 ;;
-  "api user "*) [ -n "${STUB_ME:-}" ] || exit 1; echo "$STUB_ME" ;;
-  "api repos/test/sample --jq"*) echo "${STUB_PERM:-write}" ;;
-  "api repos/test/sample/issues?state=all&per_page=100&page=1 "*) cat "$D/issues.tsv" ;;
-  "api repos/test/sample/issues?"*) exit 0 ;;
-  "api -X PATCH repos/test/sample/issues/"*) echo "PATCH ${4##*/} $(cat)" >> "$D/log" ;;
-  "api repos/test/sample/issues/"*"/comments -f "*) echo "COMMENT $*" >> "$D/log" ;;
-  "api repos/test/sample/issues/"*"/comments?"*) exit 0 ;;
-  "api repos/test/sample/issues/"*)
-    n="${2##*/}"
-    case "$*" in *pull_request*) awk -F'\t' -v n="$n" '$1 == n' "$D/issues.tsv" | grep . || exit 1 ;; *) echo "본문-$n" ;; esac ;;
-  "api repos/test/sample/assignees/"*) case " dev1 dev2 dev3 rel " in *" ${2##*/} "*) exit 0 ;; *) exit 1 ;; esac ;;
-  "api repos/test/sample/assignees?per_page=100&page=1 "*) printf 'dev1\ndev2\ndev3\nrel\n' ;;
-  "api repos/test/sample/assignees?"*) exit 0 ;;
-  "api users/"*) exit 1 ;;
+page() {   # page <파일> <경로> — per_page · page 로 잘라 줌
+  local pp pg; pp="$(printf '%s' "$2" | sed -nE 's/.*per_page=([0-9]+).*/\1/p')"; pg="$(printf '%s' "$2" | sed -nE 's/.*[?&]page=([0-9]+).*/\1/p')"
+  [ -n "$pp" ] && [ -n "$pg" ] || { cat "$1"; return; }
+  sed -n "$(( (pg-1)*pp+1 )),$(( pg*pp ))p" "$1"
+}
+p="$2"; [ "$1" = api ] || { case "$*" in "auth status") exit 0 ;; esac; echo "가짜 gh: 모르는 호출 $*" >&2; exit 1; }
+case "$2" in -X) m="$3"; p="$4" ;; *) m=GET; for a in "$@"; do [ "$a" = -f ] && m=POST; done ;; esac
+case "$m $p" in
+  "GET user") [ -n "${STUB_ME:-}" ] || exit 1; echo "$STUB_ME" ;;
+  "GET repos/test/sample") echo "${STUB_PERM:-write}" ;;
+  "GET repos/test/sample/issues?state=all&milestone="*)
+    mnum="$(printf '%s' "$p" | sed -E 's/.*milestone=([^&]*).*/\1/')"; mt="$(awk -F'\t' -v m="$mnum" '$1 == m { print $2 }' "$D/ms.tsv")"
+    awk -F'\t' -v m="$mt" '$11 == m' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
+  "GET repos/test/sample/issues?state=all"*) echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p" ;;
+  "GET repos/test/sample/milestones?"*) page "$D/ms.tsv" "$p" ;;
+  "GET repos/test/sample/assignees?"*) printf 'dev1\ndev2\ndev3\nrel\n' ;;
+  "GET repos/test/sample/assignees/"*) case " dev1 dev2 dev3 rel " in *" ${p##*/} "*) exit 0 ;; *) exit 1 ;; esac ;;
+  "GET users/"*) exit 1 ;;
+  "GET repos/test/sample/issues/"*"/comments?"*)
+    case "$p" in *page=*) n="${p#repos/test/sample/issues/}"; n="${n%%/*}"; [ -f "$D/comments-$n" ] && page "$D/comments-$n" "$p" ;; esac ;;
+  "GET repos/test/sample/issues/"*)
+    n="${p##*/}"; case "$*" in *html_url*) echo "본문-$n" ;; *) awk -F'\t' -v n="$n" '$1 == n' "$D/issues.tsv" | grep . || exit 1 ;; esac ;;
+  "POST repos/test/sample/issues/"*"/comments")
+    n="${p#repos/test/sample/issues/}"; n="${n%%/*}"; body=""; for a in "$@"; do case "$a" in body=*) body="${a#body=}" ;; esac; done
+    echo "COMMENT $n $body" >> "$D/log"; case "$body" in "운영 반영 완료 · 배포-"*) echo Y >> "$D/comments-$n" ;; *) echo N >> "$D/comments-$n" ;; esac ;;
+  "POST repos/test/sample/milestones")
+    t=""; for a in "$@"; do case "$a" in title=*) t="${a#title=}" ;; esac; done; echo "MILESTONE-CREATE $t" >> "$D/log"
+    echo -e "$(( $(wc -l < "$D/ms.tsv") + 1 ))\t$t\topen\t2026-12-29" >> "$D/ms.tsv" ;;
+  "PATCH repos/test/sample/issues/"*)
+    n="${p##*/}"; j="$(cat)"; echo "PATCH $n $j" >> "$D/log"
+    case "$j" in
+      *'"state":"closed"'*) awk -F'\t' -v OFS='\t' -v n="$n" '$1 == n { $2 = "closed" } { print }' "$D/issues.tsv" > "$D/.t" && mv "$D/.t" "$D/issues.tsv" ;;
+      *'"milestone":null'*) awk -F'\t' -v OFS='\t' -v n="$n" '$1 == n { $11 = "" } { print }' "$D/issues.tsv" > "$D/.t" && mv "$D/.t" "$D/issues.tsv" ;;
+      *'"milestone":'*) mn="$(printf '%s' "$j" | sed -E 's/.*"milestone":([0-9]+).*/\1/')"; mt="$(awk -F'\t' -v m="$mn" '$1 == m { print $2 }' "$D/ms.tsv")"
+        awk -F'\t' -v OFS='\t' -v n="$n" -v t="$mt" '$1 == n { $11 = t } { print }' "$D/issues.tsv" > "$D/.t" && mv "$D/.t" "$D/issues.tsv" ;;
+    esac ;;
+  "PATCH repos/test/sample/milestones/"*)
+    n="${p##*/}"; echo "PATCH-MS $n $(cat)" >> "$D/log"; awk -F'\t' -v OFS='\t' -v n="$n" '$1 == n { $3 = "closed" } { print }' "$D/ms.tsv" > "$D/.t" && mv "$D/.t" "$D/ms.tsv" ;;
   *) echo "가짜 gh: 모르는 호출 $*" >&2; exit 1 ;;
 esac
 STUB
   chmod +x "$stub/gh"
+}
+
+t_issues() {
+  echo "[issues] 이슈 조회 범위 · 담당자 · 배포 마일스톤 · 완료 처리 (issues.sh · #204) — 가짜 gh · 개발자 dev1 · dev2 · dev3 · 릴리스 담당 rel"
+  mkrepo issues || { bad "시험 레포 준비 실패"; return; }
+  local work="$W/issues/work" stub="$W/issues/stub" old now today
+  mkissues_stub "$stub"
+  old="$(date -d 2026-01-05 +%s)"; now="$(date +%s)"; today="$(TZ=Asia/Seoul date +%Y-%m-%d)"
+  # 번호 · 상태 · 생성자 · 담당자 · 라벨 · 마감 · 수정 · 생성 · 닫힘 · 수정일 · 마일스톤 · 제목 (issues.sh 의 ROW 와 같은 모양)
+  row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
+  {
+    row 1 open dev1 dev2 "$old" 2026-01-05 배포-20261215 "운영 반영된 일"
+    row 2 open dev1 dev1 "$old" 2026-01-05 배포-20261215 "검수 중인 일"
+    row 3 open dev1 dev2 "$old" 2026-01-05 "" "개발 반영된 일"
+    row 4 open dev2 "" "$old" 2026-01-05 "" "담당 없는 일"
+    row 5 closed dev2 dev2 "$old" 2026-01-05 "" "닫힌 일"
+    row 6 open dev3 dev3 "$old" 2026-01-05 "" "남의 일"
+    row 8 closed dev1 dev2 "$old" 2026-01-05 배포-20261208 "완료 처리된 일"
+    row 9 open dev1 dev2 "$now" "$today" 배포-20261208 "prod 에 간 일"
+    row 10 closed dev1 dev2 "$old" 2026-01-05 배포-20261208 "자동으로 닫힌 일"
+  } > "$stub/issues.tsv"
+  printf '1\t배포-20261208\topen\t2026-12-08\n2\t배포-20261215\topen\t2026-12-15\n3\t배포-20261222\topen\t2026-12-22\n' > "$stub/ms.tsv"
+  echo Y > "$stub/comments-8"
   (
     cd "$work" || exit 1
-    # prod: #1 (이슈 브랜치 → 머지 커밋) · qa: #2 · dev: #3
-    git checkout -q prod && git checkout -q -b issue/1-a && git commit -q --allow-empty -m "#1 운영 반영된 일" \
-      && git checkout -q prod && git merge -q --no-ff -m "Merge issue/1-a" issue/1-a && git push -q origin prod issue/1-a 2>/dev/null || exit 1
-    git checkout -q qa && git merge -q --no-ff -m "Merge prod" prod && git commit -q --allow-empty -m "#2 검수 중인 일" && git push -q origin qa || exit 1
-    git checkout -q -b dev qa && git commit -q --allow-empty -m "#3 개발 반영된 일" && git push -q origin dev || exit 1
-    git fetch -q origin || exit 1
+    # prod: #10 · #9 → PROD-20261208-01 → #1 → PROD-20261215-01 · qa: #2 · dev: #3 · 겹침용 브랜치 #20 · #21
+    git checkout -q prod && git commit -q --allow-empty -m "#10 자동으로 닫힌 일" && git commit -q --allow-empty -m "#9 prod 에 간 일" \
+      && git tag -a PROD-20261208-01 -m p && git commit -q --allow-empty -m "#1 운영 반영된 일" && git tag -a PROD-20261215-01 -m p \
+      && git push -q origin prod PROD-20261208-01 PROD-20261215-01 2>/dev/null || exit 1
+    git checkout -q qa && git merge -q --no-ff -m "Merge prod" prod && git commit -q --allow-empty -m "#2 검수 중인 일" && git push -q origin qa 2>/dev/null || exit 1
+    git checkout -q -b dev qa && git commit -q --allow-empty -m "#3 개발 반영된 일" && git push -q origin dev 2>/dev/null || exit 1
+    branch "$work" issue/20-a prod docs/a.md "#20 a" 2>/dev/null; branch "$work" issue/21-b prod docs/a.md "#21 b" 2>/dev/null; git fetch -q origin 2>/dev/null
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
-    I="bash scripts/issues.sh"
-    today="$(TZ=Asia/Seoul date +%Y-%m-%d)"
-    check "B 「이슈 목록」 — 담당 #3 (dev 반영) · 운영 반영 #1 · 남의 #6 은 안 보임" 0 "#3 개발 반영된 일 · dev 반영" "#1 " -- env STUB_ME=dev2 $I list
-    printf '%s' "$OUT" | grep -qF "#6" && bad "B 목록에 남의 이슈 #6" "$OUT" || ok "B 목록에 남의 이슈 #6 없음"
-    check "B 「완료 포함」 — #1 이 완료(운영 반영)" 0 "#1 운영 반영된 일 · 완료(운영 반영)" "" -- env STUB_ME=dev2 $I list --done
-    check "B 「완료 포함」 — 닫힌 #5 는 「닫힘」" 0 "#5 닫힌 일 (내가 만듦) · 닫힘" "" -- env STUB_ME=dev2 $I list --done
+    I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
+    # ---- 담당자 · 조회 범위 (요청서 시험 1 ~ 18) ----
+    check "B 「이슈 목록」 — 담당 #3 (dev 반영) · 운영 반영만 된 #1 도 열려 있으니 보임 · 남의 #6 은 안 보임" 0 "#3 개발 반영된 일 · dev 반영" "#6 " -- env STUB_ME=dev2 $I list
+    printf '%s' "$OUT" | grep -qF "#1 운영 반영된 일 · prod 반영" && ok "B 목록 — #1 은 「prod 반영」 (완료 처리 전이라 완료 아님)" || bad "B 목록의 #1 상태 이상" "$OUT"
+    printf '%s' "$OUT" | grep -qE '^#(5|8|10) ' && bad "B 목록에 닫힌 이슈가 보임" "$OUT" || ok "B 목록 — 닫힌 #5 · #8 · #10 은 기본으로 안 보임"
+    check "B 「완료 포함」 — #8 은 완료(배포-20261208)" 0 "#8 완료 처리된 일 · 완료(배포-20261208)" "" -- env STUB_ME=dev2 $I list --done
+    check "B 「완료 포함」 — 완료 처리 외 닫힘 #10 은 「닫힘」" 0 "#10 자동으로 닫힌 일 · 닫힘" "" -- env STUB_ME=dev2 $I list --done
     check "A 「이슈 목록」 — 담당이자 생성 #2 는 담당 구역에 (내가 만듦) · qa 반영" 0 "#2 검수 중인 일 (내가 만듦) · qa 반영" "" -- env STUB_ME=dev1 $I list
-    printf '%s' "$OUT" | grep -qF "[내가 만든 이슈] 1건" && [ "$(printf '%s' "$OUT" | grep -c '^#2 ')" = 1 ] && ok "A 목록 — #2 중복 없음 · 생성 구역 1건(#3)" || bad "A 목록 구역 · 중복 이상" "$OUT"
+    [ "$(printf '%s' "$OUT" | grep -c '^#2 ')" = 1 ] && ok "A 목록 — #2 중복 없음" || bad "A 목록 — #2 중복" "$OUT"
     check "A 「내 담당 이슈」 — B 담당 #3 은 안 보임" 0 "[내 담당 이슈] 1건" "#3 " -- env STUB_ME=dev1 $I list mine
-    check "A 「내가 만든 이슈」 — 담당 무관 · #2 · #3" 0 "#3 개발 반영된 일" "(내가 만듦)" -- env STUB_ME=dev1 $I list created
-    check "C 「#1 보여줘」 — 조회 범위 밖" 1 "조회 범위 밖" "본문-1" -- env STUB_ME=dev3 $I show 1
+    check "A 「내가 만든 이슈」 — 담당 무관 · #3" 0 "#3 개발 반영된 일" "(내가 만듦)" -- env STUB_ME=dev1 $I list created
+    check "C 「#1 보여줘」 — 조회 범위 밖 (종료 3)" 3 "조회 범위 밖" "본문-1" -- env STUB_ME=dev3 $I show 1
     check "B 「#3 보여줘」 — 담당이라 보임" 0 "본문-3" "" -- env STUB_ME=dev2 $I show 3
-    check "C 「전체 이슈」 — 릴리스 담당만" 1 "릴리스 담당만 조회할 수 있음" "" -- env STUB_ME=dev3 $I list all
-    check "C 「미지정 이슈」 — 릴리스 담당만" 1 "릴리스 담당만 조회할 수 있음" "" -- env STUB_ME=dev3 $I list unassigned
-    check "R 「이슈 목록」 — [담당자 미지정] 구역에 #4" 0 "[담당자 미지정] 1건" "" -- env STUB_ME=rel STUB_PERM=maintain $I list
-    check "R 「전체 이슈」 — 모두 (완료 빼고 4건)" 0 "[전체 이슈] 4건" "" -- env STUB_ME=rel STUB_PERM=admin $I list all
-    check "R 「#6 보여줘」 — 릴리스 담당은 범위 제한 없음" 0 "본문-6" "" -- env STUB_ME=rel STUB_PERM=maintain $I show 6
-    check "C 가 #3 담당자 변경 — 거부" 1 "담당자 · 생성자 · 릴리스 담당만 변경할 수 있음" "" -- env STUB_ME=dev3 $I assign 3 dev3 --yes
-    check "B 가 #3 담당자 → C — 확인 전에는 바꾸지 않음" 0 "[확인 필요] #3 담당자 변경: dev2 → dev3 (요청: dev2)" "" -- env STUB_ME=dev2 $I assign 3 dev3
+    check "C 「전체 이슈」 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 조회할 수 있음" "" -- env STUB_ME=dev3 $I list all
+    check "C 「미지정 이슈」 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 조회할 수 있음" "" -- env STUB_ME=dev3 $I list unassigned
+    check "R 「이슈 목록」 — [담당자 미지정] 구역에 #4" 0 "[담당자 미지정] 1건" "" -- $R $I list
+    check "R 「전체 이슈」 — 열린 이슈 모두 (#1 · #2 · #3 · #4 · #6 · #9)" 0 "[전체 이슈] 6건" "" -- $R $I list all
+    check "R 「#6 보여줘」 — 릴리스 담당은 범위 제한 없음" 0 "본문-6" "" -- $R $I show 6
+    check "기간 조회 — 오늘 수정된 #9 는 완료 포함 없이 보임" 0 "#9 prod 에 간 일 · prod 반영" "" -- env STUB_ME=dev2 $I list --period "$today~$today"
+    printf '%s' "$OUT" | grep -qE '^#(3|5|8) ' && bad "기간 밖 이슈가 보임" "$OUT" || ok "기간 조회 — 변동 없는 #3 · 닫힌 #5 · #8 은 안 보임"
+    check "요청자 판별 실패 — 멈춤 (종료 2)" 2 "요청자를 판별하지 못했습니다" "" -- env STUB_ME= $I list
+    check "기간 형식 오류 (종료 1)" 1 "기간은" "" -- env STUB_ME=dev2 $I list --period yesterday
+    # ---- 담당자 변경 ----
+    check "C 가 #3 담당자 변경 — 거부 (종료 3)" 3 "담당자 · 생성자 · 릴리스 담당만 변경할 수 있음" "" -- env STUB_ME=dev3 $I assign 3 dev3 --yes
+    check "B 가 #3 담당자 → C — 확인 전에는 바꾸지 않음 (종료 4)" 4 "[확인 필요] #3 담당자 변경: @dev2 → @dev3" "" -- env STUB_ME=dev2 $I assign 3 dev3
     [ ! -s "$stub/log" ] && ok "확인 전 — 변경 · 댓글 없음" || bad "확인 전에 바뀜" "$(cat "$stub/log")"
-    check "B 가 #3 담당자 → C (--yes) — 변경 · 댓글" 0 "#3 담당자 변경: dev2 → dev3 (요청: dev2)" "" -- env STUB_ME=dev2 $I assign 3 dev3 --yes
-    grep -qF 'PATCH 3 {"assignees":["dev3"]}' "$stub/log" && grep -qF "body=담당자 변경: dev2 → dev3 (요청: dev2)" "$stub/log" && ok "변경 요청 · 댓글 내용이 맞음" || bad "변경 기록 이상" "$(cat "$stub/log" 2>/dev/null)"
-    check "A(생성자)가 #3 담당자 변경 — 가능" 0 "[확인 필요] #3 담당자 변경: dev2 → dev1" "" -- env STUB_ME=dev1 $I assign 3 dev1
-    check "A 가 멤버 아닌 사람으로 — 거부 · 후보 제시" 1 "멤버(담당 가능자)가 아닙니다" "" -- env STUB_ME=dev1 $I assign 3 outsider --yes
-    check "이름이 여럿과 맞으면 — 후보 제시" 1 "여럿" "" -- env STUB_ME=dev1 $I assign 3 dev --yes
+    check "B 가 #3 담당자 → C (--yes) — 변경 · 댓글" 0 "#3 담당자 변경: @dev2 → @dev3" "요청:" -- env STUB_ME=dev2 $I assign 3 dev3 --yes
+    grep -qF 'PATCH 3 {"assignees":["dev3"]}' "$stub/log" && grep -qF "COMMENT 3 담당자 변경: @dev2 → @dev3" "$stub/log" && ok "변경 요청 · 댓글 내용이 맞음(요청자 이름 없음)" || bad "변경 기록 이상" "$(cat "$stub/log" 2>/dev/null)"
+    check "A(생성자)가 #3 담당자 변경 — 가능 (미리보기)" 4 "[확인 필요] #3 담당자 변경: @dev2 → @dev1" "" -- env STUB_ME=dev1 $I assign 3 dev1
+    check "A 가 멤버 아닌 사람으로 — 거부 · 후보 제시 (종료 1)" 1 "멤버(담당 가능자)가 아닙니다" "" -- env STUB_ME=dev1 $I assign 3 outsider --yes
+    check "이름이 여럿과 맞으면 — 후보 제시 (종료 1)" 1 "여럿" "" -- env STUB_ME=dev1 $I assign 3 dev --yes
     : > "$stub/log"
-    check "R 이 #6 담당자 해제 (--yes)" 0 "#6 담당자 변경: dev3 → 미지정 (요청: rel)" "" -- env STUB_ME=rel STUB_PERM=maintain $I assign 6 none --yes
+    check "R 이 #6 담당자 해제 (--yes)" 0 "#6 담당자 변경: @dev3 → 미지정" "" -- $R $I assign 6 none --yes
     grep -qF 'PATCH 6 {"assignees":[]}' "$stub/log" && ok "해제는 빈 담당자" || bad "해제 요청 이상" "$(cat "$stub/log" 2>/dev/null)"
-    check "기간 조회 — 오늘 운영 반영된 #1 은 완료 포함 없이 보임" 0 "#1 운영 반영된 일 · 완료(운영 반영)" "" -- env STUB_ME=dev2 $I list --period "$today~$today"
-    printf '%s' "$OUT" | grep -qE '^#(3|5) ' && bad "기간 밖 이슈가 보임" "$OUT" || ok "기간 조회 — 변동 없는 #3 · 닫힌 #5 는 안 보임"
-    check "요청자 판별 실패 — 멈춤" 2 "요청자를 판별하지 못했습니다" "" -- env STUB_ME= $I list
-    check "기간 형식 오류" 2 "기간은" "" -- env STUB_ME=dev2 $I list --period yesterday
+    # ---- can-work (담당자만 작업) ----
+    check "담당자 B 는 작업 가능 (#1)" 0 "작업 가능" "" -- env STUB_ME=dev2 $I can-work 1
+    check "C(관계없음)는 멈춤 · 담당자 변경 안내 (종료 3)" 3 "#1 담당자는 @dev2 — 담당자 · 생성자 · 릴리스 담당이" "" -- env STUB_ME=dev3 $I can-work 1
+    check "생성자 A 는 「담당자를 바꾸고 진행할까요?」 (종료 4)" 4 "담당자를 @dev1 로 바꾸고 진행할까요?" "" -- env STUB_ME=dev1 $I can-work 1
+    check "릴리스 담당 R 도 같은 질문 (종료 4)" 4 "바꾸고 진행할까요?" "" -- $R $I can-work 1
+    check "담당자 미지정이어도 C 는 멈춤 (#4 · 생성 dev2)" 3 "#4 담당자는 미지정" "" -- env STUB_ME=dev3 $I can-work 4
+    # ---- 배포 마일스톤 ----
+    check "C 가 마일스톤 만들기 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 할 수 있음" "" -- env STUB_ME=dev3 $I milestone create 12/29
+    check "R 이 「다음주 배포 만들어」 · 요일 미정 — 요일을 물음 (종료 1)" 1 "배포 요일이 필요합니다" "" -- $R $I milestone create next-week
+    check "R 이 다음 주 수요일 — 미리보기 (종료 4)" 4 "배포-20261216 (배포일 2026-12-16)" "" -- $R $I milestone create next-week --weekday 수
+    : > "$stub/log"
+    check "R 이 12/29 배포 만들어 (--yes)" 0 "만듦: 배포-20261229 (배포일 2026-12-29)" "" -- $R $I milestone create 12/29 --yes
+    grep -qF "MILESTONE-CREATE 배포-20261229" "$stub/log" && ok "마일스톤 생성 호출" || bad "생성 호출 이상" "$(cat "$stub/log")"
+    check "같은 날짜 다시 — 이미 있음" 0 "이미 있음" "" -- $R $I milestone create 2026-12-22
+    check "B 가 #3 을 12/22 배포에 — 미리보기" 4 "#3 개발 반영된 일: 없음 → 배포-20261222" "" -- env STUB_ME=dev2 $I milestone add 12/22 3
+    check "B 가 #3 #6 — 6번은 권한 없어 제외 · 사유 표시 · 1건만 묶음" 4 "#6 제외 — 담당자 · 생성자 · 릴리스 담당만" "" -- env STUB_ME=dev2 $I milestone add 12/22 3 6
+    : > "$stub/log"
+    check "확인 뒤 (--yes) — #3 만 묶고 댓글" 0 "#3 마일스톤 변경: 없음 → 배포-20261222" "" -- env STUB_ME=dev2 $I milestone add 12/22 3 6 --yes
+    grep -qF 'PATCH 3 {"milestone":3}' "$stub/log" && grep -qF "COMMENT 3 마일스톤 변경: 없음 → 배포-20261222" "$stub/log" && ! grep -q "PATCH 6" "$stub/log" && ok "묶기 호출 · 댓글 · 제외 이슈는 안 건드림" || bad "묶기 기록 이상" "$(cat "$stub/log")"
+    check "C 가 #1 을 다른 마일스톤으로 — 거부" 3 "처리할 이슈가 없음" "" -- env STUB_ME=dev3 $I milestone add 12/22 1 --yes
+    check "배포 마일스톤이 없는 날짜 — 개발자는 릴리스 담당에게 요청 (종료 3)" 3 "배포 마일스톤 없음 — 릴리스 담당에게 요청 필요" "" -- env STUB_ME=dev2 $I milestone add 2027-01-05 1
+    check "릴리스 담당은 「만들까요?」 (종료 4)" 4 "만들까요?" "" -- $R $I milestone add 2027-01-05 1
+    check "B 「#3 배포에서 빼」 (--yes)" 0 "#3 마일스톤 변경: 배포-20261222 → 없음" "" -- env STUB_ME=dev2 $I milestone remove 3 --yes
+    check "R 「#2 다음 배포로 미뤄」 — 12/15 → 12/22 (미리보기)" 4 "#2 검수 중인 일: 배포-20261215 → 배포-20261222" "" -- $R $I milestone move 2
+    check "배포 이슈 목록 — 없는 주 (이번주 배포 마일스톤 없음)" 0 "배포 마일스톤 없음" "" -- env STUB_ME=dev2 $I milestone list 2027-02-01
+    check "B 「12/15 배포 이슈 목록」 — 본인 관련만 · 진척 줄" 0 "배포-20261215 (배포일 2026-12-15) · 완료 0 / 전체 1 · prod 1 · qa 0 · dev 0 · 미착수 0" "#2 " -- env STUB_ME=dev2 $I milestone list 12/15
+    check "R 「12/15 배포 이슈 목록」 — 전체(#1 · #2) · 진척은 마일스톤 전체 기준 · 마일스톤 없는 이슈 줄" 0 "완료 0 / 전체 2 · prod 1 · qa 1 · dev 0 · 미착수 0" "" -- $R $I milestone list 12/15
+    printf '%s' "$OUT" | grep -qF "마일스톤 미지정 열린 이슈" && printf '%s' "$OUT" | grep -qF "prod 반영됐지만 마일스톤 없는 열린 이슈" && ok "릴리스 담당 목록 맨 아래 — 마일스톤 없는 이슈 줄" || bad "맨 아래 줄 없음" "$OUT"
+    check "12/08 배포 — 완료 1(#8) · 전체 3 · 정렬 진행 중 → 완료" 0 "배포-20261208 (배포일 2026-12-08) · 완료 1 / 전체 3 · prod 1" "" -- $R $I milestone list 12/08
+    # ---- 배포 완료 처리 ----
+    check "C 가 완료 처리 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 할 수 있음" "" -- env STUB_ME=dev3 $I milestone close 배포-20261215 --tag PROD-20261215-01
+    check "태그 없이 — 후보를 보여 주고 멈춤 (종료 4)" 4 "후보: PROD-20261208-01" "" -- $R $I milestone close 배포-20261208
+    : > "$stub/log"
+    check "12/15 완료 처리 — 태그에 없는 #2 가 있어 아무것도 안 닫음 (종료 4)" 4 "#2 검수 중인 일" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    grep -qE "PATCH|COMMENT 2" "$stub/log" && bad "중단인데 변경이 일어남" "$(cat "$stub/log")" || ok "중단 — 변경 · 댓글 없음 (옮기기 전에는 아무것도 닫히지 않음)"
+    : > "$stub/log"
+    check "12/08 완료 처리 미리보기 — #9 처리 · #10 완료 처리 외 닫힘 · #8 건너뜀" 4 "완료 처리 외 닫힘" "" -- $R $I milestone close 배포-20261208 --tag PROD-20261208-01
+    printf '%s' "$OUT" | grep -qF "#8 " && ok "미리보기 — 이미 완료 코멘트가 있는 #8 은 건너뜀 표시" || bad "건너뜀 표시 없음" "$OUT"
+    check "12/08 완료 처리 (--yes)" 0 "배포 완료 처리: 배포-20261208 · PROD-20261208-01 · 이슈 2건 처리 · 마일스톤 닫음" "" -- $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
+    grep -qF "COMMENT 9 운영 반영 완료 · 배포-20261208 · PROD-20261208-01" "$stub/log" && grep -qF 'PATCH 9 {"state":"closed","state_reason":"completed"}' "$stub/log" && grep -qF "COMMENT 10 운영 반영 완료" "$stub/log" && ! grep -q "PATCH 10 " "$stub/log" && grep -qF "PATCH-MS 1 " "$stub/log" && ok "코멘트 · 닫기 · 마일스톤 닫기 (이미 닫힌 #10 은 다시 닫지 않음)" || bad "완료 처리 기록 이상" "$(cat "$stub/log")"
+    check "다시 실행 — 완료 코멘트가 있는 이슈는 건너뜀" 0 "이슈 0건 처리" "" -- $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
+    [ "$(grep -c '^COMMENT' "$stub/log")" = 2 ] && ok "두 번째 실행 — 코멘트가 더 늘지 않음" || bad "중복 코멘트" "$(cat "$stub/log")"
+    check "완료 처리 뒤 B 의 목록 — #9 도 완료 · 기본 목록에서 빠짐" 0 "" "#9 " -- env STUB_ME=dev2 $I list
+    check "완료 처리 뒤 완료 포함 — #9 는 완료(배포-20261208)" 0 "#9 prod 에 간 일 · 완료(배포-20261208)" "" -- env STUB_ME=dev2 $I list --done
+    : > "$stub/log"
+    check "#2 를 다음 배포로 (--yes)" 0 "#2 마일스톤 변경: 배포-20261215 → 배포-20261222" "" -- $R $I milestone move 2 --yes
+    check "옮긴 뒤 12/15 완료 처리 — 이제 통과(미리보기)" 4 "처리할 이슈 1건" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01
+    # ---- 페이지 처리 (per_page 를 작게) ----
+    : > "$stub/pages"
+    check "per_page=2 — 이슈가 여러 페이지여도 모두 읽음 (전체 이슈)" 0 "[전체 이슈]" "" -- env ISSUES_PER_PAGE=2 STUB_PERM=maintain STUB_ME=rel $I list all --done
+    [ "$(grep -c PAGE "$stub/pages")" -ge 5 ] && ok "여러 페이지를 읽음 ($(grep -c PAGE "$stub/pages")번)" || bad "페이지를 덜 읽음" "$(cat "$stub/pages")"
+    [ "$(printf '%s' "$OUT" | grep -c '^#')" = 9 ] && ok "per_page=2 — 9건 모두 나옴" || bad "페이지 처리로 건수가 틀림" "$OUT"
+    # ---- 겹침 ----
+    check "overlap — #20 과 같은 파일(docs/a.md)을 고친 #21" 0 "#21 (origin/issue/21-b" "" -- env STUB_ME=dev1 $I overlap 20
+    check "overlap — 파일을 직접 줘도 됨" 0 "#20 " "" -- env STUB_ME=dev1 $I overlap 99 docs/a.md
+    check "overlap — 겹침 없는 파일" 0 "겹치는 이슈: 없음" "" -- env STUB_ME=dev1 $I overlap 99 nothing.txt
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/issues/pass"
-  ) || { bad "이슈 조회 범위 · 담당자 변경"; return; }
+  ) || { bad "이슈 조회 · 담당자 · 마일스톤"; return; }
   PASS="$(cat "$W/issues/pass")"
+}
+
+# ============================================================ conflict
+t_conflict() {
+  echo "[conflict] conflict-merge.sh · pr.sh 사전 충돌 확인 — 레포 밖 임시 레포 (실제 git)"
+  mkrepo conflict || { bad "시험 레포 준비 실패"; return; }
+  local work="$W/conflict/work" ok_before
+  (
+    cd "$work" || exit 1
+    export CONFLICT_DIR="$W/conflict/cw"
+    git remote get-url origin >/dev/null || exit 1
+    git checkout -q prod && echo "line=base" > docs/c.md && git add -A && git commit -qm "base" && git push -q origin prod 2>/dev/null || exit 1
+    git checkout -q qa && git merge -q prod && git push -q origin qa 2>/dev/null; git checkout -q -b dev qa && git push -q origin dev 2>/dev/null
+    # #2 는 c.md 를 mine 으로, dev · qa 에 들어간 #1 은 같은 줄을 theirs 로
+    git checkout -q -b issue/2-a prod && echo "line=mine" > docs/c.md && git commit -qam "#2 mine" && git push -q origin issue/2-a 2>/dev/null
+    git checkout -q dev && echo "line=theirs" > docs/c.md && git commit -qam "#1 theirs" && git push -q origin dev 2>/dev/null
+    git checkout -q qa && echo "line=theirs" > docs/c.md && git commit -qam "#1 theirs" && git push -q origin qa 2>/dev/null
+    git checkout -q issue/2-a && git fetch -q origin
+    CM="bash scripts/conflict-merge.sh"
+    check "pr.sh 사전 확인 — dev 와 충돌이면 이슈 브랜치 PR 을 만들지 않음 · 충돌 파일 · conflict-merge 안내" 1 "충돌 파일: docs/c.md" "충돌 사전 확인: 없음" -- bash scripts/pr.sh issue/2-a 2 dev --dry-run
+    printf '%s' "$OUT" | grep -qF "conflict-merge.sh 2 dev" && ok "pr.sh — origin/prod 와는 충돌 없음 → 임시 브랜치 안내" || bad "임시 브랜치 안내 없음" "$OUT"
+    check "conflict-merge dev — 충돌에서 멈춤 (종료 3) · 직접 풀 파일" 3 "직접 풀 파일:" "" -- $CM 2 dev
+    printf '%s' "$OUT" | grep -qF "docs/c.md" && ok "충돌 파일 목록에 docs/c.md" || bad "충돌 파일 없음" "$OUT"
+    [ -d "$CONFLICT_DIR/2-dev" ] && ok "작업 폴더가 레포 밖에 만들어짐" || bad "작업 폴더 없음"
+    check "같은 임시 브랜치가 이미 있으면 멈춤 · 지우지 않음 (종료 1)" 1 "이미 있습니다" "" -- $CM 2 dev
+    [ -d "$CONFLICT_DIR/2-dev" ] && ok "기존 작업 폴더가 그대로 남음" || bad "기존 작업 폴더가 지워짐"
+    check "충돌 표시가 남은 채 --finish — 거부 (종료 3)" 3 "충돌 표시" "" -- $CM 2 dev --finish --no-pr
+    echo "line=resolved" > "$CONFLICT_DIR/2-dev/docs/c.md"
+    check "해결 후 --finish — 머지 커밋 · push · 작업 폴더 정리" 0 "push: conflict/2-dev" "" -- $CM 2 dev --finish --no-pr
+    [ ! -d "$CONFLICT_DIR/2-dev" ] && ok "작업 폴더 정리됨" || bad "작업 폴더가 남음"
+    [ -n "$(git ls-remote --heads origin conflict/2-dev)" ] && ok "임시 브랜치가 push 됨" || bad "push 안 됨"
+    [ "$(git log --merges --format=%s origin/conflict/2-dev -1 2>/dev/null | grep -c .)" = 1 ] && ok "머지 커밋이 하나" || bad "머지 커밋 이상"
+    git show origin/conflict/2-dev:docs/c.md | grep -qx "line=resolved" && ok "해결 내용이 머지 커밋에 있음" || bad "해결 내용 없음"
+    # rerere — qa 의 같은 충돌은 기억한 대로 풀림(확인만)
+    check "conflict-merge qa — rerere 로 풀린 파일로 나옴 (종료 3)" 3 "rerere 로 풀린 파일" "" -- $CM 2 qa
+    printf '%s' "$OUT" | grep -A3 "직접 풀 파일" | grep -qF "(없음)" && ok "직접 풀 파일 없음 — 확인만" || bad "rerere 재사용 안 됨" "$OUT"
+    grep -qx "line=resolved" "$CONFLICT_DIR/2-qa/docs/c.md" && ok "rerere 가 기억한 해결로 파일이 풀려 있음" || bad "rerere 해결 아님" "$(cat "$CONFLICT_DIR/2-qa/docs/c.md")"
+    check "--abort — 머지만 취소 · 브랜치는 지우지 않음" 0 "머지 취소" "" -- $CM 2 qa --abort
+    [ ! -d "$CONFLICT_DIR/2-qa" ] && git rev-parse --verify --quiet refs/heads/conflict/2-qa >/dev/null && ok "작업 폴더만 정리 · 브랜치는 남음" || bad "abort 결과 이상"
+    check "충돌 없는 이슈 — 사전 확인 없음 · conflict-merge 도 바로 마무리" 0 "충돌 없음" "" -- bash -c "git checkout -q -b issue/3-b prod && echo x > docs/d.md && git add -A && git commit -qm '#3 d' && git push -q origin issue/3-b 2>/dev/null; $CM 3 dev --no-pr"
+    check "pr.sh 사전 확인 — 충돌 없으면 한 줄만 · 멈추지 않음" 0 "충돌 사전 확인: 없음" "" -- bash scripts/pr.sh issue/3-b 3 dev --dry-run
+    printf '%s' "$OUT" | grep -qiE 'closes|fixes|resolves' && bad "PR 본문에 닫는 키워드" "$OUT" || ok "PR 본문에 닫는 키워드 없음 (#<번호>만)"
+    check "대상이 prod 면 거부 (이슈 브랜치에서 prod 머지)" 1 "대상은 dev · qa" "" -- $CM 3 prod
+    check "이슈 브랜치가 없으면 멈춤" 1 "이슈 브랜치가 없습니다" "" -- $CM 99 dev
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/conflict/pass"
+  ) || { bad "충돌 해결 임시 브랜치"; return; }
+  PASS="$(cat "$W/conflict/pass")"
 }
 
 case "$WHAT" in all|judge) t_judge ;; esac
@@ -409,5 +549,6 @@ case "$WHAT" in all|release) t_release ;; esac
 case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_mobile ;; esac
 case "$WHAT" in all|wiki) t_wiki ;; esac
 case "$WHAT" in all|issues) before=$FAIL; t_issues ;; esac
+case "$WHAT" in all|conflict) before=$FAIL; t_conflict ;; esac
 echo; echo "결과: 통과 $PASS · 실패 $FAIL"
 [ "$FAIL" = 0 ]
