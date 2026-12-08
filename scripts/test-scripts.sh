@@ -4,7 +4,7 @@
 # (gh 는 가짜, 컴파일 · 타입 검사는 CHECK_BE_CMD · CHECK_FE_CMD 로 대신).
 #
 #   bash scripts/test-scripts.sh            전체
-#   bash scripts/test-scripts.sh <이름>      해당 묶음만 — judge · check · release · brief · wiki
+#   bash scripts/test-scripts.sh <이름>      해당 묶음만 — judge · check · release · brief · wiki · handoff
 #
 # 묶음:
 #   judge    qa 검사 「바뀐 쪽 판단」 — 문서만 · BE 만 · FE 만 · 둘 다
@@ -14,11 +14,12 @@
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
 #            모바일 선택 창(--dialog mobile) — 카드를 질문 본문에 · 선택지 4개 · 약 40자 줄바꿈 · 기존 형식 그대로
 #   wiki     gh_wiki_url — origin(https · ssh · .git 없음)에서 <주소>.wiki.git 만들기 · origin 없으면 실패
+#   handoff  start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208)
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WHAT="${1:-all}"
-case "$WHAT" in all|judge|check|release|brief|wiki) ;; -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
+case "$WHAT" in all|judge|check|release|brief|wiki|handoff) ;; -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
 
 W="$(mktemp -d)" || exit 2
 trap 'rm -rf "$W"' EXIT
@@ -316,10 +317,77 @@ t_wiki() {
   cd "$HERE" || true
 }
 
+# ============================================================ handoff
+t_handoff() {
+  echo "[handoff] start.sh 인계 블록 (#208) — 가짜 gh · 실제 git (origin 은 같은 폴더의 bare)"
+  mkrepo handoff || { bad "시험 레포 준비 실패"; return; }
+  local work="$W/handoff/work" stub="$W/handoff/stub" bare="$W/handoff/origin.git"
+  mkdir -p "$stub"; : "$bare"
+  cat > "$stub/gh" <<'STUB'
+#!/usr/bin/env bash
+D="$(dirname "$0")"
+case "$*" in
+  "auth status") exit 0 ;;
+  "api repos/"*" --jq"*) echo write ;;
+  "api user "*) echo dev1 ;;
+  "issue view "*"--json state,title"*) echo -e "OPEN\t인계 시험 이슈" ;;
+  "issue view "*"--json title"*) echo "인계 시험 이슈" ;;
+  "issue view "*"--json assignees"*) [ -e "$D/noassignee" ] && echo "" || echo "dev2,dev3" ;;
+  "issue view "*"--json milestone"*) [ -e "$D/nomilestone" ] && echo "" || echo "배포-20261215" ;;
+  "issue view "*"--json body"*) [ -e "$D/failbody" ] && exit 1; cat "$D/body.md" ;;
+  "issue comment "*) exit 0 ;;
+  *) echo "가짜 gh: 모르는 호출 $*" >&2; exit 1 ;;
+esac
+STUB
+  chmod +x "$stub/gh"
+  printf '## 목적\nA.java 의 검증을 고친다.\n\n## 영향 범위\nBE `backend/src/main/java/A.java` · 문서 docs/a.md\n' > "$stub/body.md"
+  (
+    cd "$work" || exit 1
+    git checkout -q prod && git fetch -q origin 2>/dev/null
+    # 다른 열린 이슈 브랜치 #7 이 A.java 를 고침
+    git checkout -q -b issue/7-other origin/prod && echo "// other" >> backend/src/main/java/A.java && git commit -qam "#7 other" && git push -q origin issue/7-other 2>/dev/null
+    git checkout -q prod
+    # issues.sh 대역 — 실제 overlap 처럼 git 으로 파일이 겹치는 다른 이슈 브랜치를 찾아 같은 모양으로 출력
+    cat > scripts/issues.sh <<'FAKE'
+#!/usr/bin/env bash
+[ "$1" = overlap ] || exit 1
+n="$2"; shift 2; files=("$@")
+if [ "${#files[@]}" = 0 ]; then mapfile -t files < <(git diff --name-only "origin/prod...origin/issue/$n-validate"); fi
+for b in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/issue/); do
+  on="$(printf '%s' "$b" | sed -E 's#^origin/issue/([0-9]+)-.*#\1#')"; [ "$on" != "$n" ] || continue
+  c="$(comm -12 <(printf '%s\n' "${files[@]}" | sort -u) <(git diff --name-only "origin/prod...$b" | sort -u))"
+  [ -n "$c" ] && echo "#$on ($b · 작업 중) — 겹치는 파일 $(printf '%s\n' "$c" | grep -c .)개: $(printf '%s\n' "$c" | tr '\n' ' ')"
+done
+exit 0
+FAKE
+    export PATH="$stub:$PATH" WORKTREE_DIR="$W/handoff/wt"
+    check "시작 — 첫 지시에 인계 블록 · 이슈 본문 원문" 0 "## 인계 블록 (자동 생성" "" -- bash scripts/start.sh 5 validate --from abc12345
+    for k in "- 목적: #5 인계 시험 이슈 — A.java 의 검증을 고친다." "- 현재 상태: 담당자 @dev2 @dev3 · 마일스톤 배포-20261215 · 진행 단계 작업 중" "이 이슈 브랜치(issue/5-validate)만" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "## 이슈 본문 (원문 · 이슈 #5)" "BE \`backend/src/main/java/A.java\`" "qa · prod 머지" "원래 세션 ID: abc12345"; do
+      printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
+    done
+    printf '%s' "$OUT" | grep -qF "#7 (origin/issue/7-other" && ok "겹치는 열린 이슈 — 본문에 적힌 A.java 를 고친 #7" || bad "겹침 없음" "$OUT"
+    grep -qF "## 인계 블록 (자동 생성" "$W/handoff/wt/handoff-5.md" && ok "작업지시서에도 같은 인계 블록" || bad "작업지시서에 인계 블록 없음"
+    grep -qF "## 이슈 본문 (원문" "$W/handoff/wt/handoff-5.md" && bad "작업지시서에 본문 원문이 중복됨" || ok "작업지시서에는 본문 원문을 넣지 않음(정본은 이슈)"
+    rm -f "$stub/.x"; touch "$stub/noassignee" "$stub/nomilestone"
+    check "담당자 · 마일스톤이 없으면 「미지정」 · 「없음」" 0 "담당자 미지정 · 마일스톤 없음" "" -- bash scripts/start.sh open 5 --new
+    rm -f "$stub/noassignee" "$stub/nomilestone"
+    check "open --new — 진행 단계는 브랜치 변경이 있으면 변경 파일 기준 겹침" 0 "인계 블록" "" -- bash -c "cd '$W/handoff/wt/5' && echo '// mine' >> backend/src/main/java/A.java && git commit -qam '#5 mine' && git push -q origin issue/5-validate 2>/dev/null; cd '$work' && bash scripts/start.sh open 5 --new"
+    printf '%s' "$OUT" | grep -qF "겹치는 파일 1개: backend/src/main/java/A.java" && ok "open --new — 변경 파일 기준으로 #7 과 겹침" || bad "변경 파일 기준 겹침 아님" "$OUT"
+    touch "$stub/failbody"
+    check "GitHub 조회 실패 — 멈추지 않고 「확인하지 못함」" 0 "## 이슈 본문 (원문) — 확인하지 못함" "" -- bash scripts/start.sh open 5 --new
+    rm -f "$stub/failbody"
+    mv scripts/issues.sh "$W/handoff/issues.sh.bak"
+    check "issues.sh 가 없으면 — 겹침만 「확인하지 못함」 · 멈추지 않음" 0 "scripts/issues.sh 가 이 브랜치에 없음" "" -- bash scripts/start.sh open 5 --new
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/handoff/pass"
+  ) || { bad "시작 인계 블록"; return; }
+  PASS="$(cat "$W/handoff/pass")"
+}
+
 case "$WHAT" in all|judge) t_judge ;; esac
 case "$WHAT" in all|check) t_check ;; esac
 case "$WHAT" in all|release) t_release ;; esac
 case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_mobile ;; esac
 case "$WHAT" in all|wiki) t_wiki ;; esac
+case "$WHAT" in all|handoff) before=$FAIL; t_handoff ;; esac
 echo; echo "결과: 통과 $PASS · 실패 $FAIL"
 [ "$FAIL" = 0 ]
