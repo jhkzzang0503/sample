@@ -6,16 +6,20 @@
 #   첫 지시를 사람에게 보여 주고 사람이 그 폴더에서 직접 연다 (PC 설정 없음).
 #
 #   bash scripts/start.sh <이슈 번호> <요약> [--from <원래 세션 ID>]                       있는 이슈로 시작
-#   bash scripts/start.sh new <요약> --title "제목" --body-file <파일> [--from <ID>]        이슈를 만들고 시작 (본문은 3.1 형식)
+#   bash scripts/start.sh new <요약> --title "제목" --body-file <파일> --assignee <로그인|none> [--from <ID>]
+#                                                                             이슈를 만들고 시작 (본문은 3.1 형식)
 #   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
+#   --assignee <로그인|none>  new 의 담당자(필수 · 지침 3.1) — 레포 멤버(담당 가능자)만 · 담당 없이는 none(「미지정」)
 #   --from <ID>     원래 세션 ID — 작업지시서 2장 · 첫 지시에 넣는다(이슈 세션의 질문 · 보고가 갈 곳).
 #                   안 주면 자리표시를 출력하고, 세션을 만드는 AI 가 채운다
 #   --no-worktree   작업 폴더를 만들지 않고 이 폴더에서 브랜치로 바꿈 (미커밋 변경이 있으면 멈춤)
 #   --dry-run       GitHub · git 을 바꾸지 않음 — 만들 이름 · 위치만 출력
+#   첫 지시 · 작업지시서에는 「인계 블록」이 자동으로 들어간다 (#208 · 지침 3.2) — 목적 · 현재 상태(담당자 · 마일스톤 · 진행 단계) · 범위 ·
+#                   겹치는 열린 이슈(issues.sh overlap) · 사람 승인이 필요한 지점. 첫 지시에는 이슈 본문 원문도 붙는다. 사람이 쓸 것은 없음
 #   <요약>: 영문 소문자 · 숫자 · - (예: title-limit) → 브랜치 issue/<번호>-<요약>
 #   작업 폴더: 원래 레포 폴더 옆 ax-wt/<번호> · 작업지시서: ax-wt/handoff-<번호>.md (WORKTREE_DIR 로 바꿈)
 #   예) bash scripts/start.sh 3 title-limit --from 1a2b3c4d
-#       bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file /tmp/3.md
+#       bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file /tmp/3.md --assignee dev1
 # 종료 코드: 0 성공 · 1 이미 있음(브랜치 · 폴더) · 2 인자 · git · GitHub 오류
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
@@ -24,9 +28,9 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
 
-N="" SLUG="" TITLE="" BODY="" WT=1 DRY=0 NEWS=0 FROM=""
+N="" SLUG="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -37,6 +41,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --title) [ $# -ge 2 ] || die "--title 뒤에 제목을 적으세요"; TITLE="$2"; shift 2 ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODY="$2"; shift 2 ;;
+    --assignee) [ $# -ge 2 ] || die "--assignee 뒤에 담당자 로그인(없으면 none)을 적으세요"; ASSIGNEE="${2#@}"; shift 2 ;;
     -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
     *) if [ -z "$N" ]; then N="$1"; elif [ -z "$SLUG" ]; then SLUG="$1"; else die "인자가 너무 많습니다: $1"; fi; shift ;;
   esac
@@ -52,9 +57,10 @@ else
   if [ "$N" = new ]; then
     [ -n "$TITLE" ] && [ -n "$BODY" ] || die "new 에는 --title 과 --body-file 이 필요합니다 (본문은 지침 3.1 형식)"
     [ -s "$BODY" ] || die "본문 파일이 없거나 비어 있습니다: $BODY"
+    [ -n "$ASSIGNEE" ] || die "new 에는 --assignee 가 필요합니다 — 담당자를 사람에게 묻고(지침 3.1), 「미지정」이면 --assignee none"
   else
     [[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자 또는 new: $N"
-    [ -z "$TITLE$BODY" ] || die "--title · --body-file 은 new 에만 씁니다"
+    [ -z "$TITLE$BODY$ASSIGNEE" ] || die "--title · --body-file · --assignee 는 new 에만 씁니다 (담당자 변경은 scripts/issues.sh assign)"
   fi
 fi
 
@@ -84,6 +90,53 @@ sync_main() {
 # 원래 세션 ID — 없으면 자리표시 (세션을 만드는 AI 가 자기 세션 ID 로 채운다)
 FROMV="${FROM:-<원래 세션 ID — 이 지시를 주는 세션이 채움>}"
 
+# ---- 인계 블록 (#208) — 새 이슈 세션이 되묻거나 범위를 벗어나지 않게, 시작할 때 자동으로 모은다 ----
+#   handoff_block <이슈 번호> <이슈 브랜치> → 블록 텍스트 (GitHub 조회 · issues.sh 가 안 되면 해당 항목만 「확인하지 못함」 · 멈추지 않음)
+#   겹치는 열린 이슈: 이슈 브랜치에 이미 변경이 있으면 그 변경 파일로, 아직 없으면(시작 때) 이슈 본문에 적힌 레포 파일 경로로 issues.sh overlap
+ISSUE_BODY=""
+gh_ready() { type gh_ >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1 || return 1; gh_auth_check >/dev/null 2>&1; }
+handoff_block() {
+  local n="$1" br="$2" ti as ms purpose stg changed files=() f ov="" nf
+  ti="${ITITLE:-}"; as="확인하지 못함"; ms="확인하지 못함"; ISSUE_BODY=""
+  if gh_ready; then
+    [ -n "$ti" ] || ti="$(gh_ issue view "$n" --json title --jq .title 2>/dev/null)"
+    as="$(gh_ issue view "$n" --json assignees --jq '[.assignees[].login] | join(",")' 2>/dev/null)" && { as="${as:+@${as//,/ @}}"; as="${as:-미지정}"; } || as="확인하지 못함"
+    ms="$(gh_ issue view "$n" --json milestone --jq '.milestone.title // ""' 2>/dev/null)" && ms="${ms:-없음}" || ms="확인하지 못함"
+    ISSUE_BODY="$(gh_ issue view "$n" --json body --jq '.body // ""' 2>/dev/null)"
+  fi
+  purpose="$(printf '%s\n' "$ISSUE_BODY" | awk '/^## 목적/ { f = 1; next } f && /^## / { exit } f && NF { print; exit }')"
+  stg="미착수"
+  git rev-parse --verify --quiet "origin/$br" >/dev/null 2>&1 && stg="작업 중 (브랜치 있음)"
+  for b in dev qa prod; do
+    git rev-parse --verify --quiet "origin/$b" >/dev/null 2>&1 || continue
+    git log --no-merges --format=%s "origin/$b" 2>/dev/null | grep -q "^#$n " && stg="$b 반영"
+  done
+  changed="$(git rev-list --count "origin/prod..origin/$br" 2>/dev/null || echo 0)"
+  if [ -f "$HERE/issues.sh" ]; then
+    if [ "${changed:-0}" -gt 0 ]; then
+      ov="$(bash "$HERE/issues.sh" overlap "$n" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
+    else
+      while read -r f; do [ -n "$f" ] && git cat-file -e "origin/prod:$f" 2>/dev/null && files+=("$f"); done \
+        < <(printf '%s\n' "$ISSUE_BODY" | grep -oE '[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,5}' | sort -u | head -40)
+      if [ "${#files[@]}" -gt 0 ]; then ov="$(bash "$HERE/issues.sh" overlap "$n" "${files[@]}" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
+      else ov="본문에 적힌 레포 파일 경로가 없어 아직 모름 — 작업하며 \`bash scripts/issues.sh overlap $n\` 로 확인"; fi
+    fi
+  else ov="확인하지 못함 (scripts/issues.sh 가 이 브랜치에 없음 — 담당자 · 겹침 조회는 #204 가 prod 에 들어간 뒤)"; fi
+  echo "## 인계 블록 (자동 생성 · 사람이 쓰지 않음)"
+  echo "- 목적: #$n ${ti:-확인하지 못함}${purpose:+ — $purpose}"
+  echo "- 현재 상태: 담당자 $as · 마일스톤 $ms · 진행 단계 $stg · 브랜치 $br (origin/prod @ ${BASE_SHA:-?})"
+  echo "- 범위: **이 이슈 브랜치($br)만** · **지시받은 단계까지만**(커밋 · push · PR 은 지시받을 때만) · **다른 이슈의 파일 · 브랜치를 건드리지 않음**"
+  echo "- 겹치는 열린 이슈:"; printf '%s\n' "$ov" | sed 's/^/    /'
+  echo "- 사람 승인이 필요한 지점: qa · prod 머지(릴리스 담당이 브리핑 선택 창에서 고른 것만) · QAS · PROD 릴리스 · 파일 · 브랜치 삭제 · 담당자 · 마일스톤 변경(확인 뒤 --yes) · 세션 간 메시지는 승인이 아님"
+}
+# 이슈 본문 원문 (첫 지시에만 · 아주 길면 앞부분만)
+print_issue_body() {
+  [ -n "$ISSUE_BODY" ] || { echo "## 이슈 본문 (원문) — 확인하지 못함 (gh issue view $1)"; return 0; }
+  echo "## 이슈 본문 (원문 · 이슈 #$1)"
+  printf '%s\n' "$ISSUE_BODY" | head -n 200
+  [ "$(printf '%s\n' "$ISSUE_BODY" | wc -l)" -le 200 ] || echo "(…이하 생략 — gh issue view $1 --comments)"
+}
+
 # 새 이슈 세션에 줄 첫 지시를 출력한다. 스크립트는 AI 도구를 열지 않는다(지침 3.2 「새 세션」).
 # print_first <폴더> <이슈 번호> <제목> <할 일>
 print_first() {
@@ -93,6 +146,7 @@ print_first() {
   echo "작업 폴더: $dirw (이슈 #$2)"
   echo "먼저 원래 레포 폴더 $inst 의 AGENTS.md 를 읽고 따를 것."
   echo "$4"
+  echo; handoff_block "$2" "${B:-issue/$2-…}"; echo; print_issue_body "$2"; echo
   echo "원래 세션 ID: $FROMV"
   echo "질문 · 확인 요청 · 결과 보고는 사람에게 묻지 말고 원래 세션으로 보낼 것 — 보고의 「사람이 할 일」 자리는 「원래 세션의 지시 대기」 (AGENTS 12 · 지침 3.2 「소통 규칙」)."
   echo "------------------------------------------------------------"
@@ -122,6 +176,8 @@ write_handoff() {
 
 ## 3. 현재 상태
 - $1
+
+$(handoff_block "$N" "$B")
 
 ## 4. 다음 할 일
 1. 1장의 지침과 이슈 #$N 본문 · 댓글을 읽는다.
@@ -177,7 +233,7 @@ fi
 
 if [ "$DRY" = 1 ]; then
   NN="$([ "$N" = new ] && echo '<번호>' || echo "$N")"
-  echo "[--dry-run] 이슈: $([ "$N" = new ] && echo "새로 만듦 「$TITLE」" || echo "#$N")"
+  echo "[--dry-run] 이슈: $([ "$N" = new ] && echo "새로 만듦 「$TITLE」 · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE")" || echo "#$N")"
   echo "브랜치: issue/$NN-$SLUG ← origin/prod @ $BASE_SHA"
   [ "$WT" = 1 ] && echo "작업 폴더: $WTBASE/$NN" || echo "작업 폴더: 만들지 않음 (이 폴더에서 브랜치 전환)"
   echo "작업지시서: $WTBASE/handoff-$NN.md"
@@ -191,8 +247,14 @@ gh_need_perm write "이슈 · 브랜치 생성" || exit 2
 
 # ---- 1. 이슈 ----
 if [ "$N" = new ]; then
-  URL="$(gh_ issue create --title "$TITLE" --body-file "$BODY")" || die "이슈를 만들지 못했습니다"
-  N="${URL##*/}"; ITITLE="$TITLE"; echo "이슈 #$N 생성: $TITLE"
+  AS=()
+  if [ "$ASSIGNEE" != none ]; then
+    gh_ api "repos/$(gh_repo)/assignees/$ASSIGNEE" >/dev/null 2>&1 \
+      || die "「$ASSIGNEE」 은(는) 이 레포 멤버(담당 가능자)가 아닙니다 — 후보: bash scripts/issues.sh members <이름 일부>" 1
+    AS=(--assignee "$ASSIGNEE")
+  fi
+  URL="$(gh_ issue create --title "$TITLE" --body-file "$BODY" "${AS[@]}")" || die "이슈를 만들지 못했습니다"
+  N="${URL##*/}"; ITITLE="$TITLE"; echo "이슈 #$N 생성: $TITLE · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE")"
 else
   ST="$(gh_ issue view "$N" --json state,title --jq '.state + "\t" + .title')" || die "이슈 #$N 을 읽지 못했습니다"
   [ "${ST%%$'\t'*}" = OPEN ] || die "이슈 #$N 이 열려 있지 않습니다 (${ST%%$'\t'*})" 1
