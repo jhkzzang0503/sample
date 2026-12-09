@@ -36,10 +36,15 @@ gh_wiki_url() {
 #   write    = 개발자 (이슈 · 브랜치 push · PR · dev 머지)
 #   maintain = 릴리스 담당 (qa · prod 승인 · 머지 · QAS- / PROD- 태그 · Release)
 # 권한이 모자라면 우회하지 않고 멈춘다(종료 코드 2). 최종 통제는 GitHub 설정(지침 8장)이 한다.
+# 지금 계정의 레포 권한 한 단어 — admin · maintain · write · triage · read (#204 issues.sh 도 씀)
+gh_perm() {
+  local r; r="$(gh_repo)" || return 2
+  gh_ api "repos/$r" --jq '.permissions | if .admin then "admin" elif .maintain then "maintain" elif .push then "write" elif .triage then "triage" else "read" end'
+}
 gh_need_perm() {
   local need="$1" what="${2:-이 작업}" p r
   r="$(gh_repo)" || { printf 'ERROR: origin 주소를 읽지 못했습니다\n' >&2; return 2; }
-  p="$(gh_ api "repos/$r" --jq '.permissions | if .admin then "admin" elif .maintain then "maintain" elif .push then "write" elif .triage then "triage" else "read" end' 2>/dev/null)" \
+  p="$(gh_perm 2>/dev/null)" \
     || { printf 'ERROR: 레포 권한을 읽지 못했습니다 (gh api repos/%s)\n' "$r" >&2; return 2; }
   case "$need:$p" in
     write:write|write:maintain|write:admin|maintain:maintain|maintain:admin) return 0 ;;

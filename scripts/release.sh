@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 릴리스 한 번에 — QAS: 빌드 → (성공하면) 태그 → Release 기록 → 포함 이슈 댓글
-#                  PROD: 범위 이슈가 prod 에 머지됐는지 확인 → 빌드 → (성공하면) 태그 → Release 기록 → 이슈 닫기
+#                  PROD: 범위 이슈가 prod 에 머지됐는지 확인 → 빌드 → (성공하면) 태그 → Release 기록 → 이슈 댓글 (닫기는 배포 완료 처리 3.14)
 #   빌드가 실패하면 태그를 만들지 않고, 오류가 난 파일을 바꾼 이슈 번호를 보여 준다 (#165).
 #                        (prod PR · 머지는 하지 않는다 — 릴리스 담당이 「PR 브리핑해」 → review.sh approve --merge 로 먼저)
 # AI 작업 지침(docs/ai-work-guide.md) 3.5 · 3.7 · 6장을 그대로 실행한다.
@@ -121,7 +121,7 @@ if [ "$DRY" = 1 ]; then
     LEFT=""; for x in $OUT; do case " $INC " in *" $x "*) ;; *) LEFT="$LEFT #$x" ;; esac; done
     echo "빠짐(qa 에만 있음):${LEFT:- 없음}"
   fi
-  echo "[--dry-run] 다음 태그: $(bash "$HERE/next-tag.sh" "$KIND" "$DAY" 2>/dev/null) · 빌드(태그 전) → build/$ENV · 성공하면 태그 · Release 기록 · 이슈 $([ "$KIND" = PROD ] && echo 닫기 || echo 댓글)"
+  echo "[--dry-run] 다음 태그: $(bash "$HERE/next-tag.sh" "$KIND" "$DAY" 2>/dev/null) · 빌드(태그 전) → build/$ENV · 성공하면 태그 · Release 기록 · 이슈 댓글"
   exit 0
 fi
 
@@ -189,7 +189,7 @@ resume() {   # 끝내 실패했을 때 사람이 이어서 할 명령 (원래 �
   echo "이어서 할 명령 (원래 레포 폴더에서):" >&2
   local f; for f in "$@"; do echo "  gh release upload $TAG build/$ENV/$f --clobber" >&2; done
   echo "  gh release edit $TAG --draft=false $LATEST" >&2
-  echo "  그다음 이슈 $(printf '#%s ' $INC)$([ "$KIND" = PROD ] && echo '댓글 · 닫기' || echo '댓글') (지침 3.5 · 3.7)" >&2
+  echo "  그다음 이슈 $(printf '#%s ' $INC)댓글 (지침 3.5 · 3.7)" >&2
 }
 gh_ release create "$TAG" --draft --title "$TAG" --notes-file "$TMP/rel.md" --verify-tag >/dev/null \
   || die "Release 초안 생성 실패 — 태그 · 빌드는 끝남" 1
@@ -215,8 +215,7 @@ for n in $INC; do
   if [ "$KIND" = QAS ]; then
     note "$n" "검수 릴리스 $TAG 에 포함 (qa @ $SHA8). 릴리스 담당: 검수 환경 반영"
   else
-    note "$n" "prod 반영 완료 — PR #${PRNO[$n]:-?} · 태그 $TAG · Release 기록. 릴리스 담당: 운영 반영 · 확인"
-    gh_ issue close "$n" >/dev/null || echo "주의: #$n 닫기 실패" >&2
+    note "$n" "prod 반영 완료 — PR #${PRNO[$n]:-?} · 태그 $TAG · Release 기록. 릴리스 담당: 운영 반영 · 확인 (이슈 닫기는 배포 완료 처리)"
   fi
 done
 

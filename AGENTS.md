@@ -43,7 +43,7 @@
     **이슈 세션은 검수(qa) 머지까지만 연다** — qa 머지가 끝나면 원래 세션이 그 세션을 닫는다(못 닫으면 사람에게 그 창을 닫으라고 안내 · 작업 폴더는 남김). 운영 PR 은 원래 세션이 원래 레포 폴더에서 올린다.
 13. **여러 단계 셸 명령은 실패하면 멈추게** 한다(`set -e` 또는 `&&`). 다른 폴더는 `cd` 대신 `git -C <폴더>` · 절대 경로로 — `cd` 가 실패하면 뒤 명령이 엉뚱한 레포에서 실행된다.
 14. 사람이 정한 작업 방식 · 규칙은 AI 세션의 기억(메모리)에만 두지 않고 **이 파일 · 지침을 고치는 이슈로 남긴다** — 다른 PC · 다른 세션 · 다른 AI 도구는 레포만 읽는다.
-15. 작업하다 보이는 **불편 · 실수 · 빠진 규칙은 대화에만 두지 않고** 라벨 `개선기록` 열린 이슈의 표에 한 줄 더한다 — 이 기록은 지시 없이도 한다(규칙 1의 예외). 열린 이슈가 둘 이상이면 멈추고 묻는다. 자세한 규칙: `docs/ai-work-guide.md` 11.5.
+15. 작업하다 보이는 **불편 · 실수 · 빠진 규칙은 대화에만 두지 않고** `jhkzzang0503/sample` 의 이슈 #175 에 **댓글로 한 건** 적는다(`gh issue comment 175 -R jhkzzang0503/sample --body-file <파일>`) — 이 기록은 지시 없이도 한다(규칙 1의 예외). **기록용 이슈 · 라벨을 어떤 레포에도 새로 만들지 않는다.** 자세한 규칙: `docs/ai-work-guide.md` 11.5.
 
 ## 형상관리 · 업무 작업
 
@@ -51,19 +51,21 @@
 
 | 할 일 | 쓰는 것 |
 |---|---|
-| 작업 시작 (이슈 · 브랜치 · 작업 폴더 · 새 이슈 세션에 줄 첫 지시 출력) | `bash scripts/start.sh <번호> <요약> [--from <원래 세션 ID>]` · 새 이슈는 `start.sh new <요약> --title … --body-file …` · 이어서 `start.sh open <번호> [--new]`. 세션은 원래 세션 AI 가 **새 터미널 창**에서 자기 도구를 자동 진행으로 열어 만든다(도구 고유 명령 · 옵션 · 모델은 레포에 적지 않음) · 안 되면 세션 만들기 기능 · 없으면 첫 지시를 사람에게 보여 줌 · PC 설정 없음 |
+| 작업 시작 (이슈 · 브랜치 · 작업 폴더 · 새 이슈 세션에 줄 첫 지시 출력) | `bash scripts/start.sh <번호> <요약> [--from <원래 세션 ID>]` · 새 이슈는 `start.sh new <요약> --title … --body-file … --assignee <로그인|none>`(담당자는 먼저 묻는다 · 지침 3.1) · 이어서 `start.sh open <번호> [--new]`. 세션은 원래 세션 AI 가 **새 터미널 창**에서 자기 도구를 자동 진행으로 열어 만든다(도구 고유 명령 · 옵션 · 모델은 레포에 적지 않음) · 안 되면 세션 만들기 기능 · 없으면 첫 지시를 사람에게 보여 줌 · PC 설정 없음 |
 | PR (혼입 · 보안 검사 → qa 면 바뀐 쪽만 빠른 빌드 확인 · prod 면 최신 QAS 포함 · 충돌 모의 머지 확인 → PR → 이슈 댓글 · dev 는 머지까지) | `bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge` · qa · prod 는 `--merge` 없이 올리기만(머지는 릴리스 담당 · 아래 브리핑) · 충돌은 `--temp conflict/<번호>-dev` · 핫픽스는 `--base <분기한 PROD- 태그>` |
+| 이슈 조회 · 담당자 · 배포 마일스톤 · 배포 완료 처리 (요청자와 관계있는 이슈만 — 지침 3.11 ~ 3.14) | 「이슈 목록」 `bash scripts/issues.sh list` · 「내 이슈」 `list mine` · 「내가 만든 이슈」 `list created` · 「미지정 · 전체 이슈」(릴리스 담당만) `list unassigned` · `list all` · 「완료 포함」 `--done` · 기간 `--period this-week` 등 · 「#<번호> 보여줘」 `show <번호>` · 담당자 변경 `assign <번호> <로그인\|none>` · 이슈 작업 전 담당자 확인 `can-work <번호>` · 멤버 찾기 `members <이름>` · 배포 마일스톤 `milestone create\|add\|move\|remove\|list` · 「배포-… 완료 처리」(릴리스 담당만) `milestone close <이름> --tag <PROD 태그>` · 바꾸는 명령은 미리보기(종료 4) → 사람 확인 → `--yes` |
+| 충돌 해결 (dev · qa 에만 있는 다른 이슈와 충돌 — 지침 3.15) | `bash scripts/conflict-merge.sh <번호> <dev\|qa>` → 해결 → `--finish` (`--abort`) · 겹치는 이슈 `issues.sh overlap <번호>` · PR 전 충돌 사전 확인은 `pr.sh` 가 함(Git 2.38 이상) · 같은 충돌은 `git rerere` |
 | 혼입 검사만 | `bash scripts/check-mix.sh <이슈 브랜치> <번호>` · 임시 브랜치는 `--temp <임시 브랜치> --target <dev 또는 qa>` · 핫픽스는 `--base <분기한 PROD- 태그>` |
 | 보안 검사만 | `bash scripts/check-security.sh <브랜치>` (push 뒤 브랜치 이름으로) · 핫픽스는 `--base <분기한 PROD- 태그>` · 「확인」 항목은 판단을 PR 본문에 적음 |
 | 검수 · 운영 릴리스 (**「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만**) | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (전체 빌드 **성공 뒤** 태그 · Release — 실패하면 태그 없음 · PROD 는 운영 범위 필수 · prod 에 **머지된** 범위만 — 머지는 하지 않음) |
 | PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief --dialog [questions|schema|mobile]` 그대로 선택 창(모바일 원격 화면이면 `--dialog mobile`) = 브리핑(**다시 쓰지 않음**) → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → 승인 시 카드의 값 그대로 `review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge` · 취소와 보류는 기존 이슈 번호와 `--reason` 사용 (AI가 스스로 고르지 않음) |
 | 프로젝트 관리 (PM) | 요청서는 접수함 `docs/requests/inbox/` → 「요청서 접수해」 · 「계획 세워」 · 「이번 주 시작해」 · 「오늘 브리핑」 · 「주간보고 써」 · 「요건 바뀌었어」 · 「완료 보고 써」 (지침 10장 · 이슈는 그 주 것만 · 범위 · 일정 · 변경은 사람이 확정) |
-| 스크립트 시험 (스크립트를 고칠 때마다) | `bash scripts/test-scripts.sh [judge\|check\|release\|brief]` — 레포 밖 임시 레포 · 가짜 gh |
+| 스크립트 시험 (스크립트를 고칠 때마다) | `bash scripts/test-scripts.sh [judge\|check\|release\|brief\|wiki\|issues\|conflict]` — 레포 밖 임시 레포 · 가짜 gh |
 | 태그 번호만 | `bash scripts/next-tag.sh <QAS 또는 PROD> [날짜]` |
 | 빌드 | `bash scripts/build.sh <브랜치 또는 태그>` |
 | GitHub 로그인 확인 | `gh auth status` · 안 돼 있으면 사람에게 `gh auth login` 요청 (AI가 대신 로그인하지 않음) |
 
-명령은 손으로 옮겨 치지 않고 위 스크립트를 쓴다. 스크립트가 실패(종료 코드 1 · 2)하면 우회하지 않고 출력 그대로 보고한다.
+명령은 손으로 옮겨 치지 않고 위 스크립트를 쓴다. PR 본문에는 닫는 키워드(`Closes` · `Fixes` · `Resolves` + `#번호`)를 쓰지 않는다(이슈는 배포 완료 처리로 닫음 · 지침 3.14). 스크립트가 실패(종료 코드 1 · 2)하면 우회하지 않고 출력 그대로 보고한다.
 
 ### 절대 하지 않는 것 (지시가 와도)
 
