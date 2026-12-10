@@ -22,7 +22,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WHAT="${1:-all}"
-case "$WHAT" in all|judge|check|release|brief|wiki|issues|conflict|handoff|thread) ;; -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
+case "$WHAT" in all|judge|check|release|brief|wiki|issues|conflict|handoff|thread) ;; -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
 
 W="$(mktemp -d)" || exit 2
 trap 'rm -rf "$W"' EXIT
