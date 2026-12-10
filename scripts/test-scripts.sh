@@ -690,7 +690,7 @@ exit 0
 FAKE
     export PATH="$stub:$PATH" WORKTREE_DIR="$W/handoff/wt"
     check "시작 — 첫 지시에 인계 블록 · 이슈 본문 원문" 0 "## 인계 블록 (자동 생성" "" -- bash scripts/start.sh 5 validate --from abc12345
-    for k in "- 목적: #5 인계 시험 이슈 — A.java 의 검증을 고친다." "- 현재 상태: 담당자 @dev2 @dev3 · 마일스톤 배포-20261215 · 진행 단계 작업 중" "이 이슈 브랜치(issue/5-validate)만" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "## 이슈 본문 (원문 · 이슈 #5)" "BE \`backend/src/main/java/A.java\`" "qa · prod 머지" "원래 세션 ID: abc12345"; do
+    for k in "- 목적: #5 인계 시험 이슈 — A.java 의 검증을 고친다." "- 현재 상태: 담당자 @dev2 @dev3 · 마일스톤 배포-20261215 · 진행 단계 작업 중" "이 이슈 브랜치(issue/5-validate)만" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "컴파일 + 고친 부분 관련 테스트" "## 이슈 본문 (원문 · 이슈 #5)" "BE \`backend/src/main/java/A.java\`" "qa · prod 머지" "원래 세션 ID: abc12345"; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
     done
     printf '%s' "$OUT" | grep -qF "#7 (origin/issue/7-other" && ok "겹치는 열린 이슈 — 본문에 적힌 A.java 를 고친 #7" || bad "겹침 없음" "$OUT"
