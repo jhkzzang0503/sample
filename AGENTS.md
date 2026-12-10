@@ -61,7 +61,7 @@
 | 검수 · 운영 릴리스 (**「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만**) | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (전체 빌드 **성공 뒤** 태그 · Release — 실패하면 태그 없음 · PROD 는 운영 범위 필수 · prod 에 **머지된** 범위만 — 머지는 하지 않음) |
 | PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief --dialog [questions|schema|mobile]` 그대로 선택 창(모바일 원격 화면이면 `--dialog mobile`) = 브리핑(**다시 쓰지 않음**) → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → 승인 시 카드의 값 그대로 `review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge` · 취소와 보류는 기존 이슈 번호와 `--reason` 사용 (AI가 스스로 고르지 않음) · 이미 승인한 이슈의 qa 충돌 임시 PR 은 같은 승인에 포함(조건 4가지 · 지침 3.10 6항) |
 | 프로젝트 관리 (PM) | 요청서는 접수함 `docs/requests/inbox/` → 「요청서 접수해」 · 「계획 세워」 · 「이번 주 시작해」 · 「오늘 브리핑」 · 「주간보고 써」 · 「요건 바뀌었어」 · 「완료 보고 써」 (지침 10장 · 이슈는 그 주 것만 · 범위 · 일정 · 변경은 사람이 확정) |
-| 스크립트 시험 (스크립트를 고칠 때마다) | `bash scripts/test-scripts.sh [judge\|check\|release\|brief\|wiki\|issues\|conflict]` — 레포 밖 임시 레포 · 가짜 gh |
+| 스크립트 시험 (스크립트를 고칠 때마다) | `bash scripts/test-scripts.sh [judge\|check\|release\|brief\|wiki\|issues\|conflict\|handoff\|thread]` — 레포 밖 임시 레포 · 가짜 gh · **바꾼 스크립트의 묶음만** 개발 중 한 번(대응표 지침 3.6) · 전체(인자 없음)는 지시 때만 |
 | 태그 번호만 | `bash scripts/next-tag.sh <QAS 또는 PROD> [날짜]` |
 | 빌드 | `bash scripts/build.sh <브랜치 또는 태그>` |
 | GitHub 로그인 확인 | `gh auth status` · 안 돼 있으면 사람에게 `gh auth login` 요청 (AI가 대신 로그인하지 않음) |
