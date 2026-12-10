@@ -6,8 +6,10 @@
 #   첫 지시를 사람에게 보여 주고 사람이 그 폴더에서 직접 연다 (PC 설정 없음).
 #
 #   bash scripts/start.sh <이슈 번호> <요약> [--from <원래 세션 ID>]                       있는 이슈로 시작
-#   bash scripts/start.sh new <요약> --title "제목" --body-file <파일> [--from <ID>]        이슈를 만들고 시작 (본문은 3.1 형식)
+#   bash scripts/start.sh new <요약> --title "제목" --body-file <파일> --assignee <로그인|none> [--from <ID>]
+#                                                                             이슈를 만들고 시작 (본문은 3.1 형식)
 #   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
+#   --assignee <로그인|none>  new 의 담당자(필수 · 지침 3.1) — 레포 멤버(담당 가능자)만 · 담당 없이는 none(「미지정」)
 #   --from <ID>     원래 세션 ID — 작업지시서 2장 · 첫 지시에 넣는다(이슈 세션의 질문 · 보고가 갈 곳).
 #                   안 주면 자리표시를 출력하고, 세션을 만드는 AI 가 채운다
 #   --no-worktree   작업 폴더를 만들지 않고 이 폴더에서 브랜치로 바꿈 (미커밋 변경이 있으면 멈춤)
@@ -15,7 +17,7 @@
 #   <요약>: 영문 소문자 · 숫자 · - (예: title-limit) → 브랜치 issue/<번호>-<요약>
 #   작업 폴더: 원래 레포 폴더 옆 ax-wt/<번호> · 작업지시서: ax-wt/handoff-<번호>.md (WORKTREE_DIR 로 바꿈)
 #   예) bash scripts/start.sh 3 title-limit --from 1a2b3c4d
-#       bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file /tmp/3.md
+#       bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file /tmp/3.md --assignee dev1
 # 종료 코드: 0 성공 · 1 이미 있음(브랜치 · 폴더) · 2 인자 · git · GitHub 오류
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
@@ -24,9 +26,9 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 
-N="" SLUG="" TITLE="" BODY="" WT=1 DRY=0 NEWS=0 FROM=""
+N="" SLUG="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -37,6 +39,7 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --title) [ $# -ge 2 ] || die "--title 뒤에 제목을 적으세요"; TITLE="$2"; shift 2 ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODY="$2"; shift 2 ;;
+    --assignee) [ $# -ge 2 ] || die "--assignee 뒤에 담당자 로그인(없으면 none)을 적으세요"; ASSIGNEE="${2#@}"; shift 2 ;;
     -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
     *) if [ -z "$N" ]; then N="$1"; elif [ -z "$SLUG" ]; then SLUG="$1"; else die "인자가 너무 많습니다: $1"; fi; shift ;;
   esac
@@ -52,9 +55,10 @@ else
   if [ "$N" = new ]; then
     [ -n "$TITLE" ] && [ -n "$BODY" ] || die "new 에는 --title 과 --body-file 이 필요합니다 (본문은 지침 3.1 형식)"
     [ -s "$BODY" ] || die "본문 파일이 없거나 비어 있습니다: $BODY"
+    [ -n "$ASSIGNEE" ] || die "new 에는 --assignee 가 필요합니다 — 담당자를 사람에게 묻고(지침 3.1), 「미지정」이면 --assignee none"
   else
     [[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자 또는 new: $N"
-    [ -z "$TITLE$BODY" ] || die "--title · --body-file 은 new 에만 씁니다"
+    [ -z "$TITLE$BODY$ASSIGNEE" ] || die "--title · --body-file · --assignee 는 new 에만 씁니다 (담당자 변경은 scripts/issues.sh assign)"
   fi
 fi
 
@@ -177,7 +181,7 @@ fi
 
 if [ "$DRY" = 1 ]; then
   NN="$([ "$N" = new ] && echo '<번호>' || echo "$N")"
-  echo "[--dry-run] 이슈: $([ "$N" = new ] && echo "새로 만듦 「$TITLE」" || echo "#$N")"
+  echo "[--dry-run] 이슈: $([ "$N" = new ] && echo "새로 만듦 「$TITLE」 · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE")" || echo "#$N")"
   echo "브랜치: issue/$NN-$SLUG ← origin/prod @ $BASE_SHA"
   [ "$WT" = 1 ] && echo "작업 폴더: $WTBASE/$NN" || echo "작업 폴더: 만들지 않음 (이 폴더에서 브랜치 전환)"
   echo "작업지시서: $WTBASE/handoff-$NN.md"
@@ -191,8 +195,14 @@ gh_need_perm write "이슈 · 브랜치 생성" || exit 2
 
 # ---- 1. 이슈 ----
 if [ "$N" = new ]; then
-  URL="$(gh_ issue create --title "$TITLE" --body-file "$BODY")" || die "이슈를 만들지 못했습니다"
-  N="${URL##*/}"; ITITLE="$TITLE"; echo "이슈 #$N 생성: $TITLE"
+  AS=()
+  if [ "$ASSIGNEE" != none ]; then
+    gh_ api "repos/$(gh_repo)/assignees/$ASSIGNEE" >/dev/null 2>&1 \
+      || die "「$ASSIGNEE」 은(는) 이 레포 멤버(담당 가능자)가 아닙니다 — 후보: bash scripts/issues.sh members <이름 일부>" 1
+    AS=(--assignee "$ASSIGNEE")
+  fi
+  URL="$(gh_ issue create --title "$TITLE" --body-file "$BODY" "${AS[@]}")" || die "이슈를 만들지 못했습니다"
+  N="${URL##*/}"; ITITLE="$TITLE"; echo "이슈 #$N 생성: $TITLE · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE")"
 else
   ST="$(gh_ issue view "$N" --json state,title --jq '.state + "\t" + .title')" || die "이슈 #$N 을 읽지 못했습니다"
   [ "${ST%%$'\t'*}" = OPEN ] || die "이슈 #$N 이 열려 있지 않습니다 (${ST%%$'\t'*})" 1

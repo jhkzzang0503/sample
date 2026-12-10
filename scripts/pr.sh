@@ -2,7 +2,7 @@
 # PR 한 번에 — 혼입 검사 → 보안 검사 → (prod 면) 최신 QAS 포함 · 충돌 모의 머지 확인 → PR 생성 → (qa 면) 머지 결과 빌드 확인 → (dev 에 --merge 면) 머지 → 이슈 댓글.
 # qa · prod PR 은 올리기만 한다 — 머지는 릴리스 담당이 「PR 브리핑해」 → review.sh approve --merge 로 (지침 3.10).
 # 보안 검사(check-security.sh) 실패면 PR 을 만들지 않는다. 「확인」 항목은 AI 가 판단을 PR 본문에 덧붙인다.
-# AI 작업 지침(docs/ai-work-guide.md) 3.3 · 3.4 · 3.7 · 3.8 의 PR 단계를 그대로 실행한다.
+# AI 작업 지침(docs/ai-work-guide.md) 3.3 · 3.4 · 3.7 · 3.8 의 PR 단계를 그대로 실행한다. dev · qa PR 앞에서 git merge-tree 로 충돌을 미리 본다(3.15 · Git 2.38 이상 · 충돌이면 PR 을 만들지 않음). 본문에는 닫는 키워드를 쓰지 않는다.
 #
 #   bash scripts/pr.sh <이슈 브랜치> <이슈 번호> <dev|qa|prod> [옵션]
 #   --merge          PR 을 만든 뒤 머지까지 — dev 만 (qa · prod 는 거부: 릴리스 담당 승인 · 머지)
@@ -99,7 +99,34 @@ if [ "$TGT" = qa ] && [ "$DRY" = 1 ]; then BUILDLINE="빌드 확인: qa 머지 �
 REMOVE=0
 if [ -n "$T" ]; then REMOVE=1; elif [ "$TGT" = prod ]; then case "$B" in hotfix/*) ;; *) REMOVE=1 ;; esac; fi
 COMMITS="$(git log --no-merges --format='- %s' "${BASE:-origin/prod}..origin/$B")"
-DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}"
+# 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
+DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
+
+# ---- 3-1. dev · qa PR 사전 충돌 확인 (PR 을 만들기 전 · 실제로 머지하지 않음 · 충돌이 없으면 멈추지 않음 — 지침 3.15) ----
+# 이슈 브랜치로 직접 PR 하는 경우만(--temp 는 이미 대상을 머지한 브랜치). git 2.38 이상(merge-tree --write-tree).
+if [ "$TGT" != prod ] && [ -z "$T" ]; then
+  gv="$(git --version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')"; read -r gmaj gmin <<< "$gv"
+  if [ "${gmaj:-0}" -lt 2 ] || { [ "${gmaj:-0}" = 2 ] && [ "${gmin:-0}" -lt 38 ]; }; then
+    echo "Git 2.38 이상으로 올려야 함 (지금 $(git --version)) — 충돌 사전 확인을 못 해 PR 을 만들지 않고 멈춤" >&2; exit 2
+  fi
+  if mt="$(git merge-tree --write-tree --name-only "origin/$TGT" "origin/$SRC" 2>&1)"; then
+    echo "충돌 사전 확인: 없음 (origin/$TGT)"
+  else
+    mrc=$?
+    if [ "$mrc" = 1 ]; then
+      echo "충돌 사전 확인: origin/$TGT 와 충돌 — 이슈 브랜치 PR 을 만들지 않음" >&2
+      printf '%s\n' "$mt" | sed -n '2,$p' | sed '/^$/,$d' | sed 's/^/  충돌 파일: /' >&2
+      if git merge-tree --write-tree origin/prod "origin/$SRC" >/dev/null 2>&1; then
+        echo "  origin/prod 와는 충돌 없음 → 상대는 dev · qa 에만 있음: bash scripts/conflict-merge.sh $N $TGT (임시 브랜치 conflict/$N-$TGT · 지침 3.15)" >&2
+      else
+        echo "  origin/prod 와도 충돌 → 이슈 브랜치에 origin/prod 를 머지해 이슈 브랜치에서 풀고 다시 (지침 3.2의 5번 · 3.15)" >&2
+      fi
+      echo "  상대 이슈: bash scripts/issues.sh overlap $N" >&2
+      exit 1
+    fi
+    printf '%s\n' "$mt" | head -5 >&2; die "충돌 사전 확인을 실행하지 못했습니다 (git merge-tree · 종료 코드 $mrc)"
+  fi
+fi
 
 # ---- 3-2. prod PR 사전 확인 (PR 을 만들기 전 · --dry-run 에서도) ----
 # ① 이슈 브랜치가 최신 QAS- 태그에 들어 있어야 한다(검수 없이 prod 로 가는 것 막기 · 핫픽스는 해당 없음)
