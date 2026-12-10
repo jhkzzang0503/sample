@@ -13,8 +13,9 @@
 #   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만)
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
 #            모바일 선택 창(--dialog mobile) — 카드를 질문 본문에 · 선택지 4개 · 약 40자 줄바꿈 · 기존 형식 그대로
+#            prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
 #   wiki     gh_wiki_url — origin(https · ssh · .git 없음)에서 <주소>.wiki.git 만들기 · origin 없으면 실패
-#   issues   issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 페이지 처리 · overlap (가짜 gh)
+#   issues   issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap (가짜 gh)
 #   conflict conflict-merge.sh · pr.sh 사전 충돌 확인 · rerere (실제 git)
 #   handoff  start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208) · 작업지시서 원문 · 인계 블록 하나만 (#229)
 #   thread   thread.sh — plan-check(겹침 · 공유 파일 · 3개 초과 · 모듈 빌드 · 머지 순서표 · 마이그레이션 번호 · --others) · start · verify · commit · status · clean · 충돌 모드 (실제 git · 임시 레포) (#218)
@@ -22,7 +23,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WHAT="${1:-all}"
-case "$WHAT" in all|judge|check|release|brief|wiki|issues|conflict|handoff|thread) ;; -h|--help) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
+case "$WHAT" in all|judge|check|release|brief|wiki|issues|conflict|handoff|thread) ;; -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
 
 W="$(mktemp -d)" || exit 2
 trap 'rm -rf "$W"' EXIT
@@ -213,6 +214,60 @@ EOF
   PASS=$((PASS+5))
 }
 
+# prod 머지가 이슈 작업 폴더 · 브랜치를 건드리지 않는지 (#243) — 실제 worktree · 가짜 gh (머지 인자를 log 에 남김)
+t_prodmerge() {
+  echo "[brief] prod 머지 — 이슈 작업 폴더 · 브랜치를 남김 (#243)"
+  mkrepo pm || { bad "prod 머지 시험 레포 준비 실패"; return; }
+  local work="$W/pm/work" stub="$W/pm/stub" sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  mkdir -p "$stub"
+  cat > "$stub/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api repos/test/sample") echo maintain ;;
+  "api repos/test/sample/pulls/43/reviews") exit 0 ;;
+  "pr view")
+    case "$*" in
+      *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_HEAD" ;;
+      *) printf 'OPEN\t%s\tauthor\t%s\t%s\tfalse\t제목\n' "${STUB_BASE:-prod}" "${STUB_HR:-issue/41-demo}" "$STUB_HEAD" ;;
+    esac ;;
+  "pr merge") echo "MERGE $*" >> "$STUB_LOG" ;;
+  "issue comment") exit 0 ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$stub/gh"
+  (
+    cd "$work" || exit 1
+    git worktree add -q -b issue/41-demo "$W/pm/ax-wt/41" prod || exit 1
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH" STUB_HEAD="$sha" STUB_LOG="$W/pm/log"
+    : > "$STUB_LOG"
+    check "prod 머지 --dry-run — 「작업 폴더 정리 예정」 없음" 0 "[--dry-run] #41 → prod (PR #43)" "작업 폴더 정리 예정" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge --dry-run
+    check "prod 머지 — 작업 폴더가 열려 있어도 머지 · 남김 안내" 0 "이슈 브랜치 · 작업 폴더는 남김" "소스 브랜치" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    grep -q '^MERGE ' "$STUB_LOG" && ! grep -q -- '--delete-branch' "$STUB_LOG" && ok "머지 호출에 --delete-branch 없음" || bad "머지 인자 이상" "$(cat "$STUB_LOG")"
+    [ -d "$W/pm/ax-wt/41" ] && git rev-parse --verify --quiet refs/heads/issue/41-demo >/dev/null && git worktree list | grep -q 'ax-wt/41' \
+      && ok "머지 뒤 작업 폴더 · 로컬 브랜치 · worktree 등록이 그대로" || bad "작업 폴더 · 브랜치가 사라짐" "$(git worktree list)"
+    echo wip > "$W/pm/ax-wt/41/wip.txt"; : > "$STUB_LOG"
+    check "미커밋 변경 — 경고만 하고 머지 (종료 0)" 0 "주의: issue/41-demo 의 작업 폴더에 미커밋 변경이 있음" "" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    printf '%s' "$OUT" | grep -qF "머지 완료 → prod" && grep -q '^MERGE ' "$STUB_LOG" && [ -f "$W/pm/ax-wt/41/wip.txt" ] \
+      && ok "미커밋 변경 — 머지됨 · 파일 그대로" || bad "미커밋 경고 뒤 머지 안 됨" "$OUT"
+    check "qa 머지에는 미커밋 경고 없음 (prod 만)" 0 "머지 완료 → qa" "주의: issue/41-demo" -- env STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    # conflict/ 는 #100 그대로 — 체크아웃돼 있으면 멈춤 · 없으면 브랜치 삭제 켬
+    git worktree add -q -b conflict/41-qa "$W/pm/ax-wt/c41" prod || exit 1
+    : > "$STUB_LOG"
+    check "conflict/ 가 작업 폴더에 체크아웃 — 머지하지 않고 멈춤 (#100 그대로)" 1 "conflict/41-qa 가 작업 폴더에 체크아웃돼 있음" "" -- env STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    [ ! -s "$STUB_LOG" ] && ok "conflict/ 체크아웃 — 머지 호출 없음" || bad "멈춰야 하는데 머지됨" "$(cat "$STUB_LOG")"
+    check "conflict/ --dry-run 도 같은 판단으로 멈춤" 1 "체크아웃돼 있음" "" -- env STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge --dry-run
+    git worktree remove "$W/pm/ax-wt/c41" || exit 1
+    check "conflict/ 체크아웃 없음 — 브랜치 삭제 켜고 머지" 0 "소스 브랜치 conflict/41-qa 삭제" "" -- env STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    grep -q -- '--delete-branch' "$STUB_LOG" && ok "conflict/ 머지 — --delete-branch 켬" || bad "conflict/ 머지에 브랜치 삭제 없음" "$(cat "$STUB_LOG")"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/pm/pass"
+  ) || { bad "prod 머지 — 작업 폴더 · 브랜치 남김"; return; }
+  PASS="$(cat "$W/pm/pass")"
+}
+
 t_mobile() {
   echo "[brief] 모바일 선택 창 (--dialog mobile) — 카드를 질문 본문에 · 기존 형식은 그대로"
   mkrepo mobile || { bad "모바일 시험 레포 준비 실패"; return; }
@@ -342,6 +397,12 @@ case "$m $p" in
     awk -F'\t' -v m="$mt" '$11 == m' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
   "GET repos/test/sample/issues?state=all"*) echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p" ;;
   "GET repos/test/sample/milestones?"*) page "$D/ms.tsv" "$p" ;;
+  "GET repos/test/sample/git/matching-refs/heads/"*)   # 원격 브랜치 = refs.tsv (브랜치 \t SHA) · STUB_REFS_FAIL=1 이면 실패
+    [ "${STUB_REFS_FAIL:-0}" != 1 ] || exit 1
+    pre="${p#repos/test/sample/git/matching-refs/heads/}"; [ ! -f "$D/refs.tsv" ] || awk -F'\t' -v p="$pre" 'index($1, p) == 1' "$D/refs.tsv" ;;
+  "DELETE repos/test/sample/git/refs/heads/"*)
+    br="${p#repos/test/sample/git/refs/heads/}"; echo "DELETE-REF $br" >> "$D/log"
+    awk -F'\t' -v b="$br" '$1 != b' "$D/refs.tsv" > "$D/.t" && mv "$D/.t" "$D/refs.tsv" ;;
   "GET repos/test/sample/assignees?"*) printf 'dev1\ndev2\ndev3\nrel\n' ;;
   "GET repos/test/sample/assignees/"*) case " dev1 dev2 dev3 rel " in *" ${p##*/} "*) exit 0 ;; *) exit 1 ;; esac ;;
   "GET users/"*) exit 1 ;;
@@ -401,6 +462,15 @@ t_issues() {
     git checkout -q qa && git merge -q --no-ff -m "Merge prod" prod && git commit -q --allow-empty -m "#2 검수 중인 일" && git push -q origin qa 2>/dev/null || exit 1
     git checkout -q -b dev qa && git commit -q --allow-empty -m "#3 개발 반영된 일" && git push -q origin dev 2>/dev/null || exit 1
     branch "$work" issue/20-a prod docs/a.md "#20 a" 2>/dev/null; branch "$work" issue/21-b prod docs/a.md "#21 b" 2>/dev/null; git fetch -q origin 2>/dev/null
+    # 완료 처리 뒤 정리용 (#243) — ax-wt/9 깨끗 · ax-wt/10 미커밋 · issue/8 은 prod 에 없는 커밋 · ax-wt/1 은 잠금(열린 창 흉내)
+    AX="$W/issues/ax-wt"; git checkout -q prod
+    git worktree add -q -b issue/9-prod "$AX/9" PROD-20261208-01 && git worktree add -q -b issue/10-auto "$AX/10" PROD-20261208-01 \
+      && git worktree add -q -b issue/1-run "$AX/1" PROD-20261215-01 || exit 1
+    git branch -q issue/8-done "$(git commit-tree 'prod^{tree}' -p prod -m '#8 prod 에 없는 커밋')" || exit 1
+    echo wip > "$AX/10/wip.txt"
+    for f in handoff-9.md first-9.txt prompt-9.txt launch-9.sh handoff-9-t1.md handoff-9-t2.md handoff-10.md handoff-1.md first-1.txt handoff-99.md handoff-99-t1.md handoff-90-t1.md; do echo x > "$AX/$f"; done
+    mkdir -p "$AX/thread-9/snap" "$AX/thread-99" "$AX/thread-90" && echo x > "$AX/thread-9/snap/a.txt"
+    for b in issue/9-prod issue/10-auto issue/8-done issue/1-run; do printf '%s\t%s\n' "$b" "$(git rev-parse "$b")"; done > "$stub/refs.tsv"
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
     I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
@@ -477,6 +547,23 @@ t_issues() {
     printf '%s' "$OUT" | grep -qF "#8 " && ok "미리보기 — 이미 완료 코멘트가 있는 #8 은 건너뜀 표시" || bad "건너뜀 표시 없음" "$OUT"
     check "12/08 완료 처리 (--yes)" 0 "배포 완료 처리: 배포-20261208 · PROD-20261208-01 · 이슈 2건 처리 · 마일스톤 닫음" "" -- $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
     grep -qF "COMMENT 9 운영 반영 완료 · 배포-20261208 · PROD-20261208-01" "$stub/log" && grep -qF 'PATCH 9 {"state":"closed","state_reason":"completed"}' "$stub/log" && grep -qF "COMMENT 10 운영 반영 완료" "$stub/log" && ! grep -q "PATCH 10 " "$stub/log" && grep -qF "PATCH-MS 1 " "$stub/log" && ok "코멘트 · 닫기 · 마일스톤 닫기 (이미 닫힌 #10 은 다시 닫지 않음)" || bad "완료 처리 기록 이상" "$(cat "$stub/log")"
+    # ---- 완료 처리 뒤 정리 (#243) ----
+    CL="$OUT"
+    printf '%s' "$CL" | grep -qF "#9 정리: 작업 폴더" && [ ! -d "$AX/9" ] && ! git rev-parse --verify --quiet refs/heads/issue/9-prod >/dev/null && ! git worktree list | grep -q 'ax-wt/9$' \
+      && ok "정리 성공 — #9 작업 폴더 · 로컬 브랜치 · worktree 등록 지움" || bad "#9 정리 이상" "$CL"
+    grep -qx "DELETE-REF issue/9-prod" "$stub/log" && ! grep -q "DELETE-REF issue/10-\|DELETE-REF issue/8-" "$stub/log" && ok "정리 성공 — #9 원격 브랜치만 지움" || bad "원격 브랜치 삭제 이상" "$(cat "$stub/log")"
+    [ ! -e "$AX/handoff-9.md" ] && [ ! -e "$AX/first-9.txt" ] && [ ! -e "$AX/prompt-9.txt" ] && [ ! -e "$AX/launch-9.sh" ] && [ -e "$AX/handoff-99.md" ] \
+      && ok "작업지시서 · 첫 지시 파일 삭제 — #9 의 4개만 (handoff-99.md 는 그대로)" || bad "작업지시서 파일 삭제 이상" "$(ls "$AX")"
+    [ ! -e "$AX/handoff-9-t1.md" ] && [ ! -e "$AX/handoff-9-t2.md" ] && [ ! -e "$AX/thread-9" ] && printf '%s' "$CL" | grep -qF "thread-9/" \
+      && ok "스레드 파일 삭제 — #9 의 handoff-9-t1 · t2 · thread-9/ (안의 파일 포함)" || bad "스레드 파일 삭제 이상" "$(ls "$AX")"
+    [ -e "$AX/handoff-99-t1.md" ] && [ -e "$AX/handoff-90-t1.md" ] && [ -d "$AX/thread-99" ] && [ -d "$AX/thread-90" ] \
+      && ok "스레드 파일 — 다른 번호(#99 · 앞자리가 같은 #90)는 그대로" || bad "다른 번호 스레드 파일이 지워짐" "$(ls "$AX")"
+    printf '%s' "$CL" | grep -qF "#10 정리 건너뜀 — 작업 폴더에 미커밋 변경이 있음. 이 폴더는 직접 지우세요:" && printf '%s' "$CL" | grep -qF "ax-wt/10" \
+      && [ -f "$AX/10/wip.txt" ] && git rev-parse --verify --quiet refs/heads/issue/10-auto >/dev/null && [ -e "$AX/handoff-10.md" ] \
+      && ok "미커밋 — #10 은 건너뛰고 경로 보고 · 폴더 · 브랜치 · 작업지시서 그대로" || bad "#10 미커밋 건너뜀 이상" "$CL"
+    printf '%s' "$CL" | grep -qF "#8 정리 건너뜀 — issue/8-done 에 prod 에 머지되지 않은 커밋이 있음" && git rev-parse --verify --quiet refs/heads/issue/8-done >/dev/null \
+      && ok "prod 미머지 — #8 은 정리하지 않음" || bad "#8 미머지 판단 이상" "$CL"
+    printf '%s' "$CL" | grep -qF "정리 건너뜀 2건 — 완료 처리는 끝남" && ok "건너뜀 요약 · 종료 0 (완료 처리는 막지 않음)" || bad "건너뜀 요약 없음" "$CL"
     check "다시 실행 — 완료 코멘트가 있는 이슈는 건너뜀" 0 "이슈 0건 처리" "" -- $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
     [ "$(grep -c '^COMMENT' "$stub/log")" = 2 ] && ok "두 번째 실행 — 코멘트가 더 늘지 않음" || bad "중복 코멘트" "$(cat "$stub/log")"
     check "완료 처리 뒤 B 의 목록 — #9 도 완료 · 기본 목록에서 빠짐" 0 "" "#9 " -- env STUB_ME=dev2 $I list
@@ -484,6 +571,18 @@ t_issues() {
     : > "$stub/log"
     check "#2 를 다음 배포로 (--yes)" 0 "#2 마일스톤 변경: 배포-20261215 → 배포-20261222" "" -- $R $I milestone move 2 --yes
     check "옮긴 뒤 12/15 완료 처리 — 이제 통과(미리보기)" 4 "처리할 이슈 1건" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01
+    printf '%s' "$OUT" | grep -qF "닫은 뒤 이슈마다 정리" && [ -d "$AX/1" ] && ok "미리보기 — 정리 예정 안내 · 아무것도 지우지 않음" || bad "미리보기 정리 안내 이상" "$OUT"
+    # 잠긴 작업 폴더(열린 창 흉내) — 그 이슈만 건너뛰고 완료 처리 · 마일스톤 닫기는 진행
+    git worktree lock "$AX/1" || exit 1
+    check "12/15 완료 처리 (--yes) — 잠긴 #1 폴더는 건너뜀 · 완료 처리는 끝남" 0 "#1 정리 건너뜀 — 작업 폴더를 지우지 못함(잠김 · 열린 창). 이 폴더는 직접 지우세요:" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    printf '%s' "$OUT" | grep -qF "배포 완료 처리: 배포-20261215" && grep -qF "PATCH-MS 2 " "$stub/log" && [ -d "$AX/1" ] && git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null \
+      && ! grep -q "DELETE-REF issue/1-" "$stub/log" && [ -e "$AX/handoff-1.md" ] && ok "잠김 — 이슈 · 마일스톤은 닫힘 · #1 폴더 · 브랜치 · 원격 · 작업지시서 그대로" || bad "잠김 처리 이상" "$OUT"
+    git worktree unlock "$AX/1" || exit 1
+    check "잠금 푼 뒤 다시 실행 — 남은 #1 만 정리" 0 "#1 정리: 작업 폴더" "정리 건너뜀" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    [ ! -d "$AX/1" ] && ! git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null && grep -qx "DELETE-REF issue/1-run" "$stub/log" && [ ! -e "$AX/handoff-1.md" ] && [ ! -e "$AX/first-1.txt" ] \
+      && ok "다시 실행 — #1 작업 폴더 · 브랜치 · 원격 · 작업지시서 지움" || bad "다시 실행 정리 이상" "$OUT"
+    check "원격 브랜치를 읽지 못하면 — 정리하지 않고 건너뜀 (종료 0)" 0 "원격 브랜치를 읽지 못함" "" -- env STUB_REFS_FAIL=1 $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
+    [ -d "$AX/10" ] && ok "원격 조회 실패 — 아무것도 지우지 않음" || bad "조회 실패인데 지움"
     # ---- 페이지 처리 (per_page 를 작게) ----
     : > "$stub/pages"
     check "per_page=2 — 이슈가 여러 페이지여도 모두 읽음 (전체 이슈)" 0 "[전체 이슈]" "" -- env ISSUES_PER_PAGE=2 STUB_PERM=maintain STUB_ME=rel $I list all --done
@@ -840,7 +939,7 @@ yes "[ \"\$(git -C '$CD' log -1 --format=%P | wc -w | tr -d ' ')\" = 2 ]" "충�
 case "$WHAT" in all|judge) t_judge ;; esac
 case "$WHAT" in all|check) t_check ;; esac
 case "$WHAT" in all|release) t_release ;; esac
-case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_mobile ;; esac
+case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_mobile ;; esac
 case "$WHAT" in all|wiki) t_wiki ;; esac
 case "$WHAT" in all|issues) before=$FAIL; t_issues ;; esac
 case "$WHAT" in all|conflict) before=$FAIL; t_conflict ;; esac
