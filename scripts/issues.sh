@@ -20,6 +20,8 @@
 #   bash scripts/issues.sh milestone remove <번호…> [--yes]  배포에서 빼기
 #   bash scripts/issues.sh milestone list <날짜|이름|next|this-week|next-week>   배포 이슈 목록 (완료 포함 · 진척 줄)
 #   bash scripts/issues.sh milestone close <이름|날짜> [--tag <PROD 태그>] [--yes]  배포 완료 처리 (릴리스 담당만)
+#        --yes 로 닫은 뒤 이슈마다 issue/<번호>-… 작업 폴더 → 로컬 브랜치 → 원격 브랜치 → ax-wt 의 작업지시서 · 첫 지시 · 스레드 파일 정리 (#243)
+#        prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더면 그 이슈만 건너뛰고 「이 폴더는 직접 지우세요: <경로>」 (완료 처리는 막지 않음)
 # 환경: ISSUES_PER_PAGE(기본 100 · 시험용으로 줄임)
 #
 # 상태 칸: 완료(배포-YYYYMMDD) — 배포 완료 처리로 닫힘 · 닫힘(그 밖의 이유) · prod 반영 · qa 반영 · dev 반영 · 작업 중(이슈 브랜치 있음) · 미착수
@@ -521,6 +523,7 @@ milestone)
     fi
     echo "[완료 처리 미리보기] $mt (배포일 $md) · $TAG"
     echo "  처리할 이슈 $(grep -c . "$TMP/c-todo" || true)건 — 코멘트 「운영 반영 완료 · $mt · $TAG」 + 닫기, 마지막에 마일스톤 닫기"
+    echo "  닫은 뒤 이슈마다 정리 — 작업 폴더 · 로컬 브랜치 · 원격 브랜치 · 작업지시서 · 첫 지시 파일 (prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더면 그 이슈만 건너뜀)"
     if [ -s "$TMP/c-other" ]; then echo "  완료 처리 외 닫힘(자동 닫힘 등 · 다시 열지 않고 완료 코멘트만):"; sed 's/^/    /' "$TMP/c-other"; fi
     if [ -s "$TMP/c-skip" ]; then echo "  이미 완료 코멘트가 있어 건너뜀:"; sed 's/^/    /' "$TMP/c-skip"; fi
     [ "$YES" = 1 ] || { echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; }
@@ -536,6 +539,13 @@ milestone)
     if [ "$fail" != 0 ]; then echo "중간에 실패 — 마일스톤은 닫지 않음. 다시 실행하면 완료 코멘트가 있는 이슈는 건너뜀" >&2; exit 2; fi
     printf '{"state":"closed"}' | gh_ api -X PATCH "repos/$REPO/milestones/$mn" --input - >/dev/null || conn "이슈는 처리했지만 마일스톤을 닫지 못했습니다 ($mt)"
     echo "배포 완료 처리: $mt · $TAG · 이슈 $(grep -c . "$TMP/c-todo" || true)건 처리 · 마일스톤 닫음"
+    # 이슈마다 작업 폴더 · 브랜치 · 작업지시서 파일 정리 (#243) — 건너뛴 이슈가 있어도 완료 처리는 그대로 (종료 0)
+    echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
+    cskip=0
+    for n in $( { cut -d' ' -f1 "$TMP/c-todo"; sed -nE 's/^#([0-9]+) .*/\1/p' "$TMP/c-skip"; } | grep . | sort -un); do
+      gh_issue_cleanup "$n" || cskip=$((cskip+1))
+    done
+    [ "$cskip" = 0 ] || echo "정리 건너뜀 ${cskip}건 — 완료 처리는 끝남. 위 「이 폴더는 직접 지우세요」 폴더를 정리한 뒤 같은 명령을 다시 실행하면 남은 것만 정리됨"
     echo "다음: 닫힌 이슈와 파일이 겹치는 열린 이슈는 prod 반영 권장 — bash scripts/issues.sh overlap <닫은 번호> (지침 3.14)"
     ;;
   esac
