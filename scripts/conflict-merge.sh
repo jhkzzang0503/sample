@@ -11,7 +11,7 @@
 #   bash scripts/conflict-merge.sh <번호> <dev|qa> --abort   진행 중인 머지만 취소하고 작업 폴더를 지운다. 브랜치는 지우지 않는다
 # 작업 폴더: 원래 레포 폴더 옆 ax-conflict/<번호>-<대상> (CONFLICT_DIR 로 바꿈) — 이슈 작업 폴더(ax-wt)에서 풀지 않는다(#100)
 # rerere: 한 번 푼 충돌을 기억한다(git config rerere.enabled true — 이 스크립트가 레포 설정에만 켬 · autoupdate 는 켜지 않음). 재사용된 파일도 확인한 뒤 --finish.
-#   재사용분은 `git -C <작업 폴더> rerere diff <파일>` 로 어떻게 풀었는지 본다 · 잘못 풀렸으면 `git rerere forget <파일>` 로 그 기록만 지우고 다시 푼다.
+#   재사용분은 `git -C <작업 폴더> diff -- <파일>` 로 어떻게 풀었는지 본다 · 잘못 풀렸으면 `git rerere forget <파일>` 로 그 기록만 지우고 다시 푼다.
 # 같은 이름의 임시 브랜치나 작업 폴더가 이미 있으면 멈추고 알린다 — 지우거나 덮어쓰지 않는다. Git 2.38 이상 필요.
 # 종료 코드: 0 완료 · 1 사용법 · 입력 오류 · 2 git · 혼입 검사 · push · PR 실패 · 3 충돌 해결 필요
 set -uo pipefail
@@ -80,7 +80,7 @@ if [ "$MODE" = start ]; then
     reused="$(comm -23 <(printf '%s\n' "$all" | sort) <(printf '%s\n' "$remaining" | sort))"
     echo "충돌: origin/$TGT 머지에서 충돌이 남았습니다 (작업 폴더 $DIR)"
     echo "직접 풀 파일:"; if [ -n "$remaining" ]; then printf '%s\n' "$remaining" | sed 's/^/  - /'; else echo "  (없음)"; fi
-    echo "rerere 로 풀린 파일 (확인만 — git -C \"$DIR\" rerere diff <파일>):"; if [ -n "$reused" ]; then printf '%s\n' "$reused" | sed 's/^/  - /'; else echo "  (없음)"; fi
+    echo "rerere 로 풀린 파일 (확인만 — git -C \"$DIR\" diff -- <파일>):"; if [ -n "$reused" ]; then printf '%s\n' "$reused" | sed 's/^/  - /'; else echo "  (없음)"; fi
     echo "풀고 나면: 파일을 저장하고 bash scripts/conflict-merge.sh $N $TGT --finish  (충돌은 머지 커밋 안에서만 풀고, 이슈 브랜치에 dev · qa 를 머지하지 않음)"
     exit 3
   fi
