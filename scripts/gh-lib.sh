@@ -54,54 +54,115 @@ gh_need_perm() {
   return 2
 }
 
-# 작업 폴더(git worktree) 확인 — 소스 브랜치를 지우는 머지 전에 (#100)
+# 작업 폴더(git worktree) 확인 — conflict/ 브랜치를 지우는 머지 전에 (#100)
 #   머지의 「브랜치 삭제」는 그 브랜치가 체크아웃된 작업 폴더까지 지울 수 있다(#87 · #95).
-#   gh_wt_guard <check|plan|apply> <지울 브랜치> [이슈 브랜치]
+#   gh_wt_guard <check|plan> <지울 브랜치> [이슈 브랜치]   (check · plan 은 같은 판단 — plan 은 --dry-run 에서 부름)
 #   conflict/… : 어느 작업 폴더에든 체크아웃돼 있으면 멈춤(1) + 되돌리는 명령 안내 (미커밋 변경이 있으면 「먼저 커밋 · 정리」)
-#   그 밖(prod 머지의 issue/…) : 미커밋 변경 · 원래 레포 폴더 · 지금 실행 중인 폴더면 멈춤(1),
-#                               아니면 그 작업 폴더를 git worktree remove 하고 진행 (지침 3.2 — prod 반영 후 정리)
-#   check = 판단만 · plan = 판단 + 정리 예정 출력(--dry-run) · apply = 판단 + 정리 실행
+#   그 밖의 브랜치 : 판단하지 않음(0) — prod 머지는 issue/… 브랜치 · 작업 폴더를 건드리지 않는다(#243 · 정리는 배포 완료 처리 3.14 의 gh_issue_cleanup)
 #   체크아웃된 곳이 없으면 아무것도 출력하지 않고 0
 gh_wt_guard() {
-  local mode="$1" br="${2#origin/}" ib="${3:-}" here main n wt b rc=0 hit=()
-  here="$(git rev-parse --show-toplevel 2>/dev/null)"
+  local br="${2#origin/}" ib="${3:-}" main n wt b rc=0
+  case "$br" in conflict/*) ;; *) return 0 ;; esac
   main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
   n="$(printf '%s' "$br" | sed -nE 's#^[a-z]+/([0-9]+)-.*#\1#p')"
   while IFS=$'\t' read -r wt b; do
-    [ "$b" = "refs/heads/$br" ] && [ -d "$wt" ] && hit+=("$wt")
+    { [ "$b" = "refs/heads/$br" ] && [ -d "$wt" ]; } || continue
+    printf 'ERROR: %s 가 작업 폴더에 체크아웃돼 있음: %s — 머지의 브랜치 삭제가 그 폴더를 지울 수 있어 머지하지 않고 멈춤\n' "$br" "$wt" >&2
+    [ -z "$(git -C "$wt" status --porcelain 2>/dev/null | head -1)" ] \
+      || printf '  먼저 커밋 · 정리: 그 폴더에 미커밋 변경이 있음 (git -C "%s" status)\n' "$wt" >&2
+    case "$wt" in
+      "$main"|*/ax-wt/"$n") printf '  되돌리기: git -C "%s" switch %s\n' "$wt" "${ib:-<이슈 브랜치>}" >&2 ;;
+      *) printf '  되돌리기: git worktree remove "%s"  (충돌은 레포 밖 임시 작업 폴더에서 풀고 PR 전에 지움 — 지침 3.3)\n' "$wt" >&2 ;;
+    esac
+    rc=1
   done < <(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{w=substr($0,10)} /^branch /{print w "\t" substr($0,8)}')
-  [ "${#hit[@]}" -gt 0 ] || return 0
-  for wt in "${hit[@]}"; do
-    local dirty=""; [ -z "$(git -C "$wt" status --porcelain 2>/dev/null | head -1)" ] || dirty=1
-    case "$br" in
-      conflict/*)
-        printf 'ERROR: %s 가 작업 폴더에 체크아웃돼 있음: %s — 머지의 브랜치 삭제가 그 폴더를 지울 수 있어 머지하지 않고 멈춤\n' "$br" "$wt" >&2
-        [ -z "$dirty" ] || printf '  먼저 커밋 · 정리: 그 폴더에 미커밋 변경이 있음 (git -C "%s" status)\n' "$wt" >&2
-        case "$wt" in
-          "$main"|*/ax-wt/"$n") printf '  되돌리기: git -C "%s" switch %s\n' "$wt" "${ib:-<이슈 브랜치>}" >&2 ;;
-          *) printf '  되돌리기: git worktree remove "%s"  (충돌은 레포 밖 임시 작업 폴더에서 풀고 PR 전에 지움 — 지침 3.3)\n' "$wt" >&2 ;;
-        esac
-        rc=1 ;;
-      *)
-        if [ -n "$dirty" ]; then
-          printf 'ERROR: %s 의 작업 폴더에 미커밋 변경이 있음: %s — 머지의 브랜치 삭제가 그 폴더를 지울 수 있어 머지하지 않고 멈춤\n  먼저 커밋 · 정리 (git -C "%s" status) 후 다시\n' "$br" "$wt" "$wt" >&2; rc=1
-        elif [ "$wt" = "$main" ]; then
-          printf 'ERROR: %s 가 원래 레포 폴더에 체크아웃돼 있음: %s — 머지하지 않고 멈춤\n  되돌리기: git -C "%s" switch prod\n' "$br" "$wt" "$wt" >&2; rc=1
-        elif [ "$wt" = "$here" ]; then
-          printf 'ERROR: %s 의 작업 폴더에서 실행 중이라 정리할 수 없음: %s — 머지하지 않고 멈춤\n  원래 레포 폴더에서 다시 실행\n' "$br" "$wt" >&2; rc=1
-        fi ;;
-    esac
+  return "$rc"
+}
+
+# 브랜치가 체크아웃된 작업 폴더에 미커밋 변경이 있으면 경고만 (#243 · prod 머지는 멈추지 않고 진행)
+#   gh_wt_dirty_warn <브랜치>   경고를 출력했으면 0 · 없으면 1
+gh_wt_dirty_warn() {
+  local br="${1#origin/}" wt b rc=1
+  while IFS=$'\t' read -r wt b; do
+    { [ "$b" = "refs/heads/$br" ] && [ -d "$wt" ]; } || continue
+    [ -n "$(git -C "$wt" status --porcelain 2>/dev/null | head -1)" ] || continue
+    printf '주의: %s 의 작업 폴더에 미커밋 변경이 있음: %s — 머지는 진행 (폴더 · 브랜치는 남음 · 배포 완료 처리 전에 커밋 · 정리 — 지침 3.14)\n' "$br" "$wt" >&2
+    rc=0
+  done < <(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{w=substr($0,10)} /^branch /{print w "\t" substr($0,8)}')
+  return "$rc"
+}
+
+# 배포 완료 처리(3.14) 뒤 이슈 정리 (#243) — gh_issue_cleanup <번호>   (issues.sh milestone close --yes 가 부름)
+#   issue/<번호>-… 의 작업 폴더(git worktree remove) → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일 순으로 지운다.
+#   작업지시서 · 첫 지시 파일 = 작업 폴더 상위(ax-wt · WORKTREE_DIR)의 handoff-<번호>.md · first-<번호>.txt · prompt-<번호>.txt · launch-<번호>.sh (있는 것만)
+#                                  + 스레드 파일 handoff-<번호>-t<k>.md (전부) · thread-<번호>/ 폴더 — 다른 번호 파일은 남김
+#   그 이슈만 건너뛰고 1 — 지우기 전에 판단하므로 아무것도 지우지 않음(작업 폴더 삭제 실패만 예외):
+#     브랜치(로컬 · 원격)에 origin/prod 에 없는 커밋(prod 에 머지 안 됨) · 원격 브랜치를 읽지 못함 · 원래 레포 폴더에 체크아웃 ·
+#     작업 폴더에 미커밋 변경 · 그 작업 폴더에서 실행 중 · git worktree remove 실패(잠김 · 열린 창) → 「이 폴더는 직접 지우세요: <경로>」
+#   지울 것이 없으면 「정리할 것 없음」 · 0. 결과는 표준 출력 한 줄. origin/prod 는 부르는 쪽이 미리 받아 둔다.
+gh_issue_cleanup() {
+  local n="$1" r main here base wt b sha br f remote done_=() rb=() lb=() wts=()
+  r="$(gh_repo)" || { printf '  #%s 정리 건너뜀 — origin 주소를 읽지 못함\n' "$n"; return 1; }
+  main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  here="$(git rev-parse --show-toplevel 2>/dev/null)"
+  base="${WORKTREE_DIR:-$(dirname "$main")/ax-wt}"
+  git rev-parse --verify --quiet origin/prod >/dev/null || { printf '  #%s 정리 건너뜀 — origin/prod 를 찾을 수 없음\n' "$n"; return 1; }
+  mapfile -t lb < <(git for-each-ref --format='%(refname:short)' "refs/heads/issue/$n-*")
+  remote="$(gh_ api "repos/$r/git/matching-refs/heads/issue/$n-" --jq '.[] | [(.ref | sub("^refs/heads/"; "")), .object.sha] | @tsv' 2>/dev/null)" \
+    || { printf '  #%s 정리 건너뜀 — 원격 브랜치를 읽지 못함 (gh api)\n' "$n"; return 1; }
+  # prod 에 머지되지 않은 커밋이 있으면 정리하지 않음
+  for br in "${lb[@]}"; do
+    git merge-base --is-ancestor "refs/heads/$br" origin/prod 2>/dev/null \
+      || { printf '  #%s 정리 건너뜀 — %s 에 prod 에 머지되지 않은 커밋이 있음 (정리하지 않음)\n' "$n" "$br"; return 1; }
   done
-  [ "$rc" = 0 ] || return 1
-  for wt in "${hit[@]}"; do   # 여기까지 왔으면 prod 머지의 issue/… · 미커밋 변경 없음
-    case "$mode" in
-      check) ;;
-      plan) printf '[--dry-run] 작업 폴더 정리 예정: %s (지침 3.2 — prod 반영 후 정리)\n' "$wt" ;;
-      apply) git worktree remove "$wt" 2>&1 >/dev/null | sed 's/^/  /' >&2
-             if [ -d "$wt" ]; then printf 'ERROR: 작업 폴더 정리 실패: %s — 머지하지 않고 멈춤\n' "$wt" >&2; return 1; fi
-             printf '작업 폴더 정리: %s (지침 3.2 — prod 반영 후 정리)\n' "$wt" ;;
-    esac
+  while IFS=$'\t' read -r br sha; do
+    [ -n "$br" ] || continue
+    git merge-base --is-ancestor "$sha" origin/prod 2>/dev/null \
+      || { printf '  #%s 정리 건너뜀 — 원격 %s 에 prod 에 머지되지 않은 커밋이 있음(또는 확인 못 함) (정리하지 않음)\n' "$n" "$br"; return 1; }
+    rb+=("$br")
+  done <<< "$remote"
+  # 작업 폴더 — 원래 레포 폴더 · 실행 중인 폴더 · 미커밋 변경이면 건너뜀
+  while IFS=$'\t' read -r wt b; do
+    case "$b" in "refs/heads/issue/$n-"*) ;; *) continue ;; esac
+    [ -d "$wt" ] || continue
+    if [ "$wt" = "$main" ]; then printf '  #%s 정리 건너뜀 — %s 가 원래 레포 폴더에 체크아웃돼 있음 (git -C "%s" switch prod 후 다시 완료 처리)\n' "$n" "${b#refs/heads/}" "$wt"; return 1; fi
+    if [ "$wt" = "$here" ]; then printf '  #%s 정리 건너뜀 — 그 작업 폴더에서 실행 중 (원래 레포 폴더에서 실행). 이 폴더는 직접 지우세요: %s\n' "$n" "$wt"; return 1; fi
+    if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null | head -1)" ]; then
+      printf '  #%s 정리 건너뜀 — 작업 폴더에 미커밋 변경이 있음. 이 폴더는 직접 지우세요: %s\n' "$n" "$wt"; return 1
+    fi
+    wts+=("$wt")
+  done < <(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{w=substr($0,10)} /^branch /{print w "\t" substr($0,8)}')
+  for wt in "${wts[@]}"; do
+    git worktree remove "$wt" >/dev/null 2>&1
+    if [ -d "$wt" ] || git worktree list --porcelain 2>/dev/null | grep -qxF "worktree $wt"; then
+      printf '  #%s 정리 건너뜀 — 작업 폴더를 지우지 못함(잠김 · 열린 창)%s. 이 폴더는 직접 지우세요: %s\n' "$n" \
+        "$([ "${#done_[@]}" = 0 ] || printf ' · 지운 것: %s' "${done_[*]}")" "$wt"; return 1
+    fi
+    done_+=("작업 폴더 $wt")
   done
+  for br in "${lb[@]}"; do
+    git branch -D "$br" >/dev/null 2>&1 || { printf '  #%s 정리 중단 — 로컬 브랜치 %s 를 지우지 못함 (지운 것: %s)\n' "$n" "$br" "${done_[*]:-없음}"; return 1; }
+    done_+=("로컬 브랜치 $br")
+  done
+  for br in "${rb[@]}"; do
+    gh_ api -X DELETE "repos/$r/git/refs/heads/$br" >/dev/null 2>&1 \
+      || { printf '  #%s 정리 중단 — 원격 브랜치 %s 를 지우지 못함 (지운 것: %s)\n' "$n" "$br" "${done_[*]:-없음}"; return 1; }
+    done_+=("원격 브랜치 $br")
+  done
+  # 원격에서 지운(또는 이미 없는) 브랜치의 추적 ref 도 지움
+  while read -r f; do [ -z "$f" ] || git update-ref -d "$f" 2>/dev/null || true; done < <(git for-each-ref --format='%(refname)' "refs/remotes/origin/issue/$n-*")
+  for f in "handoff-$n.md" "first-$n.txt" "prompt-$n.txt" "launch-$n.sh"; do
+    [ -f "$base/$f" ] || continue
+    rm -f "$base/$f" && done_+=("$f")
+  done
+  # 스레드 파일 (thread.sh · 지침 3.2) — handoff-<번호>-t<k>.md 전부 · thread-<번호>/ 폴더
+  for f in "$base/handoff-$n-t"*.md; do
+    [ -f "$f" ] || continue
+    case "${f##*/}" in "handoff-$n-t"[0-9]*.md) rm -f "$f" && done_+=("${f##*/}") ;; esac
+  done
+  [ ! -d "$base/thread-$n" ] || { rm -rf "${base:?}/thread-$n" && done_+=("thread-$n/"); }
+  if [ "${#done_[@]}" = 0 ]; then printf '  #%s 정리할 것 없음\n' "$n"
+  else printf '  #%s 정리: %s\n' "$n" "$(printf '%s · ' "${done_[@]}" | sed 's/ · $//')"; fi
   return 0
 }
 

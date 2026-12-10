@@ -19,9 +19,10 @@
 #   --reason    사유 — PR 리뷰 의견 칸(승인 = Approve · 취소 = Request changes · 보류 = Comment)에 남김 · 이슈 댓글에도.
 #               자기 PR 은 GitHub 이 리뷰를 막아 PR 댓글로 남김 (approve 는 선택 · reject · hold 는 필수)
 #   --merge     승인한 뒤 머지까지 — qa · prod 머지는 이 명령으로만 (Merge commit · 승인 뒤 상태를 다시 읽어 머지 가능일 때만 ·
-#               브랜치 삭제: conflict/ · 이슈 → prod 는 켬 · 이슈 댓글). prod 머지 뒤 태그 · Release 는 release.sh PROD
-#               브랜치를 지우기 전에 작업 폴더 확인(#100): conflict/ 가 체크아웃돼 있거나 미커밋 변경이면 멈춤 ·
-#               prod 머지의 이슈 작업 폴더는 깨끗하면 git worktree remove 후 진행
+#               브랜치 삭제: conflict/ 만 켬 · 이슈 댓글). prod 머지 뒤 태그 · Release 는 release.sh PROD
+#               conflict/ 브랜치를 지우기 전에 작업 폴더 확인(#100): 어느 작업 폴더에든 체크아웃돼 있으면 멈춤 ·
+#               이슈 → prod 머지는 이슈 브랜치 · 작업 폴더를 건드리지 않음(#243) — 그 폴더에 미커밋 변경이 있으면 경고만 하고 머지.
+#               이슈 작업 폴더 · 브랜치 정리는 배포 완료 처리(issues.sh milestone close --yes · 지침 3.14)
 #   --dry-run   GitHub 을 바꾸지 않음 — 할 일만 출력
 #   예) bash scripts/review.sh list
 #       bash scripts/review.sh approve qa pr:43 --head <브리핑의 전체 SHA> --merge --reason "검수 확인"
@@ -484,14 +485,18 @@ for n in "${PRS[@]}"; do
   if [ "$CMD" = approve ] && [ "$demo" = true ]; then
     echo "#${iss:-?} → $base (PR #$n): 시연용 라벨 PR — 승인 · 머지하지 않음. 정말 반영하려면 사람이 시연용 라벨을 뗀 뒤 다시 브리핑 (지침 3.10)" >&2; fail=1; continue
   fi
-  # 소스 브랜치를 지우는 머지면 작업 폴더 확인 (#100) — conflict/ 체크아웃 · 미커밋 변경이면 승인 전에 멈춤
+  # conflict/ 머지는 브랜치를 지우므로 작업 폴더 확인 (#100) — 체크아웃돼 있으면 승인 전에 멈춤
+  # 이슈 → prod 머지는 브랜치 · 작업 폴더를 건드리지 않는다 (#243 · 정리는 3.14) — 미커밋 변경은 경고만
   DEL=(); WTG=0; IB=""
   if [ "$CMD" = approve ] && [ "$MERGE" = 1 ]; then
-    case "$hr" in conflict/*) DEL=(--delete-branch) ;; issue/*) [ "$base" = prod ] && DEL=(--delete-branch) ;; esac
+    case "$hr" in
+      conflict/*) DEL=(--delete-branch) ;;
+      issue/*) [ "$base" != prod ] || gh_wt_dirty_warn "$hr" || true ;;
+    esac
   fi
   if [ "${#DEL[@]}" -gt 0 ]; then
-    WTG=1; case "$hr" in conflict/*) IB="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/${iss:-x}-*" 2>/dev/null | sed 's#^origin/##')"
-                                     [ "$(printf '%s' "$IB" | grep -c .)" = 1 ] || IB="" ;; esac
+    WTG=1; IB="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/${iss:-x}-*" 2>/dev/null | sed 's#^origin/##')"
+    [ "$(printf '%s' "$IB" | grep -c .)" = 1 ] || IB=""
     gh_wt_guard "$([ "$DRY" = 1 ] && echo plan || echo check)" "$hr" "$IB" \
       || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
   fi
@@ -535,13 +540,14 @@ for n in "${PRS[@]}"; do
     done
     [ "$now" = "$sha" ] || { echo "#${iss:-?} → $base (PR #$n): 승인 뒤 새 커밋이 들어옴 — 머지하지 않음 (다시 브리핑)" >&2; fail=1; continue; }
     [ "$mg" = MERGEABLE ] || { echo "#${iss:-?} → $base (PR #$n): 머지할 수 없는 상태($mg) — 보고하고 멈춤 (충돌이면 conflict/ 임시 브랜치로)" >&2; fail=1; continue; }
-    [ "$WTG" = 0 ] || gh_wt_guard apply "$hr" "$IB" \
+    [ "$WTG" = 0 ] || gh_wt_guard check "$hr" "$IB" \
       || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
     gh_ pr merge "$n" --merge --match-head-commit "$EXPECTED_HEAD" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" \
       || { cat "$TMP/merge.err" >&2; echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤" >&2; fail=1; continue; }
     [ -z "$iss" ] || gh_ issue comment "$iss" --body "#$iss → $base 머지 (PR #$n · $hr) — 릴리스 담당 승인 ($ME · $NOW)$WHY$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
       || echo "주의: #$iss 댓글 실패" >&2
-    echo "#${iss:-?} → $base (PR #$n): 머지 완료 → $base$([ "${#DEL[@]}" -gt 0 ] && echo " · 소스 브랜치 $hr 삭제")"
+    echo "#${iss:-?} → $base (PR #$n): 머지 완료 → $base$(if [ "${#DEL[@]}" -gt 0 ]; then echo " · 소스 브랜치 $hr 삭제"
+      elif [ "$base" = prod ]; then case "$hr" in issue/*) echo " · 이슈 브랜치 · 작업 폴더는 남김 (정리는 배포 완료 처리 — 지침 3.14)" ;; esac; fi)"
   fi
 done
 exit "$fail"
