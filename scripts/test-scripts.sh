@@ -694,10 +694,13 @@ FAKE
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
     done
     # 메시지용 재전송 지시문 (#254) — 첫 지시와 같은 내용(작업지시서 원문까지)을 한 번 더
-    for k in "메시지용 재전송 지시문 (#5" "#5 이슈 세션 첫 지시 — 실행 인자로 넘긴 첫 지시가 이미 들어와 진행 중이면" "「#5 첫 지시 받음」" "줄이지 않고 그대로" "5분 안에 첫 응답이 없으면 사람에게 알린다" "현재 폴더로 잡고 남지 않게" "스크립트는 지침 3.6 — **바꾼 스크립트의 묶음만**" "전체 실행은 사람이 지시할 때만" "사람이 직접 열기"; do
+    for k in "메시지용 재전송 지시문 (#5" "#5 이슈 세션 첫 지시 — 실행 인자로 넘긴 첫 지시가 이미 들어와 진행 중이면" "「#5 첫 지시 받음」" "줄이지 않고 그대로" "5분 안에 첫 응답이 없으면 사람에게 알린다" "현재 폴더로 잡고 남지 않게" "스크립트는 지침 3.6 — **바꾼 스크립트를 부르는 묶음만**" "릴리스 때 다시 돌리지 않음" "전체 실행은 사람이 지시할 때만" "사람이 직접 열기"; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "시작 출력에 「$k」" || bad "시작 출력에 「$k」 없음" "$OUT"
     done
-    printf '%s' "$OUT" | grep -qF "dev PR 전에 한 번" && bad "옛 문구 「전체는 dev PR 전에 한 번」이 남음" "$OUT" || ok "옛 문구 「전체는 dev PR 전에 한 번」 없음"
+    printf '%s' "$OUT" | grep -qE "dev PR 전에 한 번|대응표" && bad "옛 문구 「dev PR 전에 한 번」 · 「대응표」가 남음" "$OUT" || ok "옛 문구 「dev PR 전에 한 번」 · 「대응표」 없음"
+    # 지침 기준 한 줄 (#254) — prod 짧은 커밋 + 읽을 절 · 첫 지시 · 재전송 지시문 각 1
+    GL="- 지침 기준: prod $(git rev-parse --short=7 origin/prod) · 읽을 절: AGENTS · 지침 0 · 1 · 2 · 3.2 · 3.3 · 3.6 · 3.15 · 4 · 5"
+    [ "$(printf '%s\n' "$OUT" | grep -cxF -- "$GL")" = 2 ] && ok "시작 — 「지침 기준」 줄(prod 커밋 · 읽을 절)이 첫 지시 · 재전송 지시문에 각 1" || bad "시작 — 「지침 기준」 줄 이상 (기대: $GL)" "$(printf '%s\n' "$OUT" | grep -F '지침 기준')"
     [ "$(printf '%s' "$OUT" | grep -cF -- "------ 작업지시서 원문")" = 2 ] && [ "$(printf '%s' "$OUT" | grep -cF "## 이슈 본문 (원문 · 이슈 #5)")" = 2 ] \
       && ok "재전송 지시문에도 이슈 본문 · 작업지시서 원문 (첫 지시와 같은 내용 · 2벌)" || bad "재전송 지시문에 원문 빠짐" "$OUT"
     printf '%s' "$OUT" | sed -n '/^메시지용 재전송 지시문/,$p' | grep -qF "원래 세션 ID: abc12345" && ok "재전송 지시문에 원래 세션 ID" || bad "재전송 지시문에 원래 세션 ID 없음" "$OUT"
@@ -721,6 +724,12 @@ FAKE
     [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 (자동 생성")" = 2 ] && [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 — 위의 최신 블록 참고")" = 2 ] \
       && ok "인계 블록은 지시마다 최신 것 하나만(작업지시서 원문 쪽은 뺌 · 첫 지시 · 재전송 지시문 각 1)" || bad "인계 블록이 중복됨" "$OUT"
     printf '%s' "$OUT" | grep -qF "메시지용 재전송 지시문 (#5" && ok "open --new 에도 메시지용 재전송 지시문" || bad "open --new 에 재전송 지시문 없음" "$OUT"
+    [ "$(printf '%s\n' "$OUT" | grep -cxF -- "$GL")" = 2 ] && ok "open --new — 「지침 기준」 줄이 첫 지시 · 재전송 지시문에 각 1" || bad "open --new — 「지침 기준」 줄 이상" "$(printf '%s\n' "$OUT" | grep -F '지침 기준')"
+    # prod 커밋을 못 읽으면 「확인하지 못함」 · 멈추지 않음 — origin/prod 를 잠시 지우고 fetch 도 실패하게
+    local psha ourl; psha="$(git rev-parse origin/prod)"; ourl="$(git remote get-url origin)"
+    git update-ref -d refs/remotes/origin/prod; git remote set-url origin "$W/handoff/없는-origin.git"
+    check "open --new — prod 커밋을 못 읽으면 「지침 기준: prod 확인하지 못함」 · 멈추지 않음" 0 "- 지침 기준: prod 확인하지 못함 · 읽을 절: AGENTS" "" -- bash scripts/start.sh open 5 --new
+    git remote set-url origin "$ourl"; git update-ref refs/remotes/origin/prod "$psha"
     printf '%s' "$OUT" | grep -qF "접근 허용" && bad "옛 문구 「접근 허용」이 남음" "$OUT" || ok "옛 문구 「원래 레포 폴더 접근 허용」 없음"
     echo "- 원래 세션 갱신 표지 229" >> "$W/handoff/wt/handoff-5.md"
     check "open(이어서) — 이어서 할 지시에도 갱신된 작업지시서 원문" 0 "원래 세션 갱신 표지 229" "작업지시서를 다시 읽고" -- bash scripts/start.sh open 5

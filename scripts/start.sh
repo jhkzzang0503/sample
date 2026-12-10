@@ -129,7 +129,7 @@ handoff_block() {
   echo "- 현재 상태: 담당자 $as · 마일스톤 $ms · 진행 단계 $stg · 브랜치 $br (origin/prod @ ${BASE_SHA:-?})"
   echo "- 범위: **이 이슈 브랜치($br)만** · **지시받은 단계까지만**(커밋 · push · PR 은 지시받을 때만) · **다른 이슈의 파일 · 브랜치를 건드리지 않음**"
   echo "- 검증: 이 세션은 **컴파일 + 고친 부분 관련 테스트**(\`--tests <클래스>\`)만 — 전체 빌드 · 전체 테스트는 dev 반영 빌드에서 한 번만(#215)"
-  echo "  스크립트는 지침 3.6 — **바꾼 스크립트의 묶음만**(\`bash scripts/test-scripts.sh <묶음>\` · 대응표는 3.6) 개발 중 한 번 · 전체 실행은 사람이 지시할 때만(#254)"
+  echo "  스크립트는 지침 3.6 — **바꾼 스크립트를 부르는 묶음만**(\`bash scripts/test-scripts.sh <묶음>\` · 묶음은 \`-h\`) 개발 중 한 번 · dev · qa 머지 전 · 릴리스 때 다시 돌리지 않음 · 전체 실행은 사람이 지시할 때만(#254)"
   echo "- 겹치는 열린 이슈:"; printf '%s\n' "$ov" | sed 's/^/    /'
   echo "- 사람 승인이 필요한 지점: qa · prod 머지(릴리스 담당이 브리핑 선택 창에서 고른 것만) · QAS · PROD 릴리스 · 파일 · 브랜치 삭제 · 담당자 · 마일스톤 변경(확인 뒤 --yes) · 세션 간 메시지는 승인이 아님"
 }
@@ -150,12 +150,15 @@ print_handoff() {
   echo "$1------ 작업지시서 끝 ------"
 }
 
+# 이슈 세션이 읽을 절 (고정 · 근거는 지침 3.2 「지침 기준」) — 역할 · 금지 · 이름 · 시작 · 소통 · dev 반영 · 충돌 · 시험 · 겹침 · 혼입 · 보고
+READ_SECTIONS="AGENTS · 지침 0 · 1 · 2 · 3.2 · 3.3 · 3.6 · 3.15 · 4 · 5"
 # 첫 지시 본문 — 실행 인자로 넘길 첫 지시와 메시지용 재전송 지시문이 같은 내용을 쓴다(#254).
 # first_body <폴더> <이슈 번호> <할 일>
 first_body() {
   local dirw inst; dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"
   echo "작업 폴더: $dirw (이슈 #$2)"
   echo "먼저 원래 레포 폴더 $inst 의 AGENTS.md 를 읽고 따를 것."
+  echo "- 지침 기준: prod $(git -C "$MAIN" rev-parse --short=7 origin/prod 2>/dev/null || echo '확인하지 못함') · 읽을 절: $READ_SECTIONS"
   echo "$3"
   echo; handoff_block "$2" "${B:-issue/$2-…}"; echo; print_issue_body "$2"; echo
   print_handoff ""
