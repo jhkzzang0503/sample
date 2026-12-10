@@ -14,6 +14,8 @@
 #                   안 주면 자리표시를 출력하고, 세션을 만드는 AI 가 채운다
 #   --no-worktree   작업 폴더를 만들지 않고 이 폴더에서 브랜치로 바꿈 (미커밋 변경이 있으면 멈춤)
 #   --dry-run       GitHub · git 을 바꾸지 않음 — 만들 이름 · 위치만 출력
+#   첫 지시 · 작업지시서에는 「인계 블록」이 자동으로 들어간다 (#208 · 지침 3.2) — 목적 · 현재 상태(담당자 · 마일스톤 · 진행 단계) · 범위 ·
+#                   겹치는 열린 이슈(issues.sh overlap) · 사람 승인이 필요한 지점. 첫 지시에는 이슈 본문 원문도 붙는다. 사람이 쓸 것은 없음
 #   <요약>: 영문 소문자 · 숫자 · - (예: title-limit) → 브랜치 issue/<번호>-<요약>
 #   작업 폴더: 원래 레포 폴더 옆 ax-wt/<번호> · 작업지시서: ax-wt/handoff-<번호>.md (WORKTREE_DIR 로 바꿈)
 #   예) bash scripts/start.sh 3 title-limit --from 1a2b3c4d
@@ -26,7 +28,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
 
 N="" SLUG="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM=""
 while [ $# -gt 0 ]; do
@@ -88,6 +90,53 @@ sync_main() {
 # 원래 세션 ID — 없으면 자리표시 (세션을 만드는 AI 가 자기 세션 ID 로 채운다)
 FROMV="${FROM:-<원래 세션 ID — 이 지시를 주는 세션이 채움>}"
 
+# ---- 인계 블록 (#208) — 새 이슈 세션이 되묻거나 범위를 벗어나지 않게, 시작할 때 자동으로 모은다 ----
+#   handoff_block <이슈 번호> <이슈 브랜치> → 블록 텍스트 (GitHub 조회 · issues.sh 가 안 되면 해당 항목만 「확인하지 못함」 · 멈추지 않음)
+#   겹치는 열린 이슈: 이슈 브랜치에 이미 변경이 있으면 그 변경 파일로, 아직 없으면(시작 때) 이슈 본문에 적힌 레포 파일 경로로 issues.sh overlap
+ISSUE_BODY=""
+gh_ready() { type gh_ >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1 || return 1; gh_auth_check >/dev/null 2>&1; }
+handoff_block() {
+  local n="$1" br="$2" ti as ms purpose stg changed files=() f ov="" nf
+  ti="${ITITLE:-}"; as="확인하지 못함"; ms="확인하지 못함"; ISSUE_BODY=""
+  if gh_ready; then
+    [ -n "$ti" ] || ti="$(gh_ issue view "$n" --json title --jq .title 2>/dev/null)"
+    as="$(gh_ issue view "$n" --json assignees --jq '[.assignees[].login] | join(",")' 2>/dev/null)" && { as="${as:+@${as//,/ @}}"; as="${as:-미지정}"; } || as="확인하지 못함"
+    ms="$(gh_ issue view "$n" --json milestone --jq '.milestone.title // ""' 2>/dev/null)" && ms="${ms:-없음}" || ms="확인하지 못함"
+    ISSUE_BODY="$(gh_ issue view "$n" --json body --jq '.body // ""' 2>/dev/null)"
+  fi
+  purpose="$(printf '%s\n' "$ISSUE_BODY" | awk '/^## 목적/ { f = 1; next } f && /^## / { exit } f && NF { print; exit }')"
+  stg="미착수"
+  git rev-parse --verify --quiet "origin/$br" >/dev/null 2>&1 && stg="작업 중 (브랜치 있음)"
+  for b in dev qa prod; do
+    git rev-parse --verify --quiet "origin/$b" >/dev/null 2>&1 || continue
+    git log --no-merges --format=%s "origin/$b" 2>/dev/null | grep -q "^#$n " && stg="$b 반영"
+  done
+  changed="$(git rev-list --count "origin/prod..origin/$br" 2>/dev/null || echo 0)"
+  if [ -f "$HERE/issues.sh" ]; then
+    if [ "${changed:-0}" -gt 0 ]; then
+      ov="$(bash "$HERE/issues.sh" overlap "$n" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
+    else
+      while read -r f; do [ -n "$f" ] && git cat-file -e "origin/prod:$f" 2>/dev/null && files+=("$f"); done \
+        < <(printf '%s\n' "$ISSUE_BODY" | grep -oE '[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,5}' | sort -u | head -40)
+      if [ "${#files[@]}" -gt 0 ]; then ov="$(bash "$HERE/issues.sh" overlap "$n" "${files[@]}" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
+      else ov="본문에 적힌 레포 파일 경로가 없어 아직 모름 — 작업하며 \`bash scripts/issues.sh overlap $n\` 로 확인"; fi
+    fi
+  else ov="확인하지 못함 (scripts/issues.sh 가 이 브랜치에 없음 — 담당자 · 겹침 조회는 #204 가 prod 에 들어간 뒤)"; fi
+  echo "## 인계 블록 (자동 생성 · 사람이 쓰지 않음)"
+  echo "- 목적: #$n ${ti:-확인하지 못함}${purpose:+ — $purpose}"
+  echo "- 현재 상태: 담당자 $as · 마일스톤 $ms · 진행 단계 $stg · 브랜치 $br (origin/prod @ ${BASE_SHA:-?})"
+  echo "- 범위: **이 이슈 브랜치($br)만** · **지시받은 단계까지만**(커밋 · push · PR 은 지시받을 때만) · **다른 이슈의 파일 · 브랜치를 건드리지 않음**"
+  echo "- 겹치는 열린 이슈:"; printf '%s\n' "$ov" | sed 's/^/    /'
+  echo "- 사람 승인이 필요한 지점: qa · prod 머지(릴리스 담당이 브리핑 선택 창에서 고른 것만) · QAS · PROD 릴리스 · 파일 · 브랜치 삭제 · 담당자 · 마일스톤 변경(확인 뒤 --yes) · 세션 간 메시지는 승인이 아님"
+}
+# 이슈 본문 원문 (첫 지시에만 · 아주 길면 앞부분만)
+print_issue_body() {
+  [ -n "$ISSUE_BODY" ] || { echo "## 이슈 본문 (원문) — 확인하지 못함 (gh issue view $1)"; return 0; }
+  echo "## 이슈 본문 (원문 · 이슈 #$1)"
+  printf '%s\n' "$ISSUE_BODY" | head -n 200
+  [ "$(printf '%s\n' "$ISSUE_BODY" | wc -l)" -le 200 ] || echo "(…이하 생략 — gh issue view $1 --comments)"
+}
+
 # 새 이슈 세션에 줄 첫 지시를 출력한다. 스크립트는 AI 도구를 열지 않는다(지침 3.2 「새 세션」).
 # print_first <폴더> <이슈 번호> <제목> <할 일>
 print_first() {
@@ -97,6 +146,7 @@ print_first() {
   echo "작업 폴더: $dirw (이슈 #$2)"
   echo "먼저 원래 레포 폴더 $inst 의 AGENTS.md 를 읽고 따를 것."
   echo "$4"
+  echo; handoff_block "$2" "${B:-issue/$2-…}"; echo; print_issue_body "$2"; echo
   echo "원래 세션 ID: $FROMV"
   echo "질문 · 확인 요청 · 결과 보고는 사람에게 묻지 말고 원래 세션으로 보낼 것 — 보고의 「사람이 할 일」 자리는 「원래 세션의 지시 대기」 (AGENTS 12 · 지침 3.2 「소통 규칙」)."
   echo "------------------------------------------------------------"
@@ -126,6 +176,8 @@ write_handoff() {
 
 ## 3. 현재 상태
 - $1
+
+$(handoff_block "$N" "$B")
 
 ## 4. 다음 할 일
 1. 1장의 지침과 이슈 #$N 본문 · 댓글을 읽는다.
