@@ -17,7 +17,7 @@
 #   wiki     gh_wiki_url — origin(https · ssh · .git 없음)에서 <주소>.wiki.git 만들기 · origin 없으면 실패
 #   issues   issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap (가짜 gh)
 #   conflict conflict-merge.sh · pr.sh 사전 충돌 확인 · rerere (실제 git)
-#   handoff  start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208) · 작업지시서 원문 · 인계 블록 하나만 (#229)
+#   handoff  start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208) · 작업지시서 원문 · 인계 블록 하나만 (#229) · 메시지용 재전송 지시문 · 첫 응답 확인 · 창 잠금 · 이미 있음 → open --new 안내 · 묶음 시험 안내 (#254)
 #   thread   thread.sh — plan-check(겹침 · 공유 파일 · 3개 초과 · 모듈 빌드 · 머지 순서표 · 마이그레이션 번호 · --others) · start · verify · commit · status · clean · 충돌 모드 (실제 git · 임시 레포) (#218)
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
 set -uo pipefail
@@ -574,7 +574,7 @@ t_issues() {
     printf '%s' "$OUT" | grep -qF "닫은 뒤 이슈마다 정리" && [ -d "$AX/1" ] && ok "미리보기 — 정리 예정 안내 · 아무것도 지우지 않음" || bad "미리보기 정리 안내 이상" "$OUT"
     # 잠긴 작업 폴더(열린 창 흉내) — 그 이슈만 건너뛰고 완료 처리 · 마일스톤 닫기는 진행
     git worktree lock "$AX/1" || exit 1
-    check "12/15 완료 처리 (--yes) — 잠긴 #1 폴더는 건너뜀 · 완료 처리는 끝남" 0 "#1 정리 건너뜀 — 작업 폴더를 지우지 못함(잠김 · 열린 창). 이 폴더는 직접 지우세요:" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    check "12/15 완료 처리 (--yes) — 잠긴 #1 폴더는 건너뜀 · 완료 처리는 끝남" 0 "#1 정리 건너뜀 — 작업 폴더를 지우지 못함(잠김 · 열린 창). 그 폴더를 연 창(이슈 세션 · 셸)을 닫고 같은 명령을 다시 실행하세요 — 그래도 안 되면 이 폴더는 직접 지우세요:" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
     printf '%s' "$OUT" | grep -qF "배포 완료 처리: 배포-20261215" && grep -qF "PATCH-MS 2 " "$stub/log" && [ -d "$AX/1" ] && git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null \
       && ! grep -q "DELETE-REF issue/1-" "$stub/log" && [ -e "$AX/handoff-1.md" ] && ok "잠김 — 이슈 · 마일스톤은 닫힘 · #1 폴더 · 브랜치 · 원격 · 작업지시서 그대로" || bad "잠김 처리 이상" "$OUT"
     git worktree unlock "$AX/1" || exit 1
@@ -693,17 +693,33 @@ FAKE
     for k in "- 목적: #5 인계 시험 이슈 — A.java 의 검증을 고친다." "- 현재 상태: 담당자 @dev2 @dev3 · 마일스톤 배포-20261215 · 진행 단계 작업 중" "이 이슈 브랜치(issue/5-validate)만" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "컴파일 + 고친 부분 관련 테스트" "## 이슈 본문 (원문 · 이슈 #5)" "BE \`backend/src/main/java/A.java\`" "qa · prod 머지" "원래 세션 ID: abc12345"; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
     done
+    # 메시지용 재전송 지시문 (#254) — 첫 지시와 같은 내용(작업지시서 원문까지)을 한 번 더
+    for k in "메시지용 재전송 지시문 (#5" "#5 이슈 세션 첫 지시 — 실행 인자로 넘긴 첫 지시가 이미 들어와 진행 중이면" "「#5 첫 지시 받음」" "줄이지 않고 그대로" "5분 안에 첫 응답이 없으면 사람에게 알린다" "현재 폴더로 잡고 남지 않게" "바꾼 스크립트를 부르는 묶음만" "사람이 직접 열기"; do
+      printf '%s' "$OUT" | grep -qF -- "$k" && ok "시작 출력에 「$k」" || bad "시작 출력에 「$k」 없음" "$OUT"
+    done
+    [ "$(printf '%s' "$OUT" | grep -cF -- "------ 작업지시서 원문")" = 2 ] && [ "$(printf '%s' "$OUT" | grep -cF "## 이슈 본문 (원문 · 이슈 #5)")" = 2 ] \
+      && ok "재전송 지시문에도 이슈 본문 · 작업지시서 원문 (첫 지시와 같은 내용 · 2벌)" || bad "재전송 지시문에 원문 빠짐" "$OUT"
+    printf '%s' "$OUT" | sed -n '/^메시지용 재전송 지시문/,$p' | grep -qF "원래 세션 ID: abc12345" && ok "재전송 지시문에 원래 세션 ID" || bad "재전송 지시문에 원래 세션 ID 없음" "$OUT"
     printf '%s' "$OUT" | grep -qF "#7 (origin/issue/7-other" && ok "겹치는 열린 이슈 — 본문에 적힌 A.java 를 고친 #7" || bad "겹침 없음" "$OUT"
     grep -qF "## 인계 블록 (자동 생성" "$W/handoff/wt/handoff-5.md" && ok "작업지시서에도 같은 인계 블록" || bad "작업지시서에 인계 블록 없음"
     grep -qF "## 이슈 본문 (원문" "$W/handoff/wt/handoff-5.md" && bad "작업지시서에 본문 원문이 중복됨" || ok "작업지시서에는 본문 원문을 넣지 않음(정본은 이슈)"
     grep -qF "## 6. 병렬 후보 · 이슈 머지 순서" "$W/handoff/wt/handoff-5.md" && grep -qF "<!-- thread-state:begin -->" "$W/handoff/wt/handoff-5.md" && ok "작업지시서에 6장(병렬 후보 · 머지 순서표) · 7장(스레드 상태) 틀 (#218)" || bad "작업지시서에 6 · 7장 틀 없음"
+    # 이미 시작한 이슈 (#254) — 종료 1 그대로 · open --new 안내
+    check "이미 있음(원격 브랜치) — 멈추고 open 5 --new 안내" 1 "bash scripts/start.sh open 5 --new" "" -- bash scripts/start.sh 5 validate --from abc12345
+    printf '%s' "$OUT" | grep -qF "원격에 #5 이슈 브랜치가 이미 있습니다" && ok "이미 있음 — 원인(원격 브랜치)도 출력" || bad "이미 있음 원인 없음" "$OUT"
+    mkdir -p "$W/handoff/wt/6"
+    check "이미 있음(작업 폴더) — 멈추고 open 6 --new 안내" 1 "bash scripts/start.sh open 6 --new" "" -- bash scripts/start.sh 6 other --from abc12345
+    printf '%s' "$OUT" | grep -qF "작업 폴더가 이미 있습니다" && ok "이미 있음 — 원인(작업 폴더)도 출력" || bad "작업 폴더 이미 있음 원인 없음" "$OUT"
+    rmdir "$W/handoff/wt/6"
     check "새 작업지시서를 thread.sh plan-check 가 읽음 — 병렬 후보 없음 → 순차 (#218)" 0 "병렬 후보 없음" "" -- bash scripts/thread.sh plan-check "$W/handoff/wt/handoff-5.md"
     # 작업지시서 원문을 첫 지시에 넣음 (#229) — 이슈 세션은 레포 밖 파일을 열지 않음 · 갱신은 원래 세션
     check "시작 — 첫 지시에 작업지시서 원문 (#229)" 0 "------ 작업지시서 원문" "handoff-5.md 작업지시서를 읽고" -- bash scripts/start.sh open 5 --new
     for k in "아래 작업지시서 원문(3장 · 4장 갱신분 포함)의 4장" "## 4. 다음 할 일" "## 5. 이 문서 갱신 (원래 세션)" "원래 세션이** 3장(현재 상태)과 4장" "------ 작업지시서 끝 ------" "추가 접근 경로는 원래 레포 폴더("; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
     done
-    [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 (자동 생성")" = 1 ] && ok "인계 블록은 최신 것 하나만(작업지시서 원문 쪽은 뺌)" || bad "인계 블록이 중복됨" "$OUT"
+    [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 (자동 생성")" = 2 ] && [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 — 위의 최신 블록 참고")" = 2 ] \
+      && ok "인계 블록은 지시마다 최신 것 하나만(작업지시서 원문 쪽은 뺌 · 첫 지시 · 재전송 지시문 각 1)" || bad "인계 블록이 중복됨" "$OUT"
+    printf '%s' "$OUT" | grep -qF "메시지용 재전송 지시문 (#5" && ok "open --new 에도 메시지용 재전송 지시문" || bad "open --new 에 재전송 지시문 없음" "$OUT"
     printf '%s' "$OUT" | grep -qF "접근 허용" && bad "옛 문구 「접근 허용」이 남음" "$OUT" || ok "옛 문구 「원래 레포 폴더 접근 허용」 없음"
     echo "- 원래 세션 갱신 표지 229" >> "$W/handoff/wt/handoff-5.md"
     check "open(이어서) — 이어서 할 지시에도 갱신된 작업지시서 원문" 0 "원래 세션 갱신 표지 229" "작업지시서를 다시 읽고" -- bash scripts/start.sh open 5
