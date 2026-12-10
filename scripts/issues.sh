@@ -1,0 +1,543 @@
+#!/usr/bin/env bash
+# 이슈 조회 범위 · 담당자 · 배포 마일스톤 · 배포 완료 처리 (#204) — AI 작업 지침(docs/ai-work-guide.md) 3.1 · 3.11 ~ 3.14 를 그대로 실행한다.
+#   요청자 = 지금 gh 로그인 계정(GET /user) · 릴리스 담당 = 레포 권한 maintain · admin · 멤버 = 레포 담당 가능자(assignees).
+#   AI가 보여 주고 바꾸는 범위를 줄이는 규칙이다 — GitHub 화면에서는 레포 멤버가 여전히 모든 이슈를 본다(접근 통제 아님).
+#
+#   bash scripts/issues.sh list [mine|created|unassigned|all] [--done] [--period <기간>]
+#        (구분 없음) 「이슈 목록」 — [내 담당 이슈] · [내가 만든 이슈] (+ 릴리스 담당은 [담당자 미지정])
+#        mine · created · unassigned · all   「내 이슈」 · 「내가 만든 이슈」 · 「미지정 이슈」(릴리스 담당만) · 「전체 이슈」(릴리스 담당만)
+#        --done      「완료 포함」 — 완료 · 닫힌 이슈도 보여 줌 (기본은 뺌 · 완료 = 배포 완료 처리로 닫힘)
+#        --period    기간 조회(완료 포함) — this-week · last-week · this-month · last-month · YYYY-MM-DD~YYYY-MM-DD (한국 시간 · 주는 월~일)
+#   bash scripts/issues.sh show <번호>                     「#<번호> 보여줘」 — 조회 범위 안일 때만 본문 · 댓글
+#   bash scripts/issues.sh assign <번호> <로그인|none> [--yes]          담당자 변경 (--yes 없으면 미리보기만 · 종료 4)
+#   bash scripts/issues.sh can-work <번호>                 그 이슈의 작업(시작 · dev · qa · 핫픽스)을 요청자가 해도 되는지 — 담당자만 통과
+#   bash scripts/issues.sh members [<검색어>]              담당자로 고를 수 있는 멤버
+#   bash scripts/issues.sh overlap <번호> [파일…]          그 이슈 브랜치와 같은 파일을 고친 다른 이슈 브랜치 (충돌 가능성)
+#   bash scripts/issues.sh milestone create <날짜> [--weekday <요일>] [--yes]    배포 마일스톤 만들기 (릴리스 담당만)
+#        <날짜>: YYYY-MM-DD · MM/DD · next-week · this-week(요일 필요 — --weekday 월~일). 이름 배포-YYYYMMDD · 마감 = 배포 예정일
+#   bash scripts/issues.sh milestone add <날짜|이름|next|this-week|next-week> <번호…> [--yes]     이슈 묶기
+#   bash scripts/issues.sh milestone move <번호…> [--yes]    다음 배포 마일스톤으로 미루기
+#   bash scripts/issues.sh milestone remove <번호…> [--yes]  배포에서 빼기
+#   bash scripts/issues.sh milestone list <날짜|이름|next|this-week|next-week>   배포 이슈 목록 (완료 포함 · 진척 줄)
+#   bash scripts/issues.sh milestone close <이름|날짜> [--tag <PROD 태그>] [--yes]  배포 완료 처리 (릴리스 담당만)
+# 환경: ISSUES_PER_PAGE(기본 100 · 시험용으로 줄임)
+#
+# 상태 칸: 완료(배포-YYYYMMDD) — 배포 완료 처리로 닫힘 · 닫힘(그 밖의 이유) · prod 반영 · qa 반영 · dev 반영 · 작업 중(이슈 브랜치 있음) · 미착수
+#   prod · qa · dev 에 「#<번호> …」 비머지 커밋이 들어갔는지로 본다. prod 반영만으로는 완료가 아니다 — 완료 처리 전까지 열려 있다.
+# 종료 코드: 0 성공 · 1 사용법 · 입력 오류(멤버 아님 · 후보 여럿 포함) · 2 GitHub · git 연결 · 조회 실패 · 3 권한 없음(조회 범위 밖 포함) · 4 확인 필요(미리보기만 함)
+set -uo pipefail
+if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
+  printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; exit 2
+fi
+die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
+conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
+deny() { printf '%s\n' "$1" >&2; exit 3; }
+usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; }
+
+CMD="${1:-}"; [ $# -gt 0 ] && shift
+case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; list|show|assign|members|can-work|overlap|milestone) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
+SUB="" ARGS=() DONE=0 PERIOD="" YES=0 TAG="" WEEKDAY=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --done) DONE=1; shift ;;
+    --period) [ $# -ge 2 ] || die "--period 뒤에 기간을 적으세요"; PERIOD="$2"; shift 2 ;;
+    --yes) YES=1; shift ;;
+    --tag) [ $# -ge 2 ] || die "--tag 뒤에 PROD 태그를 적으세요"; TAG="$2"; shift 2 ;;
+    --weekday) [ $# -ge 2 ] || die "--weekday 뒤에 요일(월~일)을 적으세요"; WEEKDAY="$2"; shift 2 ;;
+    -*) die "알 수 없는 옵션: $1" ;;
+    *) ARGS+=("$1"); shift ;;
+  esac
+done
+if [ "$CMD" = milestone ]; then
+  [ "${#ARGS[@]}" -gt 0 ] || die "milestone 뒤에 create · add · move · remove · list · close 중 하나를 적으세요"
+  SUB="${ARGS[0]}"; ARGS=("${ARGS[@]:1}")
+  case "$SUB" in create|add|move|remove|list|close) ;; *) die "milestone 하위 명령은 create · add · move · remove · list · close: $SUB" ;; esac
+fi
+if [ "$CMD" != list ] && { [ "$DONE" = 1 ] || [ -n "$PERIOD" ]; }; then die "--done · --period 는 list 에만 씁니다"; fi
+if [ "$YES" = 1 ] && [ "$CMD" != assign ] && [ "$CMD" != milestone ]; then die "--yes 는 assign · milestone 에만 씁니다"; fi
+if [ -n "$TAG" ] && [ "$SUB" != close ]; then die "--tag 는 milestone close 에만 씁니다"; fi
+if [ -n "$WEEKDAY" ] && [ "$SUB" != create ] && [ "$SUB" != add ]; then die "--weekday 는 milestone create · add 에만 씁니다"; fi
+SCOPE=""
+case "$CMD" in
+  list) [ "${#ARGS[@]}" -le 1 ] || die "인자가 너무 많습니다: ${ARGS[*]}"
+        SCOPE="${ARGS[0]:-}"; case "$SCOPE" in ""|mine|created|unassigned|all) ;; *) die "list 구분은 mine · created · unassigned · all 중 하나: $SCOPE" ;; esac ;;
+  show|can-work) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "이슈 번호를 하나 적으세요: ${ARGS[*]:-없음}" ;;
+  assign) [ "${#ARGS[@]}" = 2 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "assign <번호> <로그인|none> 형식으로 적으세요" ;;
+  members) [ "${#ARGS[@]}" -le 1 ] || die "인자가 너무 많습니다" ;;
+  overlap) [ "${#ARGS[@]}" -ge 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "overlap <번호> [파일…] 형식으로 적으세요" ;;
+esac
+
+git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "$HERE/gh-lib.sh" || conn "GitHub 준비 실패"
+gh_auth_check || exit 2
+REPO="$(gh_repo)" || conn "origin 주소를 읽지 못했습니다"
+TMP="$(mktemp -d)" || conn "임시 폴더를 만들 수 없습니다"
+trap 'rm -rf "$TMP"' EXIT
+PP="${ISSUES_PER_PAGE:-100}"; { [[ "$PP" =~ ^[0-9]+$ ]] && [ "$PP" -ge 1 ]; } || PP=100
+
+# ---- 요청자 · 릴리스 담당 (판별 못 하면 조회 · 변경하지 않음 — 요청서 3.7) ----
+ME="$(gh_ api user --jq .login 2>/dev/null)"; ME="${ME//[$'\r\n']/}"
+[ -n "$ME" ] || conn "요청자를 판별하지 못했습니다(gh api user 실패) — 조회 · 변경하지 않고 멈춤"
+PERM="$(gh_perm 2>/dev/null)"; PERM="${PERM//[$'\r\n']/}"
+[ -n "$PERM" ] || conn "레포 권한을 읽지 못했습니다 — 릴리스 담당 여부를 몰라 멈춤"
+OWNER=0; case "$PERM" in maintain|admin) OWNER=1 ;; esac
+ROLE="$([ "$OWNER" = 1 ] && echo 릴리스 담당 || echo 개발자)"
+
+# 모든 페이지를 끝까지 읽는다 — gh_pages <경로> <jq(항목마다 정확히 한 줄)> · 다 못 읽으면 일부 결과로 보여 주지 않고 실패
+gh_pages() {
+  local path="$1" jq="$2" p=1 sep='?' out n
+  case "$path" in *\?*) sep='&' ;; esac
+  while :; do
+    out="$(gh_ api "${path}${sep}per_page=$PP&page=$p" --jq ".[] | ($jq)")" || return 1
+    [ -n "$out" ] || break
+    printf '%s\n' "$out"
+    n="$(printf '%s\n' "$out" | wc -l)"; [ "$n" -ge "$PP" ] || break
+    p=$((p+1)); [ "$p" -le 200 ] || { echo "ERROR: 페이지가 너무 많아 끝까지 읽지 못했습니다 ($path)" >&2; return 1; }
+  done
+}
+
+# 이슈 한 건 = 한 줄 (탭 구분): 번호 · 상태 · 생성자 · 담당자(,) · 라벨(,) · 마감 · 수정(초) · 생성(초) · 닫힘(초) · 수정일(한국) · 마일스톤 · 제목
+#   마감 = 본문 「단계」의 마지막 종료일(9장) · 없으면 마일스톤 마감
+ROW='[.number, .state, .user.login, ((.assignees // []) | map(.login) | join(",")), ((.labels // []) | map(.name) | join(",")),
+  (([(.body // "") | scan("~ *([0-9]{4}-[0-9]{2}-[0-9]{2})")] | last | .[0]?) // ((.milestone.due_on // "")[0:10])),
+  (.updated_at | fromdateiso8601), (.created_at | fromdateiso8601), (if .closed_at then (.closed_at | fromdateiso8601) else "" end),
+  (.updated_at | fromdateiso8601 + 32400 | strftime("%Y-%m-%d")), (.milestone.title // ""), (.title | gsub("[\t\r\n]"; " "))] | map(tostring) | join("\t")'
+
+fetch_issues() {   # 모든 이슈(PR 제외) → $TMP/issues.tsv
+  local out
+  out="$(gh_pages "repos/$REPO/issues?state=all" "if .pull_request then \"PR\" else ($ROW) end")" || conn "이슈 목록을 끝까지 읽지 못했습니다 (gh api repos/$REPO/issues)"
+  printf '%s\n' "$out" | grep -v '^PR$' | grep . > "$TMP/issues.tsv" || : > "$TMP/issues.tsv"
+}
+fetch_one() {      # fetch_one <번호> → 한 줄 (PR 이면 실패)
+  local r; r="$(gh_ api "repos/$REPO/issues/$1" --jq "if .pull_request then \"PR\" else ($ROW) end" 2>/dev/null)" || conn "이슈 #$1 을 읽지 못했습니다"
+  [ "$r" != PR ] || die "#$1 은 이슈가 아니라 PR 입니다"
+  printf '%s\n' "$r"
+}
+col() { printf '%s' "$1" | cut -f"$2"; }
+
+# 마일스톤: 번호 · 이름 · 상태 · 마감일 → $TMP/ms.tsv
+fetch_ms() {
+  local out
+  out="$(gh_pages "repos/$REPO/milestones?state=all" '[.number, .title, .state, (.due_on // "")[0:10]] | map(tostring) | join("\t")')" || conn "마일스톤 목록을 끝까지 읽지 못했습니다"
+  printf '%s\n' "$out" | grep . > "$TMP/ms.tsv" || : > "$TMP/ms.tsv"
+}
+
+# 완료 처리 코멘트가 있는 이슈 → $TMP/done (번호) — 닫힌 이슈 중 마일스톤이 배포-… 인 것만 댓글을 본다
+MARK='운영 반영 완료 · 배포-'
+has_done_comment() {  # has_done_comment <번호> → 0 있음
+  gh_pages "repos/$REPO/issues/$1/comments" "if (.body | startswith(\"$MARK\")) then \"Y\" else \"N\" end" 2>/dev/null | grep -q '^Y$'
+}
+fetch_done() {
+  : > "$TMP/done"
+  local n
+  while read -r n; do [ -n "$n" ] || continue; if has_done_comment "$n"; then echo "$n" >> "$TMP/done"; fi; done \
+    < <(awk -F'\t' '$2 == "closed" && $11 ~ /^배포-/ { print $1 }' "$TMP/issues.tsv")
+}
+
+# ---- 진행 단계 (git) ----
+stages() {
+  git fetch --quiet --prune origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 브랜치 기준" >&2
+  local b
+  for b in prod qa dev; do
+    if git rev-parse --verify --quiet "origin/$b" >/dev/null; then
+      git log --no-merges --format=%s "origin/$b" | grep -oE '^#[0-9]+' | tr -d '#' | sort -u > "$TMP/in-$b"
+    else : > "$TMP/in-$b"; fi
+  done
+  git for-each-ref --format='%(refname:short)' 'refs/remotes/origin/issue/' 'refs/remotes/origin/hotfix/' | sed -nE 's#^origin/(issue|hotfix)/([0-9]+)-.*#\2#p' | sort -u > "$TMP/branch"
+}
+
+# ---- 기간 (한국 시간) → 시작 · 끝 (유닉스 초, 끝은 포함 안 함) ----
+kst() { TZ=Asia/Seoul date "$@"; }
+utc_of() { date -d "$1 00:00:00 +0900" +%s; }
+period_bounds() {
+  local s e dow today
+  today="$(kst +%Y-%m-%d)"; dow="$(kst +%u)"
+  case "$1" in
+    this-week)  s="$(date -d "$today -$((dow-1)) days" +%Y-%m-%d)"; e="$(date -d "$s +7 days" +%Y-%m-%d)" ;;
+    last-week)  e="$(date -d "$today -$((dow-1)) days" +%Y-%m-%d)"; s="$(date -d "$e -7 days" +%Y-%m-%d)" ;;
+    this-month) s="$(kst +%Y-%m-01)"; e="$(date -d "$s +1 month" +%Y-%m-%d)" ;;
+    last-month) e="$(kst +%Y-%m-01)"; s="$(date -d "$e -1 month" +%Y-%m-%d)" ;;
+    *~*) s="${1%%~*}"; e="${1#*~}"
+         [[ "$s" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$e" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "기간 형식: YYYY-MM-DD~YYYY-MM-DD ($1)"
+         date -d "$s" >/dev/null 2>&1 && date -d "$e" >/dev/null 2>&1 || die "없는 날짜: $1"
+         [[ ! "$e" < "$s" ]] || die "끝 날짜가 시작보다 앞입니다: $1"
+         e="$(date -d "$e +1 day" +%Y-%m-%d)" ;;
+    *) die "기간은 this-week · last-week · this-month · last-month · YYYY-MM-DD~YYYY-MM-DD: $1" ;;
+  esac
+  P_LABEL="$s ~ $(date -d "$e -1 day" +%Y-%m-%d)"
+  P_FROM="$(utc_of "$s")"; P_TO="$(utc_of "$e")"
+}
+
+# ---- 이슈 줄 → 표시 줄 (awk) ----
+#   출력: 구역<TAB>정렬(진행 순)<TAB>번호<TAB>표시 줄<TAB>상태 이름
+#   정렬: 미착수 · 작업 중 0 → dev 1 → qa 2 → prod 3 → 완료 · 닫힘 4
+#   MSF 가 있으면 그 마일스톤 이슈만 (완료 포함) — 릴리스 담당은 마일스톤 전체를 한 구역(4)으로
+render() {
+  awk -F'\t' -v me="$ME" -v owner="$OWNER" -v scope="$SCOPE" -v done_="$DONE" -v pfrom="${P_FROM:-}" -v pto="${P_TO:-}" -v msf="${MSF:-}" \
+      -v fprod="$TMP/in-prod" -v fqa="$TMP/in-qa" -v fdev="$TMP/in-dev" -v fbr="$TMP/branch" -v fdone="$TMP/done" '
+    BEGIN {
+      while ((getline l < fprod) > 0) prod[l] = 1
+      while ((getline l < fqa) > 0) qa[l] = 1
+      while ((getline l < fdev) > 0) dev[l] = 1
+      while ((getline l < fbr) > 0) br[l] = 1
+      while ((getline l < fdone) > 0) dn[l] = 1
+    }
+    function inp(t) { return (t != "" && t + 0 >= pfrom + 0 && t + 0 < pto + 0) }
+    {
+      n = $1; st = $2; au = $3; as = $4; lb = $5; due = $6; up = $7; cr = $8; cl = $9; ud = $10; ms = $11; ti = $12
+      split(as, asa, ","); a1 = asa[1]; extra = (as ~ /,/) ? " 외" : ""
+      mine = 0; for (i in asa) if (asa[i] == me) mine = 1
+      made = (au == me)
+      if (st == "closed") { fin = 1; if (n in dn) s = "완료(" ms ")"; else s = "닫힘"; o = 4 }
+      else { fin = 0
+        if (n in prod) { s = "prod 반영"; o = 3 } else if (n in qa) { s = "qa 반영"; o = 2 } else if (n in dev) { s = "dev 반영"; o = 1 }
+        else if (n in br) { s = "작업 중"; o = 0 } else { s = "미착수"; o = 0 } }
+      if (msf != "") { if (ms != msf) next }
+      else if (pfrom != "") { if (!(inp(up) || inp(cr) || inp(cl))) next }
+      else if (fin && !done_) next
+      sec = ""
+      if (msf != "" && owner)         sec = "4"
+      else if (scope == "mine")       { if (mine) sec = "1" }
+      else if (scope == "created")    { if (made) sec = "2" }
+      else if (scope == "unassigned") { if (as == "") sec = "3" }
+      else if (scope == "all")        { sec = "4" }
+      else { if (mine) sec = "1"; else if (made) sec = "2"; else if (owner && as == "" && msf == "") sec = "3" }
+      if (sec == "") next
+      tag = (mine && made && scope != "created") ? " (내가 만듦)" : ""
+      line = sprintf("#%s %s%s · %s · 담당 %s · 생성 %s · 라벨 %s · 마감 %s · 수정 %s", n, ti, tag, s, (a1 == "" ? "미지정" : a1 extra), au, (lb == "" ? "-" : lb), (due == "" ? "-" : due), ud)
+      printf "%s\t%d\t%08d\t%s\t%s\n", sec, o, n, line, s
+    }' "$TMP/issues.tsv"
+}
+
+can_change() {   # can_change <이슈 줄> — 담당자 · 생성자 · 릴리스 담당이면 0
+  local au as
+  au="$(col "$1" 3)"; as="$(col "$1" 4)"
+  [ "$OWNER" = 1 ] || [ "$au" = "$ME" ] || [[ ",$as," == *",$ME,"* ]]
+}
+
+# ---- 멤버(담당 가능자) ----
+members_list() {
+  local out l nm
+  out="$(gh_pages "repos/$REPO/assignees" '.login')" || conn "멤버 목록을 끝까지 읽지 못했습니다 (gh api repos/$REPO/assignees)"
+  printf '%s\n' "$out" | grep . > "$TMP/members" || : > "$TMP/members"
+  while read -r l; do
+    [ -n "$l" ] || continue
+    nm="$(gh_ api "users/$l" --jq '.name // ""' 2>/dev/null)" || nm=""
+    printf '%s\t%s\n' "$l" "${nm//[$'\r\n\t']/}"
+  done < "$TMP/members" > "$TMP/members.tsv"
+}
+resolve() {   # resolve <입력> → 로그인 한 개를 출력 · 아니면 후보를 stderr 에 내고 1
+  local q="${1#@}" hits cnt
+  if gh_ api "repos/$REPO/assignees/$q" >/dev/null 2>&1; then printf '%s' "$q"; return 0; fi
+  members_list
+  hits="$(awk -F'\t' -v q="$q" 'BEGIN { q = tolower(q) } index(tolower($1), q) || index(tolower($2), q)' "$TMP/members.tsv")"
+  cnt="$(printf '%s' "$hits" | grep -c . || true)"
+  if [ "$cnt" = 1 ]; then printf '%s' "${hits%%$'\t'*}"; return 0; fi
+  if [ "$cnt" = 0 ]; then
+    echo "「$q」 은(는) 이 레포 멤버(담당 가능자)가 아닙니다 — 멤버 중에서 고르세요:" >&2
+    awk -F'\t' '{ printf "  - %s%s\n", $1, ($2 == "" ? "" : " (" $2 ")") }' "$TMP/members.tsv" >&2
+  else
+    echo "「$q」 와(과) 맞는 멤버가 여럿입니다 — 하나를 고르세요:" >&2
+    printf '%s\n' "$hits" | awk -F'\t' '{ printf "  - %s%s\n", $1, ($2 == "" ? "" : " (" $2 ")") }' >&2
+  fi
+  return 1
+}
+
+# ---- 마일스톤 도우미 ----
+MS_RE='^배포-[0-9]{8}$'
+week_start() { local dow; dow="$(TZ=Asia/Seoul date -d "$1" +%u)"; date -d "$1 -$((dow-1)) days" +%Y-%m-%d; }
+wd_num() {   # 월 → 1 … 일 → 7
+  case "$1" in 월|월요일|mon|Mon) echo 1 ;; 화|화요일|tue|Tue) echo 2 ;; 수|수요일|wed|Wed) echo 3 ;; 목|목요일|thu|Thu) echo 4 ;; 금|금요일|fri|Fri) echo 5 ;; 토|토요일|sat|Sat) echo 6 ;; 일|일요일|sun|Sun) echo 7 ;; *) return 1 ;; esac
+}
+parse_date() {   # parse_date <YYYY-MM-DD|MM/DD|next-week|this-week> → YYYY-MM-DD (next-week · this-week 는 --weekday 필요)
+  local s="$1" y d wk n
+  case "$s" in
+    [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) d="$s" ;;
+    [0-9]*/[0-9]*) y="$(kst +%Y)"; d="$(printf '%s-%02d-%02d' "$y" "$((10#${s%%/*}))" "$((10#${s#*/}))")" ;;
+    next-week|this-week)
+      [ -n "$WEEKDAY" ] || die "배포 요일이 필요합니다 — 기본 배포 요일이 「미정」이면 사람에게 요일을 묻고 --weekday 로 (지침 3.13)"
+      n="$(wd_num "$WEEKDAY")" || die "요일은 월 · 화 · 수 · 목 · 금 · 토 · 일: $WEEKDAY"
+      wk="$(week_start "$(kst +%Y-%m-%d)")"; if [ "$s" = next-week ]; then wk="$(date -d "$wk +7 days" +%Y-%m-%d)"; fi
+      d="$(date -d "$wk +$((n-1)) days" +%Y-%m-%d)" ;;
+    *) die "날짜 형식: YYYY-MM-DD · MM/DD · next-week · this-week ($s)" ;;
+  esac
+  date -d "$d" >/dev/null 2>&1 || die "없는 날짜: $s"
+  printf '%s' "$d"
+}
+ms_name_of() { printf '배포-%s' "$(printf '%s' "$1" | tr -d '-')"; }
+ms_find() {   # ms_find <참조> → 마일스톤 줄(번호 · 이름 · 상태 · 마감)들 (배포- 만)
+  local ref="$1" ws we today
+  today="$(kst +%Y-%m-%d)"
+  case "$ref" in
+    배포-*) awk -F'\t' -v n="$ref" '$2 == n' "$TMP/ms.tsv" ;;
+    next) awk -F'\t' -v t="$today" '$2 ~ /^배포-/ && $3 == "open" && $4 >= t' "$TMP/ms.tsv" | sort -t$'\t' -k4,4 | head -1 ;;
+    this-week|next-week)
+      ws="$(week_start "$today")"; if [ "$ref" = next-week ]; then ws="$(date -d "$ws +7 days" +%Y-%m-%d)"; fi; we="$(date -d "$ws +6 days" +%Y-%m-%d)"
+      awk -F'\t' -v a="$ws" -v b="$we" '$2 ~ /^배포-/ && $4 >= a && $4 <= b' "$TMP/ms.tsv" | sort -t$'\t' -k4,4 ;;
+    *) dd="$(parse_date "$ref")" || return 1; awk -F'\t' -v n="$(ms_name_of "$dd")" '$2 == n' "$TMP/ms.tsv" ;;
+  esac
+}
+json_issue_ms() { if [ -n "$1" ]; then printf '{"milestone":%s}' "$1"; else printf '{"milestone":null}'; fi; }
+
+# =========================================================== 명령
+case "$CMD" in
+members)
+  members_list
+  echo "[담당 가능 멤버] (레포 $REPO)"
+  awk -F'\t' -v q="${ARGS[0]:-}" 'BEGIN { q = tolower(q) } q == "" || index(tolower($1), q) || index(tolower($2), q) { printf "  - %s%s\n", $1, ($2 == "" ? "" : " (" $2 ")"); c++ } END { if (!c) print "  (없음)" }' "$TMP/members.tsv"
+  ;;
+
+list)
+  if [ "$SCOPE" = unassigned ] || [ "$SCOPE" = all ]; then
+    [ "$OWNER" = 1 ] || deny "릴리스 담당만 조회할 수 있음 — 「$([ "$SCOPE" = all ] && echo 전체 || echo 미지정) 이슈」 (지금 계정 $ME · $PERM)"
+  fi
+  if [ -n "$PERIOD" ]; then period_bounds "$PERIOD"; fi
+  fetch_issues; stages; fetch_done
+  render | sort -t$'\t' -k1,1 -k2,2n -k3,3 > "$TMP/out"
+  head="요청자 $ME($ROLE)"
+  if [ -n "$PERIOD" ]; then head="$head · 기간 $P_LABEL (한국 시간 · 완료 포함)"; elif [ "$DONE" = 1 ]; then head="$head · 완료 포함"; else head="$head · 완료 · 닫힘 제외"; fi
+  echo "$head"
+  sect() {   # sect <구역 번호> <제목>
+    local c; c="$(awk -F'\t' -v s="$1" '$1 == s' "$TMP/out" | grep -c . || true)"
+    echo; echo "[$2] ${c}건"
+    awk -F'\t' -v s="$1" '$1 == s { print $4 }' "$TMP/out"
+  }
+  case "$SCOPE" in
+    mine) sect 1 "내 담당 이슈" ;;
+    created) sect 2 "내가 만든 이슈" ;;
+    unassigned) sect 3 "담당자 미지정" ;;
+    all) sect 4 "전체 이슈" ;;
+    *) sect 1 "내 담당 이슈"; sect 2 "내가 만든 이슈"; if [ "$OWNER" = 1 ]; then sect 3 "담당자 미지정"; fi ;;
+  esac
+  ;;
+
+show)
+  NUM="${ARGS[0]#\#}"
+  row="$(fetch_one "$NUM")" || exit 2
+  can_change "$row" || deny "조회 범위 밖 — #$NUM 은 요청자($ME)가 담당 · 생성한 이슈가 아닙니다"
+  gh_ api "repos/$REPO/issues/$NUM" --jq '"#\(.number) \(.title)\n상태 \(.state) · 담당 \((.assignees // []) | map(.login) | join(",") | if . == "" then "미지정" else . end) · 생성 \(.user.login) · 라벨 \((.labels // []) | map(.name) | join(",")) · 마일스톤 \(.milestone.title // "-")\n\(.html_url)\n\n\(.body // "")"' || conn "이슈 #$NUM 을 읽지 못했습니다"
+  gh_ api "repos/$REPO/issues/$NUM/comments?per_page=100" --jq '.[] | "\n--- 댓글 · \(.user.login) · \(.created_at[0:10])\n\(.body)"' || echo "주의: 댓글을 읽지 못했습니다" >&2
+  ;;
+
+can-work)
+  NUM="${ARGS[0]#\#}"
+  row="$(fetch_one "$NUM")" || exit 2
+  au="$(col "$row" 3)"; as="$(col "$row" 4)"; st="$(col "$row" 2)"
+  asv="${as:+@$as}"; asv="${asv:-미지정}"
+  [ "$st" = open ] || echo "주의: #$NUM 은 닫힌 이슈입니다" >&2
+  if [[ ",$as," == *",$ME,"* ]]; then echo "작업 가능 — #$NUM 담당자는 요청자($ME)"; exit 0; fi
+  if [ "$au" = "$ME" ] || [ "$OWNER" = 1 ]; then
+    echo "[확인 필요] #$NUM 담당자는 $asv — 담당자를 @$ME 로 바꾸고 진행할까요? (확인하면 bash scripts/issues.sh assign $NUM $ME --yes 후 작업 진행)" >&2
+    exit 4
+  fi
+  deny "#$NUM 담당자는 $asv — 담당자 · 생성자 · 릴리스 담당이 「#$NUM 담당자 @$ME 로 바꿔」를 지시하면 진행할 수 있음"
+  ;;
+
+assign)
+  NUM="${ARGS[0]#\#}"; WHO="${ARGS[1]}"
+  row="$(fetch_one "$NUM")" || exit 2
+  au="$(col "$row" 3)"; old="$(col "$row" 4)"; st="$(col "$row" 2)"
+  can_change "$row" || deny "담당자 · 생성자 · 릴리스 담당만 변경할 수 있음 — #$NUM 의 담당 ${old:-미지정} · 생성 $au · 요청자 $ME($ROLE)"
+  case "$WHO" in none|미지정|해제) new="" ;; *) new="$(resolve "$WHO")" || exit 1 ;; esac
+  oldv="${old:+@$old}"; oldv="${oldv:-미지정}"; newv="${new:+@$new}"; newv="${newv:-미지정}"
+  [ "$old" != "$new" ] || { echo "변경 없음 — #$NUM 담당자는 이미 $oldv"; exit 0; }
+  [ "$st" = open ] || echo "주의: #$NUM 은 닫힌 이슈입니다" >&2
+  if [ "$YES" = 0 ]; then
+    echo "[확인 필요] #$NUM 담당자 변경: $oldv → $newv"
+    echo "사람이 확인하면: bash scripts/issues.sh assign $NUM ${new:-none} --yes"
+    exit 4
+  fi
+  if [ -n "$new" ]; then body="{\"assignees\":[\"$new\"]}"; else body='{"assignees":[]}'; fi
+  printf '%s' "$body" | gh_ api -X PATCH "repos/$REPO/issues/$NUM" --input - >/dev/null || conn "담당자를 바꾸지 못했습니다 (#$NUM)"
+  msg="담당자 변경: $oldv → $newv"
+  gh_ api "repos/$REPO/issues/$NUM/comments" -f "body=$msg" >/dev/null || echo "주의: 이슈 댓글 실패 — 직접 남길 것: $msg" >&2
+  echo "#$NUM $msg"
+  ;;
+
+overlap)
+  NUM="${ARGS[0]#\#}"; FILES=("${ARGS[@]:1}")
+  git fetch --quiet --prune origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 브랜치 기준" >&2
+  if [ "${#FILES[@]}" = 0 ]; then
+    b="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$NUM-*" "refs/remotes/origin/hotfix/$NUM-*" | head -1)"
+    [ -n "$b" ] || die "#$NUM 의 이슈 브랜치(origin/issue/$NUM-…)가 없습니다 — 파일을 직접 적거나 브랜치를 먼저 push"
+    mapfile -t FILES < <(git diff --name-only "origin/prod...$b")
+  fi
+  [ "${#FILES[@]}" -gt 0 ] || { echo "겹치는 이슈: 없음 (#$NUM 은 바꾼 파일이 없음)"; exit 0; }
+  stages
+  hits=0
+  while read -r other; do
+    [ -n "$other" ] || continue
+    on="$(printf '%s' "$other" | sed -E 's#^origin/(issue|hotfix)/([0-9]+)-.*#\2#')"
+    [ "$on" != "$NUM" ] || continue
+    common="$(comm -12 <(printf '%s\n' "${FILES[@]}" | sort -u) <(git diff --name-only "origin/prod...$other" | sort -u))"
+    [ -n "$common" ] || continue
+    hits=$((hits+1))
+    stg="작업 중"
+    if grep -qx "$on" "$TMP/in-prod"; then stg="prod 반영"; elif grep -qx "$on" "$TMP/in-qa"; then stg="qa 반영"; elif grep -qx "$on" "$TMP/in-dev"; then stg="dev 반영"; fi
+    echo "#$on ($other · $stg) — 겹치는 파일 $(printf '%s\n' "$common" | grep -c .)개: $(printf '%s\n' "$common" | tr '\n' ' ')"
+  done < <(git for-each-ref --format='%(refname:short)' 'refs/remotes/origin/issue/' 'refs/remotes/origin/hotfix/')
+  [ "$hits" -gt 0 ] || echo "겹치는 이슈: 없음 (#$NUM · 바꾼 파일 ${#FILES[@]}개 기준)"
+  ;;
+
+milestone)
+  fetch_ms
+  case "$SUB" in
+  create)
+    [ "${#ARGS[@]}" = 1 ] || die "milestone create <날짜> 형식으로 적으세요"
+    [ "$OWNER" = 1 ] || deny "릴리스 담당만 할 수 있음 — 마일스톤 만들기 (지금 계정 $ME · $PERM)"
+    d="$(parse_date "${ARGS[0]}")" || exit 1; name="$(ms_name_of "$d")"
+    if awk -F'\t' -v n="$name" '$2 == n { f = 1 } END { exit !f }' "$TMP/ms.tsv"; then echo "이미 있음 — $name"; exit 0; fi
+    echo "[확인 필요] 마일스톤 만들기: $name (배포일 $d)"
+    [ "$YES" = 1 ] || { echo "사람이 확인하면: bash scripts/issues.sh milestone create ${ARGS[0]}${WEEKDAY:+ --weekday $WEEKDAY} --yes"; exit 4; }
+    gh_ api "repos/$REPO/milestones" -f "title=$name" -f "due_on=${d}T12:00:00Z" -f "description=배포 예정일 $d" >/dev/null || conn "마일스톤을 만들지 못했습니다 ($name)"
+    echo "만듦: $name (배포일 $d)"
+    ;;
+  add|move|remove)
+    fetch_issues
+    TO=""; NUMS=()
+    if [ "$SUB" = add ]; then
+      [ "${#ARGS[@]}" -ge 2 ] || die "milestone add <날짜|이름|next|this-week|next-week> <번호…> 형식으로 적으세요"
+      TO="${ARGS[0]}"; NUMS=("${ARGS[@]:1}")
+    else
+      [ "${#ARGS[@]}" -ge 1 ] || die "milestone $SUB <번호…> 형식으로 적으세요"
+      NUMS=("${ARGS[@]}")
+    fi
+    for n in "${NUMS[@]}"; do [[ "${n#\#}" =~ ^[0-9]+$ ]] || die "이슈 번호가 아닙니다: $n"; done
+    target_num="" target_name=""
+    if [ "$SUB" = add ]; then
+      found="$(ms_find "$TO")" || exit 1
+      cnt="$(printf '%s' "$found" | grep -c . || true)"
+      [ "$cnt" -le 1 ] || die "배포 마일스톤이 여럿입니다 — 이름이나 날짜로 하나를 고르세요: $(printf '%s\n' "$found" | cut -f2 | tr '\n' ' ')"
+      if [ "$cnt" = 0 ]; then
+        case "$TO" in 배포-*) nm="$TO" ;; next|this-week|next-week) nm="" ;; *) nm="$(ms_name_of "$(parse_date "$TO")")" ;; esac
+        if [ "$OWNER" = 1 ]; then echo "[확인 필요] 배포 마일스톤 없음${nm:+ — $nm} — 만들까요? (확인하면 milestone create … --yes 후 다시)" >&2; exit 4; fi
+        deny "배포 마일스톤 없음 — 릴리스 담당에게 요청 필요"
+      fi
+      target_num="$(col "$found" 1)"; target_name="$(col "$found" 2)"
+      [ "$(col "$found" 3)" = open ] || die "$target_name 은 이미 닫힌 마일스톤입니다"
+    fi
+    okl="$TMP/ok"; : > "$okl"; skip=0
+    echo "[미리보기] 마일스톤 $SUB"
+    for n in "${NUMS[@]}"; do
+      n="${n#\#}"
+      row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
+      if [ -z "$row" ]; then echo "  #$n 제외 — 이슈를 찾을 수 없음"; skip=$((skip+1)); continue; fi
+      if ! can_change "$row"; then echo "  #$n 제외 — 담당자 · 생성자 · 릴리스 담당만 바꿀 수 있음 (담당 $(col "$row" 4) · 생성 $(col "$row" 3))"; skip=$((skip+1)); continue; fi
+      cur="$(col "$row" 11)"
+      case "$SUB" in
+        add) nn="$target_num"; nname="$target_name" ;;
+        remove) if [ -z "$cur" ]; then echo "  #$n 제외 — 마일스톤이 없음"; skip=$((skip+1)); continue; fi; nn=""; nname="" ;;
+        move)
+          if ! [[ "$cur" =~ $MS_RE ]]; then echo "  #$n 제외 — 현재 배포 마일스톤이 없음(${cur:-없음})"; skip=$((skip+1)); continue; fi
+          curdue="$(awk -F'\t' -v n="$cur" '$2 == n { print $4 }' "$TMP/ms.tsv")"
+          nxt="$(awk -F'\t' -v d="$curdue" '$2 ~ /^배포-/ && $3 == "open" && $4 > d' "$TMP/ms.tsv" | sort -t$'\t' -k4,4 | head -1)"
+          if [ -z "$nxt" ]; then
+            if [ "$OWNER" = 1 ]; then echo "  #$n 제외 — 다음 배포 마일스톤 없음 (만들까요?)"; else echo "  #$n 제외 — 다음 배포 마일스톤 없음 — 릴리스 담당에게 요청 필요"; fi
+            skip=$((skip+1)); continue
+          fi
+          nn="$(col "$nxt" 1)"; nname="$(col "$nxt" 2)" ;;
+      esac
+      if [ "$cur" = "$nname" ]; then echo "  #$n 변경 없음 — 이미 ${cur:-없음}"; continue; fi
+      echo "  #$n $(col "$row" 12): ${cur:-없음} → ${nname:-없음}"
+      printf '%s\t%s\t%s\t%s\n' "$n" "${cur:-없음}" "${nname:-없음}" "$nn" >> "$okl"
+    done
+    if [ ! -s "$okl" ]; then echo "처리할 이슈가 없음 (제외 ${skip}건)"; [ "$skip" = 0 ] && exit 0 || exit 3; fi
+    if [ "$YES" = 0 ]; then echo "확인 뒤 같은 명령에 --yes 를 붙여 실행 (제외 ${skip}건은 처리하지 않음)"; exit 4; fi
+    fail=0
+    while IFS=$'\t' read -r n o nw nn; do
+      if ! json_issue_ms "$nn" | gh_ api -X PATCH "repos/$REPO/issues/$n" --input - >/dev/null; then echo "  #$n 실패 — 마일스톤을 바꾸지 못함" >&2; fail=$((fail+1)); continue; fi
+      gh_ api "repos/$REPO/issues/$n/comments" -f "body=마일스톤 변경: $o → $nw" >/dev/null || echo "주의: #$n 댓글 실패" >&2
+      echo "  #$n 마일스톤 변경: $o → $nw"
+    done < "$okl"
+    [ "$fail" = 0 ] || conn "${fail}건 실패 — 처리된 이슈와 안 된 이슈를 나눠 보고"
+    ;;
+  list)
+    [ "${#ARGS[@]}" = 1 ] || die "milestone list <날짜|이름|next|this-week|next-week> 형식으로 적으세요"
+    found="$(ms_find "${ARGS[0]}")" || exit 1
+    if [ -z "$found" ]; then
+      case "${ARGS[0]}" in this-week) echo "이번주 배포 마일스톤 없음" ;; next-week) echo "다음주 배포 마일스톤 없음" ;; *) echo "배포 마일스톤 없음 — ${ARGS[0]}" ;; esac
+      exit 0
+    fi
+    fetch_issues; stages; fetch_done
+    echo "요청자 $ME($ROLE) · 완료 포함"
+    cnt_() { awk -F'\t' -v s="$1" '$5 == s' "$TMP/out" | grep -c . || true; }
+    while IFS=$'\t' read -r mn mt mst md; do
+      MSF="$mt" render | sort -t$'\t' -k1,1 -k2,2n -k3,3 > "$TMP/out"
+      tot="$(grep -c . "$TMP/out" || true)"
+      dn_="$(awk -F'\t' '$5 ~ /^완료\(/' "$TMP/out" | grep -c . || true)"
+      un="$(awk -F'\t' '$5 == "미착수" || $5 == "작업 중"' "$TMP/out" | grep -c . || true)"
+      echo; echo "$mt (배포일 $md) · 완료 $dn_ / 전체 $tot · prod $(cnt_ 'prod 반영') · qa $(cnt_ 'qa 반영') · dev $(cnt_ 'dev 반영') · 미착수 $un"
+      if [ "$OWNER" = 1 ]; then awk -F'\t' '{ print $4 }' "$TMP/out"
+      else
+        for s in 1 2; do
+          c="$(awk -F'\t' -v s="$s" '$1 == s' "$TMP/out" | grep -c . || true)"; echo "[$([ "$s" = 1 ] && echo '내 담당 이슈' || echo '내가 만든 이슈')] ${c}건"; awk -F'\t' -v s="$s" '$1 == s { print $4 }' "$TMP/out"
+        done
+      fi
+    done <<< "$found"
+    if [ "$OWNER" = 1 ]; then
+      echo
+      q="$(awk -F'\t' '$2 == "open" && $11 == "" { print $1 }' "$TMP/issues.tsv" | while read -r n; do if grep -qx "$n" "$TMP/in-qa" && ! grep -qx "$n" "$TMP/in-prod"; then echo "#$n"; fi; done | tr '\n' ' ')"
+      m="$(awk -F'\t' '$2 == "open" && $11 == "" { print $1 }' "$TMP/issues.tsv" | while read -r n; do if grep -qx "$n" "$TMP/in-prod"; then echo "#$n"; fi; done | tr '\n' ' ')"
+      o="$(awk -F'\t' '$2 == "open" && $11 == "" { c++ } END { print c + 0 }' "$TMP/issues.tsv")"
+      echo "qa 반영됐지만 마일스톤 없는 이슈 $(printf '%s' "$q" | wc -w)건 ${q}"
+      echo "prod 반영됐지만 마일스톤 없는 열린 이슈 $(printf '%s' "$m" | wc -w)건 ${m}"
+      echo "마일스톤 미지정 열린 이슈 ${o}건"
+    fi
+    ;;
+  close)
+    [ "${#ARGS[@]}" = 1 ] || die "milestone close <이름|날짜> [--tag <PROD 태그>] 형식으로 적으세요"
+    [ "$OWNER" = 1 ] || deny "릴리스 담당만 할 수 있음 — 배포 완료 처리 (지금 계정 $ME · $PERM)"
+    found="$(ms_find "${ARGS[0]}")" || exit 1; [ -n "$found" ] || die "배포 마일스톤을 찾을 수 없음: ${ARGS[0]}"
+    [ "$(printf '%s\n' "$found" | grep -c .)" = 1 ] || die "배포 마일스톤이 여럿입니다 — 이름으로 하나를 고르세요: $(printf '%s\n' "$found" | cut -f2 | tr '\n' ' ')"
+    mn="$(col "$found" 1)"; mt="$(col "$found" 2)"; md="$(col "$found" 4)"
+    git fetch --quiet --tags origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 태그 기준" >&2
+    if [ -z "$TAG" ]; then
+      cand="$(git tag -l 'PROD-*' | grep -E '^PROD-[0-9]{8}-[0-9]{2}$' | awk -v d="$(printf '%s' "$md" | tr -d '-')" '{ t = substr($0, 6, 8); if (t <= d) print }' | sort | tail -1)"
+      if [ -n "$cand" ]; then echo "[확인 필요] PROD 태그를 지정하지 않았습니다 — 후보: $cand (그 배포일 이전의 가장 최근 PROD- 태그). 맞으면 --tag $cand" >&2
+      else echo "[확인 필요] PROD 태그를 지정하지 않았습니다 — $mt($md) 이전의 PROD- 태그가 없음. 운영 릴리스(3.7)가 끝난 뒤 --tag 로 지정" >&2; fi
+      exit 4
+    fi
+    git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null || die "태그를 찾을 수 없음: $TAG"
+    git rev-parse --verify --quiet origin/prod >/dev/null || conn "origin/prod 를 찾을 수 없습니다"
+    gh_pages "repos/$REPO/issues?state=all&milestone=$mn" "if .pull_request then \"PR\" else ($ROW) end" > "$TMP/mi.raw" || conn "마일스톤 이슈를 끝까지 읽지 못했습니다"
+    grep -v '^PR$' "$TMP/mi.raw" | grep . > "$TMP/mi.tsv" || : > "$TMP/mi.tsv"
+    : > "$TMP/c-todo"; : > "$TMP/c-skip"; : > "$TMP/c-other"; : > "$TMP/c-miss"
+    while IFS=$'\t' read -r n st; do
+      row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/mi.tsv")"; ti="$(col "$row" 12)"
+      if has_done_comment "$n"; then echo "#$n $ti" >> "$TMP/c-skip"; continue; fi
+      # prod 에 들어간 #n 커밋(비머지)이 모두 태그에 들어 있어야 한다
+      commits="$(git log --no-merges --format='%H %s' origin/prod | awk -v p="#$n " 'index($0, " " p) == 41 { print $1 }')"
+      ok=1; [ -n "$commits" ] || ok=0
+      for c in $commits; do git merge-base --is-ancestor "$c" "refs/tags/$TAG" || ok=0; done
+      if [ "$ok" = 0 ]; then echo "#$n $ti" >> "$TMP/c-miss"; continue; fi
+      if [ "$st" = closed ]; then echo "#$n $ti" >> "$TMP/c-other"; fi
+      echo "$n $st" >> "$TMP/c-todo"
+    done < <(cut -f1,2 "$TMP/mi.tsv")
+    if [ -s "$TMP/c-miss" ]; then
+      echo "[중단] $mt 완료 처리 — $TAG 에 들어 있지 않은 이슈가 있어 아무것도 닫지 않음:"; sed 's/^/  /' "$TMP/c-miss"
+      echo "다음 배포(배포-…)로 옮길까요? (milestone move <번호…> · 옮기거나 빼기 전에는 닫지 않음)"; exit 4
+    fi
+    echo "[완료 처리 미리보기] $mt (배포일 $md) · $TAG"
+    echo "  처리할 이슈 $(grep -c . "$TMP/c-todo" || true)건 — 코멘트 「운영 반영 완료 · $mt · $TAG」 + 닫기, 마지막에 마일스톤 닫기"
+    if [ -s "$TMP/c-other" ]; then echo "  완료 처리 외 닫힘(자동 닫힘 등 · 다시 열지 않고 완료 코멘트만):"; sed 's/^/    /' "$TMP/c-other"; fi
+    if [ -s "$TMP/c-skip" ]; then echo "  이미 완료 코멘트가 있어 건너뜀:"; sed 's/^/    /' "$TMP/c-skip"; fi
+    [ "$YES" = 1 ] || { echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; }
+    fail=0
+    while read -r n st; do
+      [ -n "$n" ] || continue
+      if ! gh_ api "repos/$REPO/issues/$n/comments" -f "body=운영 반영 완료 · $mt · $TAG" >/dev/null; then echo "  #$n 실패 — 완료 코멘트를 남기지 못함" >&2; fail=$((fail+1)); break; fi
+      if [ "$st" != closed ]; then
+        if ! printf '{"state":"closed","state_reason":"completed"}' | gh_ api -X PATCH "repos/$REPO/issues/$n" --input - >/dev/null; then echo "  #$n 실패 — 코멘트는 남음 · 이슈를 닫지 못함" >&2; fail=$((fail+1)); break; fi
+      fi
+      echo "  #$n 완료 처리"
+    done < "$TMP/c-todo"
+    if [ "$fail" != 0 ]; then echo "중간에 실패 — 마일스톤은 닫지 않음. 다시 실행하면 완료 코멘트가 있는 이슈는 건너뜀" >&2; exit 2; fi
+    printf '{"state":"closed"}' | gh_ api -X PATCH "repos/$REPO/milestones/$mn" --input - >/dev/null || conn "이슈는 처리했지만 마일스톤을 닫지 못했습니다 ($mt)"
+    echo "배포 완료 처리: $mt · $TAG · 이슈 $(grep -c . "$TMP/c-todo" || true)건 처리 · 마일스톤 닫음"
+    echo "다음: 닫힌 이슈와 파일이 겹치는 열린 이슈는 prod 반영 권장 — bash scripts/issues.sh overlap <닫은 번호> (지침 3.14)"
+    ;;
+  esac
+  ;;
+esac
