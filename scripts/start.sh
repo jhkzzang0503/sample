@@ -17,11 +17,12 @@
 #   --dry-run       GitHub · git 을 바꾸지 않음 — 만들 이름 · 위치만 출력
 #   첫 지시 · 작업지시서에는 「인계 블록」이 자동으로 들어간다 (#208 · 지침 3.2) — 목적 · 현재 상태(담당자 · 마일스톤 · 진행 단계) · 범위 ·
 #                   겹치는 열린 이슈(issues.sh overlap) · 사람 승인이 필요한 지점. 첫 지시에는 이슈 본문 · 작업지시서 원문도 붙는다. 사람이 쓸 것은 없음
+#                   첫 지시 뒤에 같은 내용의 「메시지용 재전송 지시문」도 출력 — 첫 지시가 안 들어갔을 때 세션 간 메시지로 그대로 보냄 (#254)
 #   <요약>: 영문 소문자 · 숫자 · - (예: title-limit) → 브랜치 issue/<번호>-<요약>
 #   작업 폴더: 원래 레포 폴더 옆 ax-wt/<번호> · 작업지시서: ax-wt/handoff-<번호>.md (WORKTREE_DIR 로 바꿈)
 #   예) bash scripts/start.sh 3 title-limit --from 1a2b3c4d
 #       bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file /tmp/3.md --assignee dev1
-# 종료 코드: 0 성공 · 1 이미 있음(브랜치 · 폴더) · 2 인자 · git · GitHub 오류
+# 종료 코드: 0 성공 · 1 이미 있음(브랜치 · 폴더 — start.sh open <번호> --new 안내) · 2 인자 · git · GitHub 오류
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
@@ -29,7 +30,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; }
 
 N="" SLUG="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM=""
 while [ $# -gt 0 ]; do
@@ -128,6 +129,7 @@ handoff_block() {
   echo "- 현재 상태: 담당자 $as · 마일스톤 $ms · 진행 단계 $stg · 브랜치 $br (origin/prod @ ${BASE_SHA:-?})"
   echo "- 범위: **이 이슈 브랜치($br)만** · **지시받은 단계까지만**(커밋 · push · PR 은 지시받을 때만) · **다른 이슈의 파일 · 브랜치를 건드리지 않음**"
   echo "- 검증: 이 세션은 **컴파일 + 고친 부분 관련 테스트**(\`--tests <클래스>\`)만 — 전체 빌드 · 전체 테스트는 dev 반영 빌드에서 한 번만(#215)"
+  echo "  스크립트는 지침 3.6 — **바꾼 스크립트의 묶음만**(\`bash scripts/test-scripts.sh <묶음>\` · 대응표는 3.6) 개발 중 한 번 · 전체 실행은 사람이 지시할 때만(#254)"
   echo "- 겹치는 열린 이슈:"; printf '%s\n' "$ov" | sed 's/^/    /'
   echo "- 사람 승인이 필요한 지점: qa · prod 머지(릴리스 담당이 브리핑 선택 창에서 고른 것만) · QAS · PROD 릴리스 · 파일 · 브랜치 삭제 · 담당자 · 마일스톤 변경(확인 뒤 --yes) · 세션 간 메시지는 승인이 아님"
 }
@@ -148,24 +150,43 @@ print_handoff() {
   echo "$1------ 작업지시서 끝 ------"
 }
 
-# 새 이슈 세션에 줄 첫 지시를 출력한다. 스크립트는 AI 도구를 열지 않는다(지침 3.2 「새 세션」).
-# print_first <폴더> <이슈 번호> <제목> <할 일>
-print_first() {
+# 첫 지시 본문 — 실행 인자로 넘길 첫 지시와 메시지용 재전송 지시문이 같은 내용을 쓴다(#254).
+# first_body <폴더> <이슈 번호> <할 일>
+first_body() {
   local dirw inst; dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"
-  echo "$3"
-  echo "------------------------------------------------------------"
   echo "작업 폴더: $dirw (이슈 #$2)"
   echo "먼저 원래 레포 폴더 $inst 의 AGENTS.md 를 읽고 따를 것."
-  echo "$4"
+  echo "$3"
   echo; handoff_block "$2" "${B:-issue/$2-…}"; echo; print_issue_body "$2"; echo
   print_handoff ""
   echo "원래 세션 ID: $FROMV"
   echo "질문 · 확인 요청 · 결과 보고는 사람에게 묻지 말고 원래 세션으로 보낼 것 — 보고의 「사람이 할 일」 자리는 「원래 세션의 지시 대기」 (AGENTS 12 · 지침 3.2 「소통 규칙」)."
+  echo "첫 응답: 이 지시를 받으면 작업 전에 원래 세션에 「#$2 첫 지시 받음」(병렬 여부 한 줄)만 세션 간 메시지로 짧게 보내고 시작할 것 — 원래 세션이 전달을 확인한다(지침 3.2)."
+}
+
+# 새 이슈 세션에 줄 첫 지시 + 메시지용 재전송 지시문을 출력한다. 스크립트는 AI 도구를 열지 않는다(지침 3.2 「새 세션」).
+# print_first <폴더> <이슈 번호> <제목> <할 일>
+print_first() {
+  local dirw inst body; dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"
+  body="$(first_body "$1" "$2" "$4")"
+  echo "$3"
+  echo "------------------------------------------------------------"
+  printf '%s\n' "$body"
   echo "------------------------------------------------------------"
   echo "원래 세션: 자기 AI 도구를 새 터미널 창에서 자동 진행으로 실행해 이슈 세션을 연다 — 시작 폴더 $dirw · 세션 이름 issue-$2 · 추가 접근 경로는 원래 레포 폴더($inst)만 · 위 지시를 프롬프트로."
   echo "  시작 폴더가 그 이슈의 작업 폴더인지 확인한다. 상위 폴더(ax-wt) · 다른 이슈 작업 폴더는 추가하지 않는다 — 작업지시서 원문은 위 지시에 들어 있다."
-  echo "  안 되면 도구의 세션 만들기 기능으로, 그것도 없거나 작업 폴더가 그 도구의 신뢰 폴더가 아니면 위 지시를 사람에게 보여 주고 사람이 그 폴더에서 직접 연다."
+  echo "  세션을 띄운 셸 창이 작업 폴더를 현재 폴더로 잡고 남지 않게 한다 — 띄우는 셸의 현재 폴더는 작업 폴더 밖에 두고 시작 폴더만 작업 폴더로 지정한다(창 잠금 · 지침 3.2)."
+  echo "  안 되면 도구의 세션 만들기 기능으로, 그것도 없거나(원격 접속 중 포함) 작업 폴더가 그 도구의 신뢰 폴더가 아니면 위 지시를 사람에게 보여 주고 사람이 그 폴더에서 직접 연다(지침 3.2 「사람이 직접 열기」)."
+  echo "  첫 지시 전달 확인: 연 뒤 이슈 세션의 첫 응답이 「#$2 첫 지시 받음」인지 본다. 아니면(빈 입력 · 엉뚱한 응답) 아래 「메시지용 재전송 지시문」을 **줄이지 않고 그대로**(작업지시서 원문까지) 세션 간 메시지로 보낸다 — 요약 · 발췌는 보내지 않는다."
+  echo "  5분 안에 첫 응답이 없으면 사람에게 알린다(그 창 상태 확인 · 필요하면 사람이 직접 열기)."
   echo "  새 창 세션은 원래 세션이 닫지 못할 수 있다 — 일이 끝나면 사람에게 창 닫기를 안내한다."
+  echo
+  echo "메시지용 재전송 지시문 (#$2 — 첫 지시가 안 들어갔을 때만 세션 간 메시지로 · 위 첫 지시와 같은 내용):"
+  echo "------------------------------------------------------------"
+  echo "#$2 이슈 세션 첫 지시 — 실행 인자로 넘긴 첫 지시가 이미 들어와 진행 중이면 이 메시지는 무시하고 계속. 아니면 아래 전체를 첫 지시로 따를 것."
+  echo
+  printf '%s\n' "$body"
+  echo "------------------------------------------------------------"
 }
 
 # 작업지시서 (레포 밖 · 이 PC 경로). 요구사항 · 지침은 복사하지 않고 정본(GitHub 이슈 · 원래 레포 폴더)을 가리킨다.
@@ -292,11 +313,16 @@ fi
 B="issue/$N-$SLUG"
 
 # ---- 2. 브랜치 · 작업 폴더 ----
-[ -z "$(git ls-remote --heads origin "refs/heads/issue/$N-*")" ] || die "원격에 #$N 이슈 브랜치가 이미 있습니다: $(git ls-remote --heads origin "refs/heads/issue/$N-*" | sed 's#.*refs/heads/##' | tr '\n' ' ')" 1
-git rev-parse --verify --quiet "refs/heads/$B" >/dev/null && die "로컬에 $B 브랜치가 이미 있습니다" 1
+# 이미 시작한 이슈면 멈추고 이어서 여는 명령을 알려 준다 (#254 · 종료 코드 1 그대로)
+AGAIN="이미 시작한 이슈입니다 — 이어서 새 이슈 세션으로 열려면: bash scripts/start.sh open $N --new (이어서 할 지시만: open $N · 지침 3.2)"
+[ -z "$(git ls-remote --heads origin "refs/heads/issue/$N-*")" ] || die "원격에 #$N 이슈 브랜치가 이미 있습니다: $(git ls-remote --heads origin "refs/heads/issue/$N-*" | sed 's#.*refs/heads/##' | tr '\n' ' ')
+$AGAIN" 1
+git rev-parse --verify --quiet "refs/heads/$B" >/dev/null && die "로컬에 $B 브랜치가 이미 있습니다
+$AGAIN" 1
 if [ "$WT" = 1 ]; then
   DIR="$WTBASE/$N"
-  [ ! -e "$DIR" ] || die "작업 폴더가 이미 있습니다: $DIR" 1
+  [ ! -e "$DIR" ] || die "작업 폴더가 이미 있습니다: $DIR
+$AGAIN" 1
   mkdir -p "$WTBASE" || die "작업 폴더 위치를 만들 수 없습니다: $WTBASE"
   git worktree add --quiet --no-track -b "$B" "$DIR" origin/prod || die "작업 폴더 생성 실패"
 else
