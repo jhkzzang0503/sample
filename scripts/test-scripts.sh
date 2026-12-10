@@ -533,6 +533,7 @@ t_conflict() {
     check "conflict-merge qa — rerere 로 풀린 파일로 나옴 (종료 3)" 3 "rerere 로 풀린 파일" "" -- $CM 2 qa
     printf '%s' "$OUT" | grep -A3 "직접 풀 파일" | grep -qF "(없음)" && ok "직접 풀 파일 없음 — 확인만" || bad "rerere 재사용 안 됨" "$OUT"
     grep -qx "line=resolved" "$CONFLICT_DIR/2-qa/docs/c.md" && ok "rerere 가 기억한 해결로 파일이 풀려 있음" || bad "rerere 해결 아님" "$(cat "$CONFLICT_DIR/2-qa/docs/c.md")"
+    d="$(git -C "$CONFLICT_DIR/2-qa" diff -- docs/c.md)"; [ -n "$d" ] && printf '%s' "$d" | grep -qF "line=resolved" && ok "rerere 재사용 직후 안내 명령(git -C <작업 폴더> diff -- <파일>) 출력이 해결 내용을 담음" || bad "안내 명령 출력이 비었거나 해결 내용 없음" "$d"
     check "--abort — 머지만 취소 · 브랜치는 지우지 않음" 0 "머지 취소" "" -- $CM 2 qa --abort
     [ ! -d "$CONFLICT_DIR/2-qa" ] && git rev-parse --verify --quiet refs/heads/conflict/2-qa >/dev/null && ok "작업 폴더만 정리 · 브랜치는 남음" || bad "abort 결과 이상"
     check "충돌 없는 이슈 — 사전 확인 없음 · conflict-merge 도 바로 마무리" 0 "충돌 없음" "" -- bash -c "git checkout -q -b issue/3-b prod && echo x > docs/d.md && git add -A && git commit -qm '#3 d' && git push -q origin issue/3-b 2>/dev/null; $CM 3 dev --no-pr"
