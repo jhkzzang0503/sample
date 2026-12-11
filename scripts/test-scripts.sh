@@ -419,7 +419,7 @@ mkissues_stub() {   # mkissues_stub <폴더>
 #!/usr/bin/env bash
 D="$(dirname "$0")"
 page() {   # page <파일> <경로> — per_page · page 로 잘라 줌
-  local pp pg; pp="$(printf '%s' "$2" | sed -nE 's/.*per_page=([0-9]+).*/\1/p')"; pg="$(printf '%s' "$2" | sed -nE 's/.*[?&]page=([0-9]+).*/\1/p')"
+  local pp="" pg=""; [[ "$2" =~ per_page=([0-9]+) ]] && pp="${BASH_REMATCH[1]}"; [[ "$2" =~ [?\&]page=([0-9]+) ]] && pg="${BASH_REMATCH[1]}"
   [ -n "$pp" ] && [ -n "$pg" ] || { cat "$1"; return; }
   sed -n "$(( (pg-1)*pp+1 )),$(( pg*pp ))p" "$1"
 }
@@ -429,7 +429,7 @@ case "$m $p" in
   "GET user") [ -n "${STUB_ME:-}" ] || exit 1; echo "$STUB_ME" ;;
   "GET repos/test/sample") echo "${STUB_PERM:-write}" ;;
   "GET repos/test/sample/issues?state=all&milestone="*)
-    mnum="$(printf '%s' "$p" | sed -E 's/.*milestone=([^&]*).*/\1/')"; mt="$(awk -F'\t' -v m="$mnum" '$1 == m { print $2 }' "$D/ms.tsv")"
+    mnum="${p#*milestone=}"; mnum="${mnum%%&*}"; mt="$(awk -F'\t' -v m="$mnum" '$1 == m { print $2 }' "$D/ms.tsv")"
     awk -F'\t' -v m="$mt" '$11 == m' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
   "GET repos/test/sample/issues?state=all"*) echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p" ;;
   "GET repos/test/sample/milestones?"*) page "$D/ms.tsv" "$p" ;;
@@ -457,7 +457,7 @@ case "$m $p" in
     case "$j" in
       *'"state":"closed"'*) awk -F'\t' -v OFS='\t' -v n="$n" '$1 == n { $2 = "closed" } { print }' "$D/issues.tsv" > "$D/.t" && mv "$D/.t" "$D/issues.tsv" ;;
       *'"milestone":null'*) awk -F'\t' -v OFS='\t' -v n="$n" '$1 == n { $11 = "" } { print }' "$D/issues.tsv" > "$D/.t" && mv "$D/.t" "$D/issues.tsv" ;;
-      *'"milestone":'*) mn="$(printf '%s' "$j" | sed -E 's/.*"milestone":([0-9]+).*/\1/')"; mt="$(awk -F'\t' -v m="$mn" '$1 == m { print $2 }' "$D/ms.tsv")"
+      *'"milestone":'*) mn="${j#*\"milestone\":}"; mn="${mn%%[!0-9]*}"; mt="$(awk -F'\t' -v m="$mn" '$1 == m { print $2 }' "$D/ms.tsv")"
         awk -F'\t' -v OFS='\t' -v n="$n" -v t="$mt" '$1 == n { $11 = t } { print }' "$D/issues.tsv" > "$D/.t" && mv "$D/.t" "$D/issues.tsv" ;;
     esac ;;
   "PATCH repos/test/sample/milestones/"*)
@@ -1030,6 +1030,30 @@ yes "[ \"\$(git -C '$CD' log -1 --format=%P | wc -w | tr -d ' ')\" = 2 ]" "충�
   ) || { bad "thread 묶음 실행 중단"; return; }
   read -r PASS FAIL < "$tw/count"
 }
+
+# 전체(all)는 묶음을 동시에 돌린다(#266) — 묶음마다 자기 임시 폴더 · 가짜 gh · 가짜 레포를 쓰고 git 전역 설정 · 고정 경로를 공유하지 않는다. 오래 걸리는 묶음부터 시작.
+# 한 묶음이라도 실패(종료 코드 ≠ 0 · 결과 줄 없음)하면 전체 실패. 묶음 하나만 지정하면 지금처럼 그 묶음만 차례로 실행.
+if [ "$WHAT" = all ]; then
+  ORDER="thread issues handoff brief conflict check release judge wiki"
+  mkdir -p "$W/par"; T0=$SECONDS
+  for b in $ORDER; do
+    ( s=$SECONDS; bash "$0" "$b" > "$W/par/$b.log" 2>&1; echo "$? $((SECONDS-s))" > "$W/par/$b.rc" ) &
+  done
+  wait
+  TP=0 TF=0; ROWS=()
+  for b in judge check release brief wiki issues conflict handoff thread; do
+    cat "$W/par/$b.log"
+    read -r rc sec < "$W/par/$b.rc" 2>/dev/null || { rc=2; sec=0; }
+    res="$(grep -E '^결과: 통과 [0-9]+ · 실패 [0-9]+' "$W/par/$b.log" | tail -1)"
+    if [[ "$res" =~ 통과\ ([0-9]+)\ ·\ 실패\ ([0-9]+) ]]; then p="${BASH_REMATCH[1]}"; f="${BASH_REMATCH[2]}"; else p=0; f=1; fi
+    [ "$rc" = 0 ] || [ "$f" -gt 0 ] || f=1     # 결과 줄은 통과인데 종료 코드가 실패면 실패로 센다
+    TP=$((TP+p)); TF=$((TF+f))
+    ROWS+=("$(printf '  %-9s 통과 %-4s 실패 %-3s %5ss' "$b" "$p" "$f" "$sec")")
+  done
+  echo; echo "묶음별 결과 (동시 실행 · 전체 $((SECONDS-T0))초):"; printf '%s\n' "${ROWS[@]}"
+  echo; echo "결과: 통과 $TP · 실패 $TF"
+  [ "$TF" = 0 ]; exit $?
+fi
 
 case "$WHAT" in all|judge) t_judge ;; esac
 case "$WHAT" in all|check) t_check; t_mix ;; esac
