@@ -480,8 +480,8 @@ milestone)
     done <<< "$found"
     if [ "$OWNER" = 1 ]; then
       echo
-      q="$(awk -F'\t' '$2 == "open" && $11 == "" { print $1 }' "$TMP/issues.tsv" | while read -r n; do if grep -qx "$n" "$TMP/in-qa" && ! grep -qx "$n" "$TMP/in-prod"; then echo "#$n"; fi; done | tr '\n' ' ')"
-      m="$(awk -F'\t' '$2 == "open" && $11 == "" { print $1 }' "$TMP/issues.tsv" | while read -r n; do if grep -qx "$n" "$TMP/in-prod"; then echo "#$n"; fi; done | tr '\n' ' ')"
+      q="$(awk -F'\t' -v fq="$TMP/in-qa" -v fp="$TMP/in-prod" 'BEGIN { while ((getline l < fq) > 0) Q[l] = 1; while ((getline l < fp) > 0) P[l] = 1 } $2 == "open" && $11 == "" && ($1 in Q) && !($1 in P) { printf "#%s ", $1 }' "$TMP/issues.tsv")"
+      m="$(awk -F'\t' -v fp="$TMP/in-prod" 'BEGIN { while ((getline l < fp) > 0) P[l] = 1 } $2 == "open" && $11 == "" && ($1 in P) { printf "#%s ", $1 }' "$TMP/issues.tsv")"
       o="$(awk -F'\t' '$2 == "open" && $11 == "" { c++ } END { print c + 0 }' "$TMP/issues.tsv")"
       echo "qa 반영됐지만 마일스톤 없는 이슈 $(printf '%s' "$q" | wc -w)건 ${q}"
       echo "prod 반영됐지만 마일스톤 없는 열린 이슈 $(printf '%s' "$m" | wc -w)건 ${m}"
