@@ -786,7 +786,7 @@ git switch -q -c issue/9-conf prod; for f in $A $D2 $FE $API frontend/package.js
 git switch -q -c issue/10-mig prod; echo "create3;" > $MG/V3__other.sql; git add -A; git commit -qm "#10 마이그레이션"; git push -q origin issue/10-mig; git switch -q prod
 git fetch -q origin
 git worktree add -q --no-track -b issue/7-feature "$W/ax-wt/7" origin/prod; git -C "$W/ax-wt/7" push -q -u origin issue/7-feature
-IW="$W/ax-wt/7"; CF="사람 확인됨(2026-12-10 · 질문 창): 로컬 커밋까지"
+IW="$W/ax-wt/7"; CF="원래 세션 확인(2026-12-10): 로컬 커밋까지"
 
 plan() { printf '%s\n' '| 스레드 | 담당 파일 | 읽기만 | 빌드 | 완료 조건 |' '|---|---|---|---|---|' "$@" > "$W/$PN"; }
 

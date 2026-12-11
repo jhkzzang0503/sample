@@ -5,7 +5,7 @@
 #
 #   bash scripts/thread.sh plan-check <계획표 또는 작업지시서> [--others [--issue <번호>]]      일반 모드: 계획표 검사 (+ 열린 이슈 브랜치와 겹치는 경로 경고)
 #   bash scripts/thread.sh plan-check --conflict --dir <충돌 해결 폴더> <계획표 또는 작업지시서>   충돌 모드: 충돌 파일 배정 검사
-#   bash scripts/thread.sh start  <이슈 번호> <계획표> --from <세션 ID> --confirmed "<사람 확인 범위>" [--conflict --dir <충돌 해결 폴더>] [--dry-run]
+#   bash scripts/thread.sh start  <이슈 번호> <계획표> --from <세션 ID> --confirmed "<확인 범위>" [--conflict --dir <충돌 해결 폴더>] [--dry-run]
 #   bash scripts/thread.sh verify <이슈 번호>                       스레드가 모두 보고한 뒤 — 변경이 담당 안인지 · git 을 건드리지 않았는지 (+ 스레드 지시서 · 작업지시서에 상태 기록)
 #   bash scripts/thread.sh commit <이슈 번호> <스레드> -m "<요약>"     [일반 모드만] verify 통과 뒤 그 스레드 담당 경로만 커밋 (메시지 「#<번호> 요약」 · 이슈 세션만)
 #   bash scripts/thread.sh status <이슈 번호>
@@ -49,7 +49,7 @@ ARGS=() FROM="" CONF="" MSG="" DRY=0 YES=0 CONFL=0 CDIR="" OTHERS=0 OISSUE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --from) [ $# -ge 2 ] || die "--from 뒤에 세션 ID"; FROM="$2"; shift 2 ;;
-    --confirmed) [ $# -ge 2 ] || die "--confirmed 뒤에 사람 확인 범위"; CONF="$2"; shift 2 ;;
+    --confirmed) [ $# -ge 2 ] || die "--confirmed 뒤에 확인 범위"; CONF="$2"; shift 2 ;;
     -m|--message) [ $# -ge 2 ] || die "-m 뒤에 커밋 요약"; MSG="$2"; shift 2 ;;
     --dir) [ $# -ge 2 ] || die "--dir 뒤에 폴더"; CDIR="$2"; shift 2 ;;
     --issue) [ $# -ge 2 ] || die "--issue 뒤에 이슈 번호"; OISSUE="$2"; shift 2 ;;
@@ -422,7 +422,7 @@ start)
   [ "${#ARGS[@]}" = 2 ] || die "start <이슈 번호> <계획표> --from <세션 ID> --confirmed \"<범위>\" [--conflict --dir <폴더>]"
   common; PF="${ARGS[1]}"
   [[ "$FROM" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] || die "--from 에 보고 대상 세션 ID 가 필요합니다 (스레드의 질문 · 보고가 갈 곳)"
-  [ -n "$CONF" ] || die "--confirmed 에 사람 확인 범위가 필요합니다 — 로컬 커밋 · 충돌 해결은 첫 지시의 「지시된 단계」 또는 원래 세션이 전한 「사람 확인됨(날짜 · 질문 창): 범위」 안에서만 (지침 3.17)"
+  [ -n "$CONF" ] || die "--confirmed 에 확인 범위가 필요합니다 — 로컬 커밋 · 충돌 해결은 첫 지시의 「지시된 단계」 또는 원래 세션이 보낸 「원래 세션 확인(날짜): 범위」 안에서만 (지침 3.16-4 · 3.17)"
   [ ! -e "$ST" ] || die "이미 스레드 스냅샷이 있습니다: $ST — verify · commit · clean 으로 먼저 정리" 1
   parse_plan "$PF"
   if [ "$CONFL" = 1 ]; then
@@ -470,7 +470,7 @@ commit)
   need_state; T="${ARGS[1]}"
   [ "$MODE" = normal ] || die "충돌 모드에는 스레드별 커밋이 없습니다 — 충돌은 머지 커밋 안에서만 풀고(4.2 ⑤) 그 세션이 git add · 머지 커밋을 한 번에 합니다" 1
   [ -n "$MSG" ] || die "-m \"<요약>\" 이 필요합니다 (메시지는 「#$N <요약>」)"
-  [ -s "$ST/confirmed" ] || die "사람 확인 범위가 스냅샷에 없습니다" 1
+  [ -s "$ST/confirmed" ] || die "확인 범위가 스냅샷에 없습니다" 1
   idx=-1; for ((i=0;i<${#TID[@]};i++)); do [ "${TID[i]}" = "$T" ] && idx=$i; done; [ "$idx" -ge 0 ] || die "계획표에 없는 스레드: $T" 1
   do_verify
   if [ "$VF" != 0 ]; then print_verify >&2; record_state; echo "ERROR: verify 가 실패해 커밋하지 않습니다 — 원래 세션에 보고" >&2; exit 1; fi
