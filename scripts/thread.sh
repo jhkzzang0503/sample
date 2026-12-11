@@ -20,7 +20,7 @@
 #   다른 스레드 담당 파일을 읽기만으로 씀 · 같은 모듈 빌드 겹침 · 빌드하는 모듈에 다른 스레드가 담당 경로를 가짐 · 담당 파일 합계 3개 이하(추정치) · 완료 조건 없음
 # 충돌 모드(--conflict): 담당 = 충돌 파일(UU 등) 하나씩 — 공유 파일 충돌은 스레드에 주지 않고(이슈 세션 몫) · 빠짐 없이 · 겹침 없이 배정. 빌드 칸은 모두 - (빌드 · 테스트 · git add · 머지 완료는 한 번에 그 세션이).
 #   병렬은 충돌 파일 3개 이상이거나 backend · frontend 가 갈릴 때만. 의미가 얽힌 파일(엔티티 필드 ↔ 컨트롤러 응답)은 쪼개지 않고 결정을 완료 조건에 확정해 적는다.
-#   충돌 해결 폴더는 레포 밖 임시 worktree(conflict-merge.sh 의 ax-conflict/<번호>-<대상>) — 이슈 작업 폴더가 아니다(#100). 충돌은 머지 커밋 안에서만 푼다 → commit 없음.
+#   충돌 해결 폴더는 이슈 작업 폴더 안의 별도 worktree(conflict-merge.sh 의 <이슈 작업 폴더>/.conflict/<대상> · #260) — 이슈 브랜치 폴더 자체가 아니다(#100). 충돌은 머지 커밋 안에서만 푼다 → commit 없음.
 # 머지 순서표(작업지시서 6장 · 스레드 표와 같은 파일에 둠 · 원래 세션이 이슈를 동시에 열기 전에 순서와 이유를 남김 · 행 첫 칸이 숫자):
 #   | 순서 | 이슈 | 이유 | 마이그레이션 |
 #   |---|---|---|---|
@@ -353,7 +353,7 @@ files_of() { local t="$1" o; for o in "${OUTS[@]}"; do [ "${o%%$'\t'*}" = "$t" ]
 thandoff() { printf '%s/handoff-%s-%s.md' "$WTBASE" "$N" "$1"; }
 tinstr() {    # tinstr <index> — 스레드가 읽는 지시 본문
   local i="$1" t="${TID[$1]}" fromv; fromv="$(cat "$ST/from" 2>/dev/null || echo "$FROM")"
-  local where="이슈 세션과 같은 폴더"; [ "$MODE" != conflict ] || where="충돌 해결 폴더 — 레포 밖 임시 worktree"
+  local where="이슈 세션과 같은 폴더"; [ "$MODE" != conflict ] || where="충돌 해결 폴더 — 이슈 작업 폴더 안 .conflict/ 별도 worktree"
   echo "작업 폴더: $(winpath "$DIR") (이슈 #$N · 스레드 $t · $where — 별도 브랜치 · 작업 폴더 없음)"
   echo "먼저 원래 레포 폴더 $(winpath "$MAIN") 의 AGENTS.md 를 읽고 따를 것."
   if [ "$MODE" = conflict ]; then
@@ -427,7 +427,7 @@ start)
   parse_plan "$PF"
   if [ "$CONFL" = 1 ]; then
     MODE=conflict; [ -d "$CDIR" ] || die "--conflict 에는 --dir <충돌 해결 폴더> 가 필요합니다"; DIR="$(phys "$CDIR")"
-    [ "$DIR" != "$(phys "$IDIR" 2>/dev/null)" ] && [ "$DIR" != "$(phys "$MAIN")" ] || die "충돌 해결은 이슈 작업 폴더 · 원래 레포 폴더가 아니라 레포 밖 임시 worktree 에서 합니다 (지침 3.3 · #100): $DIR" 1
+    [ "$DIR" != "$(phys "$IDIR" 2>/dev/null)" ] && [ "$DIR" != "$(phys "$MAIN")" ] || die "충돌 해결은 이슈 작업 폴더 · 원래 레포 폴더 자체가 아니라 그 안의 해결 worktree(.conflict/<대상>)에서 합니다 (지침 3.15-3 · #100 · #260): $DIR" 1
     [ "$(git -C "$DIR" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$COMMON" ] || die "$DIR 은 이 레포의 작업 폴더가 아닙니다" 1
     CB="$(git -C "$DIR" branch --show-current)"; [[ "$CB" =~ ^conflict/$N-(dev|qa)$ ]] || die "충돌 해결 폴더의 브랜치가 conflict/$N-<dev|qa> 가 아닙니다: ${CB:-detached}" 1
     git -C "$DIR" rev-parse -q --verify MERGE_HEAD >/dev/null || die "진행 중인 머지가 없습니다(MERGE_HEAD 없음) — 충돌이 있는 상태에서만" 1

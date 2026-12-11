@@ -2,14 +2,15 @@
 # 충돌 해결 임시 브랜치 (conflict/<번호>-<dev|qa>) 만들기 · 머지 · 마무리 — AI 작업 지침(docs/ai-work-guide.md) 3.15 의 손 절차를 명령 두 번으로 줄인다.
 # dev · qa 에만 있는 다른 이슈와 충돌할 때 쓴다 (origin/prod 와도 충돌하면 임시 브랜치가 아니라 이슈 브랜치에 prod 를 머지 — 3.2의 5번 · 3.15).
 #
-#   bash scripts/conflict-merge.sh <번호> <dev|qa>            작업 폴더(레포 밖)를 만들고 origin/<대상> 을 머지한다.
+#   bash scripts/conflict-merge.sh <번호> <dev|qa>            해결 폴더(이슈 작업 폴더 안)를 만들고 origin/<대상> 을 머지한다.
 #                                                            충돌이 남으면 「직접 풀 파일」과 「rerere 로 풀린 파일」을 나눠 보여 주고 멈춘다(종료 3).
 #                                                            충돌이 없으면 바로 --finish 단계로 간다
 #   bash scripts/conflict-merge.sh <번호> <dev|qa> --finish  충돌 표시가 남았는지 확인 → 머지 커밋(충돌은 머지 커밋 안에서만) → push → 작업 폴더 정리
 #                                                            → pr.sh --temp 로 임시 브랜치 PR (혼입 검사 4.2 · 보안 검사 포함 · 머지는 하지 않음)
 #        --no-pr  (시작 · --finish 둘 다)                      PR 을 만들지 않고 push 까지만 (실행할 pr.sh 명령을 출력)
 #   bash scripts/conflict-merge.sh <번호> <dev|qa> --abort   진행 중인 머지만 취소하고 작업 폴더를 지운다. 브랜치는 지우지 않는다
-# 작업 폴더: 원래 레포 폴더 옆 ax-conflict/<번호>-<대상> (CONFLICT_DIR 로 바꿈) — 이슈 작업 폴더(ax-wt)에서 풀지 않는다(#100)
+# 작업 폴더: 이슈 작업 폴더 안 .conflict/<대상> (별도 worktree · 이슈 브랜치 폴더에는 conflict 브랜치를 체크아웃하지 않음 — #100) · 만들 때 .conflict/ 를 info/exclude 에 넣음
+#   이슈 작업 폴더가 없으면 멈춘다. CONFLICT_DIR 를 주면 그 아래 <번호>-<대상> (시험 · 예외용). 이슈 세션이 자기 폴더 안에서 풀고 --finish 까지 한다(#260 · 지침 3.15-3 · 3.16-3)
 # rerere: 한 번 푼 충돌을 기억한다(git config rerere.enabled true — 이 스크립트가 레포 설정에만 켬 · autoupdate 는 켜지 않음). 재사용된 파일도 확인한 뒤 --finish.
 #   재사용분은 `git -C <작업 폴더> diff -- <파일>` 로 어떻게 풀었는지 본다 · 잘못 풀렸으면 `git rerere forget <파일>` 로 그 기록만 지우고 다시 푼다.
 # 같은 이름의 임시 브랜치나 작업 폴더가 이미 있으면 멈추고 알린다 — 지우거나 덮어쓰지 않는다. Git 2.38 이상 필요.
@@ -47,16 +48,25 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 COMMON="$(git rev-parse --path-format=absolute --git-common-dir)" || die "git 폴더를 찾지 못했습니다" 2
 MAIN="$(cd "$(dirname "$COMMON")" && pwd)"
 CB="conflict/$N-$TGT"
-DIR="${CONFLICT_DIR:-$(dirname "$MAIN")/ax-conflict}/$N-$TGT"
 git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)" 2
 
 IB="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$N-*" | head -1)"
+# 해결 폴더 = 이슈 작업 폴더 안 .conflict/<대상> (#260 · 이슈 세션이 자기 작업 폴더 안에서 푼다). CONFLICT_DIR 를 주면 그 아래 <번호>-<대상> (시험 · 예외용)
+if [ -n "${CONFLICT_DIR:-}" ]; then
+  DIR="$CONFLICT_DIR/$N-$TGT"
+else
+  IWT="$(git worktree list --porcelain 2>/dev/null | awk -v p="refs/heads/issue/$N-" '/^worktree /{w=substr($0,10)} /^branch /{ if (index(substr($0,8),p)==1) {print w; exit} }')"
+  [ "$MODE" = abort ] || [ -n "$IB" ] || die "origin/issue/$N-… 이슈 브랜치가 없습니다 — push 했는지 확인"
+  [ -n "$IWT" ] && [ -d "$IWT" ] || die "이슈 #$N 의 작업 폴더(issue/$N-… 체크아웃)가 없습니다 — 해결 폴더를 둘 곳이 없어 멈춤. 먼저 bash scripts/start.sh open $N 으로 작업 폴더를 만드세요 (아무것도 바꾸지 않았습니다)" 2
+  DIR="$IWT/.conflict/$TGT"
+fi
 unmerged() { git -C "$DIR" diff --name-only --diff-filter=U; }
 
 if [ "$MODE" = abort ]; then
   [ -d "$DIR" ] || die "작업 폴더가 없습니다: $DIR — 취소할 것이 없음"
   git -C "$DIR" merge --abort 2>/dev/null || true
   git worktree remove --force "$DIR" 2>/dev/null || die "작업 폴더를 지우지 못했습니다: $DIR" 2
+  rmdir "$(dirname "$DIR")" 2>/dev/null || true
   echo "머지 취소 · 작업 폴더 정리: $DIR (브랜치 $CB 는 그대로 — 필요 없으면 직접 지움)"
   exit 0
 fi
@@ -69,11 +79,29 @@ if [ "$MODE" = start ]; then
   git rev-parse --verify --quiet "origin/$TGT" >/dev/null || die "origin/$TGT 를 찾을 수 없습니다" 2
   [ "$(git config --get rerere.enabled || true)" = true ] || { git config rerere.enabled true && echo "rerere 켬: 이 레포 설정(.git/config)에만 — 한 번 푼 충돌을 기억함"; }
   mkdir -p "$(dirname "$DIR")" || die "작업 폴더 위치를 만들 수 없습니다" 2
+  # 이슈 작업 폴더 안의 .conflict/ 가 바깥 git add -A 에 섞이지 않게 제외 목록에 넣는다 (#260 · 모든 작업 폴더 공통 info/exclude)
+  if [ -z "${CONFLICT_DIR:-}" ]; then
+    EXC="$COMMON/info/exclude"; mkdir -p "$(dirname "$EXC")"
+    grep -qxF '.conflict/' "$EXC" 2>/dev/null || { printf '.conflict/
+' >> "$EXC" && echo "제외 목록에 .conflict/ 추가: $EXC"; }
+  fi
   git worktree add --quiet --no-track -b "$CB" "$DIR" "$IB" || die "작업 폴더 생성 실패" 2
   echo "임시 브랜치 $CB ← $IB · 작업 폴더 $DIR"
-  if git -C "$DIR" merge --no-ff --no-edit "origin/$TGT" >/dev/null 2>&1; then
+  mout="$(git -C "$DIR" merge --no-ff --no-edit "origin/$TGT" 2>&1)"; mrc=$?
+  if [ "$mrc" = 0 ]; then
     echo "origin/$TGT 머지: 충돌 없음 — 바로 마무리합니다"
     MODE=finish
+  elif [ -z "$(unmerged)" ]; then
+    # 충돌 파일이 없는데 머지가 실패 — 충돌이 아니다 (git 사용자 정보 없음 등 · #259)
+    echo "충돌 아님: origin/$TGT 머지가 충돌이 아닌 이유로 실패했습니다 (작업 폴더 $DIR) — git 오류 원문:" >&2
+    printf '%s
+' "$mout" | sed 's/^/  /' >&2
+    if git -C "$DIR" rev-parse --verify --quiet MERGE_HEAD >/dev/null 2>&1; then
+      echo "진행 중인 머지가 남아 있습니다 — 원인을 고친 뒤 bash scripts/conflict-merge.sh $N $TGT --finish · 취소는 --abort" >&2
+    else
+      echo "원인을 고친 뒤 bash scripts/conflict-merge.sh $N $TGT --abort 로 정리하고 다시 시작" >&2
+    fi
+    exit 2
   else
     remaining="$(git -C "$DIR" rerere remaining 2>/dev/null)"
     all="$(unmerged)"
@@ -81,6 +109,7 @@ if [ "$MODE" = start ]; then
     echo "충돌: origin/$TGT 머지에서 충돌이 남았습니다 (작업 폴더 $DIR)"
     echo "직접 풀 파일:"; if [ -n "$remaining" ]; then printf '%s\n' "$remaining" | sed 's/^/  - /'; else echo "  (없음)"; fi
     echo "rerere 로 풀린 파일 (확인만 — git -C \"$DIR\" diff -- <파일>):"; if [ -n "$reused" ]; then printf '%s\n' "$reused" | sed 's/^/  - /'; else echo "  (없음)"; fi
+    echo "푸는 곳: 이슈 세션이 이 해결 폴더에서 (이슈 작업 폴더 안) — 풀고 나서 --finish 도 이슈 세션"
     echo "풀고 나면: 파일을 저장하고 bash scripts/conflict-merge.sh $N $TGT --finish  (충돌은 머지 커밋 안에서만 풀고, 이슈 브랜치에 dev · qa 를 머지하지 않음)"
     exit 3
   fi
@@ -113,8 +142,18 @@ git -C "$DIR" push --quiet -u origin "$CB" 2>&1 | sed 's/^/  /' >&2
 [ "${PIPESTATUS[0]}" = 0 ] || die "push 실패: $CB" 2
 echo "push: $CB"
 git worktree remove "$DIR" 2>/dev/null || die "작업 폴더를 지우지 못했습니다: $DIR — PR 전에 지워야 합니다 (#100)" 2
+rmdir "$(dirname "$DIR")" 2>/dev/null || true
 echo "작업 폴더 정리: $DIR"
 [ -n "$IB" ] || IB="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$N-*" | head -1)"
+# 해결 폴더 = 이슈 작업 폴더 안 .conflict/<대상> (#260 · 이슈 세션이 자기 작업 폴더 안에서 푼다). CONFLICT_DIR 를 주면 그 아래 <번호>-<대상> (시험 · 예외용)
+if [ -n "${CONFLICT_DIR:-}" ]; then
+  DIR="$CONFLICT_DIR/$N-$TGT"
+else
+  IWT="$(git worktree list --porcelain 2>/dev/null | awk -v p="refs/heads/issue/$N-" '/^worktree /{w=substr($0,10)} /^branch /{ if (index(substr($0,8),p)==1) {print w; exit} }')"
+  [ "$MODE" = abort ] || [ -n "$IB" ] || die "origin/issue/$N-… 이슈 브랜치가 없습니다 — push 했는지 확인"
+  [ -n "$IWT" ] && [ -d "$IWT" ] || die "이슈 #$N 의 작업 폴더(issue/$N-… 체크아웃)가 없습니다 — 해결 폴더를 둘 곳이 없어 멈춤. 먼저 bash scripts/start.sh open $N 으로 작업 폴더를 만드세요 (아무것도 바꾸지 않았습니다)" 2
+  DIR="$IWT/.conflict/$TGT"
+fi
 IBN="${IB#origin/}"
 if [ "$NOPR" = 1 ]; then
   echo "PR 은 만들지 않음 — 다음: bash scripts/pr.sh $IBN $N $TGT --temp $CB$([ "$TGT" = dev ] && echo ' --merge')"

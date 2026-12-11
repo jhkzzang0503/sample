@@ -18,7 +18,7 @@
 #   wiki     gh_wiki_url — origin(https · ssh · .git 없음)에서 <주소>.wiki.git 만들기 · origin 없으면 실패
 #   issues   issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap (가짜 gh)
 #   conflict conflict-merge.sh · pr.sh 사전 충돌 확인 · rerere (실제 git)
-#   handoff  start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208) · 작업지시서 원문 · 인계 블록 하나만 (#229)
+#   handoff  start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208) · 작업지시서 원문 · 인계 블록 하나만 (#229) · 메시지용 재전송 지시문 · 첫 응답 확인 · 창 잠금 · 이미 있음 → open --new 안내 · 묶음 시험 안내 (#254)
 #   thread   thread.sh — plan-check(겹침 · 공유 파일 · 3개 초과 · 모듈 빌드 · 머지 순서표 · 마이그레이션 번호 · --others) · start · verify · commit · status · clean · 충돌 모드 (실제 git · 임시 레포) (#218)
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
 set -uo pipefail
@@ -610,7 +610,7 @@ t_issues() {
     printf '%s' "$OUT" | grep -qF "닫은 뒤 이슈마다 정리" && [ -d "$AX/1" ] && ok "미리보기 — 정리 예정 안내 · 아무것도 지우지 않음" || bad "미리보기 정리 안내 이상" "$OUT"
     # 잠긴 작업 폴더(열린 창 흉내) — 그 이슈만 건너뛰고 완료 처리 · 마일스톤 닫기는 진행
     git worktree lock "$AX/1" || exit 1
-    check "12/15 완료 처리 (--yes) — 잠긴 #1 폴더는 건너뜀 · 완료 처리는 끝남" 0 "#1 정리 건너뜀 — 작업 폴더를 지우지 못함(잠김 · 열린 창). 이 폴더는 직접 지우세요:" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    check "12/15 완료 처리 (--yes) — 잠긴 #1 폴더는 건너뜀 · 완료 처리는 끝남" 0 "#1 정리 건너뜀 — 작업 폴더를 지우지 못함(잠김 · 열린 창). 그 폴더를 연 창(이슈 세션 · 셸)을 닫고 같은 명령을 다시 실행하세요 — 그래도 안 되면 이 폴더는 직접 지우세요:" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
     printf '%s' "$OUT" | grep -qF "배포 완료 처리: 배포-20261215" && grep -qF "PATCH-MS 2 " "$stub/log" && [ -d "$AX/1" ] && git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null \
       && ! grep -q "DELETE-REF issue/1-" "$stub/log" && [ -e "$AX/handoff-1.md" ] && ok "잠김 — 이슈 · 마일스톤은 닫힘 · #1 폴더 · 브랜치 · 원격 · 작업지시서 그대로" || bad "잠김 처리 이상" "$OUT"
     git worktree unlock "$AX/1" || exit 1
@@ -672,8 +672,38 @@ t_conflict() {
     check "--abort — 머지만 취소 · 브랜치는 지우지 않음" 0 "머지 취소" "" -- $CM 2 qa --abort
     [ ! -d "$CONFLICT_DIR/2-qa" ] && git rev-parse --verify --quiet refs/heads/conflict/2-qa >/dev/null && ok "작업 폴더만 정리 · 브랜치는 남음" || bad "abort 결과 이상"
     check "충돌 없는 이슈 — 사전 확인 없음 · conflict-merge 도 바로 마무리" 0 "충돌 없음" "" -- bash -c "git checkout -q -b issue/3-b prod && echo x > docs/d.md && git add -A && git commit -qm '#3 d' && git push -q origin issue/3-b 2>/dev/null; $CM 3 dev --no-pr"
+    # #259 — 충돌이 아닌 머지 실패(git 사용자 정보 없음)는 「충돌」이 아니라 종료 2 · git 오류 원문
+    git checkout -q -b issue/5-e prod && echo x > docs/e.md && git add -A && git commit -qm '#5 e' && git push -q origin issue/5-e 2>/dev/null
+    check "충돌 아닌 머지 실패(사용자 정보 없음) — 충돌 아님 · 종료 2 · 직접 풀 파일 목록 없음" 2 "충돌 아님" "직접 풀 파일" -- env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true $CM 5 dev --no-pr
+    printf '%s' "$OUT" | grep -qiE 'identity|ident|user\.|email|name' && ok "git 오류 원문이 출력에 있음" || bad "git 오류 원문 없음" "$OUT"
+    check "머지 실패 뒤 --abort 로 정리" 0 "머지 취소" "" -- $CM 5 dev --abort
     check "pr.sh 사전 확인 — 충돌 없으면 한 줄만 · 멈추지 않음" 0 "충돌 사전 확인: 없음" "" -- bash scripts/pr.sh issue/3-b 3 dev --dry-run
     printf '%s' "$OUT" | grep -qiE 'closes|fixes|resolves' && bad "PR 본문에 닫는 키워드" "$OUT" || ok "PR 본문에 닫는 키워드 없음 (#<번호>만)"
+    # #260 A안 — 기본 해결 폴더 = 이슈 작업 폴더 안 .conflict/<대상> (CONFLICT_DIR 없이)
+    unset CONFLICT_DIR
+    IW6="$W/conflict/iw6"
+    git worktree add -q "$IW6" -b issue/6-f prod || exit 1
+    ( cd "$IW6" && echo "line=mine6" > docs/c.md && git commit -qam "#6 mine" && git push -q origin issue/6-f 2>/dev/null ) || exit 1
+    check "A안 — 이슈 작업 폴더가 없으면 멈춤 · 아무것도 만들지 않음" 2 "작업 폴더" "" -- $CM 3 dev
+    check "A안 — dev 충돌 시작: 해결 폴더가 이슈 작업 폴더 안 .conflict/dev (종료 3)" 3 "iw6/.conflict/dev" "" -- $CM 6 dev
+    [ -e "$IW6/.conflict/dev/.git" ] && ok ".conflict/dev 가 worktree 로 만들어짐" || bad ".conflict/dev 없음" "$OUT"
+    git -C "$IW6" add -A >/dev/null 2>&1
+    git -C "$IW6" diff --cached --name-only | grep -q '^\.conflict' && bad ".conflict/ 가 바깥 git add -A 에 스테이징됨" || ok "바깥 git add -A 에 .conflict/ 가 섞이지 않음 (info/exclude)"
+    [ "$(git -C "$IW6" branch --show-current)" = issue/6-f ] && ok "이슈 브랜치 폴더는 그대로 issue/6-f" || bad "이슈 브랜치 폴더 변함"
+    # 3.14 정리: 해결 폴더가 남은 작업 폴더는 지우지 않음 (gh_issue_cleanup 의 판단 부분)
+    sub="$(git worktree list --porcelain | sed -n 's/^worktree //p' | grep -F -- "$(git -C "$IW6" rev-parse --show-toplevel)/" | head -1)"
+    [ -n "$sub" ] && ok "작업 폴더 안 해결 worktree 가 목록에 잡힘 (정리가 건너뛸 근거)" || bad "해결 worktree 안 잡힘"
+    echo "line=resolved6" > "$IW6/.conflict/dev/docs/c.md"
+    check "A안 — --finish: 머지 커밋 · push · 해결 폴더 정리" 0 "작업 폴더 정리" "" -- $CM 6 dev --finish --no-pr
+    [ ! -e "$IW6/.conflict/dev" ] && ok "해결 폴더 정리됨" || bad "해결 폴더 남음"
+    git worktree remove -f "$IW6" 2>/dev/null
+    # 3.14 정리 — 해결 폴더(.conflict/)가 남은 작업 폴더는 지우지 않고 건너뜀 (#260 · 5절 6번)
+    IW8="$W/conflict/iw8"; git worktree add -q "$IW8" -b issue/8-g prod && git worktree add -q --no-track -b conflict/8-dev "$IW8/.conflict/dev" prod || exit 1
+    out="$(bash -c ". scripts/gh-lib.sh; gh_repo() { echo t/s; }; gh_() { return 0; }; gh_issue_cleanup 8" 2>&1)"; rc=$?
+    [ "$rc" = 1 ] && printf '%s' "$out" | grep -qF "해결 폴더(worktree)가 남아 있음" && [ -d "$IW8/.conflict/dev" ] && [ -d "$IW8" ] && ok "정리 — 해결 폴더가 남은 작업 폴더는 건너뜀 · 아무것도 지우지 않음" || bad "정리가 해결 폴더를 건너뛰지 않음 (종료 $rc)" "$out"
+    git worktree remove -f "$IW8/.conflict/dev" && git branch -q -D conflict/8-dev
+    out="$(bash -c ". scripts/gh-lib.sh; gh_repo() { echo t/s; }; gh_() { return 0; }; gh_issue_cleanup 8" 2>&1)"; rc=$?
+    [ "$rc" = 0 ] && [ ! -d "$IW8" ] && ok "해결 폴더를 치운 뒤에는 정리가 작업 폴더를 지움" || bad "해결 폴더 없는 정리 이상 (종료 $rc)" "$out"
     check "대상이 prod 면 거부 (이슈 브랜치에서 prod 머지)" 1 "대상은 dev · qa" "" -- $CM 3 prod
     check "이슈 브랜치가 없으면 멈춤" 1 "이슈 브랜치가 없습니다" "" -- $CM 99 dev
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/conflict/pass"
@@ -729,17 +759,43 @@ FAKE
     for k in "- 목적: #5 인계 시험 이슈 — A.java 의 검증을 고친다." "- 현재 상태: 담당자 @dev2 @dev3 · 마일스톤 배포-20261215 · 진행 단계 작업 중" "이 이슈 브랜치(issue/5-validate)만" "지시된 단계: 수정 · 로컬 커밋 · push · dev PR · dev 머지 · qa PR · prod PR" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "컴파일 + 고친 부분 관련 테스트" "## 이슈 본문 (원문 · 이슈 #5)" "BE \`backend/src/main/java/A.java\`" "qa · prod 머지" "원래 세션 ID: abc12345"; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
     done
+    # 메시지용 재전송 지시문 (#254) — 첫 지시와 같은 내용(작업지시서 원문까지)을 한 번 더
+    for k in "메시지용 재전송 지시문 (#5" "#5 이슈 세션 첫 지시 — 실행 인자로 넘긴 첫 지시가 이미 들어와 진행 중이면" "「#5 첫 지시 받음」" "줄이지 않고 그대로" "5분 안에 첫 응답이 없으면 사람에게 알린다" "현재 폴더로 잡고 남지 않게" "스크립트는 지침 3.18 — **바꾼 스크립트를 부르는 묶음만**" "릴리스 때 다시 돌리지 않음" "전체 실행은 사람이 지시할 때만" "사람이 직접 열기"; do
+      printf '%s' "$OUT" | grep -qF -- "$k" && ok "시작 출력에 「$k」" || bad "시작 출력에 「$k」 없음" "$OUT"
+    done
+    printf '%s' "$OUT" | grep -qE "dev PR 전에 한 번|대응표" && bad "옛 문구 「dev PR 전에 한 번」 · 「대응표」가 남음" "$OUT" || ok "옛 문구 「dev PR 전에 한 번」 · 「대응표」 없음"
+    # 지침 기준 한 줄 (#254) — prod 짧은 커밋 + 읽을 절 · 첫 지시 · 재전송 지시문 각 1
+    GL="- 지침 기준: prod $(git rev-parse --short=7 origin/prod) · 읽을 절: AGENTS · 지침 0 · 1 · 2 · 3.2 · 3.3 · 3.6 · 3.15 · 4 · 5"
+    [ "$(printf '%s\n' "$OUT" | grep -cxF -- "$GL")" = 2 ] && ok "시작 — 「지침 기준」 줄(prod 커밋 · 읽을 절)이 첫 지시 · 재전송 지시문에 각 1" || bad "시작 — 「지침 기준」 줄 이상 (기대: $GL)" "$(printf '%s\n' "$OUT" | grep -F '지침 기준')"
+    [ "$(printf '%s' "$OUT" | grep -cF -- "------ 작업지시서 원문")" = 2 ] && [ "$(printf '%s' "$OUT" | grep -cF "## 이슈 본문 (원문 · 이슈 #5)")" = 2 ] \
+      && ok "재전송 지시문에도 이슈 본문 · 작업지시서 원문 (첫 지시와 같은 내용 · 2벌)" || bad "재전송 지시문에 원문 빠짐" "$OUT"
+    printf '%s' "$OUT" | sed -n '/^메시지용 재전송 지시문/,$p' | grep -qF "원래 세션 ID: abc12345" && ok "재전송 지시문에 원래 세션 ID" || bad "재전송 지시문에 원래 세션 ID 없음" "$OUT"
     printf '%s' "$OUT" | grep -qF "#7 (origin/issue/7-other" && ok "겹치는 열린 이슈 — 본문에 적힌 A.java 를 고친 #7" || bad "겹침 없음" "$OUT"
     grep -qF "## 인계 블록 (자동 생성" "$W/handoff/wt/handoff-5.md" && ok "작업지시서에도 같은 인계 블록" || bad "작업지시서에 인계 블록 없음"
     grep -qF "## 이슈 본문 (원문" "$W/handoff/wt/handoff-5.md" && bad "작업지시서에 본문 원문이 중복됨" || ok "작업지시서에는 본문 원문을 넣지 않음(정본은 이슈)"
     grep -qF "## 6. 병렬 후보 · 이슈 머지 순서" "$W/handoff/wt/handoff-5.md" && grep -qF "<!-- thread-state:begin -->" "$W/handoff/wt/handoff-5.md" && ok "작업지시서에 6장(병렬 후보 · 머지 순서표) · 7장(스레드 상태) 틀 (#218)" || bad "작업지시서에 6 · 7장 틀 없음"
+    # 이미 시작한 이슈 (#254) — 종료 1 그대로 · open --new 안내
+    check "이미 있음(원격 브랜치) — 멈추고 open 5 --new 안내" 1 "bash scripts/start.sh open 5 --new" "" -- bash scripts/start.sh 5 validate --from abc12345
+    printf '%s' "$OUT" | grep -qF "원격에 #5 이슈 브랜치가 이미 있습니다" && ok "이미 있음 — 원인(원격 브랜치)도 출력" || bad "이미 있음 원인 없음" "$OUT"
+    mkdir -p "$W/handoff/wt/6"
+    check "이미 있음(작업 폴더) — 멈추고 open 6 --new 안내" 1 "bash scripts/start.sh open 6 --new" "" -- bash scripts/start.sh 6 other --from abc12345
+    printf '%s' "$OUT" | grep -qF "작업 폴더가 이미 있습니다" && ok "이미 있음 — 원인(작업 폴더)도 출력" || bad "작업 폴더 이미 있음 원인 없음" "$OUT"
+    rmdir "$W/handoff/wt/6"
     check "새 작업지시서를 thread.sh plan-check 가 읽음 — 병렬 후보 없음 → 순차 (#218)" 0 "병렬 후보 없음" "" -- bash scripts/thread.sh plan-check "$W/handoff/wt/handoff-5.md"
     # 작업지시서 원문을 첫 지시에 넣음 (#229) — 이슈 세션은 레포 밖 파일을 열지 않음 · 갱신은 원래 세션
     check "시작 — 첫 지시에 작업지시서 원문 (#229)" 0 "------ 작업지시서 원문" "handoff-5.md 작업지시서를 읽고" -- bash scripts/start.sh open 5 --new
     for k in "아래 작업지시서 원문(3장 · 4장 갱신분 포함)의 4장" "## 4. 다음 할 일" "## 5. 이 문서 갱신 (원래 세션)" "원래 세션이** 3장(현재 상태)과 4장" "이슈 세션은 prod PR 머지까지 연다" "이슈 본문 = 지금 유효한 내용" "------ 작업지시서 끝 ------" "추가 접근 경로는 원래 레포 폴더("; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
     done
-    [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 (자동 생성")" = 1 ] && ok "인계 블록은 최신 것 하나만(작업지시서 원문 쪽은 뺌)" || bad "인계 블록이 중복됨" "$OUT"
+    [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 (자동 생성")" = 2 ] && [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 — 위의 최신 블록 참고")" = 2 ] \
+      && ok "인계 블록은 지시마다 최신 것 하나만(작업지시서 원문 쪽은 뺌 · 첫 지시 · 재전송 지시문 각 1)" || bad "인계 블록이 중복됨" "$OUT"
+    printf '%s' "$OUT" | grep -qF "메시지용 재전송 지시문 (#5" && ok "open --new 에도 메시지용 재전송 지시문" || bad "open --new 에 재전송 지시문 없음" "$OUT"
+    [ "$(printf '%s\n' "$OUT" | grep -cxF -- "$GL")" = 2 ] && ok "open --new — 「지침 기준」 줄이 첫 지시 · 재전송 지시문에 각 1" || bad "open --new — 「지침 기준」 줄 이상" "$(printf '%s\n' "$OUT" | grep -F '지침 기준')"
+    # prod 커밋을 못 읽으면 「확인하지 못함」 · 멈추지 않음 — origin/prod 를 잠시 지우고 fetch 도 실패하게
+    local psha ourl; psha="$(git rev-parse origin/prod)"; ourl="$(git remote get-url origin)"
+    git update-ref -d refs/remotes/origin/prod; git remote set-url origin "$W/handoff/없는-origin.git"
+    check "open --new — prod 커밋을 못 읽으면 「지침 기준: prod 확인하지 못함」 · 멈추지 않음" 0 "- 지침 기준: prod 확인하지 못함 · 읽을 절: AGENTS" "" -- bash scripts/start.sh open 5 --new
+    git remote set-url origin "$ourl"; git update-ref refs/remotes/origin/prod "$psha"
     printf '%s' "$OUT" | grep -qF "접근 허용" && bad "옛 문구 「접근 허용」이 남음" "$OUT" || ok "옛 문구 「원래 레포 폴더 접근 허용」 없음"
     echo "- 원래 세션 갱신 표지 229" >> "$W/handoff/wt/handoff-5.md"
     check "open(이어서) — 이어서 할 지시에도 갱신된 작업지시서 원문" 0 "원래 세션 갱신 표지 229" "작업지시서를 다시 읽고" -- bash scripts/start.sh open 5
@@ -931,7 +987,7 @@ check "clean --yes 성공 · 스냅샷 · 스레드 지시서 정리" 0 "정리 
 yes "[ ! -e '$W/ax-wt/thread-7' ] && [ ! -e '$W/ax-wt/handoff-7-t1.md' ] && grep -q '## 7. 스레드 상태' '$W/ax-wt/handoff-7.md'" "정리 뒤 스냅샷 없음 · 작업지시서 7장 기록은 남음"
 
 echo "== 충돌 모드"
-CD="$W/ax-conflict/9-qa"; git worktree add -q --no-track -b conflict/9-qa "$CD" origin/issue/9-conf
+CD="$W/ax-wt/9/.conflict/qa"; git worktree add -q --no-track -b conflict/9-qa "$CD" origin/issue/9-conf
 git -C "$CD" merge -q origin/qa >/dev/null 2>&1
 check "시험 준비: 충돌 파일(UU) 5개" 0 "frontend/package.json" "" -- git -C "$CD" diff --name-only --diff-filter=U
 PN=cf.md; plan "| t1 | $A, $D2 | - | - | 양쪽 변경을 모두 살림 |" "| t2 | $FE, $API | - | - | 응답 필드는 qa 쪽 이름으로 확정 |"
@@ -946,7 +1002,10 @@ PN=c4.md; plan "| t1 | $A, $D2 | - | backend | a |" "| t2 | $FE, $API | - | - | 
 check "충돌 모드에서 스레드 빌드 → 실패" 1 "충돌 모드는 빌드" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c4.md"
 PN=c5.md; plan "| t1 | $A, $D2 | - | - | a |" "| t2 | $FE, $API, $E1 | - | - | b |"
 check "충돌 파일이 아닌 경로 담당 → 실패" 1 "충돌 파일이 아닌 경로" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c5.md"
-check "이슈 작업 폴더 · 원래 레포 폴더에서 충돌 모드 시작 → 거부" 1 "레포 밖 임시 worktree" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/repo"
+check "이슈 작업 폴더 · 원래 레포 폴더 자체에서 충돌 모드 시작 → 거부" 1 "해결 worktree" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/repo"
+git worktree add -q --no-track -b other/9-x "$W/ax-wt/9/.conflict/x" origin/prod
+check "해결 폴더 브랜치가 conflict/<번호>-<dev|qa> 아님 → 거부 (#260)" 1 "conflict/9-<dev|qa> 가 아닙니다" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/ax-wt/9/.conflict/x"
+git worktree remove -f "$W/ax-wt/9/.conflict/x"; git branch -q -D other/9-x
 check "머지 중이 아닌 폴더 → 거부" 1 "" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/ax-wt/7"
 check "충돌 모드 시작" 0 "모드 conflict" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$CD"
 yes "grep -q '충돌 해결 폴더' '$W/ax-wt/handoff-9-t1.md' && grep -q '확정된 결정' '$W/ax-wt/handoff-9-t2.md'" "스레드 지시서에 충돌 폴더 · 확정 결정"

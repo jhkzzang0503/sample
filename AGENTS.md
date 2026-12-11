@@ -55,7 +55,7 @@
 
 | 할 일 | 쓰는 것 |
 |---|---|
-| 작업 시작 (이슈 · 브랜치 · 작업 폴더 · 새 이슈 세션에 줄 첫 지시 출력) | `bash scripts/start.sh <번호> <요약> [--from <원래 세션 ID>]` · 새 이슈는 `start.sh new <요약> --title … --body-file … --assignee <로그인|none>`(담당자는 먼저 묻는다 · 지침 3.1) · 이어서 `start.sh open <번호> [--new]`. 세션은 원래 세션 AI 가 **새 터미널 창**에서 자기 도구를 자동 진행으로 열어 만든다(도구 고유 명령 · 옵션 · 모델은 레포에 적지 않음) · 안 되면 세션 만들기 기능 · 없으면 첫 지시를 사람에게 보여 줌 · PC 설정 없음 |
+| 작업 시작 (이슈 · 브랜치 · 작업 폴더 · 새 이슈 세션에 줄 첫 지시 출력) | `bash scripts/start.sh <번호> <요약> [--from <원래 세션 ID>]` · 새 이슈는 `start.sh new <요약> --title … --body-file … --assignee <로그인|none>`(담당자는 먼저 묻는다 · 지침 3.1) · 이어서 `start.sh open <번호> [--new]`(브랜치 · 작업 폴더가 이미 있으면 `start.sh <번호>` 는 멈추고 이것을 안내) · 연 뒤 첫 응답으로 전달 확인 · 안 들어갔으면 출력된 메시지용 재전송 지시문을 그대로 보냄(지침 3.16-2). 세션은 원래 세션 AI 가 **새 터미널 창**에서 자기 도구를 자동 진행으로 열어 만든다(도구 고유 명령 · 옵션 · 모델은 레포에 적지 않음) · 안 되면 세션 만들기 기능 · 없으면 첫 지시를 사람에게 보여 줌 · PC 설정 없음 |
 | PR (혼입 · 보안 검사 → qa 면 바뀐 쪽만 빠른 빌드 확인 · prod 면 최신 QAS 포함 · 충돌 모의 머지 확인 → PR → 이슈 댓글 · dev 는 머지까지) | `bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge` · qa · prod 는 `--merge` 없이 올리기만(머지는 릴리스 담당 · 아래 브리핑) · 충돌은 `--temp conflict/<번호>-dev` · 핫픽스는 `--base <분기한 PROD- 태그>` |
 | 이슈 조회 · 담당자 · 배포 마일스톤 · 배포 완료 처리 (요청자와 관계있는 이슈만 — 지침 3.11 ~ 3.14) | 「이슈 목록」 `bash scripts/issues.sh list` · 「내 이슈」 `list mine` · 「내가 만든 이슈」 `list created` · 「미지정 · 전체 이슈」(릴리스 담당만) `list unassigned` · `list all` · 「완료 포함」 `--done` · 기간 `--period this-week` 등 · 「#<번호> 보여줘」 `show <번호>` · 담당자 변경 `assign <번호> <로그인\|none>` · 이슈 작업 전 담당자 확인 `can-work <번호>` · 멤버 찾기 `members <이름>` · 배포 마일스톤 `milestone create\|add\|move\|remove\|list` · 「배포-… 완료 처리」(릴리스 담당만) `milestone close <이름> --tag <PROD 태그>` · 바꾸는 명령은 미리보기(종료 4) → 사람 확인 → `--yes` |
 | 충돌 해결 (dev · qa 에만 있는 다른 이슈와 충돌 — 지침 3.15) | `bash scripts/conflict-merge.sh <번호> <dev\|qa>` → 해결 → `--finish` (`--abort`) · 겹치는 이슈 `issues.sh overlap <번호>` · PR 전 충돌 사전 확인은 `pr.sh` 가 함(Git 2.38 이상) · 같은 충돌은 `git rerere` |
@@ -65,7 +65,7 @@
 | 검수 · 운영 릴리스 (**「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만**) | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (전체 빌드 **성공 뒤** 태그 · Release — 실패하면 태그 없음 · PROD 는 운영 범위 필수 · prod 에 **머지된** 범위만 — 머지는 하지 않음) |
 | PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief --dialog [questions|schema|mobile]` 그대로 선택 창(모바일 원격 화면이면 `--dialog mobile`) = 브리핑(**다시 쓰지 않음**) → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → 승인 시 카드의 값 그대로 `review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge` · 취소와 보류는 기존 이슈 번호와 `--reason` 사용 (AI가 스스로 고르지 않음) · 이미 승인한 이슈의 qa 충돌 임시 PR 은 같은 승인에 포함(조건 4가지 · 지침 3.15-6) |
 | 프로젝트 관리 (PM) | 요청서는 접수함 `docs/requests/inbox/` → 「요청서 접수해」 · 「계획 세워」 · 「이번 주 시작해」 · 「오늘 브리핑」 · 「주간보고 써」 · 「요건 바뀌었어」 · 「완료 보고 써」 (PM 지침 `docs/pm-guide.md` · 이슈는 그 주 것만 · 범위 · 일정 · 변경은 사람이 확정) |
-| 스크립트 시험 (스크립트를 고칠 때마다) | `bash scripts/test-scripts.sh [judge\|check\|release\|brief\|wiki\|issues\|conflict]` — 레포 밖 임시 레포 · 가짜 gh |
+| 스크립트 시험 (스크립트를 고칠 때마다) | `bash scripts/test-scripts.sh [judge\|check\|release\|brief\|wiki\|issues\|conflict\|handoff\|thread]` — 레포 밖 임시 레포 · 가짜 gh · **바꾼 스크립트를 부르는 묶음만** 개발 중 한 번 — dev · qa 머지 전 · 릴리스 때 다시 돌리지 않음 · 전체(인자 없음)는 사람이 지시할 때만 (지침 3.18) |
 | 태그 번호만 | `bash scripts/next-tag.sh <QAS 또는 PROD> [날짜]` |
 | 빌드 | `bash scripts/build.sh <브랜치 또는 태그>` |
 | GitHub 로그인 확인 | `gh auth status` · 안 돼 있으면 사람에게 `gh auth login` 요청 (AI가 대신 로그인하지 않음) |
