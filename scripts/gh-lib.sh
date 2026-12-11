@@ -72,7 +72,7 @@ gh_wt_guard() {
       || printf '  먼저 커밋 · 정리: 그 폴더에 미커밋 변경이 있음 (git -C "%s" status)\n' "$wt" >&2
     case "$wt" in
       "$main"|*/ax-wt/"$n") printf '  되돌리기: git -C "%s" switch %s\n' "$wt" "${ib:-<이슈 브랜치>}" >&2 ;;
-      *) printf '  되돌리기: git worktree remove "%s"  (충돌은 레포 밖 임시 작업 폴더에서 풀고 PR 전에 지움 — 지침 3.3)\n' "$wt" >&2 ;;
+      *) printf '  되돌리기: git worktree remove "%s"  (충돌은 이슈 작업 폴더 안 .conflict/<대상> 에서 풀고 PR 전에 지움 — 지침 3.3)\n' "$wt" >&2 ;;
     esac
     rc=1
   done < <(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{w=substr($0,10)} /^branch /{print w "\t" substr($0,8)}')
@@ -98,7 +98,7 @@ gh_wt_dirty_warn() {
 #                                  + 스레드 파일 handoff-<번호>-t<k>.md (전부) · thread-<번호>/ 폴더 — 다른 번호 파일은 남김
 #   그 이슈만 건너뛰고 1 — 지우기 전에 판단하므로 아무것도 지우지 않음(작업 폴더 삭제 실패만 예외):
 #     브랜치(로컬 · 원격)에 origin/prod 에 없는 커밋(prod 에 머지 안 됨) · 원격 브랜치를 읽지 못함 · 원래 레포 폴더에 체크아웃 ·
-#     작업 폴더에 미커밋 변경 · 그 작업 폴더에서 실행 중 · git worktree remove 실패(잠김 · 열린 창) → 「이 폴더는 직접 지우세요: <경로>」
+#     작업 폴더 안에 해결 폴더(worktree · .conflict/)가 남음 · 작업 폴더에 미커밋 변경 · 그 작업 폴더에서 실행 중 · git worktree remove 실패(잠김 · 열린 창) → 「이 폴더는 직접 지우세요: <경로>」
 #   지울 것이 없으면 「정리할 것 없음」 · 0. 결과는 표준 출력 한 줄. origin/prod 는 부르는 쪽이 미리 받아 둔다.
 gh_issue_cleanup() {
   local n="$1" r main here base wt b sha br f remote done_=() rb=() lb=() wts=()
@@ -130,6 +130,10 @@ gh_issue_cleanup() {
     if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null | head -1)" ]; then
       printf '  #%s 정리 건너뜀 — 작업 폴더에 미커밋 변경이 있음. 이 폴더는 직접 지우세요: %s\n' "$n" "$wt"; return 1
     fi
+    # 작업 폴더 안에 다른 worktree(충돌 해결 폴더 .conflict/<대상> · #260)가 남아 있으면 지우면 같이 지워지므로 건너뜀
+    sub="$(git worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | grep -F -- "$wt/" | head -1)"
+    if [ -n "$sub" ]; then printf '  #%s 정리 건너뜀 — 작업 폴더 안에 해결 폴더(worktree)가 남아 있음: %s (conflict-merge.sh %s <대상> --finish 또는 --abort 뒤 다시 완료 처리)
+' "$n" "$sub" "$n"; return 1; fi
     wts+=("$wt")
   done < <(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{w=substr($0,10)} /^branch /{print w "\t" substr($0,8)}')
   for wt in "${wts[@]}"; do
