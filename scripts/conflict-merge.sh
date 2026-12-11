@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 충돌 해결 임시 브랜치 (conflict/<번호>-<dev|qa>) 만들기 · 머지 · 마무리 — AI 작업 지침(docs/ai-work-guide.md) 3.3-3 · 3.4-3 · 3.15 의 손 절차를 명령 두 번으로 줄인다.
+# 충돌 해결 임시 브랜치 (conflict/<번호>-<dev|qa>) 만들기 · 머지 · 마무리 — AI 작업 지침(docs/ai-work-guide.md) 3.15 의 손 절차를 명령 두 번으로 줄인다.
 # dev · qa 에만 있는 다른 이슈와 충돌할 때 쓴다 (origin/prod 와도 충돌하면 임시 브랜치가 아니라 이슈 브랜치에 prod 를 머지 — 3.2의 5번 · 3.15).
 #
 #   bash scripts/conflict-merge.sh <번호> <dev|qa>            작업 폴더(레포 밖)를 만들고 origin/<대상> 을 머지한다.

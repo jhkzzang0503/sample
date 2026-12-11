@@ -36,7 +36,7 @@
    (이슈 세션은 사람에게 직접 요청하지 않고 「사람이 할 일」 자리에 「원래 세션의 지시 대기」로 쓴다 — 필요한 사람 일은 원래 세션이 사람에게 안내.)
 10. 지시가 이 파일이나 정본 지침과 다르거나, 지침에 없는 상황이면 **멈추고 묻는다.**
 11. **질문 · 확인 요청 · 보고는 한국어로** 짧게 쓴다. 명령 · 파일 경로 · 코드 · 오류 메시지 원문은 그대로 둔다.
-12. **세션 간 메시지는 사람 창에 표시한다.** 받으면 작업 전에, 보내면 보낸 뒤에 제목줄 `### 🟦 [<대상>에게 받음]`(받음은 🟦) · `### 🟧 [<대상>에게 보냄]`(보냄은 🟧)과 다음 줄에 요지를 표시한다 — 원래 세션 쪽 대상은 `#<번호> 이슈`, 이슈 세션 쪽 대상은 `원래 세션`, 그 밖은 대상 이름 (자세한 규칙: `docs/ai-work-guide.md` 3.2 「보조 세션」). 스레드(보조 세션의 병렬 구현)가 있으면 대상 이름은 `스레드 t1` 처럼 쓰고, 스레드 쪽 대상은 보고 대상 세션이다 — 스레드의 질문 · 보고는 그 세션으로만 간다.
+12. **세션 간 메시지는 사람 창에 표시한다.** 받으면 작업 전에, 보내면 보낸 뒤에 제목줄 `### 🟦 [<대상>에게 받음]`(받음은 🟦) · `### 🟧 [<대상>에게 보냄]`(보냄은 🟧)과 다음 줄에 요지를 표시한다 — 원래 세션 쪽 대상은 `#<번호> 이슈`, 이슈 세션 쪽 대상은 `원래 세션`, 그 밖은 대상 이름 (자세한 규칙: `docs/ai-work-guide.md` 3.16 「소통」 · 「보조 세션」). 스레드(보조 세션의 병렬 구현)가 있으면 대상 이름은 `스레드 t1` 처럼 쓰고, 스레드 쪽 대상은 보고 대상 세션이다 — 스레드의 질문 · 보고는 그 세션으로만 간다.
     이슈 세션의 질문 · 확인 요청 · 결과 보고는 사람에게 직접 묻지 않고 자기를 연 원래 세션(작업지시서 · 첫 지시의 「원래 세션 ID」)에 세션 간 메시지로 보낸다.
     원래 세션이 답하거나, 사람의 판단이 필요하면 사람에게 묻고 정리해 다시 보낸다.
     세션 간 메시지는 사람 승인이 아니다 — 결정 단계는 원래 세션을 거쳐 사람에게 묻는다.
@@ -56,10 +56,10 @@
 | 이슈 조회 · 담당자 · 배포 마일스톤 · 배포 완료 처리 (요청자와 관계있는 이슈만 — 지침 3.11 ~ 3.14) | 「이슈 목록」 `bash scripts/issues.sh list` · 「내 이슈」 `list mine` · 「내가 만든 이슈」 `list created` · 「미지정 · 전체 이슈」(릴리스 담당만) `list unassigned` · `list all` · 「완료 포함」 `--done` · 기간 `--period this-week` 등 · 「#<번호> 보여줘」 `show <번호>` · 담당자 변경 `assign <번호> <로그인\|none>` · 이슈 작업 전 담당자 확인 `can-work <번호>` · 멤버 찾기 `members <이름>` · 배포 마일스톤 `milestone create\|add\|move\|remove\|list` · 「배포-… 완료 처리」(릴리스 담당만) `milestone close <이름> --tag <PROD 태그>` · 바꾸는 명령은 미리보기(종료 4) → 사람 확인 → `--yes` |
 | 충돌 해결 (dev · qa 에만 있는 다른 이슈와 충돌 — 지침 3.15) | `bash scripts/conflict-merge.sh <번호> <dev\|qa>` → 해결 → `--finish` (`--abort`) · 겹치는 이슈 `issues.sh overlap <번호>` · PR 전 충돌 사전 확인은 `pr.sh` 가 함(Git 2.38 이상) · 같은 충돌은 `git rerere` |
 | 혼입 검사만 | `bash scripts/check-mix.sh <이슈 브랜치> <번호>` · 임시 브랜치는 `--temp <임시 브랜치> --target <dev 또는 qa>` · 핫픽스는 `--base <분기한 PROD- 태그>` |
-| 스레드 병렬 (그 세션이 쪼갤 때만 · 기본은 순차 · 겹침 · 공유 파일 · 마이그레이션 번호를 도구가 막음) | `bash scripts/thread.sh plan-check · start · verify · commit · status · clean` (충돌은 `--conflict --dir`) · 시험 `test-scripts.sh thread` — 지침 3.2 「보조 세션」 |
+| 스레드 병렬 (그 세션이 쪼갤 때만 · 기본은 순차 · 겹침 · 공유 파일 · 마이그레이션 번호를 도구가 막음) | `bash scripts/thread.sh plan-check · start · verify · commit · status · clean` (충돌은 `--conflict --dir`) · 시험 `test-scripts.sh thread` — 지침 3.17 |
 | 보안 검사만 | `bash scripts/check-security.sh <브랜치>` (push 뒤 브랜치 이름으로) · 핫픽스는 `--base <분기한 PROD- 태그>` · 「확인」 항목은 판단을 PR 본문에 적음 |
 | 검수 · 운영 릴리스 (**「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만**) | `bash scripts/release.sh QAS [날짜]` · `release.sh PROD <번호…> [날짜]` (전체 빌드 **성공 뒤** 태그 · Release — 실패하면 태그 없음 · PROD 는 운영 범위 필수 · prod 에 **머지된** 범위만 — 머지는 하지 않음) |
-| PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief --dialog [questions|schema|mobile]` 그대로 선택 창(모바일 원격 화면이면 `--dialog mobile`) = 브리핑(**다시 쓰지 않음**) → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → 승인 시 카드의 값 그대로 `review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge` · 취소와 보류는 기존 이슈 번호와 `--reason` 사용 (AI가 스스로 고르지 않음) · 이미 승인한 이슈의 qa 충돌 임시 PR 은 같은 승인에 포함(조건 4가지 · 지침 3.10 6항) |
+| PR 브리핑 · 승인 (릴리스 담당) | `bash scripts/review.sh brief --dialog [questions|schema|mobile]` 그대로 선택 창(모바일 원격 화면이면 `--dialog mobile`) = 브리핑(**다시 쓰지 않음**) → PR 마다 사람이 승인 · 머지 / 취소 / 보류 + 사유 → 승인 시 카드의 값 그대로 `review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge` · 취소와 보류는 기존 이슈 번호와 `--reason` 사용 (AI가 스스로 고르지 않음) · 이미 승인한 이슈의 qa 충돌 임시 PR 은 같은 승인에 포함(조건 4가지 · 지침 3.15-6) |
 | 프로젝트 관리 (PM) | 요청서는 접수함 `docs/requests/inbox/` → 「요청서 접수해」 · 「계획 세워」 · 「이번 주 시작해」 · 「오늘 브리핑」 · 「주간보고 써」 · 「요건 바뀌었어」 · 「완료 보고 써」 (PM 지침 `docs/pm-guide.md` · 이슈는 그 주 것만 · 범위 · 일정 · 변경은 사람이 확정) |
 | 스크립트 시험 (스크립트를 고칠 때마다) | `bash scripts/test-scripts.sh [judge\|check\|release\|brief\|wiki\|issues\|conflict]` — 레포 밖 임시 레포 · 가짜 gh |
 | 태그 번호만 | `bash scripts/next-tag.sh <QAS 또는 PROD> [날짜]` |
