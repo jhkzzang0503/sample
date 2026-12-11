@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 혼입 검사 — PR 머지 전에 이슈 브랜치에 다른 이슈 · dev · qa 커밋이 섞이지 않았는지 본다.
-# 형상관리 AI 작업 지침(docs/ai-work-guide.md) 4장의 ①~⑤를 그대로 실행한다.
+# 형상관리 AI 작업 지침(docs/ai-work-guide.md) 4장의 ①~⑥을 그대로 실행한다.
 #
 #   bash scripts/check-mix.sh <이슈 브랜치> <이슈 번호>                           이슈 브랜치 PR (4.1)
 #   bash scripts/check-mix.sh <이슈 브랜치> <이슈 번호> --temp <임시 브랜치> --target <dev|qa>
@@ -11,7 +11,7 @@
 #       bash scripts/check-mix.sh hotfix/90-login-fail 90 --base PROD-20261204-01 --temp conflict/90-qa --target qa
 #
 # 브랜치는 origin 기준으로 본다 (push 된 것만 · 시작할 때 git fetch). NO_FETCH=1 이면 fetch 생략.
-# 출력 마지막 줄은 PR 본문에 붙일 「혼입 검사: …」 한 줄 (지침 4.3 형식).
+# 출력 마지막 줄은 PR 본문에 붙일 「혼입 검사: …」 한 줄 (지침 4장).
 # 종료 코드: 0 통과 · 1 실패(머지하지 않음) · 2 인자 · git 오류
 set -euo pipefail
 
@@ -115,6 +115,22 @@ if [ -n "$T" ]; then
   fi
   SUMMARY="$SUMMARY / 임시 브랜치 ⑤ ${R51} · ${R52} · ${R53}"
 fi
+
+# ⑥ 서명 줄 — 이 PR 이 들여오는 커밋(이슈 브랜치 · 임시 브랜치의 머지 포함)의 메시지에
+#    AI 도구 기본 서명 줄(공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄)이 없어야 한다 (지침 1장 13).
+#    기준(prod · 분기 태그)에 이미 있는 커밋은 보지 않는다 — 이 PR 이 새로 들여오는 커밋만.
+SIGRE='^[[:space:]]*(co-authored-by:|(🤖[[:space:]]*)?generated (with|by)[[:space:]]|🤖)'
+SIGC="$(git rev-list "$BASE..origin/$B")"
+[ -z "$T" ] || SIGC="$SIGC $(git rev-list "origin/$T" "^origin/$B" "^origin/$TGT")"
+O6=""
+for c in $SIGC; do
+  if git log -1 --format=%B "$c" | grep -qiE "$SIGRE"; then O6="$O6$(git log -1 --format='%h %s' "$c")"$'\n'; fi
+done
+O6="${O6%$'\n'}"
+C6=0; [ -z "$O6" ] || C6="$(printf '%s\n' "$O6" | wc -l | tr -d ' ')"
+if [ "$C6" = 0 ]; then ok "⑥ 서명 줄 0건"
+else bad "⑥ 서명 줄(공동 작성자 · 생성 도구 표시) 있는 커밋 ${C6}건 — 메시지에서 빼고 커밋을 다시 만든다(push 된 커밋은 고치지 않고 새 브랜치로 · 지침 1장 4)"; printf '%s\n' "$O6" | sed 's/^/      /'; fi
+SUMMARY="$SUMMARY · ⑥ 서명 ${C6}건"
 
 echo
 if [ "$FAIL" = 0 ]; then echo "혼입 검사: 통과 ($SUMMARY)"; exit 0

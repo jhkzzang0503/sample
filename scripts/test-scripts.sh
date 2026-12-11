@@ -9,6 +9,7 @@
 # 묶음:
 #   judge    qa 검사 「바뀐 쪽 판단」 — 문서만 · BE 만 · FE 만 · 둘 다
 #   check    qa 검사 실행 — 건너뜀 · 바뀐 쪽만 실행 · 컴파일 실패 · 타입 오류 · 검사 폴더 깨짐(종료 코드 1) · 폴더 재사용
+#            혼입 검사 ⑥ 서명 줄 — 공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄이면 실패 · 기준에 있던 커밋 · 본문 중간 언급은 통과 · 임시 브랜치 머지 커밋도 봄
 #   release  release.sh — 빌드 실패면 태그 없음 + 오류 파일을 바꾼 이슈 번호 · 성공이면 빌드 → 태그 → Release
 #   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만)
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
@@ -106,6 +107,41 @@ t_check() {
   check "검사 폴더 복구 뒤 다시 통과" 0 "검사 결과: 통과" "" -- bash scripts/check-build.sh origin/be origin/qa
   check "없는 ref → 오류" 2 "" "" -- bash scripts/check-build.sh origin/없음 origin/qa
   unset CHECK_DIR CHECK_BE_CMD CHECK_FE_CMD
+  cd "$HERE" || true
+}
+
+# ============================================================ check — 혼입 검사 ⑥ 서명 줄
+t_mix() {
+  echo "[check] 혼입 검사 ⑥ 서명 줄 (실제 git)"
+  mkrepo mx || { bad "시험 레포 준비 실패"; return; }
+  local R="$W/mx/work"
+  cd "$R" || return
+  export NO_FETCH=1
+  # mk <브랜치> <기준> <커밋 메시지 파일 내용> — 파일 한 줄 추가 → 커밋 → push
+  mk() { git checkout -q -b "$1" "$2" && echo "// $1" >> docs/a.md && git add -A && printf '%b' "$3" | git commit -q -F - && git push -q origin "$1" 2>/dev/null; }
+  mk issue/5-clean prod '#5 정상 커밋\n\n본문 설명' || { bad "시험 브랜치 준비 실패"; cd "$HERE"; return; }
+  check "서명 줄 없음 → 통과" 0 "⑥ 서명 줄 0건" "" -- bash scripts/check-mix.sh issue/5-clean 5
+  mk issue/6-co prod '#6 수정\n\nCo-Authored-By: 도구 <noreply@example.com>'
+  check "공동 작성자 트레일러 → 실패(종료 코드 1)" 1 "⑥ 서명 줄" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/6-co 6
+  mk issue/7-gen prod '#7 수정\n\nGenerated with [도구](https://example.com)'
+  check "생성 도구 표시 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/7-gen 7
+  mk issue/8-bot prod '#8 수정\n\n🤖 도구로 만듦'
+  check "🤖 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/8-bot 8
+  mk issue/9-mid prod '#9 서명 줄 검사 설명 — 본문 중간의 co-authored-by: 언급은 줄 머리가 아님'
+  check "줄 머리가 아닌 언급 → 통과" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/9-mid 9
+  # 기준(prod)에 이미 있는 서명 커밋은 보지 않는다
+  git checkout -q prod && echo "// old" >> docs/a.md && git add -A && printf '옛 커밋\n\nCo-authored-by: x <x@x>\n' | git commit -q -F - && git push -q origin prod 2>/dev/null
+  mk issue/10-after prod '#10 정상'
+  check "기준에 이미 있는 서명 커밋 → 보지 않음(통과)" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/10-after 10
+  # 임시 브랜치 — 머지 커밋 메시지에 서명 줄
+  git checkout -q qa && echo "// qa" > docs/q.md && git add -A && git commit -qm "qa 쪽" && git push -q origin qa 2>/dev/null
+  git checkout -q -b conflict/10-qa origin/issue/10-after && git merge -q --no-ff origin/qa -m "#10 qa 머지
+
+Co-authored-by: x <x@x>" && git push -q origin conflict/10-qa 2>/dev/null
+  check "임시 브랜치 머지 커밋의 서명 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/10-after 10 --temp conflict/10-qa --target qa
+  git checkout -q -b conflict/10-qa2 origin/issue/10-after && git merge -q --no-ff origin/qa -m "#10 qa 머지" && git push -q origin conflict/10-qa2 2>/dev/null
+  check "임시 브랜치 머지 커밋 정상 → 통과" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/10-after 10 --temp conflict/10-qa2 --target qa
+  unset NO_FETCH
   cd "$HERE" || true
 }
 
@@ -937,7 +973,7 @@ yes "[ \"\$(git -C '$CD' log -1 --format=%P | wc -w | tr -d ' ')\" = 2 ]" "충�
 }
 
 case "$WHAT" in all|judge) t_judge ;; esac
-case "$WHAT" in all|check) t_check ;; esac
+case "$WHAT" in all|check) t_check; t_mix ;; esac
 case "$WHAT" in all|release) t_release ;; esac
 case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_mobile ;; esac
 case "$WHAT" in all|wiki) t_wiki ;; esac
