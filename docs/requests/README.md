@@ -1,6 +1,6 @@
 # 개발 요청서
 
-고도화 · 개발 프로젝트의 요청서를 두는 곳이다. 절차는 `docs/ai-work-guide.md` 10장.
+고도화 · 개발 프로젝트의 요청서를 두는 곳이다. 절차는 `docs/pm-guide.md`(PM 지침 10장).
 
 - **넣는 곳: 접수함 `docs/requests/inbox/`** (git 이 무시하는 폴더 · 없으면 만든다). 이 폴더(`docs/requests/`)에 직접 넣지 않는다.
 - 파일 이름: `<YYYYMMDD>-<영문 요약>.<확장자>` (예: `20261203-board-search.pdf`) — 받은 날짜 · 소문자 · 하이픈
