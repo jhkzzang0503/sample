@@ -636,8 +636,38 @@ t_conflict() {
     check "--abort — 머지만 취소 · 브랜치는 지우지 않음" 0 "머지 취소" "" -- $CM 2 qa --abort
     [ ! -d "$CONFLICT_DIR/2-qa" ] && git rev-parse --verify --quiet refs/heads/conflict/2-qa >/dev/null && ok "작업 폴더만 정리 · 브랜치는 남음" || bad "abort 결과 이상"
     check "충돌 없는 이슈 — 사전 확인 없음 · conflict-merge 도 바로 마무리" 0 "충돌 없음" "" -- bash -c "git checkout -q -b issue/3-b prod && echo x > docs/d.md && git add -A && git commit -qm '#3 d' && git push -q origin issue/3-b 2>/dev/null; $CM 3 dev --no-pr"
+    # #259 — 충돌이 아닌 머지 실패(git 사용자 정보 없음)는 「충돌」이 아니라 종료 2 · git 오류 원문
+    git checkout -q -b issue/5-e prod && echo x > docs/e.md && git add -A && git commit -qm '#5 e' && git push -q origin issue/5-e 2>/dev/null
+    check "충돌 아닌 머지 실패(사용자 정보 없음) — 충돌 아님 · 종료 2 · 직접 풀 파일 목록 없음" 2 "충돌 아님" "직접 풀 파일" -- env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true $CM 5 dev --no-pr
+    printf '%s' "$OUT" | grep -qiE 'identity|ident|user\.|email|name' && ok "git 오류 원문이 출력에 있음" || bad "git 오류 원문 없음" "$OUT"
+    check "머지 실패 뒤 --abort 로 정리" 0 "머지 취소" "" -- $CM 5 dev --abort
     check "pr.sh 사전 확인 — 충돌 없으면 한 줄만 · 멈추지 않음" 0 "충돌 사전 확인: 없음" "" -- bash scripts/pr.sh issue/3-b 3 dev --dry-run
     printf '%s' "$OUT" | grep -qiE 'closes|fixes|resolves' && bad "PR 본문에 닫는 키워드" "$OUT" || ok "PR 본문에 닫는 키워드 없음 (#<번호>만)"
+    # #260 A안 — 기본 해결 폴더 = 이슈 작업 폴더 안 .conflict/<대상> (CONFLICT_DIR 없이)
+    unset CONFLICT_DIR
+    IW6="$W/conflict/iw6"
+    git worktree add -q "$IW6" -b issue/6-f prod || exit 1
+    ( cd "$IW6" && echo "line=mine6" > docs/c.md && git commit -qam "#6 mine" && git push -q origin issue/6-f 2>/dev/null ) || exit 1
+    check "A안 — 이슈 작업 폴더가 없으면 멈춤 · 아무것도 만들지 않음" 2 "작업 폴더" "" -- $CM 3 dev
+    check "A안 — dev 충돌 시작: 해결 폴더가 이슈 작업 폴더 안 .conflict/dev (종료 3)" 3 "iw6/.conflict/dev" "" -- $CM 6 dev
+    [ -e "$IW6/.conflict/dev/.git" ] && ok ".conflict/dev 가 worktree 로 만들어짐" || bad ".conflict/dev 없음" "$OUT"
+    git -C "$IW6" add -A >/dev/null 2>&1
+    git -C "$IW6" diff --cached --name-only | grep -q '^\.conflict' && bad ".conflict/ 가 바깥 git add -A 에 스테이징됨" || ok "바깥 git add -A 에 .conflict/ 가 섞이지 않음 (info/exclude)"
+    [ "$(git -C "$IW6" branch --show-current)" = issue/6-f ] && ok "이슈 브랜치 폴더는 그대로 issue/6-f" || bad "이슈 브랜치 폴더 변함"
+    # 3.14 정리: 해결 폴더가 남은 작업 폴더는 지우지 않음 (gh_issue_cleanup 의 판단 부분)
+    sub="$(git worktree list --porcelain | sed -n 's/^worktree //p' | grep -F -- "$(git -C "$IW6" rev-parse --show-toplevel)/" | head -1)"
+    [ -n "$sub" ] && ok "작업 폴더 안 해결 worktree 가 목록에 잡힘 (정리가 건너뛸 근거)" || bad "해결 worktree 안 잡힘"
+    echo "line=resolved6" > "$IW6/.conflict/dev/docs/c.md"
+    check "A안 — --finish: 머지 커밋 · push · 해결 폴더 정리" 0 "작업 폴더 정리" "" -- $CM 6 dev --finish --no-pr
+    [ ! -e "$IW6/.conflict/dev" ] && ok "해결 폴더 정리됨" || bad "해결 폴더 남음"
+    git worktree remove -f "$IW6" 2>/dev/null
+    # 3.14 정리 — 해결 폴더(.conflict/)가 남은 작업 폴더는 지우지 않고 건너뜀 (#260 · 5절 6번)
+    IW8="$W/conflict/iw8"; git worktree add -q "$IW8" -b issue/8-g prod && git worktree add -q --no-track -b conflict/8-dev "$IW8/.conflict/dev" prod || exit 1
+    out="$(bash -c ". scripts/gh-lib.sh; gh_repo() { echo t/s; }; gh_() { return 0; }; gh_issue_cleanup 8" 2>&1)"; rc=$?
+    [ "$rc" = 1 ] && printf '%s' "$out" | grep -qF "해결 폴더(worktree)가 남아 있음" && [ -d "$IW8/.conflict/dev" ] && [ -d "$IW8" ] && ok "정리 — 해결 폴더가 남은 작업 폴더는 건너뜀 · 아무것도 지우지 않음" || bad "정리가 해결 폴더를 건너뛰지 않음 (종료 $rc)" "$out"
+    git worktree remove -f "$IW8/.conflict/dev" && git branch -q -D conflict/8-dev
+    out="$(bash -c ". scripts/gh-lib.sh; gh_repo() { echo t/s; }; gh_() { return 0; }; gh_issue_cleanup 8" 2>&1)"; rc=$?
+    [ "$rc" = 0 ] && [ ! -d "$IW8" ] && ok "해결 폴더를 치운 뒤에는 정리가 작업 폴더를 지움" || bad "해결 폴더 없는 정리 이상 (종료 $rc)" "$out"
     check "대상이 prod 면 거부 (이슈 브랜치에서 prod 머지)" 1 "대상은 dev · qa" "" -- $CM 3 prod
     check "이슈 브랜치가 없으면 멈춤" 1 "이슈 브랜치가 없습니다" "" -- $CM 99 dev
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/conflict/pass"
@@ -921,7 +951,7 @@ check "clean --yes 성공 · 스냅샷 · 스레드 지시서 정리" 0 "정리 
 yes "[ ! -e '$W/ax-wt/thread-7' ] && [ ! -e '$W/ax-wt/handoff-7-t1.md' ] && grep -q '## 7. 스레드 상태' '$W/ax-wt/handoff-7.md'" "정리 뒤 스냅샷 없음 · 작업지시서 7장 기록은 남음"
 
 echo "== 충돌 모드"
-CD="$W/ax-conflict/9-qa"; git worktree add -q --no-track -b conflict/9-qa "$CD" origin/issue/9-conf
+CD="$W/ax-wt/9/.conflict/qa"; git worktree add -q --no-track -b conflict/9-qa "$CD" origin/issue/9-conf
 git -C "$CD" merge -q origin/qa >/dev/null 2>&1
 check "시험 준비: 충돌 파일(UU) 5개" 0 "frontend/package.json" "" -- git -C "$CD" diff --name-only --diff-filter=U
 PN=cf.md; plan "| t1 | $A, $D2 | - | - | 양쪽 변경을 모두 살림 |" "| t2 | $FE, $API | - | - | 응답 필드는 qa 쪽 이름으로 확정 |"
@@ -936,7 +966,10 @@ PN=c4.md; plan "| t1 | $A, $D2 | - | backend | a |" "| t2 | $FE, $API | - | - | 
 check "충돌 모드에서 스레드 빌드 → 실패" 1 "충돌 모드는 빌드" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c4.md"
 PN=c5.md; plan "| t1 | $A, $D2 | - | - | a |" "| t2 | $FE, $API, $E1 | - | - | b |"
 check "충돌 파일이 아닌 경로 담당 → 실패" 1 "충돌 파일이 아닌 경로" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c5.md"
-check "이슈 작업 폴더 · 원래 레포 폴더에서 충돌 모드 시작 → 거부" 1 "레포 밖 임시 worktree" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/repo"
+check "이슈 작업 폴더 · 원래 레포 폴더 자체에서 충돌 모드 시작 → 거부" 1 "해결 worktree" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/repo"
+git worktree add -q --no-track -b other/9-x "$W/ax-wt/9/.conflict/x" origin/prod
+check "해결 폴더 브랜치가 conflict/<번호>-<dev|qa> 아님 → 거부 (#260)" 1 "conflict/9-<dev|qa> 가 아닙니다" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/ax-wt/9/.conflict/x"
+git worktree remove -f "$W/ax-wt/9/.conflict/x"; git branch -q -D other/9-x
 check "머지 중이 아닌 폴더 → 거부" 1 "" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/ax-wt/7"
 check "충돌 모드 시작" 0 "모드 conflict" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$CD"
 yes "grep -q '충돌 해결 폴더' '$W/ax-wt/handoff-9-t1.md' && grep -q '확정된 결정' '$W/ax-wt/handoff-9-t2.md'" "스레드 지시서에 충돌 폴더 · 확정 결정"
