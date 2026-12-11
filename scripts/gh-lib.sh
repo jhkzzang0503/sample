@@ -99,6 +99,7 @@ gh_wt_dirty_warn() {
 #   그 이슈만 건너뛰고 1 — 지우기 전에 판단하므로 아무것도 지우지 않음(작업 폴더 삭제 실패만 예외):
 #     브랜치(로컬 · 원격)에 origin/prod 에 없는 커밋(prod 에 머지 안 됨) · 원격 브랜치를 읽지 못함 · 원래 레포 폴더에 체크아웃 ·
 #     작업 폴더에 미커밋 변경 · 그 작업 폴더에서 실행 중 · git worktree remove 실패(잠김 · 열린 창) → 「이 폴더는 직접 지우세요: <경로>」
+#     (잠김은 「그 폴더를 연 창을 닫고 같은 명령을 다시 실행」을 먼저 안내 · #254)
 #   지울 것이 없으면 「정리할 것 없음」 · 0. 결과는 표준 출력 한 줄. origin/prod 는 부르는 쪽이 미리 받아 둔다.
 gh_issue_cleanup() {
   local n="$1" r main here base wt b sha br f remote done_=() rb=() lb=() wts=()
@@ -135,7 +136,7 @@ gh_issue_cleanup() {
   for wt in "${wts[@]}"; do
     git worktree remove "$wt" >/dev/null 2>&1
     if [ -d "$wt" ] || git worktree list --porcelain 2>/dev/null | grep -qxF "worktree $wt"; then
-      printf '  #%s 정리 건너뜀 — 작업 폴더를 지우지 못함(잠김 · 열린 창)%s. 이 폴더는 직접 지우세요: %s\n' "$n" \
+      printf '  #%s 정리 건너뜀 — 작업 폴더를 지우지 못함(잠김 · 열린 창)%s. 그 폴더를 연 창(이슈 세션 · 셸)을 닫고 같은 명령을 다시 실행하세요 — 그래도 안 되면 이 폴더는 직접 지우세요: %s\n' "$n" \
         "$([ "${#done_[@]}" = 0 ] || printf ' · 지운 것: %s' "${done_[*]}")" "$wt"; return 1
     fi
     done_+=("작업 폴더 $wt")
