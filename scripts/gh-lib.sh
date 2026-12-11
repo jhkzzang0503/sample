@@ -72,7 +72,7 @@ gh_wt_guard() {
       || printf '  먼저 커밋 · 정리: 그 폴더에 미커밋 변경이 있음 (git -C "%s" status)\n' "$wt" >&2
     case "$wt" in
       "$main"|*/ax-wt/"$n") printf '  되돌리기: git -C "%s" switch %s\n' "$wt" "${ib:-<이슈 브랜치>}" >&2 ;;
-      *) printf '  되돌리기: git worktree remove "%s"  (충돌은 이슈 작업 폴더 안 .conflict/<대상> 에서 풀고 PR 전에 지움 — 지침 3.3)\n' "$wt" >&2 ;;
+      *) printf '  되돌리기: git worktree remove "%s"  (충돌은 이슈 작업 폴더 안 .conflict/<대상> 에서 풀고 PR 전에 지움 — 지침 3.15)\n' "$wt" >&2 ;;
     esac
     rc=1
   done < <(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{w=substr($0,10)} /^branch /{print w "\t" substr($0,8)}')
@@ -160,7 +160,7 @@ gh_issue_cleanup() {
     [ -f "$base/$f" ] || continue
     rm -f "$base/$f" && done_+=("$f")
   done
-  # 스레드 파일 (thread.sh · 지침 3.2) — handoff-<번호>-t<k>.md 전부 · thread-<번호>/ 폴더
+  # 스레드 파일 (thread.sh · 지침 3.17) — handoff-<번호>-t<k>.md 전부 · thread-<번호>/ 폴더
   for f in "$base/handoff-$n-t"*.md; do
     [ -f "$f" ] || continue
     case "${f##*/}" in "handoff-$n-t"[0-9]*.md) rm -f "$f" && done_+=("${f##*/}") ;; esac
