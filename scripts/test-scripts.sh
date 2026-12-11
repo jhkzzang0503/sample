@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 스크립트 시험 — 스크립트(scripts/*.sh)를 고칠 때마다 같은 사례를 다시 돌려 본다 (#165 · 지침 3.x 「스크립트 시험」).
+# 스크립트 시험 — 스크립트(scripts/*.sh)를 고칠 때마다 같은 사례를 다시 돌려 본다 (#165 · 지침 3.18 「스크립트 시험」).
 # 레포 밖 임시 폴더에 작은 레포(원격 · 작업 폴더)를 만들어 돌리고, 끝나면 그 임시 폴더만 지운다. GitHub · 실제 빌드 도구는 쓰지 않는다
 # (gh 는 가짜, 컴파일 · 타입 검사는 CHECK_BE_CMD · CHECK_FE_CMD 로 대신).
 #
@@ -9,6 +9,7 @@
 # 묶음:
 #   judge    qa 검사 「바뀐 쪽 판단」 — 문서만 · BE 만 · FE 만 · 둘 다
 #   check    qa 검사 실행 — 건너뜀 · 바뀐 쪽만 실행 · 컴파일 실패 · 타입 오류 · 검사 폴더 깨짐(종료 코드 1) · 폴더 재사용
+#            혼입 검사 ⑥ 서명 줄 — 공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄이면 실패 · 기준에 있던 커밋 · 본문 중간 언급은 통과 · 임시 브랜치 머지 커밋도 봄
 #   release  release.sh — 빌드 실패면 태그 없음 + 오류 파일을 바꾼 이슈 번호 · 성공이면 빌드 → 태그 → Release
 #   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만)
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
@@ -106,6 +107,41 @@ t_check() {
   check "검사 폴더 복구 뒤 다시 통과" 0 "검사 결과: 통과" "" -- bash scripts/check-build.sh origin/be origin/qa
   check "없는 ref → 오류" 2 "" "" -- bash scripts/check-build.sh origin/없음 origin/qa
   unset CHECK_DIR CHECK_BE_CMD CHECK_FE_CMD
+  cd "$HERE" || true
+}
+
+# ============================================================ check — 혼입 검사 ⑥ 서명 줄
+t_mix() {
+  echo "[check] 혼입 검사 ⑥ 서명 줄 (실제 git)"
+  mkrepo mx || { bad "시험 레포 준비 실패"; return; }
+  local R="$W/mx/work"
+  cd "$R" || return
+  export NO_FETCH=1
+  # mk <브랜치> <기준> <커밋 메시지 파일 내용> — 파일 한 줄 추가 → 커밋 → push
+  mk() { git checkout -q -b "$1" "$2" && echo "// $1" >> docs/a.md && git add -A && printf '%b' "$3" | git commit -q -F - && git push -q origin "$1" 2>/dev/null; }
+  mk issue/5-clean prod '#5 정상 커밋\n\n본문 설명' || { bad "시험 브랜치 준비 실패"; cd "$HERE"; return; }
+  check "서명 줄 없음 → 통과" 0 "⑥ 서명 줄 0건" "" -- bash scripts/check-mix.sh issue/5-clean 5
+  mk issue/6-co prod '#6 수정\n\nCo-Authored-By: 도구 <noreply@example.com>'
+  check "공동 작성자 트레일러 → 실패(종료 코드 1)" 1 "⑥ 서명 줄" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/6-co 6
+  mk issue/7-gen prod '#7 수정\n\nGenerated with [도구](https://example.com)'
+  check "생성 도구 표시 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/7-gen 7
+  mk issue/8-bot prod '#8 수정\n\n🤖 도구로 만듦'
+  check "🤖 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/8-bot 8
+  mk issue/9-mid prod '#9 서명 줄 검사 설명 — 본문 중간의 co-authored-by: 언급은 줄 머리가 아님'
+  check "줄 머리가 아닌 언급 → 통과" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/9-mid 9
+  # 기준(prod)에 이미 있는 서명 커밋은 보지 않는다
+  git checkout -q prod && echo "// old" >> docs/a.md && git add -A && printf '옛 커밋\n\nCo-authored-by: x <x@x>\n' | git commit -q -F - && git push -q origin prod 2>/dev/null
+  mk issue/10-after prod '#10 정상'
+  check "기준에 이미 있는 서명 커밋 → 보지 않음(통과)" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/10-after 10
+  # 임시 브랜치 — 머지 커밋 메시지에 서명 줄
+  git checkout -q qa && echo "// qa" > docs/q.md && git add -A && git commit -qm "qa 쪽" && git push -q origin qa 2>/dev/null
+  git checkout -q -b conflict/10-qa origin/issue/10-after && git merge -q --no-ff origin/qa -m "#10 qa 머지
+
+Co-authored-by: x <x@x>" && git push -q origin conflict/10-qa 2>/dev/null
+  check "임시 브랜치 머지 커밋의 서명 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/10-after 10 --temp conflict/10-qa --target qa
+  git checkout -q -b conflict/10-qa2 origin/issue/10-after && git merge -q --no-ff origin/qa -m "#10 qa 머지" && git push -q origin conflict/10-qa2 2>/dev/null
+  check "임시 브랜치 머지 커밋 정상 → 통과" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/10-after 10 --temp conflict/10-qa2 --target qa
+  unset NO_FETCH
   cd "$HERE" || true
 }
 
@@ -720,11 +756,11 @@ exit 0
 FAKE
     export PATH="$stub:$PATH" WORKTREE_DIR="$W/handoff/wt"
     check "시작 — 첫 지시에 인계 블록 · 이슈 본문 원문" 0 "## 인계 블록 (자동 생성" "" -- bash scripts/start.sh 5 validate --from abc12345
-    for k in "- 목적: #5 인계 시험 이슈 — A.java 의 검증을 고친다." "- 현재 상태: 담당자 @dev2 @dev3 · 마일스톤 배포-20261215 · 진행 단계 작업 중" "이 이슈 브랜치(issue/5-validate)만" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "컴파일 + 고친 부분 관련 테스트" "## 이슈 본문 (원문 · 이슈 #5)" "BE \`backend/src/main/java/A.java\`" "qa · prod 머지" "원래 세션 ID: abc12345"; do
+    for k in "- 목적: #5 인계 시험 이슈 — A.java 의 검증을 고친다." "- 현재 상태: 담당자 @dev2 @dev3 · 마일스톤 배포-20261215 · 진행 단계 작업 중" "이 이슈 브랜치(issue/5-validate)만" "지시된 단계: 수정 · 로컬 커밋 · push · dev PR · dev 머지 · qa PR · prod PR" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "컴파일 + 고친 부분 관련 테스트" "## 이슈 본문 (원문 · 이슈 #5)" "BE \`backend/src/main/java/A.java\`" "qa · prod 머지" "원래 세션 ID: abc12345"; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
     done
     # 메시지용 재전송 지시문 (#254) — 첫 지시와 같은 내용(작업지시서 원문까지)을 한 번 더
-    for k in "메시지용 재전송 지시문 (#5" "#5 이슈 세션 첫 지시 — 실행 인자로 넘긴 첫 지시가 이미 들어와 진행 중이면" "「#5 첫 지시 받음」" "줄이지 않고 그대로" "5분 안에 첫 응답이 없으면 사람에게 알린다" "현재 폴더로 잡고 남지 않게" "스크립트는 지침 3.6 — **바꾼 스크립트를 부르는 묶음만**" "릴리스 때 다시 돌리지 않음" "전체 실행은 사람이 지시할 때만" "사람이 직접 열기"; do
+    for k in "메시지용 재전송 지시문 (#5" "#5 이슈 세션 첫 지시 — 실행 인자로 넘긴 첫 지시가 이미 들어와 진행 중이면" "「#5 첫 지시 받음」" "줄이지 않고 그대로" "5분 안에 첫 응답이 없으면 사람에게 알린다" "현재 폴더로 잡고 남지 않게" "스크립트는 지침 3.18 — **바꾼 스크립트를 부르는 묶음만**" "릴리스 때 다시 돌리지 않음" "전체 실행은 사람이 지시할 때만" "사람이 직접 열기"; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "시작 출력에 「$k」" || bad "시작 출력에 「$k」 없음" "$OUT"
     done
     printf '%s' "$OUT" | grep -qE "dev PR 전에 한 번|대응표" && bad "옛 문구 「dev PR 전에 한 번」 · 「대응표」가 남음" "$OUT" || ok "옛 문구 「dev PR 전에 한 번」 · 「대응표」 없음"
@@ -748,7 +784,7 @@ FAKE
     check "새 작업지시서를 thread.sh plan-check 가 읽음 — 병렬 후보 없음 → 순차 (#218)" 0 "병렬 후보 없음" "" -- bash scripts/thread.sh plan-check "$W/handoff/wt/handoff-5.md"
     # 작업지시서 원문을 첫 지시에 넣음 (#229) — 이슈 세션은 레포 밖 파일을 열지 않음 · 갱신은 원래 세션
     check "시작 — 첫 지시에 작업지시서 원문 (#229)" 0 "------ 작업지시서 원문" "handoff-5.md 작업지시서를 읽고" -- bash scripts/start.sh open 5 --new
-    for k in "아래 작업지시서 원문(3장 · 4장 갱신분 포함)의 4장" "## 4. 다음 할 일" "## 5. 이 문서 갱신 (원래 세션)" "원래 세션이** 3장(현재 상태)과 4장" "------ 작업지시서 끝 ------" "추가 접근 경로는 원래 레포 폴더("; do
+    for k in "아래 작업지시서 원문(3장 · 4장 갱신분 포함)의 4장" "## 4. 다음 할 일" "## 5. 이 문서 갱신 (원래 세션)" "원래 세션이** 3장(현재 상태)과 4장" "이슈 세션은 prod PR 머지까지 연다" "이슈 본문 = 지금 유효한 내용" "------ 작업지시서 끝 ------" "추가 접근 경로는 원래 레포 폴더("; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
     done
     [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 (자동 생성")" = 2 ] && [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 — 위의 최신 블록 참고")" = 2 ] \
@@ -806,7 +842,7 @@ git switch -q -c issue/9-conf prod; for f in $A $D2 $FE $API frontend/package.js
 git switch -q -c issue/10-mig prod; echo "create3;" > $MG/V3__other.sql; git add -A; git commit -qm "#10 마이그레이션"; git push -q origin issue/10-mig; git switch -q prod
 git fetch -q origin
 git worktree add -q --no-track -b issue/7-feature "$W/ax-wt/7" origin/prod; git -C "$W/ax-wt/7" push -q -u origin issue/7-feature
-IW="$W/ax-wt/7"; CF="사람 확인됨(2026-12-10 · 질문 창): 로컬 커밋까지"
+IW="$W/ax-wt/7"; CF="원래 세션 확인(2026-12-10): 로컬 커밋까지"
 
 plan() { printf '%s\n' '| 스레드 | 담당 파일 | 읽기만 | 빌드 | 완료 조건 |' '|---|---|---|---|---|' "$@" > "$W/$PN"; }
 
@@ -996,7 +1032,7 @@ yes "[ \"\$(git -C '$CD' log -1 --format=%P | wc -w | tr -d ' ')\" = 2 ]" "충�
 }
 
 case "$WHAT" in all|judge) t_judge ;; esac
-case "$WHAT" in all|check) t_check ;; esac
+case "$WHAT" in all|check) t_check; t_mix ;; esac
 case "$WHAT" in all|release) t_release ;; esac
 case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_mobile ;; esac
 case "$WHAT" in all|wiki) t_wiki ;; esac

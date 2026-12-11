@@ -334,7 +334,7 @@ if [ "$CMD" = brief ]; then
       if [ "$t" = prod ] && [ "$demo" != true ]; then
         for m in $nums; do
           [ "$m" != "$n" ] && [ "${DEMO[$m]}" != true ] || continue
-          git_after_conflict origin/prod "${SHA[$m]}" "$sha" && { add_chk "⚠ PR #$m 이 먼저 머지되면 충돌 — 머지 순서 확인 · 나중 것은 3.7 순서로 다시"; warn=1; }
+          git_after_conflict origin/prod "${SHA[$m]}" "$sha" && { add_chk "⚠ PR #$m 이 먼저 머지되면 충돌 — 머지 순서 확인 · 나중 것은 3.15-5 순서로 다시"; warn=1; }
         done
       fi
       [ "$f_lib" = 1 ] && { add_chk "⚠ 라이브러리 변경"; warn=1; }
