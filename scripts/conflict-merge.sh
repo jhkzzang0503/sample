@@ -71,9 +71,21 @@ if [ "$MODE" = start ]; then
   mkdir -p "$(dirname "$DIR")" || die "작업 폴더 위치를 만들 수 없습니다" 2
   git worktree add --quiet --no-track -b "$CB" "$DIR" "$IB" || die "작업 폴더 생성 실패" 2
   echo "임시 브랜치 $CB ← $IB · 작업 폴더 $DIR"
-  if git -C "$DIR" merge --no-ff --no-edit "origin/$TGT" >/dev/null 2>&1; then
+  mout="$(git -C "$DIR" merge --no-ff --no-edit "origin/$TGT" 2>&1)"; mrc=$?
+  if [ "$mrc" = 0 ]; then
     echo "origin/$TGT 머지: 충돌 없음 — 바로 마무리합니다"
     MODE=finish
+  elif [ -z "$(unmerged)" ]; then
+    # 충돌 파일이 없는데 머지가 실패 — 충돌이 아니다 (git 사용자 정보 없음 등 · #259)
+    echo "충돌 아님: origin/$TGT 머지가 충돌이 아닌 이유로 실패했습니다 (작업 폴더 $DIR) — git 오류 원문:" >&2
+    printf '%s
+' "$mout" | sed 's/^/  /' >&2
+    if git -C "$DIR" rev-parse --verify --quiet MERGE_HEAD >/dev/null 2>&1; then
+      echo "진행 중인 머지가 남아 있습니다 — 원인을 고친 뒤 bash scripts/conflict-merge.sh $N $TGT --finish · 취소는 --abort" >&2
+    else
+      echo "원인을 고친 뒤 bash scripts/conflict-merge.sh $N $TGT --abort 로 정리하고 다시 시작" >&2
+    fi
+    exit 2
   else
     remaining="$(git -C "$DIR" rerere remaining 2>/dev/null)"
     all="$(unmerged)"
