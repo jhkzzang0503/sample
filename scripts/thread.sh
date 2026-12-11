@@ -266,8 +266,8 @@ plan_check() {
   [ "$PCFAIL" = 0 ] && pok "담당 겹침 · 공유 파일 · 서로 읽기 · 모듈 빌드 겹침 없음"
   if [ "$OTHERS" = 1 ] && [ "$CONFL" = 0 ]; then others_warn "$(printf '%s ' "${OWN[@]}")"; fi
   echo
-  if [ "$PCFAIL" = 0 ]; then echo "스레드 계획 검사: 통과 (스레드 ${n} · ${total}개)"; echo "이슈 댓글용 한 줄(게시는 원래 세션): 병렬 진행 — 스레드 ${n}개 · 담당 경로가 겹치지 않고 서로 기다리지 않음."; return 0
-  else echo "스레드 계획 검사: 실패 — 병렬로 하지 않고 순차로 진행"; echo "이슈 댓글용 한 줄(게시는 원래 세션): 병렬 안 함 — ${PCFIRST}"; return 1; fi
+  if [ "$PCFAIL" = 0 ]; then echo "스레드 계획 검사: 통과 (스레드 ${n} · ${total}개)"; echo "이슈 댓글용 한 줄(게시는 이슈 세션): 병렬 진행 — 스레드 ${n}개 · 담당 경로가 겹치지 않고 서로 기다리지 않음."; return 0
+  else echo "스레드 계획 검사: 실패 — 병렬로 하지 않고 순차로 진행"; echo "이슈 댓글용 한 줄(게시는 이슈 세션): 병렬 안 함 — ${PCFIRST}"; return 1; fi
 }
 
 # ---- 폴더 · 상태 ----
@@ -408,7 +408,7 @@ plan-check)
   [ -f "${ARGS[0]}" ] || die "계획표 파일이 없습니다: ${ARGS[0]}"
   parse_order "${ARGS[0]}"
   if ! grep -qE '^[[:space:]]*\|[[:space:]]*t[0-9]+[[:space:]]*\|' "${ARGS[0]}" 2>/dev/null; then
-    if grep -qE '병렬 후보:[[:space:]]*없음' "${ARGS[0]}" 2>/dev/null; then echo "병렬 후보 없음 — 순차로 진행"; echo "이슈 댓글용 한 줄(게시는 원래 세션): 병렬 안 함 — 작업지시서에 병렬 후보 없음(사유는 6장)."
+    if grep -qE '병렬 후보:[[:space:]]*없음' "${ARGS[0]}" 2>/dev/null; then echo "병렬 후보 없음 — 순차로 진행"; echo "이슈 댓글용 한 줄(게시는 이슈 세션): 병렬 안 함 — 작업지시서에 병렬 후보 없음(사유는 6장)."
     elif [ "${#OSEQ[@]}" -gt 0 ]; then echo "스레드 표 없음 — 머지 순서표만 검사"
     else die "계획표에서 스레드 행(| t1 | …)을 찾지 못했습니다"; fi
     order_check; exit $OCFAIL
@@ -422,7 +422,7 @@ start)
   [ "${#ARGS[@]}" = 2 ] || die "start <이슈 번호> <계획표> --from <세션 ID> --confirmed \"<범위>\" [--conflict --dir <폴더>]"
   common; PF="${ARGS[1]}"
   [[ "$FROM" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] || die "--from 에 보고 대상 세션 ID 가 필요합니다 (스레드의 질문 · 보고가 갈 곳)"
-  [ -n "$CONF" ] || die "--confirmed 에 사람 확인 범위가 필요합니다 — 로컬 커밋 · 충돌 해결은 원래 세션이 전한 「사람 확인됨(날짜 · 질문 창): 범위」 안에서만 (지침 3.17)"
+  [ -n "$CONF" ] || die "--confirmed 에 사람 확인 범위가 필요합니다 — 로컬 커밋 · 충돌 해결은 첫 지시의 「지시된 단계」 또는 원래 세션이 전한 「사람 확인됨(날짜 · 질문 창): 범위」 안에서만 (지침 3.17)"
   [ ! -e "$ST" ] || die "이미 스레드 스냅샷이 있습니다: $ST — verify · commit · clean 으로 먼저 정리" 1
   parse_plan "$PF"
   if [ "$CONFL" = 1 ]; then
@@ -449,7 +449,7 @@ start)
   echo "스냅샷 저장: $(winpath "$ST") (모드 $MODE · $(g rev-parse --short=9 HEAD) · 폴더 $(winpath "$DIR") · git 에 올리지 않음)"
   echo "스레드 지시서: $(for t in "${TID[@]}"; do winpath "$(thandoff "$t")"; printf ' '; done)"
   echo "진행 중에는 그 폴더에서 담당 밖 수정을 하지 말 것(verify 가 담당 밖으로 잡음). 스레드 결과는 verify 로 확인."
-  echo "계획표는 작업지시서 6장에 두고, 이슈 댓글(병렬 진행 · 안 함 한 줄 포함)은 원래 세션이 게시 — 이슈 세션은 GitHub 에 쓰지 않음(지침 3.16-3 역할 나눔)."
+  echo "계획표는 작업지시서 6장에 두고, 이슈 댓글(병렬 진행 · 안 함 한 줄 포함)은 이슈 세션이 게시 — 스레드는 GitHub 에 쓰지 않음(지침 3.16-3 · 3.17)."
   for ((i=0;i<${#TID[@]};i++)); do
     t="${TID[i]}"; echo; echo "스레드 $t 에 줄 첫 지시 (#$N · 스레드 지시서 $(winpath "$(thandoff "$t")") 를 먼저 읽을 것):"
     echo "------------------------------------------------------------"; tinstr "$i"; echo "------------------------------------------------------------"
@@ -479,7 +479,7 @@ commit)
   git -C "$DIR" commit -q -m "#$N $MSG" -- "${FL[@]}" || die "git commit 실패 (스테이징 상태 확인)" 1
   g rev-parse HEAD > "$ST/head"; printf '%s' "$(g log -1 --format='%h #%s')" > "$ST/commit.$T"
   do_verify; record_state
-  echo "커밋: $(g log -1 --format='%h %s') — $T 파일 ${#FL[@]}개 (push · PR · 이슈 댓글은 원래 세션)"; exit 0 ;;
+  echo "커밋: $(g log -1 --format='%h %s') — $T 파일 ${#FL[@]}개 (push · PR · 이슈 댓글은 이슈 세션 — 스레드는 하지 않음)"; exit 0 ;;
 
 status)
   common; [ -f "$ST/plan.md" ] || { echo "스레드 없음 (스냅샷 없음)"; exit 0; }
