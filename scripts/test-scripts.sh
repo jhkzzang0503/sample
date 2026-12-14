@@ -801,6 +801,39 @@ t_conflict() {
     [ "$rc" = 0 ] && [ ! -d "$IW8" ] && ok "해결 폴더를 치운 뒤에는 정리가 작업 폴더를 지움" || bad "해결 폴더 없는 정리 이상 (종료 $rc)" "$out"
     check "대상이 prod 면 거부 (이슈 브랜치에서 prod 머지)" 1 "대상은 dev · qa" "" -- $CM 3 prod
     check "이슈 브랜치가 없으면 멈춤" 1 "이슈 브랜치가 없습니다" "" -- $CM 99 dev
+    # #286 — PR 뒤 GitHub 판정 확인 (가짜 gh · 사전 확인은 깨끗한 브랜치)
+    git checkout -q -b issue/12-z prod && echo "z" > docs/z.md && git add -A && git commit -qm "#12 z" && git push -q origin issue/12-z 2>/dev/null
+    mkdir -p "$W/conflict/stub"; cat > "$W/conflict/stub/gh" <<'GHEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "issue view") echo "제목-12" ;;
+  "pr list") exit 0 ;;
+  "pr create") echo "https://github.com/t/s/pull/77" ;;
+  "pr view") case "$*" in *mergeable*) printf '%s
+' "${STUB_MG:-MERGEABLE}" ;; *) echo "https://github.com/t/s/pull/77" ;; esac ;;
+  *) exit 0 ;;
+esac
+GHEOF
+    chmod +x "$W/conflict/stub/gh"
+    PRX=(env "PATH=$W/conflict/stub:$PATH" PR_JUDGE_TRIES=2 PR_JUDGE_SLEEP=0)
+    check "GitHub 판정 충돌 없음 — 출력은 지금과 같음(판정 문구 없음 · 종료 0)" 0 "충돌 사전 확인: 없음" "GitHub 판정" -- "${PRX[@]}" bash scripts/pr.sh issue/12-z 12 dev
+    check "사전 확인은 깨끗한데 GitHub 가 CONFLICTING — 알리고 멈춤 · 다음 할 일" 1 "GitHub 판정: PR #77 이 dev 와 충돌(CONFLICTING)" "" -- "${PRX[@]}" STUB_MG=CONFLICTING bash scripts/pr.sh issue/12-z 12 dev
+    printf '%s' "$OUT" | grep -qF "conflict-merge.sh 12 dev" && ok "충돌 판정 — 다음 할 일 안내" || bad "다음 할 일 없음" "$OUT"
+    check "GitHub 판정을 못 받으면 「판정 못 함」 · 사전 확인 결과로 계속(종료 0)" 0 "GitHub 판정: 못 함(UNKNOWN)" "" -- "${PRX[@]}" STUB_MG=UNKNOWN bash scripts/pr.sh issue/12-z 12 dev
+    # --finish 에서 폴더 삭제 실패 — 안내 문구 (git 을 가짜로 바꿔 worktree remove 만 실패시킴)
+    mkdir -p "$W/conflict/gitstub"; cat > "$W/conflict/gitstub/git" <<GEOF
+#!/usr/bin/env bash
+case "\$*" in *"worktree remove"*) exit 1 ;; esac
+exec "$(command -v git)" "\$@"
+GEOF
+    chmod +x "$W/conflict/gitstub/git"
+    git checkout -q -b issue/13-y prod && echo "line=mine13" > docs/c.md && git commit -qam "#13 mine" && git push -q origin issue/13-y 2>/dev/null && git fetch -q origin
+    $CM 13 dev >/dev/null 2>&1
+    out="$(env PATH="$W/conflict/gitstub:$PATH" bash scripts/conflict-merge.sh 13 dev --abort 2>&1)"; rc=$?
+    [ "$rc" != 0 ] && printf '%s' "$out" | grep -qF "작업 위치가 그 폴더 안이면 나와서" && ok "--abort 폴더 삭제 실패 — 나와서 다시 안내" || bad "삭제 실패 안내 없음 (종료 $rc)" "$out"
+    $CM 13 dev --abort >/dev/null 2>&1
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/conflict/pass"
   ) || { bad "충돌 해결 임시 브랜치"; return; }
   PASS="$(cat "$W/conflict/pass")"
