@@ -924,7 +924,7 @@ case "$*" in
   "issue view "*"--json assignees"*) [ -e "$D/noassignee" ] && echo "" || echo "dev2,dev3" ;;
   "issue view "*"--json milestone"*) [ -e "$D/nomilestone" ] && echo "" || echo "배포-20261215" ;;
   "issue view "*"--json body"*) [ -e "$D/failbody" ] && exit 1; cat "$D/body.md" ;;
-  "issue comment "*) exit 0 ;;
+  "issue comment "*) echo "$*" >> "$D/comments.log"; [ -e "$D/failcomment" ] && exit 1; exit 0 ;;
   *) echo "가짜 gh: 모르는 호출 $*" >&2; exit 1 ;;
 esac
 STUB
@@ -987,6 +987,22 @@ FAKE
       check "next $st — 정상 (--note 없이)" 0 "#5 이슈 세션 지시 —" "" -- bash scripts/start.sh next 5 $st
     done
     printf '%s' "$OUT" | grep -qF "start.sh open 5 --new" && ok "next close — 세션 닫기 · 다시 열기 안내" || bad "next close 안내 없음" "$OUT"
+    # 결정 댓글 (#306) — --note 가 있으면 이슈 댓글 · 없으면 없음 · 실패는 경고만 · 같은 note 두 번이면 댓글 두 번
+    check "next — 꼬리말에 가짜 저장소 시험만으로 완료 보고 금지 (#306)" 0 "가짜 저장소 시험만 돌리고 「완료」라고 보고하지 않는다" "" -- bash scripts/start.sh next 5 dev
+    rm -f "$stub/comments.log"
+    check "next --note — (정상 #306) 이슈 댓글을 남김" 0 "이슈 #5 댓글 남김" "" -- bash scripts/start.sh next 5 dev --note "제목은 100자"
+    grep -qF "issue comment 5 --body 원래 세션 결정 ($(date +%F) · dev): 제목은 100자" "$stub/comments.log" && ok "댓글 내용 — 원래 세션 결정 (날짜 · 단계): note" || bad "댓글 내용 이상" "$(cat "$stub/comments.log" 2>&1)"
+    grep -qF "결정(원래 세션): 제목은 100자" "$HF5" && ok "--note — 3장 갱신도 함께" || bad "3장에 결정 없음" "$(cat "$HF5")"
+    NA="$(cat "$HF5")"; bash scripts/start.sh next 5 dev --note "제목은 100자" >/dev/null 2>&1
+    [ "$(grep -c . "$stub/comments.log")" = 2 ] && [ "$NA" = "$(cat "$HF5")" ] && ok "(경계 #306) 같은 단계 · 같은 note 두 번 — 댓글 2건 · 3 · 4장 같은 결과" || bad "(경계 #306) 두 번 실행 결과 이상" "$(cat "$stub/comments.log")"
+    rm -f "$stub/comments.log"
+    check "next — (예외 #306) --note 없으면 댓글 없음" 0 "#5 이슈 세션 지시 — dev 반영" "" -- bash scripts/start.sh next 5 dev
+    [ ! -e "$stub/comments.log" ] && ok "--note 없음 — 댓글 호출 없음" || bad "--note 없는데 댓글이 남음" "$(cat "$stub/comments.log")"
+    touch "$stub/failcomment"
+    check "next --note — (예외 #306) 댓글 실패는 경고 후 나머지 계속 (종료 0)" 0 "#5 이슈 세션 지시 — dev 반영" "" -- bash scripts/start.sh next 5 dev --note "실패 시험"
+    printf '%s' "$OUT" | grep -qF "댓글을 남기지 못했습니다" && grep -qF "결정(원래 세션): 실패 시험" "$HF5" && ok "댓글 실패 — 경고 · 3장 갱신 · 메시지 출력은 그대로" || bad "댓글 실패 처리 이상" "$OUT"
+    rm -f "$stub/failcomment" "$stub/comments.log"
+    bash scripts/start.sh next 5 close >/dev/null 2>&1   # 아래 #292 시험은 close 문구가 들어 있는 상태에서 시작
     # 예외 — 모르는 단계 · 작업지시서 없음 · 제목 못 찾음은 바꾸지 않고 멈춤
     check "next — (예외 #292) 모르는 단계는 거절" 2 "모르는 단계: zzz" "" -- bash scripts/start.sh next 5 zzz
     check "next — (예외 #292) 작업지시서가 없으면 멈춤" 2 "작업지시서가 없습니다" "" -- bash scripts/start.sh next 99 dev
