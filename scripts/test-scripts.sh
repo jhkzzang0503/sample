@@ -19,7 +19,7 @@
 #            모바일 선택 창(--dialog mobile) — 카드를 질문 본문에 · 선택지 4개 · 약 40자 줄바꿈 · 기존 형식 그대로
 #            prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
 #   wiki     gh_wiki_url — origin(https · ssh · .git 없음)에서 <주소>.wiki.git 만들기 · origin 없으면 실패
-#   issues   issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap (가짜 gh)
+#   issues   issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap · status 상황판(#290) (가짜 gh)
 #   conflict conflict-merge.sh · pr.sh 사전 충돌 확인 · rerere (실제 git)
 #   handoff  start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208) · 작업지시서 원문 · 인계 블록 하나만 (#229) · 메시지용 재전송 지시문 · 첫 응답 확인 · 창 잠금 · 이미 있음 → open --new 안내 · 묶음 시험 안내 (#254)
 #   thread   thread.sh — plan-check(겹침 · 공유 파일 · 3개 초과 · 모듈 빌드 · 머지 순서표 · 마이그레이션 번호 · --others) · start · verify · commit · status · clean · 충돌 모드 (실제 git · 임시 레포) (#218)
@@ -509,8 +509,10 @@ case "$m $p" in
   "GET repos/test/sample/issues?state=all&milestone="*)
     mnum="${p#*milestone=}"; mnum="${mnum%%&*}"; mt="$(awk -F'\t' -v m="$mnum" '$1 == m { print $2 }' "$D/ms.tsv")"
     awk -F'\t' -v m="$mt" '$11 == m' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
-  "GET repos/test/sample/issues?state=all"*) echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p" ;;
+  "GET repos/test/sample/issues?state=all"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p" ;;
   "GET repos/test/sample/milestones?"*) page "$D/ms.tsv" "$p" ;;
+  "POST graphql")   # 열린 PR 한 번 조회(status · #290) — prs.tsv 가 jq 를 거친 결과(번호 · 대상 · 브랜치 · 초안 · mergeable · 보류) · STUB_PRS_FAIL=1 이면 실패
+    [ "${STUB_PRS_FAIL:-0}" != 1 ] || exit 1; echo GRAPHQL >> "$D/gql"; cat "$D/prs.tsv" ;;
   "GET repos/test/sample/git/matching-refs/heads/"*)   # 원격 브랜치 = refs.tsv (브랜치 \t SHA) · STUB_REFS_FAIL=1 이면 실패
     [ "${STUB_REFS_FAIL:-0}" != 1 ] || exit 1
     pre="${p#repos/test/sample/git/matching-refs/heads/}"; [ ! -f "$D/refs.tsv" ] || awk -F'\t' -v p="$pre" 'index($1, p) == 1' "$D/refs.tsv" ;;
@@ -588,6 +590,68 @@ t_issues() {
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
     I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
+    # ---- status (#290) — 상황판 · 읽기 전용 · 시험 레포: #9 · #1 prod+PROD · #2 qa · #3 dev · #20 · #21 브랜치만 · #4 착수 전 ----
+    printf '31	qa	issue/3-x	false	CONFLICTING	false
+32	dev	issue/4-y	true	MERGEABLE	false
+33	prod	issue/2-b	false	MERGEABLE	true
+35	qa	issue/1-run	false	MERGEABLE	false
+' > "$stub/prs.tsv"
+    : > "$stub/log"; cp "$stub/issues.tsv" "$stub/issues.bak"; cp "$stub/ms.tsv" "$stub/ms.bak"
+    check "status — 번호 지정: #3 은 dev ✅ · qa ❌ → qa 선택 창 · 충돌 표시" 0 "#3 개발 반영된 일 · 담당 dev2 · 열림 | dev ✅ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: qa 선택 창 (PR #31) ⚠ 충돌" "" -- $R $I status 3
+    check "status — #2 qa ✅ · QAS 태그 없음 → QAS 릴리스 · 결정 대기에 표시" 0 "다음: QAS 릴리스" "" -- $R $I status 2
+    printf '%s' "$OUT" | grep -qF "QAS 릴리스 대기: #2" && ok "status — 사람 결정 대기에 「QAS 릴리스 대기: #2」" || bad "status — QAS 대기 줄 이상" "$OUT"
+    printf '%s' "$OUT" | grep -qF "#33 prod ← issue/2-b (이슈 #2) — 보류" && ! printf '%s' "$OUT" | grep -qF "#33 (이슈 #2) prod 선택 창" && ok "status — 보류 PR 은 열린 PR 에 「보류」 · 선택 창 대기에는 안 넣음" || bad "status — 보류 PR 표시 이상" "$OUT"
+    check "status — #1 은 PROD 까지 → 배포 완료 처리 · prod 머지됐고 작업 폴더가 남음 → 세션 닫기 대상" 0 "PROD PROD-20261215-01 | 다음: 배포 완료 처리" "" -- $R $I status 1 9
+    printf '%s' "$OUT" | grep -qF "#9 —" && printf '%s' "$OUT" | grep -qF "#1 —" && ok "status — 세션 닫기 대상에 #1 · #9 (ax-wt 폴더)" || bad "status — 세션 닫기 대상 이상" "$OUT"
+    check "status — 브랜치도 커밋도 없는 #4 는 착수 전 · 초안 PR 은 열린 PR 에 「초안」" 0 "다음: 착수 전" "" -- $R $I status 4
+    printf '%s' "$OUT" | grep -qF "#32 dev ← issue/4-y (이슈 #4) — 초안" && ok "status — 초안 PR 표시" || bad "status — 초안 PR 표시 이상" "$OUT"
+    row 20 open dev1 dev1 "$now" "$today" "" "브랜치만 있는 일" >> "$stub/issues.tsv"
+    check "status — 이슈 브랜치만 있고 dev 에 없는 #20 → dev ❌ · 수정 중 → dev PR" 0 "#20 브랜치만 있는 일 · 담당 dev1 · 열림 | dev ❌ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: 수정 중 → dev PR" "" -- $R $I status 20
+    cp "$stub/issues.bak" "$stub/issues.tsv"
+    check "status — 남의 #6 은 조회 범위 밖 · 없는 #999 는 확인 못 함 (종료 0)" 0 "#6 — 조회 범위 밖" "" -- env STUB_ME=dev1 $I status 6 999
+    printf '%s' "$OUT" | grep -qF "#999 — 확인 못 함" && ok "status — 없는 번호는 「확인 못 함」" || bad "status — 없는 번호 안내 이상" "$OUT"
+    : > "$stub/gql"
+    check "status — 번호 없으면 열린 배포 마일스톤 전체 · 열린 이슈 없는 마일스톤은 안내 · 완료 처리 안내" 0 "[배포-20261208 (배포일 2026-12-08)]" "" -- $R $I status
+    printf '%s' "$OUT" | grep -qF "[배포-20261222 (배포일 2026-12-22)]" && printf '%s' "$OUT" | grep -qF "이슈 없음" && printf '%s' "$OUT" | grep -qF "배포-20261208 완료 처리 (이슈 3건 모두 PROD 또는 작업 없이 닫힘)"       && ok "status — 전체: 마일스톤 3개 · 빈 마일스톤 · 배포-20261208 은 완료 처리 대기" || bad "status — 전체 출력 이상" "$OUT"
+    printf '%s' "$OUT" | grep -qF "#10 자동으로 닫힌 일 · 담당 dev2 · 닫힘 | dev ✅ | qa ✅ | QAS - | prod ✅ | PROD PROD-20261208-01 | 다음: 배포 완료 처리(이미 닫힘)"       && printf '%s' "$OUT" | grep -qF "#8 완료 처리된 일 · 담당 dev2 · 닫힘 | dev ❌ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: 닫힘(작업 없음)"       && ok "status — (#290 보완) 마일스톤의 닫힌 이슈도 포함 · 열림/닫힘 표시 · 닫힌 #10 은 PROD 완료 · 닫힌 #8 은 작업 없음" || bad "status — 닫힌 이슈 표시 이상" "$OUT"
+    [ "$(wc -l < "$stub/gql")" = 1 ] && cmp -s "$stub/issues.tsv" "$stub/issues.bak" && [ ! -s "$stub/log" ] && ok "status — 열린 PR 은 한 번만 조회 · 쓰기(PATCH · 댓글) 없음" || bad "status — PR 조회 횟수 또는 쓰기 이상" "$(cat "$stub/gql" "$stub/log")"
+    # 커밋 기준으로 판정 못 하는 경우(#290 보완) — dev 에만 커밋 · qa 에는 다른 이슈 커밋이 같은 파일 내용(#30) 또는 번호 언급(#32). 시험 뒤 원래 ref 로 되돌림
+    dev0="$(git rev-parse refs/remotes/origin/dev)"; qa0="$(git rev-parse refs/remotes/origin/qa)"
+    blob="$(echo c | git hash-object -w --stdin)"
+    for b in dev qa; do rm -f "$work/.git/idx-$b"; GIT_INDEX_FILE="$work/.git/idx-$b" git read-tree "origin/$b" && GIT_INDEX_FILE="$work/.git/idx-$b" git update-index --add --cacheinfo "100644,$blob,docs/c.md"; done
+    t_dev="$(GIT_INDEX_FILE="$work/.git/idx-dev" git write-tree)"; t_qa="$(GIT_INDEX_FILE="$work/.git/idx-qa" git write-tree)"; rm -f "$work/.git/idx-dev" "$work/.git/idx-qa"
+    blob2="$(printf 'c
+d
+' | git hash-object -w --stdin)"; rm -f "$work/.git/idx-dev"; GIT_INDEX_FILE="$work/.git/idx-dev" git read-tree "origin/dev" && GIT_INDEX_FILE="$work/.git/idx-dev" git update-index --add --cacheinfo "100644,$blob2,docs/c.md"
+    t_dev2="$(GIT_INDEX_FILE="$work/.git/idx-dev" git write-tree)"; rm -f "$work/.git/idx-dev"
+    c1="$(git commit-tree "$t_dev" -p "$dev0" -m "#30 c 파일")"; c1b="$(git commit-tree "$t_dev" -p "$c1" -m "#32 d")"; c2="$(git commit-tree "$t_dev2" -p "$c1b" -m "#50 같은 파일에 d 추가")"
+    q1="$(git commit-tree "$t_qa" -p "$qa0" -m "#40 이관 — c 파일")"; q2="$(git commit-tree "$t_qa" -p "$q1" -m "#41 메모 (#32 포함)")"
+    # #31 — 실제 레포(#215)와 같은 모양: 이슈 커밋 a 는 qa 에 들어 있고(s1) b 는 dev 에만 있는데, qa 에는 다른 이슈(#42)가 같은 파일을 더 고침 → b 는 거꾸로 적용도 안 됨
+    mktree() { local ix="$work/.git/idx-t" bb; bb="$(printf '%s' "$3" | git hash-object -w --stdin)"; rm -f "$ix"; GIT_INDEX_FILE="$ix" git read-tree "$1" && GIT_INDEX_FILE="$ix" git update-index --add --cacheinfo "100644,$bb,$2" && GIT_INDEX_FILE="$ix" git write-tree; rm -f "$ix"; }
+    s1="$(git commit-tree "$(mktree "$q2" docs/d.md $'x
+')" -p "$q2" -m "#31 a")"
+    q3="$(git commit-tree "$(mktree "$s1" docs/d.md $'w
+x
+')" -p "$s1" -m "#42 같은 파일을 더 고침")"
+    dm="$(git commit-tree "$(mktree "$c2" docs/d.md $'x
+')" -p "$c2" -p "$s1" -m "Merge s1")"
+    cm="$(git commit-tree "$(mktree "$dm" docs/d.md $'x
+y
+')" -p "$dm" -m "#31 b")"
+    git update-ref refs/remotes/origin/dev "$cm"; git update-ref refs/remotes/origin/qa "$q3"
+    row 30 open dev1 dev1 "$now" "$today" "" "내용만 옮겨진 일" >> "$stub/issues.tsv"; row 32 open dev1 dev1 "$now" "$today" "" "언급된 일" >> "$stub/issues.tsv"; row 31 open dev1 dev1 "$now" "$today" "" "일부만 옮겨진 일" >> "$stub/issues.tsv"
+    check "status — (#290 보완) #30: 커밋은 qa 에 없지만 변경 내용이 qa 에 이미 있음(그 뒤 dev 에서 다른 이슈 #50 이 같은 파일을 더 고쳐 파일 전체는 다름 — 실제 레포 모양) → 확인 필요 · 「qa PR 만들기」 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — 커밋은 qa 에 없지만 그 이슈 커밋 1개의 변경 내용이 qa 에 이미 들어 있음" "qa PR 만들기" -- $R $I status 30
+    check "status — (#290 보완) #32: 다른 이슈(#41) 커밋이 번호를 언급 → 확인 필요 · 행동 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — #41 커밋이 #32 을 언급)" "qa PR 만들기" -- $R $I status 32
+    check "status — (#290 재작업 · 실제 #215 모양) #31: 일부 커밋은 qa 에 있고 나머지는 없는데 qa 에 같은 파일을 고친 다른 이슈(#42) 커밋이 있음 → 확인 필요 · 행동 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — 이 이슈 커밋 일부는 qa 에 있고 나머지 1개는 없는데, qa 에는 같은 파일을 고친 다른 이슈 커밋(#42)이 있어" "qa PR 만들기" -- $R $I status 31
+    check "status — (#290 보완) 영향 없는 이슈 #3(dev 만 · 파일 없음)은 그대로 qa 선택 창" 0 "다음: qa 선택 창 (PR #31)" "확인 필요" -- $R $I status 3
+    git update-ref refs/remotes/origin/dev "$dev0"; git update-ref refs/remotes/origin/qa "$qa0"; cp "$stub/issues.bak" "$stub/issues.tsv"
+    check "status — 개발자 dev1 은 조회 범위 안만 (#6 · #2 담당 아님 → #1 · #2 만 생성자)" 0 "요청자 dev1(개발자)" "#6 " -- env STUB_ME=dev1 $I status
+    check "status — 열린 PR 을 못 읽어도 끝남(종료 0) · 「확인 못 함」 표시" 0 "열린 PR 을 읽지 못함(확인 못 함)" "" -- env STUB_PRS_FAIL=1 $R $I status 3
+    check "status — 이슈 목록을 못 읽으면 「확인 못 함」으로 끝남(종료 0)" 0 "확인 못 함 — GitHub 에서 이슈 · 마일스톤을 읽지 못했습니다" "다음:" -- env STUB_ISSUES_FAIL=1 $R $I status
+    : > "$stub/ms.tsv"
+    check "status — 배포 마일스톤이 하나도 없으면 안내만 (종료 0)" 0 "열린 배포 마일스톤 없음" "" -- $R $I status
+    cp "$stub/ms.bak" "$stub/ms.tsv"
+    check "status — 번호가 아니면 사용법 오류(종료 1)" 1 "status 인자는 이슈 번호" "" -- $R $I status abc
     # ---- 담당자 · 조회 범위 (요청서 시험 1 ~ 18) ----
     check "B 「이슈 목록」 — 담당 #3 (dev 반영) · 운영 반영만 된 #1 도 열려 있으니 보임 · 남의 #6 은 안 보임" 0 "#3 개발 반영된 일 · dev 반영" "#6 " -- env STUB_ME=dev2 $I list
     printf '%s' "$OUT" | grep -qF "#1 운영 반영된 일 · prod 반영" && ok "B 목록 — #1 은 「prod 반영」 (완료 처리 전이라 완료 아님)" || bad "B 목록의 #1 상태 이상" "$OUT"
