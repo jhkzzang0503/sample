@@ -35,6 +35,7 @@
 #   못 잡는 것: 담당 경로 안에서 누가 고쳤는지 · 되돌려진 변경(checkout · stash+pop) · 같은 파일 동시 편집 · 빌드 산출물(.gitignore) — 모두 사후에만 감지하거나 감지하지 못한다.
 # 종료 코드: 0 통과 · 1 검사 실패(병렬 중단 · 되돌리지 말고 원래 세션에 보고) · 2 인자 · git 오류
 set -uo pipefail
+shopt -s extglob   # 계획표 칸의 공백 정리(+( ))
 set -f   # 파일 이름 확장 끔 — 계획표의 와일드카드가 실제 파일로 풀리지 않게
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요" >&2; exit 2
@@ -79,7 +80,9 @@ is_shared() {
 }
 norm() { local p="$1"; p="${p#./}"; printf '%s' "${p%/}"; }
 overlap() { [ "$1" = "$2" ] || [[ "$1" == "$2"/* ]] || [[ "$2" == "$1"/* ]]; }
-covered() { local f="$1" p; shift; for p in $*; do p="$(norm "$p")"; if [ "$f" = "$p" ] || [[ "$f" == "$p"/* ]]; then return 0; fi; done; return 1; }
+covered() { local f="$1" p; shift; for p in $*; do p="${p#./}"; p="${p%/}"; if [ "$f" = "$p" ] || [[ "$f" == "$p"/* ]]; then return 0; fi; done; return 1; }
+overlap_raw() { local a="${1#./}" b="${2#./}"; a="${a%/}"; b="${b%/}"; overlap "$a" "$b"; }
+modin() { local n="${1#./}"; n="${n%/}"; case " $MODS " in *" $2 "*) [ "${n%%/*}" = "$2" ] ;; *) return 1 ;; esac; }   # modof "$1" = "$2" 의 서브셸 없는 판
 modof() { local m; for m in $MODS; do [ "${1%%/*}" = "$m" ] && { printf '%s' "$m"; return; }; done; printf '-'; }
 
 # ---- 계획표 → 배열 TID OWN RO BLD DONE (| t1 | … 행 · 작업지시서 6장 표도 그대로 읽는다) ----
@@ -91,8 +94,13 @@ parse_plan() {
   while IFS= read -r line; do
     [[ "$line" =~ ^[[:space:]]*\|[[:space:]]*(t[0-9]+)[[:space:]]*\| ]] || continue
     IFS='|' read -r _ id own ro bld done _ <<<"$line"
-    for x in id own ro bld done; do eval "$x=\"\$(printf '%s' \"\${$x}\" | tr -d '\`' | sed -E 's/^[[:space:]]+|[[:space:]]+\$//g')\""; done
-    own="$(printf '%s' "$own" | tr ',' ' ' | tr -s ' ')"; ro="$(printf '%s' "$ro" | tr ',' ' ' | tr -s ' ')"; bld="$(printf '%s' "$bld" | tr ',' ' ' | tr -s ' ')"
+    id="${id//\`/}"; own="${own//\`/}"; ro="${ro//\`/}"; bld="${bld//\`/}"; done="${done//\`/}"
+    id="${id#"${id%%[![:space:]]*}"}"; id="${id%"${id##*[![:space:]]}"}"
+    own="${own#"${own%%[![:space:]]*}"}"; own="${own%"${own##*[![:space:]]}"}"
+    ro="${ro#"${ro%%[![:space:]]*}"}"; ro="${ro%"${ro##*[![:space:]]}"}"
+    bld="${bld#"${bld%%[![:space:]]*}"}"; bld="${bld%"${bld##*[![:space:]]}"}"
+    done="${done#"${done%%[![:space:]]*}"}"; done="${done%"${done##*[![:space:]]}"}"
+    own="${own//,/ }"; own="${own//+( )/ }"; ro="${ro//,/ }"; ro="${ro//+( )/ }"; bld="${bld//,/ }"; bld="${bld//+( )/ }"
     [ "$ro" = "-" ] && ro=""; [ "$bld" = "-" ] && bld=""
     TID+=("$id"); OWN+=("$own"); RO+=("$ro"); BLD+=("$bld"); DONE+=("$done")
   done < "$f"
@@ -200,7 +208,7 @@ others_warn() {
     git merge-base --is-ancestor "$tip" origin/prod && continue          # 이미 prod 에 들어간 브랜치
     files="$(git diff --name-only "origin/prod...$ref" 2>/dev/null)"
     for p in $own; do
-      p="$(norm "$p")"
+      p="${p#./}"; p="${p%/}"
       while IFS= read -r f; do
         [ -n "$f" ] || continue
         if [ "$f" = "$p" ] || [[ "$f" == "$p"/* ]]; then echo "  ⚠ 사전 겹침 후보: 담당 $p ← $ref 가 $f 를 바꿈"; hit=1; break; fi
@@ -228,19 +236,19 @@ plan_check() {
     for m in ${BLD[i]}; do case " $MODS " in *" $m "*) ;; *) pbad "${TID[i]}: 빌드 칸은 ${MODS// /·} 또는 - 만: $m" ;; esac; done
     [ "$CONFL" = 0 ] || [ -z "${BLD[i]}" ] || pbad "${TID[i]}: 충돌 모드는 빌드 · 테스트를 스레드가 하지 않음 (빌드 칸 -) — 푼 뒤 그 세션이 한 번에"
     for p in ${OWN[i]}; do
-      p="$(norm "$p")"
+      p="${p#./}"; p="${p%/}"
       is_shared "$p" && pbad "${TID[i]}: 공유 파일은 스레드 금지 — $p (그 세션이 직접)"
       if [ "$CONFL" = 1 ]; then [[ "$p" == */ ]] || true; else
         c="$(git ls-files -- "$p" 2>/dev/null | wc -l | tr -d ' ')"; [ "${c:-0}" -gt 0 ] || c=1; total=$((total + c)); fi
     done
   done
   for ((i=0;i<n;i++)); do for ((j=i+1;j<n;j++)); do
-    for p in ${OWN[i]}; do for q in ${OWN[j]}; do overlap "$(norm "$p")" "$(norm "$q")" && pbad "담당 겹침: ${TID[i]} · ${TID[j]} — $p ↔ $q"; done; done
-    for p in ${RO[i]}; do for q in ${OWN[j]}; do overlap "$(norm "$p")" "$(norm "$q")" && pbad "${TID[i]} 가 ${TID[j]} 담당 파일을 읽음 — 서로 기다리는 일 ($p ↔ $q)"; done; done
-    for p in ${RO[j]}; do for q in ${OWN[i]}; do overlap "$(norm "$p")" "$(norm "$q")" && pbad "${TID[j]} 가 ${TID[i]} 담당 파일을 읽음 — 서로 기다리는 일 ($p ↔ $q)"; done; done
+    for p in ${OWN[i]}; do for q in ${OWN[j]}; do overlap_raw "$p" "$q" && pbad "담당 겹침: ${TID[i]} · ${TID[j]} — $p ↔ $q"; done; done
+    for p in ${RO[i]}; do for q in ${OWN[j]}; do overlap_raw "$p" "$q" && pbad "${TID[i]} 가 ${TID[j]} 담당 파일을 읽음 — 서로 기다리는 일 ($p ↔ $q)"; done; done
+    for p in ${RO[j]}; do for q in ${OWN[i]}; do overlap_raw "$p" "$q" && pbad "${TID[j]} 가 ${TID[i]} 담당 파일을 읽음 — 서로 기다리는 일 ($p ↔ $q)"; done; done
     for m in ${BLD[i]}; do case " ${BLD[j]} " in *" $m "*) pbad "같은 모듈 빌드 겹침: ${TID[i]} · ${TID[j]} — $m (Gradle 잠금 · build/ · node_modules 충돌)";; esac; done
-    for m in ${BLD[i]}; do for q in ${OWN[j]}; do [ "$(modof "$(norm "$q")")" = "$m" ] && pbad "${TID[i]} 가 $m 를 빌드하는데 ${TID[j]} 가 $m 안 파일을 담당 — 작성 중인 파일이 컴파일에 섞임 ($q)"; done; done
-    for m in ${BLD[j]}; do for q in ${OWN[i]}; do [ "$(modof "$(norm "$q")")" = "$m" ] && pbad "${TID[j]} 가 $m 를 빌드하는데 ${TID[i]} 가 $m 안 파일을 담당 — 작성 중인 파일이 컴파일에 섞임 ($q)"; done; done
+    for m in ${BLD[i]}; do for q in ${OWN[j]}; do modin "$q" "$m" && pbad "${TID[i]} 가 $m 를 빌드하는데 ${TID[j]} 가 $m 안 파일을 담당 — 작성 중인 파일이 컴파일에 섞임 ($q)"; done; done
+    for m in ${BLD[j]}; do for q in ${OWN[i]}; do modin "$q" "$m" && pbad "${TID[j]} 가 $m 를 빌드하는데 ${TID[i]} 가 $m 안 파일을 담당 — 작성 중인 파일이 컴파일에 섞임 ($q)"; done; done
   done; done
   if [ "$CONFL" = 1 ]; then
     # 충돌 파일(공유 파일 제외)이 정확히 한 번씩 배정됐는지 · 병렬 조건(3개 이상 또는 모듈이 갈림)

@@ -522,6 +522,7 @@ bash scripts/review.sh hold prod 13 --reason "사유"              # 보류 — 
 - 셸 명령 · 스크립트를 만들거나 고치면 **레포 밖 임시 레포에서 통과 · 실패 사례를 실제로 돌려 보고** 결과를 보고한다.
 - **스크립트를 고치면 시험을 돌린다** — `bash scripts/test-scripts.sh [judge|check|release|brief|wiki|issues|conflict|handoff|thread]`. 레포 밖 임시 레포에서 qa 검사의 「바뀐 쪽 판단」 · 검사 실행 · release 의 빌드 실패(태그 없음)/성공 · 브리핑의 「PROD 태그 없음」 사례 등을 돌린다(GitHub · 실제 빌드 도구 없이). 스크립트를 고친 이슈의 보고에는 시험 결과(묶음별 통과 · 실패 수)를 넣는다.
   - **스크립트 이슈는 바꾼 스크립트를 부르는 묶음만 개발 중에 한 번**(묶음은 `test-scripts.sh -h`) — 그 결과가 검증이다. dev · qa 머지 전 · QAS · PROD 릴리스 때 다시 돌리지 않는다. **전체 실행(인자 없음)은 사람이 지시할 때만** 한다. (릴리스의 전체 빌드 · 산출물은 별개 — 3.5 · 3.7 그대로)
+  - **기본 시험과 `--full`**(#266): 인자 없는 실행 · `test-scripts.sh <묶음>` 은 **기본 시험** — 명령(하위 명령)마다 정상 한 번 · 닫기 · 지우기 · 머지 · 승인을 막는 거부 하나씩 · 실제 겪은 버그의 회귀. 필터 · 문구 · 계획표 모양별 변형은 **`--full`**(`test-scripts.sh [<묶음>] --full`)에만 있다 — 지우지 않는다. `--full` 은 사람이 지시했거나 닫기 · 지우기 · 머지 · 승인 로직(`issues.sh milestone close` · `conflict-merge.sh` · `review.sh approve`)을 고쳤을 때만 돌린다. **새 사례는 위 기준에 맞으면 기본에, 변형이면 `fcheck`(또는 `if F; then … else skip N; fi`)로 `--full` 에 둔다.**
   - 원래 세션은 이슈 세션에 줄 지시에 「전체」가 아니라 **묶음 이름**으로 적는다(예: 「`test-scripts.sh handoff` · `test-scripts.sh issues`」 — 묶음마다 한 번씩).
 
 ## 4. 혼입 검사
