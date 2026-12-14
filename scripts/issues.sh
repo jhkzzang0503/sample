@@ -12,7 +12,7 @@
 #   bash scripts/issues.sh assign <번호> <로그인|none> [--yes]          담당자 변경 (--yes 없으면 미리보기만 · 종료 4)
 #   bash scripts/issues.sh can-work <번호>                 그 이슈의 작업(시작 · dev · qa · 핫픽스)을 요청자가 해도 되는지 — 담당자만 통과
 #   bash scripts/issues.sh status [<번호>…]               원래 세션 상황판(읽기 전용 · #290) — 이슈별 dev · qa · QAS · prod · PROD · 다음 할 일 + 열린 PR · 사람 결정 대기 · 닫을 세션
-#        번호 없으면 열린 배포 마일스톤 전체(릴리스 담당 아니면 조회 범위 안만) · 번호를 주면 그 이슈만 · 읽지 못한 것은 「확인 못 함」으로 적고 0 으로 끝남
+#        번호 없으면 열린 배포 마일스톤 전체(닫힌 이슈 포함 · 릴리스 담당 아니면 조회 범위 안만) · 번호를 주면 그 이슈만 · 읽지 못한 것은 「확인 못 함」으로 적고 0 으로 끝남
 #   bash scripts/issues.sh members [<검색어>]              담당자로 고를 수 있는 멤버
 #   bash scripts/issues.sh overlap <번호> [파일…]          그 이슈 브랜치와 같은 파일을 고친 다른 이슈 브랜치 (충돌 가능성)
 #   bash scripts/issues.sh milestone create <날짜> [--weekday <요일>] [--yes]    배포 마일스톤 만들기 (릴리스 담당만)
@@ -308,8 +308,16 @@ status)
   declare -A TIP INDEV INQA INPROD QTAG PTAG
   git for-each-ref --format='%(refname) %(objectname)' refs/remotes/origin/issue refs/remotes/origin/hotfix 2>/dev/null \
     | sed -nE 's#^refs/remotes/origin/(issue|hotfix)/([0-9]+)-[^ ]* ([0-9a-f]+)$#\2 \3#p' | while read -r n h; do echo "$n $h"; done > "$TMP/tips.txt"
-  [ "${#SB[@]}" -eq 0 ] || git log --no-merges --format='%H %s' "${SB[@]}" 2>/dev/null | awk '{ if (match($2, /^#[0-9]+$/)) print substr($2, 2) " " $1 }' > "$TMP/tips-log.txt"
-  : >> "$TMP/tips-log.txt"
+  [ "${#SB[@]}" -eq 0 ] || git log --no-merges --format='%H %s' "${SB[@]}" 2>/dev/null | awk -v mf="$TMP/mentions.txt" '{
+      if (match($2, /^#[0-9]+$/)) { lead = substr($2, 2); print lead " " $1 }
+      else lead = ""
+      # 제목 안에서 앞의 「#번호」 가 아닌 다른 「#번호」 언급 — 다른 이슈의 커밋이 이 이슈의 변경을 옮겼을 수 있음(판정 불가 표시용)
+      t = $0; sub(/^[0-9a-f]+ /, "", t)
+      while (match(t, /#[0-9]+/)) { m = substr(t, RSTART + 1, RLENGTH - 1); t = substr(t, RSTART + RLENGTH); if (m != lead && !(m in seen)) { seen[m] = 1; print m " #" (lead == "" ? "?" : lead) > mf } }
+    }' > "$TMP/tips-log.txt"
+  : >> "$TMP/tips-log.txt"; : >> "$TMP/mentions.txt"
+  declare -A MENT
+  while read -r n l; do [ -n "${MENT[$n]:-}" ] || MENT[$n]="$l"; done < "$TMP/mentions.txt"
   while read -r n h; do [ -n "${TIP[$n]:-}" ] || TIP[$n]="$h"; done < "$TMP/tips.txt"
   while read -r n h; do [ -n "${TIP[$n]:-}" ] || TIP[$n]="$h"; done < "$TMP/tips-log.txt"
   for b in dev qa prod; do
@@ -343,7 +351,16 @@ status)
     [ "$(col "$1" 6)" = true ] && t="$t 보류"
     printf '%s' "${t# }"
   }
-  # st_one <번호> <이슈 줄> — 한 줄 출력 · 요약 재료 기록 · 종료 시 0 (open 이슈면 PROD 까지 갔는지를 ST_PROD_OK 에)
+  # 커밋은 <대상> 에 없지만 그 이슈 커밋(제목 「#번호 …」 · dev · qa · prod)이 바꾼 파일의 내용이 <앞 단계> 와 <대상> 에서 같으면 안내 문구를 출력하고 0 (다른 이슈가 변경을 옮긴 경우 등 — 행동 지시를 내지 않음)
+  same_content() {   # same_content <번호> <앞 단계> <대상>
+    local fl=() cnt
+    git rev-parse --verify --quiet "origin/$2" >/dev/null && git rev-parse --verify --quiet "origin/$3" >/dev/null || return 1
+    mapfile -t fl < <(git log --no-merges --name-only --format= -E --grep="^#$1( |\$)" "${SB[@]}" 2>/dev/null | sort -u | grep .)
+    [ "${#fl[@]}" -gt 0 ] || return 1
+    git diff --quiet "origin/$2" "origin/$3" -- "${fl[@]}" 2>/dev/null || return 1
+    printf '확인 필요(커밋 기준 판정 불가 — 커밋은 %s 에 없지만 바꾼 파일 %s개의 내용이 %s 와 같음 · 다른 이슈가 옮겼을 수 있음)' "$3" "${#fl[@]}" "$2"
+  }
+  # st_one <번호> <이슈 줄> — 한 줄 출력 · 요약 재료 기록 (PROD 까지 갔거나 작업 없이 닫혔는지를 ST_PROD_OK 에)
   st_one() {
     local n="$1" row="$2" tip="" d q p qt pt next st ti as pr pn pnote tg w ib
     ti="$(col "$row" 12)"; as="$(col "$row" 4)"; st="$(col "$row" 2)"
@@ -354,14 +371,18 @@ status)
       qt="${QTAG[$n]:--}"; pt="${PTAG[$n]:--}"
     fi
     pnote=""
-    if [ -z "$tip" ]; then next="착수 전"
-    elif [ "$d" = ❌ ]; then pr="$(pr_of "$n" dev)"; if [ -n "$pr" ]; then next="dev PR #$(col "$pr" 1) 열림"; pnote="$(pr_note "$pr")"; else next="수정 중 → dev PR"; fi
-    elif [ "$q" = ❌ ]; then pr="$(pr_of "$n" qa)"; if [ -n "$pr" ]; then next="qa 선택 창 (PR #$(col "$pr" 1))"; pnote="$(pr_note "$pr")"; else next="qa PR 만들기"; fi
-    elif [ "$qt" = - ] && [ "$p" = ❌ ]; then next="QAS 릴리스"; [ "$st" = open ] && echo "$n" >> "$TMP/w-qas"
-    elif [ "$p" = ❌ ]; then pr="$(pr_of "$n" prod)"; if [ -n "$pr" ]; then next="prod 선택 창 (PR #$(col "$pr" 1))"; pnote="$(pr_note "$pr")"; else next="prod PR 만들기"; fi
-    elif [ "$pt" = - ]; then next="PROD 릴리스"; [ "$st" = open ] && echo "$n" >> "$TMP/w-prod"
+    # 커밋 기준으로 확정 못 하는 경우: 행동 지시(PR 만들기 · 수정 중 · 착수 전)가 될 자리에서, 다른 이슈의 커밋 제목이 이 이슈 번호를 언급하면(예: 「#244 … #215 변경을 prod 로」) 그 커밋이 변경을 옮겼을 수 있어 판정하지 않는다
+    unsure=""
+    if [ -n "${MENT[$n]:-}" ]; then unsure="확인 필요(커밋 기준 판정 불가 — ${MENT[$n]} 커밋이 #$n 을 언급)"; fi
+    if [ -z "$tip" ]; then
+      if [ -n "$unsure" ]; then next="$unsure"; elif [ "$st" = closed ]; then next="닫힘(작업 없음)"; else next="착수 전"; fi
+    elif [ "$d" = ❌ ]; then pr="$(pr_of "$n" dev)"; if [ -n "$pr" ]; then next="dev PR #$(col "$pr" 1) 열림"; pnote="$(pr_note "$pr")"; elif [ -n "$unsure" ]; then next="$unsure"; else next="수정 중 → dev PR"; fi
+    elif [ "$q" = ❌ ]; then pr="$(pr_of "$n" qa)"; if [ -n "$pr" ]; then next="qa 선택 창 (PR #$(col "$pr" 1))"; pnote="$(pr_note "$pr")"; elif [ -n "$unsure" ] || unsure="$(same_content "$n" dev qa)"; then next="$unsure"; else next="qa PR 만들기"; fi
+    elif [ "$qt" = - ] && [ "$p" = ❌ ]; then next="QAS 릴리스"; echo "$n" >> "$TMP/w-qas"
+    elif [ "$p" = ❌ ]; then pr="$(pr_of "$n" prod)"; if [ -n "$pr" ]; then next="prod 선택 창 (PR #$(col "$pr" 1))"; pnote="$(pr_note "$pr")"; elif [ -n "$unsure" ] || unsure="$(same_content "$n" qa prod)"; then next="$unsure"; else next="prod PR 만들기"; fi
+    elif [ "$pt" = - ]; then next="PROD 릴리스"; echo "$n" >> "$TMP/w-prod"
     elif [ "$st" = open ]; then next="배포 완료 처리"
-    else next="끝남(닫힘)"; fi
+    else next="배포 완료 처리(이미 닫힘)"; fi
     [ -n "$pnote" ] && next="$next ⚠ $pnote"
     # 열린 PR 요약 재료 — 이 이슈의 열린 PR 모두
     while IFS=$'\t' read -r pn pb ph pd pm pk; do
@@ -370,13 +391,13 @@ status)
       printf '#%s %s ← %s (이슈 #%s)%s\n' "$pn" "$pb" "$ph" "$n" "${tg:+ — $tg}" >> "$TMP/w-prs"
       if { [ "$pb" = qa ] || [ "$pb" = prod ]; } && [ -z "$tg" ]; then printf '#%s (이슈 #%s) %s 선택 창\n' "$pn" "$n" "$pb" >> "$TMP/w-win"; fi
     done < <(awk -F'\t' -v n="$n" 'match($3, /^(issue|hotfix|conflict)\/[0-9]+-/) { s = substr($3, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); if (s == n) print }' "$TMP/prs.tsv")
-    # prod 에 머지됐는데 작업 폴더가 남은 열린 이슈 → 세션 닫기 대상
-    if [ "$p" = ✅ ] && [ "$st" = open ]; then
+    # prod 에 머지됐는데 작업 폴더가 남은 이슈(열림 · 닫힘 모두) → 세션 닫기 대상
+    if [ "$p" = ✅ ]; then
       w="$(awk -F'\t' -v n="$n" '$1 == n { print $2; exit }' "$TMP/wts.tsv")"
       if [ -n "$w" ] && [ -d "$w" ] && [ "$w" != "$main_wt" ]; then printf '#%s — %s\n' "$n" "$w" >> "$TMP/w-close"; fi
     fi
-    ST_PROD_OK=0; [ "$pt" != - ] && ST_PROD_OK=1
-    printf '#%s %s · 담당 %s | dev %s | qa %s | QAS %s | prod %s | PROD %s | 다음: %s\n' "$n" "$ti" "${as:-미지정}" "$d" "$q" "$qt" "$p" "$pt" "$next"
+    ST_PROD_OK=0; { [ "$pt" != - ] || { [ -z "$tip" ] && [ "$st" = closed ] && [ -z "${MENT[$n]:-}" ]; }; } && ST_PROD_OK=1
+    printf '#%s %s · 담당 %s · %s | dev %s | qa %s | QAS %s | prod %s | PROD %s | 다음: %s\n' "$n" "$ti" "${as:-미지정}" "$([ "$st" = open ] && echo 열림 || echo 닫힘)" "$d" "$q" "$qt" "$p" "$pt" "$next"
   }
   echo "요청자 $ME($ROLE) · 읽기 전용 · origin/dev · qa · prod 와 태그 기준"
   [ "$PRS_OK" = 1 ] || echo "주의: 열린 PR 을 읽지 못함(확인 못 함) — PR 열림 · 충돌 · 초안 · 보류 표시 없음"
@@ -403,9 +424,9 @@ status)
         row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
         can_change "$row" || continue
         shown=$((shown+1)); open_n=$((open_n+1)); st_one "$n" "$row"; prod_n=$((prod_n+ST_PROD_OK))
-      done < <(awk -F'\t' -v m="$mt" '$11 == m && $2 == "open" { print $1 }' "$TMP/issues.tsv" | sort -n)
-      if [ "$open_n" = 0 ]; then echo "  열린 이슈 없음"
-      elif [ "$prod_n" = "$open_n" ] && [ "$OWNER" = 1 ]; then echo "$mt 완료 처리 (열린 이슈 ${open_n}건 모두 PROD)" >> "$TMP/w-done"; fi
+      done < <(awk -F'\t' -v m="$mt" '$11 == m { print $1 }' "$TMP/issues.tsv" | sort -n)
+      if [ "$open_n" = 0 ]; then echo "  이슈 없음"
+      elif [ "$prod_n" = "$open_n" ] && [ "$OWNER" = 1 ]; then echo "$mt 완료 처리 (이슈 ${open_n}건 모두 PROD 또는 작업 없이 닫힘)" >> "$TMP/w-done"; fi
     done < <(awk -F'\t' '$2 ~ /^배포-/ && $3 == "open"' "$TMP/ms.tsv" | sort -t$'\t' -k4,4)
     [ "$mscount" -gt 0 ] || { echo; echo "열린 배포 마일스톤 없음 — 번호를 주면 그 이슈만 봅니다 (issues.sh status <번호>)"; }
   fi
