@@ -1069,6 +1069,8 @@ ISSUE_SESSION_MODEL=model-x
     [ "$(printf '%s
 ' "$o1" | tail -1)" = "이 PC 에서 여는 방법: 앱의 세션 만들기 기능으로 연다 (터미널 창 열기는 쓰지 않음) · 이슈 세션 모델 model-x" ] && ok "(정상 #291) 출력 끝에 「이 PC 에서 여는 방법」 한 줄(app · 모델)" || bad "(정상 #291) 여는 방법 줄 이상" "$(printf '%s
 ' "$o1" | tail -3)"
+    printf '%s' "$o1" | grep -qE '^세션 열 때 작업 폴더 \(이 표기 그대로\): .*\\' && ! printf '%s' "$o1" | grep -E '^세션 열 때 작업 폴더' | grep -q '/' && ok "(정상 #310) app 이면 역슬래시 작업 폴더 줄(open --new)" || bad "(정상 #310) app 작업 폴더 줄 없음 · 슬래시 섞임" "$(printf '%s
+' "$o1" | grep '작업 폴더')"
     o2="$(bash scripts/start.sh open 5 --new --from arg-sess9 2>&1)"
     printf '%s' "$o2" | grep -qF "원래 세션 ID: arg-sess9" && ! printf '%s' "$o2" | grep -qF "sess-local1" && ok "(예외 #291) --from 인자가 local.env 보다 우선" || bad "(예외 #291) --from 우선 아님" "$o2"
     printf 'ORIGIN_SESSION=a b!
@@ -1088,6 +1090,8 @@ ISSUE_SESSION_MODEL=m1
     [ "$(printf '%s
 ' "$o4" | tail -1)" = "이 PC 에서 여는 방법: 새 터미널 창에서 자동 진행으로 연다" ] && ok "(정상 #291) open(이어서) 끝에도 여는 방법 한 줄(wt · 모델 없음)" || bad "(정상 #291) open 끝 줄 이상" "$(printf '%s
 ' "$o4" | tail -3)"
+    printf '%s' "$o4" | grep -qF "세션 열 때 작업 폴더" && bad "(예외 #310) wt 인데 작업 폴더 줄이 나옴" "$o4" || ok "(예외 #310) wt 이면 작업 폴더 줄 없음 · 없음(baseline)도 같음"
+    printf '%s' "$baseline" | grep -qF "세션 열 때 작업 폴더" && bad "(예외 #310) local.env 없는데 작업 폴더 줄" "$baseline" || true
     rm -f "$LE"
     mv scripts/issues.sh "$W/handoff/issues.sh.bak"
     check "issues.sh 가 없으면 — (회귀 #208) 겹침만 「확인하지 못함」 · 멈추지 않음" 0 "scripts/issues.sh 가 이 브랜치에 없음" "" -- bash scripts/start.sh open 5 --new
