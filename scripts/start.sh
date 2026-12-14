@@ -119,6 +119,8 @@ print_local_hint() {
     wt) how="새 터미널 창에서 자동 진행으로 연다" ;;
     manual) how="첫 지시를 사람에게 보여 주고 사람이 그 작업 폴더에서 직접 연다" ;;
   esac
+  # 앱으로 열 때 작업 폴더는 이 표기 그대로 쓴다 — 슬래시 · 직접 조합은 앱이 다른 표기라며 거절함 (#310)
+  [ "$L_OPEN" = app ] && [ -n "${1:-}" ] && echo "세션 열 때 작업 폴더 (이 표기 그대로): $(winpath "$1")"
   echo "이 PC 에서 여는 방법: ${how:-(ISSUE_SESSION_OPEN 없음 — 지침 3.16-1 순서대로)}${L_MODEL:+ · 이슈 세션 모델 $L_MODEL}"
 }
 
@@ -396,7 +398,7 @@ if [ "$MODE" = open ]; then
     echo "  「아래 작업지시서 원문(3장 · 4장 갱신분 포함)의 4장 「다음 할 일」을 진행해. 질문 · 보고는 원래 세션($FROMV)으로.」"
     print_handoff "  "
   fi
-  print_local_hint
+  print_local_hint "$DIR"
   exit 0
 fi
 
@@ -470,5 +472,5 @@ else write_handoff "작업 시작. 아직 변경 없음."; fi
 echo
 print_first "$DIR" "$N" "새 이슈 세션에 줄 첫 지시 (#$N):" "아래 작업지시서 원문의 4장 「다음 할 일」을 진행해."
 echo "이어서 지시할 때: bash scripts/start.sh open $N (새 세션으로: open $N --new)"
-print_local_hint
+print_local_hint "$DIR"
 exit 0
