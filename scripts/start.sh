@@ -10,6 +10,12 @@
 #   bash scripts/start.sh new <요약> --title "제목" --body-file <파일> --assignee <로그인|none> [--from <ID>]
 #                                                                             이슈를 만들고 시작 (본문은 3.1 형식)
 #   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
+#   bash scripts/start.sh next <번호> <단계> [--note "결정"]    작업지시서 3장(현재 상태) · 4장(다음 할 일)을 그 단계 고정 문구로 바꿔 쓰고,
+#                   이슈 세션에 보낼 메시지를 출력한다 (#292 · 지침 3.16 「단계별 지시」). 보내기 · 세션 열기는 하지 않음 — 원래 세션이 그대로 보낸다
+#                   단계: plan-ok(계획 승인 → 수정 · 커밋 · push) · dev(dev PR · dev 머지 · qa PR) · prod-pr(qa 머지 뒤 prod PR 올리기)
+#                         · rework(재작업) · close(prod 머지 뒤 마무리 · 세션 닫기)
+#                   작업지시서가 없거나 3 · 4장 제목을 못 찾으면 바꾸지 않고 멈춤 · 같은 단계를 두 번 하면 같은 결과
+#   --note "결정"   next 에 사람 · 원래 세션의 결정을 한 줄로 덧붙임 (없어도 동작)
 #   --assignee <로그인|none>  new 의 담당자(필수 · 지침 3.1) — 레포 멤버(담당 가능자)만 · 담당 없이는 none(「미지정」)
 #   --from <ID>     원래 세션 ID — 작업지시서 2장 · 첫 지시에 넣는다(이슈 세션의 질문 · 보고가 갈 곳). 안 주면 <WT_ROOT>/local.env 의 ORIGIN_SESSION(#291).
 #                   그것도 없으면 자리표시를 출력하고, 세션을 만드는 AI 가 채운다
@@ -30,9 +36,9 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
 
-N="" SLUG="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM=""
+N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -41,16 +47,24 @@ while [ $# -gt 0 ]; do
     --from) [ $# -ge 2 ] || die "--from 뒤에 원래 세션 ID 를 적으세요"; FROM="$2"; shift 2 ;;
     --no-open|--auto) die "$1 은 없앤 옵션입니다 — 스크립트는 창 · AI 도구를 열지 않고 첫 지시만 출력합니다 (지침 3.16)" ;;
     --dry-run) DRY=1; shift ;;
+    --note) [ $# -ge 2 ] || die "--note 뒤에 결정 내용을 적으세요"; NOTE="$2"; shift 2 ;;
     --title) [ $# -ge 2 ] || die "--title 뒤에 제목을 적으세요"; TITLE="$2"; shift 2 ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODY="$2"; shift 2 ;;
     --assignee) [ $# -ge 2 ] || die "--assignee 뒤에 담당자 로그인(없으면 none)을 적으세요"; ASSIGNEE="${2#@}"; shift 2 ;;
     -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
-    *) if [ -z "$N" ]; then N="$1"; elif [ -z "$SLUG" ]; then SLUG="$1"; else die "인자가 너무 많습니다: $1"; fi; shift ;;
+    *) if [ -z "$N" ]; then N="$1"; elif [ -z "$SLUG" ]; then SLUG="$1"; elif [ "$N" = next ] && [ -z "$STEP" ]; then STEP="$1"; else die "인자가 너무 많습니다: $1"; fi; shift ;;
   esac
 done
 [ -z "$FROM" ] || [[ "$FROM" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] || die "--from 은 원래 세션 ID(영문 · 숫자 · . _ : - · 4~128자)만: $FROM"
 MODE=start
-if [ "$N" = open ]; then
+[ "$N" = next ] || [ -z "$NOTE" ] || die "--note 는 next 에만 씁니다"
+if [ "$N" = next ]; then
+  [[ "$SLUG" =~ ^[0-9]+$ ]] || die "next 뒤에 이슈 번호를 적으세요: ${SLUG:-없음}"
+  case "$STEP" in plan-ok|dev|prod-pr|rework|close) ;; "") die "next <번호> <단계> — 단계: plan-ok · dev · prod-pr · rework · close" ;; *) die "모르는 단계: $STEP (plan-ok · dev · prod-pr · rework · close)" ;; esac
+  NOTE="$(printf '%s' "$NOTE" | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//')"
+  [ "${#NOTE}" -le 400 ] || die "--note 는 400자 이하로 (지금 ${#NOTE}자)"
+  MODE=next; N="$SLUG"
+elif [ "$N" = open ]; then
   [[ "$SLUG" =~ ^[0-9]+$ ]] || die "open 뒤에 이슈 번호를 적으세요: ${SLUG:-없음}"
   MODE=open; N="$SLUG"
 else
@@ -277,6 +291,76 @@ $(handoff_block "$N" "$B")
 EOF
   echo "작업지시서: $(winpath "$HF")"
 }
+
+# ---- next — 단계별 지시 (#292) : 작업지시서 3 · 4장을 고정 문구로 바꿔 쓰고 이슈 세션에 보낼 메시지를 출력 ----
+# 고정 문구는 지침 3.16-3 「지시된 단계」와 맞춘다. 파일 · 제목이 이상하면 아무것도 바꾸지 않는다. 시각 · 난수 없음 → 같은 단계 두 번이면 같은 결과.
+if [ "$MODE" = next ]; then
+  HF="$WTBASE/handoff-$N.md"
+  [ -f "$HF" ] || die "작업지시서가 없습니다: $(winpath "$HF") — 바꾸지 않음 (start.sh open $N 으로 다시 만든 뒤)"
+  c3="$(grep -c '^## 3\. 현재 상태' "$HF")"; c4="$(grep -c '^## 4\. 다음 할 일' "$HF")"
+  [ "$c3" = 1 ] && [ "$c4" = 1 ] || die "작업지시서에서 「## 3. 현재 상태」 · 「## 4. 다음 할 일」 제목을 하나씩 찾지 못했습니다(3장 ${c3}개 · 4장 ${c4}개) — 바꾸지 않음: $(winpath "$HF")"
+  [ "$(grep -n '^## 3\. 현재 상태' "$HF" | cut -d: -f1)" -lt "$(grep -n '^## 4\. 다음 할 일' "$HF" | cut -d: -f1)" ] || die "작업지시서의 3장이 4장보다 뒤에 있습니다 — 바꾸지 않음: $(winpath "$HF")"
+  if [ -z "$FROM" ]; then
+    FROM="$(sed -n 's/^- 원래 세션 ID: //p' "$HF" | head -1 | tr -d '\r')"
+    [[ "$FROM" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] || FROM=""
+  fi
+  FROMV="${FROM:-<원래 세션 ID — 이 지시를 주는 세션이 채움>}"
+  NB="$(sed -n 's/^- 브랜치: \([^ ]*\) .*/\1/p' "$HF" | head -1 | tr -d '\r')"; NB="${NB:-issue/$N-…}"
+  T="" S3="" S4=""
+  case "$STEP" in
+    plan-ok)
+      T="계획 승인 — 수정 · 시험 · 커밋 · push"
+      S3="- 계획 승인됨(원래 세션이 전달). 구현 단계 — 수정 · 시험 · 로컬 커밋 · push 까지."
+      S4="1. 보고한 계획대로 이슈 브랜치($NB)에서만 수정한다. 검증은 컴파일 + 고친 부분 관련 테스트만(스크립트를 고치면 바꾼 묶음만 한 번 — 지침 3.18).
+2. 로컬 커밋(\`#$N <한 줄 요약>\`)과 push 까지 한다. dev PR 은 하지 않는다 — 다음 지시(dev 단계)를 기다린다.
+3. 끝나면 AGENTS 9번 형식으로 원래 세션에 보고하고 멈춘다(커밋 해시 · 브랜치 · 확인한 명령과 결과)." ;;
+    dev)
+      T="dev 반영 — dev PR · dev 머지 · qa PR"
+      S3="- 수정 · 커밋 · push 끝. dev 반영 단계 — dev PR · dev 머지 · qa PR(올리기만) 까지."
+      S4="1. \`bash scripts/issues.sh can-work $N\` 로 담당을 확인한다(지침 3.2).
+2. \`bash scripts/pr.sh $NB $N dev --merge\` — 검사 실패 · 충돌이면 우회하지 않고 출력 그대로 보고하고 멈춘다(충돌은 지침 3.15).
+3. dev 머지가 끝나면 \`bash scripts/pr.sh $NB $N qa\` 로 qa PR 을 올리기만 한다(\`--merge\` 없음). qa 승인 · 머지는 릴리스 담당이 브리핑 선택 창에서 고른 것만 — 하지 않는다.
+4. 단계마다 커밋 해시 · 브랜치 · PR 번호를 원래 세션에 보고하고 멈춘다." ;;
+    prod-pr)
+      T="prod PR — qa 머지 뒤"
+      S3="- qa 승인 · 머지 완료(릴리스 담당). prod PR 올리기 단계."
+      S4="1. \`bash scripts/pr.sh $NB $N prod\` — 올리기만 한다(\`--merge\` 거부). 이슈 브랜치가 최신 QAS- 태그에 없거나 충돌이면 PR 을 만들지 않고 보고하고 멈춘다(QAS 릴리스는 원래 세션 · 릴리스 담당 · prod 충돌은 지침 3.15-5).
+2. prod 승인 · 머지와 PROD 릴리스는 하지 않는다 — 릴리스 담당이 원래 세션의 브리핑 선택 창에서 고른다(지침 3.10).
+3. 커밋 해시 · 브랜치 · PR 번호를 원래 세션에 보고하고 멈춘다." ;;
+    rework)
+      T="재작업"
+      S3="- 재작업 지시(원래 세션): ${NOTE:-내용은 원래 세션이 따로 보낸 지시를 따른다}"
+      S4="1. 재작업 내용을 확인한다 — 불명확하면 원래 세션에 질문한다(사람에게 직접 묻지 않음).
+2. 이슈 브랜치($NB)에서만 수정 · 시험 · 커밋 · push 한다. 범위가 바뀌면 이슈 본문 · 「범위 변경」 댓글(지침 9장)에 쓰기 전에 원래 세션 확인을 받는다.
+3. 이미 열린 PR 은 같은 브랜치 push 로 반영된다 — 새 PR · 머지는 이 지시에 없다(그 단계는 원래 세션이 다시 지시한다).
+4. 커밋 해시 · 브랜치 · 확인 결과를 원래 세션에 보고하고 멈춘다." ;;
+    close)
+      T="마무리 — prod 머지 뒤"
+      S3="- prod 머지 완료. 이 이슈 세션은 마무리하고 닫는다."
+      S4="1. 새 수정 · 커밋 · PR 을 하지 않는다.
+2. 최종 보고를 AGENTS 9번 형식으로 원래 세션에 한 번 보내고 멈춘다 — 「사람이 할 일」 자리에는 「원래 세션의 지시 대기」.
+3. 원래 세션이 배포 완료 처리(지침 3.14) 전에 이 세션을 닫는다. 이슈에 다시 일이 생기면 \`start.sh open $N --new\` 로 새 세션을 연다." ;;
+  esac
+  if [ "$STEP" != rework ] && [ -n "$NOTE" ]; then S3="$S3"$'\n'"- 결정(원래 세션): $NOTE"; fi
+  TMPHF="$HF.next.$$"
+  S3="$S3" S4="$S4" awk '
+    /^## / { skip = 0
+      if ($0 ~ /^## 3\. 현재 상태/) { print; print ENVIRON["S3"]; print ""; skip = 1; next }
+      if ($0 ~ /^## 4\. 다음 할 일/) { print; print ENVIRON["S4"]; print ""; skip = 1; next } }
+    !skip { print }' "$HF" > "$TMPHF" && [ -s "$TMPHF" ] && mv -f "$TMPHF" "$HF" || { rm -f "$TMPHF"; die "작업지시서를 바꾸지 못했습니다: $(winpath "$HF")"; }
+  echo "작업지시서 3 · 4장 갱신: $(winpath "$HF") (단계 $STEP)"
+  echo
+  echo "이슈 세션에 보낼 메시지 (#$N · $T — 그대로 세션 간 메시지로 · 이 스크립트는 보내지 않음):"
+  echo "------------------------------------------------------------"
+  echo "#$N 이슈 세션 지시 — $T"
+  echo "아래 3장 · 4장이 이번 단계의 지시다. 4장 밖의 일은 하지 말고, 질문 · 보고는 원래 세션($FROMV)으로."
+  echo
+  echo "## 3. 현재 상태"; printf '%s\n' "$S3"; echo
+  echo "## 4. 다음 할 일"; printf '%s\n' "$S4"; echo
+  echo "공통: 커밋 · PR 에 서명 줄(공동 작성자 · 생성 도구 표시) · AI 제품명 · 개인 이름을 넣지 않는다(AGENTS 8). 보고는 한 일 · 확인한 것(명령과 결과) · 못 한 것 · 사람이 할 일(「원래 세션의 지시 대기」)로 나눠 쓰고, 확인하지 않은 것을 확인했다고 쓰지 않는다(AGENTS 9). qa · prod 승인 · 머지와 QAS · PROD 릴리스는 하지 않는다."
+  echo "------------------------------------------------------------"
+  exit 0
+fi
 
 if [ "$MODE" = open ]; then
   git worktree prune 2>/dev/null
