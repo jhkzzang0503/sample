@@ -184,6 +184,17 @@ git_after_conflict() {
   case $? in 1) return 0 ;; 0) return 1 ;; *) return 2 ;; esac
 }
 
+# 지금 origin/prod 와 충돌하는지 (#282) — git_prod_conflict <커밋>
+#   origin/prod 에 그 커밋을 머지하면 충돌하는지 모의 머지로 본다(브랜치 · ref 는 바꾸지 않음).
+#   종료 코드: 0 충돌 · 1 충돌 없음 · 2 판단 못 함(커밋 없음 · origin/prod 없음 · 조회 실패)
+git_prod_conflict() {
+  local c="$1"
+  git rev-parse --verify --quiet origin/prod >/dev/null || return 2
+  git cat-file -e "$c^{commit}" 2>/dev/null || return 2
+  git merge-tree --write-tree --name-only origin/prod "$c" >/dev/null 2>&1
+  case $? in 1) return 0 ;; 0) return 1 ;; *) return 2 ;; esac
+}
+
 # prod 에 머지됐지만 PROD- 태그가 없는 이슈 (#165) — 브리핑 참고용. 릴리스를 권하지 않는다(규칙은 그대로 · 운영 범위는 릴리스 담당이 정함).
 #   gh_prod_untagged — 마지막 PROD- 태그 이후 origin/prod 에 들어온 이슈 번호를 「#1 #2」로 출력 (없거나 PROD- 태그가 아직 없으면 아무것도 출력하지 않음)
 #   prod 로 머지된 이슈 = 커밋 제목이 #번호 로 시작하는 비머지 커밋. 원격은 origin 의 prod · 태그를 본다(로컬 태그가 없으면 가져옴).

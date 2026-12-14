@@ -138,6 +138,7 @@ if [ "$CMD" = brief ]; then
   # 속도(#62): GitHub 조회를 PR 마다 하지 않고 모아서 한 번에 — 열린 PR 전부(GraphQL 1번) · 연결 이슈 전부(1번) ·
   # 새 API 확인용 diff 는 동시에. 최신 QAS 태그는 로컬에 있으면 fetch 생략. 출력(표 · 선택 창)은 그대로.
   REPO="$(gh_repo)" || die "origin 주소를 읽지 못했습니다"
+  git fetch --quiet origin prod 2>/dev/null || true   # prod 충돌 확인용 (#282) — 실패하면 카드에 「확인 못 함」
   git ls-remote --tags --refs origin 'refs/tags/QAS-*' > "$TMP/qtags" 2>/dev/null &
   qpid=$!
   gq='query($o:String!,$r:String!){repository(owner:$o,name:$r){'
@@ -336,6 +337,15 @@ if [ "$CMD" = brief ]; then
           [ "$m" != "$n" ] && [ "${DEMO[$m]}" != true ] || continue
           git_after_conflict origin/prod "${SHA[$m]}" "$sha" && { add_chk "⚠ PR #$m 이 먼저 머지되면 충돌 — 머지 순서 확인 · 나중 것은 3.15-5 순서로 다시"; warn=1; }
         done
+      fi
+      # prod 충돌 (#282) — 지금 origin/prod 와 모의 머지. prod PR = 보류 권장 · qa PR = prod 로 갈 때의 예고(qa 승인은 막지 않음)
+      if [ "$demo" != true ]; then
+        git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true
+        git_prod_conflict "$sha"; pc=$?
+        if [ "$pc" = 0 ] || { [ "$mg" = CONFLICTING ] && [ "$t" = prod ] && [ "$pc" = 1 ]; }; then
+          if [ "$t" = prod ]; then add_chk "⚠ prod 충돌 — origin/prod 와 충돌: conflict/ 임시 브랜치로 푼 뒤 다시 (3.15-5)"; bad=1
+          else add_chk "⚠ prod 충돌 예상 — qa 승인은 가능 · prod 로 갈 때 3.15-5 순서로"; warn=1; fi
+        elif [ "$pc" = 2 ]; then add_chk "❔ prod 충돌 확인 못 함 (커밋 · origin/prod 조회 실패)"; warn=1; fi
       fi
       [ "$f_lib" = 1 ] && { add_chk "⚠ 라이브러리 변경"; warn=1; }
       [ "$f_yml" = 1 ] && { add_chk "⚠ 설정 변경"; warn=1; }
