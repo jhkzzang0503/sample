@@ -17,11 +17,12 @@
 #   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만) · 카드의 prod 충돌 표시
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
 #            모바일 선택 창(--dialog mobile) — 카드를 질문 본문에 · 선택지 4개 · 약 40자 줄바꿈 · 기존 형식 그대로
+#            approve --merge 뒤 「다음:」 안내 — qa: QAS 릴리스(요청 시) · next prod-pr / prod: PROD 릴리스(요청 시) · 배포 완료 처리 · next close (#292)
 #            prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
 #   wiki     gh_wiki_url — origin(https · ssh · .git 없음)에서 <주소>.wiki.git 만들기 · origin 없으면 실패
 #   issues   issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap · status 상황판(#290) (가짜 gh)
 #   conflict conflict-merge.sh · pr.sh 사전 충돌 확인 · rerere (실제 git)
-#   handoff  start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208) · 작업지시서 원문 · 인계 블록 하나만 (#229) · 메시지용 재전송 지시문 · 첫 응답 확인 · 창 잠금 · 이미 있음 → open --new 안내 · 묶음 시험 안내 (#254)
+#   handoff  start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208) · 작업지시서 원문 · 인계 블록 하나만 (#229) · 메시지용 재전송 지시문 · 첫 응답 확인 · 창 잠금 · 이미 있음 → open --new 안내 · 묶음 시험 안내 (#254) · start.sh next 단계별 지시 — 3 · 4장 갱신 · 메시지 · 같은 단계 두 번 · 모르는 단계 · 작업지시서 없음 · 제목 못 찾음 (#292)
 #   thread   thread.sh — plan-check(겹침 · 공유 파일 · 3개 초과 · 모듈 빌드 · 머지 순서표 · 마이그레이션 번호 · --others) · start · verify · commit · status · clean · 충돌 모드 (실제 git · 임시 레포) (#218)
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
 set -uo pipefail
@@ -267,6 +268,7 @@ EOF
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH" STUB_HEAD="$sha"
     check "동일 PR · HEAD → 승인 · 머지" 0 "머지 완료" "" -- bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    printf '%s' "$OUT" | grep -qF "다음: QAS 릴리스는 「검수 릴리스 만들어줘」 요청 시" && printf '%s' "$OUT" | grep -qF "bash scripts/start.sh next 41 prod-pr" && ok "qa 머지 뒤 「다음:」 — QAS 릴리스(요청 시) · next 41 prod-pr (#292)" || bad "qa 머지 뒤 「다음:」 안내 없음" "$OUT"
     check "다른 HEAD → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- bash scripts/review.sh approve qa pr:43 --head "$other" --merge
     fcheck "브리핑 PR 대신 다른 PR 탐색 금지" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_STATE=CLOSED bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     fcheck "대상 브랜치 변경 → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_BASE=prod bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
@@ -308,6 +310,7 @@ EOF
     : > "$STUB_LOG"
     fcheck "prod 머지 --dry-run — 「작업 폴더 정리 예정」 없음" 0 "[--dry-run] #41 → prod (PR #43)" "작업 폴더 정리 예정" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge --dry-run
     check "prod 머지 — 작업 폴더가 열려 있어도 머지 · 남김 안내" 0 "이슈 브랜치 · 작업 폴더는 남김" "소스 브랜치" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    printf '%s' "$OUT" | grep -qF "다음: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시" && printf '%s' "$OUT" | grep -qF "배포 완료 처리" && printf '%s' "$OUT" | grep -qF "bash scripts/start.sh next 41 close" && ok "prod 머지 뒤 「다음:」 — PROD 릴리스(요청 시) · 배포 완료 처리 · next 41 close (#292)" || bad "prod 머지 뒤 「다음:」 안내 없음" "$OUT"
     grep -q '^MERGE ' "$STUB_LOG" && ! grep -q -- '--delete-branch' "$STUB_LOG" && ok "머지 호출에 --delete-branch 없음" || bad "머지 인자 이상" "$(cat "$STUB_LOG")"
     [ -d "$W/pm/ax-wt/41" ] && git rev-parse --verify --quiet refs/heads/issue/41-demo >/dev/null && git worktree list | grep -q 'ax-wt/41' \
       && ok "머지 뒤 작업 폴더 · 로컬 브랜치 · worktree 등록이 그대로" || bad "작업 폴더 · 브랜치가 사라짐" "$(git worktree list)"
@@ -966,6 +969,31 @@ FAKE
     grep -qF "## 인계 블록 (자동 생성" "$W/handoff/wt/handoff-5.md" && ok "작업지시서에도 같은 인계 블록" || bad "작업지시서에 인계 블록 없음"
     grep -qF "## 이슈 본문 (원문" "$W/handoff/wt/handoff-5.md" && bad "작업지시서에 본문 원문이 중복됨" || ok "작업지시서에는 본문 원문을 넣지 않음(정본은 이슈)"
     grep -qF "## 6. 병렬 후보 · 이슈 머지 순서" "$W/handoff/wt/handoff-5.md" && grep -qF "<!-- thread-state:begin -->" "$W/handoff/wt/handoff-5.md" && ok "작업지시서에 6장(병렬 후보 · 머지 순서표) · 7장(스레드 상태) 틀 (#218)" || bad "작업지시서에 6 · 7장 틀 없음"
+    # next — 단계별 지시 (#292) · 작업지시서 3 · 4장 고정 문구 + 이슈 세션에 보낼 메시지
+    local HF5="$W/handoff/wt/handoff-5.md" NA
+    check "next dev — (정상 #292) 3 · 4장이 바뀌고 메시지가 나옴" 0 "#5 이슈 세션 지시 — dev 반영" "" -- bash scripts/start.sh next 5 dev
+    for k in "pr.sh issue/5-validate 5 dev --merge" "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "질문 · 보고는 원래 세션(abc12345)으로" "서명 줄(공동 작성자" "원래 세션의 지시 대기" "이 스크립트는 보내지 않음"; do
+      printf '%s' "$OUT" | grep -qF -- "$k" && ok "next dev 메시지에 「$k」" || bad "next dev 메시지에 「$k」 없음" "$OUT"
+    done
+    sed -n '/^## 3\. 현재 상태/,/^## 5\./p' "$HF5" | grep -qF "수정 · 로컬 커밋 끝" && sed -n '/^## 4\. 다음 할 일/,/^## 5\./p' "$HF5" | grep -qF "한 번에 원래 세션에 보고" && sed -n '/^## 4\. 다음 할 일/,/^## 5\./p' "$HF5" | grep -qF "can-work 5"       && ok "next dev — 작업지시서 3장 · 4장이 단계 문구로 바뀜" || bad "작업지시서 3 · 4장이 안 바뀜" "$(cat "$HF5")"
+    grep -qF "## 인계 블록 (자동 생성" "$HF5" && grep -qF "## 5. 이 문서 갱신" "$HF5" && grep -qF "## 6. 병렬 후보" "$HF5" && ok "next — 3 · 4장 밖(인계 블록 · 5 · 6장)은 그대로" || bad "3 · 4장 밖이 바뀜" "$(cat "$HF5")"
+    # 경계 — 같은 단계 두 번이면 같은 결과 · --note 없이도 동작 · --note 는 3장에 한 줄
+    NA="$(cat "$HF5")"; bash scripts/start.sh next 5 dev >/dev/null 2>&1
+    [ "$NA" = "$(cat "$HF5")" ] && ok "(경계 #292) 같은 단계 두 번 — 작업지시서 같은 결과" || bad "(경계 #292) 같은 단계인데 결과가 달라짐" "$(diff <(printf '%s
+' "$NA") "$HF5")"
+    check "next rework --note — (경계 #292) 결정이 3장 · 메시지에" 0 "재작업 지시(원래 세션): 제목 검증 다시" "" -- bash scripts/start.sh next 5 rework --note "제목 검증 다시"
+    grep -qF "재작업 지시(원래 세션): 제목 검증 다시" "$HF5" && ok "next rework — 3장에 결정" || bad "next rework — 3장에 결정 없음" "$(cat "$HF5")"
+    for st in plan-ok prod-pr close; do
+      check "next $st — 정상 (--note 없이)" 0 "#5 이슈 세션 지시 —" "" -- bash scripts/start.sh next 5 $st
+    done
+    printf '%s' "$OUT" | grep -qF "start.sh open 5 --new" && ok "next close — 세션 닫기 · 다시 열기 안내" || bad "next close 안내 없음" "$OUT"
+    # 예외 — 모르는 단계 · 작업지시서 없음 · 제목 못 찾음은 바꾸지 않고 멈춤
+    check "next — (예외 #292) 모르는 단계는 거절" 2 "모르는 단계: zzz" "" -- bash scripts/start.sh next 5 zzz
+    check "next — (예외 #292) 작업지시서가 없으면 멈춤" 2 "작업지시서가 없습니다" "" -- bash scripts/start.sh next 99 dev
+    NA="$(cat "$HF5")"; sed -i 's/^## 4\. 다음 할 일/## 4 다음 할 일/' "$HF5"
+    check "next — (예외 #292) 4장 제목을 못 찾으면 멈춤" 2 "제목을 하나씩 찾지 못했습니다" "" -- bash scripts/start.sh next 5 dev
+    printf '%s' "$(cat "$HF5")" | grep -qF "dev PR · dev 머지 · qa PR" && bad "(예외 #292) 제목을 못 찾았는데 파일이 바뀜" "" || ok "(예외 #292) 제목을 못 찾으면 작업지시서를 바꾸지 않음"
+    sed -i 's/^## 4 다음 할 일/## 4. 다음 할 일/' "$HF5"
     # 이미 시작한 이슈 (#254) — 종료 1 그대로 · open --new 안내
     check "이미 있음(원격 브랜치) — (회귀 #254) 멈추고 open 5 --new 안내" 1 "bash scripts/start.sh open 5 --new" "" -- bash scripts/start.sh 5 validate --from abc12345
     printf '%s' "$OUT" | grep -qF "원격에 #5 이슈 브랜치가 이미 있습니다" && ok "이미 있음 — 원인(원격 브랜치)도 출력" || bad "이미 있음 원인 없음" "$OUT"
