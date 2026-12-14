@@ -14,7 +14,7 @@
 #   check    qa 검사 실행 — 건너뜀 · 바뀐 쪽만 실행 · 컴파일 실패 · 타입 오류 · 검사 폴더 깨짐(종료 코드 1) · 폴더 재사용
 #            혼입 검사 ⑥ 서명 줄 — 공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄이면 실패 · 기준에 있던 커밋 · 본문 중간 언급은 통과 · 임시 브랜치 머지 커밋도 봄
 #   release  release.sh — 빌드 실패면 태그 없음 + 오류 파일을 바꾼 이슈 번호 · 성공이면 빌드 → 태그 → Release
-#   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만)
+#   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만) · 카드의 prod 충돌 표시
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
 #            모바일 선택 창(--dialog mobile) — 카드를 질문 본문에 · 선택지 4개 · 약 40자 줄바꿈 · 기존 형식 그대로
 #            prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
@@ -420,6 +420,54 @@ STUB
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/mobile/pass"
   ) || { bad "모바일 선택 창"; return; }
   PASS="$(cat "$W/mobile/pass")"
+}
+
+# prod 충돌 표시 (#282) — 실제 레포에서 prod 를 앞서 나가게 만든 뒤 카드 확인 · 가짜 gh
+t_prodconf() {
+  echo "[brief] 카드의 prod 충돌 표시 (#282)"
+  mkrepo pc || { bad "prod 충돌 시험 레포 준비 실패"; return; }
+  local d="$W/pc" work="$W/pc/work" stub="$W/pc/stub" sc sd sq
+  mkdir -p "$stub"
+  branch "$work" issue/50-x prod docs/a.md "#50 문서 변경" || { bad "시험 브랜치 준비 실패"; return; }
+  branch "$work" issue/51-y prod frontend/src/main.ts "#51 화면 변경" || { bad "시험 브랜치 준비 실패"; return; }
+  branch "$work" issue/53-q prod docs/a.md "#53 문서 변경" || { bad "시험 브랜치 준비 실패"; return; }
+  sc="$(git -C "$work" rev-parse origin/issue/50-x)"; sd="$(git -C "$work" rev-parse origin/issue/51-y)"; sq="$(git -C "$work" rev-parse origin/issue/53-q)"
+  # prod 가 먼저 앞서 나감 — 50 · 53 과 같은 파일의 같은 자리를 다르게 고침
+  ( cd "$work" && git checkout -q prod && echo "// prod 먼저" >> docs/a.md && git add -A && git commit -qm "#49 prod 먼저" && git push -q origin prod ) || { bad "prod 앞서가기 실패"; return; }
+  cat > "$stub/gh" <<STUBEOF
+#!/usr/bin/env bash
+pr() { # pr <대상> <번호> <머리> <SHA> <mergeable>
+  printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev1\ndate=12/14\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/a.md\n' "\$1" "\$2" "\$2" "\$3" "\$4" "\$5" "\$2"
+}
+case "\$1 \$2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api graphql")
+    case "\$*" in
+      *pullRequests*)
+        pr prod 50 issue/50-x $sc MERGEABLE
+        pr prod 51 issue/51-y $sd MERGEABLE
+        pr prod 52 issue/52-z cccccccccccccccccccccccccccccccccccccccc MERGEABLE
+        pr qa 53 issue/53-q $sq MERGEABLE ;;
+    esac ;;
+  "pr diff") exit 0 ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+  chmod +x "$stub/gh"
+  (
+    cd "$work" || exit 1
+    git config url."$d/origin.git".insteadOf https://github.com/test/sample.git
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    check "정상 — 충돌 없는 prod PR 은 prod 충돌 줄이 없고 승인 권장" 0 "🟢 승인 권장" "prod 충돌" -- bash scripts/review.sh brief prod pr:51 --dialog mobile
+    check "예외 — 충돌하는 prod PR: ⚠ prod 충돌 · 승인 권장 아님" 0 "⚠ prod 충돌" "승인 권장" -- bash scripts/review.sh brief prod pr:50 --dialog mobile
+    printf '%s' "$OUT" | grep -qF "3.15-5" && printf '%s' "$OUT" | grep -qF "🔴 보류" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
+    check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog mobile
+    check "qa PR — 충돌 예고만(🟡) · 보류 아님" 0 "⚠ prod 충돌 예상" "🔴" -- bash scripts/review.sh brief qa pr:53 --dialog mobile
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
+  ) || { bad "prod 충돌 표시"; return; }
+  PASS="$(cat "$d/pass")"
 }
 
 # ============================================================ wiki
@@ -1150,7 +1198,7 @@ fi
 case "$WHAT" in all|judge) t_judge ;; esac
 case "$WHAT" in all|check) t_check; t_mix ;; esac
 case "$WHAT" in all|release) t_release ;; esac
-case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_mobile ;; esac
+case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_mobile; before=$FAIL; t_prodconf ;; esac
 case "$WHAT" in all|wiki) t_wiki ;; esac
 case "$WHAT" in all|issues) before=$FAIL; t_issues ;; esac
 case "$WHAT" in all|conflict) before=$FAIL; t_conflict ;; esac
