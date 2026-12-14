@@ -620,12 +620,29 @@ t_issues() {
     blob="$(echo c | git hash-object -w --stdin)"
     for b in dev qa; do rm -f "$work/.git/idx-$b"; GIT_INDEX_FILE="$work/.git/idx-$b" git read-tree "origin/$b" && GIT_INDEX_FILE="$work/.git/idx-$b" git update-index --add --cacheinfo "100644,$blob,docs/c.md"; done
     t_dev="$(GIT_INDEX_FILE="$work/.git/idx-dev" git write-tree)"; t_qa="$(GIT_INDEX_FILE="$work/.git/idx-qa" git write-tree)"; rm -f "$work/.git/idx-dev" "$work/.git/idx-qa"
-    c1="$(git commit-tree "$t_dev" -p "$dev0" -m "#30 c 파일")"; c2="$(git commit-tree "$t_dev" -p "$c1" -m "#32 d")"
+    blob2="$(printf 'c
+d
+' | git hash-object -w --stdin)"; rm -f "$work/.git/idx-dev"; GIT_INDEX_FILE="$work/.git/idx-dev" git read-tree "origin/dev" && GIT_INDEX_FILE="$work/.git/idx-dev" git update-index --add --cacheinfo "100644,$blob2,docs/c.md"
+    t_dev2="$(GIT_INDEX_FILE="$work/.git/idx-dev" git write-tree)"; rm -f "$work/.git/idx-dev"
+    c1="$(git commit-tree "$t_dev" -p "$dev0" -m "#30 c 파일")"; c1b="$(git commit-tree "$t_dev" -p "$c1" -m "#32 d")"; c2="$(git commit-tree "$t_dev2" -p "$c1b" -m "#50 같은 파일에 d 추가")"
     q1="$(git commit-tree "$t_qa" -p "$qa0" -m "#40 이관 — c 파일")"; q2="$(git commit-tree "$t_qa" -p "$q1" -m "#41 메모 (#32 포함)")"
-    git update-ref refs/remotes/origin/dev "$c2"; git update-ref refs/remotes/origin/qa "$q2"
-    row 30 open dev1 dev1 "$now" "$today" "" "내용만 옮겨진 일" >> "$stub/issues.tsv"; row 32 open dev1 dev1 "$now" "$today" "" "언급된 일" >> "$stub/issues.tsv"
-    check "status — (#290 보완) #30: 커밋은 qa 에 없지만 바꾼 파일 내용이 dev 와 같음 → 확인 필요 · 「qa PR 만들기」 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — 커밋은 qa 에 없지만 바꾼 파일 1개의 내용이 dev 와 같음" "qa PR 만들기" -- $R $I status 30
+    # #31 — 실제 레포(#215)와 같은 모양: 이슈 커밋 a 는 qa 에 들어 있고(s1) b 는 dev 에만 있는데, qa 에는 다른 이슈(#42)가 같은 파일을 더 고침 → b 는 거꾸로 적용도 안 됨
+    mktree() { local ix="$work/.git/idx-t" bb; bb="$(printf '%s' "$3" | git hash-object -w --stdin)"; rm -f "$ix"; GIT_INDEX_FILE="$ix" git read-tree "$1" && GIT_INDEX_FILE="$ix" git update-index --add --cacheinfo "100644,$bb,$2" && GIT_INDEX_FILE="$ix" git write-tree; rm -f "$ix"; }
+    s1="$(git commit-tree "$(mktree "$q2" docs/d.md $'x
+')" -p "$q2" -m "#31 a")"
+    q3="$(git commit-tree "$(mktree "$s1" docs/d.md $'w
+x
+')" -p "$s1" -m "#42 같은 파일을 더 고침")"
+    dm="$(git commit-tree "$(mktree "$c2" docs/d.md $'x
+')" -p "$c2" -p "$s1" -m "Merge s1")"
+    cm="$(git commit-tree "$(mktree "$dm" docs/d.md $'x
+y
+')" -p "$dm" -m "#31 b")"
+    git update-ref refs/remotes/origin/dev "$cm"; git update-ref refs/remotes/origin/qa "$q3"
+    row 30 open dev1 dev1 "$now" "$today" "" "내용만 옮겨진 일" >> "$stub/issues.tsv"; row 32 open dev1 dev1 "$now" "$today" "" "언급된 일" >> "$stub/issues.tsv"; row 31 open dev1 dev1 "$now" "$today" "" "일부만 옮겨진 일" >> "$stub/issues.tsv"
+    check "status — (#290 보완) #30: 커밋은 qa 에 없지만 변경 내용이 qa 에 이미 있음(그 뒤 dev 에서 다른 이슈 #50 이 같은 파일을 더 고쳐 파일 전체는 다름 — 실제 레포 모양) → 확인 필요 · 「qa PR 만들기」 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — 커밋은 qa 에 없지만 그 이슈 커밋 1개의 변경 내용이 qa 에 이미 들어 있음" "qa PR 만들기" -- $R $I status 30
     check "status — (#290 보완) #32: 다른 이슈(#41) 커밋이 번호를 언급 → 확인 필요 · 행동 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — #41 커밋이 #32 을 언급)" "qa PR 만들기" -- $R $I status 32
+    check "status — (#290 재작업 · 실제 #215 모양) #31: 일부 커밋은 qa 에 있고 나머지는 없는데 qa 에 같은 파일을 고친 다른 이슈(#42) 커밋이 있음 → 확인 필요 · 행동 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — 이 이슈 커밋 일부는 qa 에 있고 나머지 1개는 없는데, qa 에는 같은 파일을 고친 다른 이슈 커밋(#42)이 있어" "qa PR 만들기" -- $R $I status 31
     check "status — (#290 보완) 영향 없는 이슈 #3(dev 만 · 파일 없음)은 그대로 qa 선택 창" 0 "다음: qa 선택 창 (PR #31)" "확인 필요" -- $R $I status 3
     git update-ref refs/remotes/origin/dev "$dev0"; git update-ref refs/remotes/origin/qa "$qa0"; cp "$stub/issues.bak" "$stub/issues.tsv"
     check "status — 개발자 dev1 은 조회 범위 안만 (#6 · #2 담당 아님 → #1 · #2 만 생성자)" 0 "요청자 dev1(개발자)" "#6 " -- env STUB_ME=dev1 $I status

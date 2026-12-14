@@ -351,14 +351,33 @@ status)
     [ "$(col "$1" 6)" = true ] && t="$t 보류"
     printf '%s' "${t# }"
   }
-  # 커밋은 <대상> 에 없지만 그 이슈 커밋(제목 「#번호 …」 · dev · qa · prod)이 바꾼 파일의 내용이 <앞 단계> 와 <대상> 에서 같으면 안내 문구를 출력하고 0 (다른 이슈가 변경을 옮긴 경우 등 — 행동 지시를 내지 않음)
+  # 커밋 기준으로 대상 단계 반영 여부를 확정 못 하는 경우 — 안내 문구를 출력하고 0 (행동 지시를 내지 않음). 이슈 커밋 = 제목 「#번호 …」 인 dev · qa · prod 의 비머지 커밋
+  #   A) 대상에 없는 이슈 커밋의 변경이 대상에 이미 들어 있음 — 그 변경(c^..c)을 대상 트리에 거꾸로 적용할 수 있는지 git apply --reverse --check 로 본다(되면 변경 이후 모양이 대상에 있다는 뜻)
+  #   B) 이슈 커밋 일부는 대상에 있는데 나머지는 없고, 대상에 그 파일을 고친 다른 이슈 커밋이 있음(그 커밋이 없는 쪽 변경을 옮겼는지 알 수 없음 — 같은 자리가 다시 고쳐져 A 가 안 될 때)
+  #   처음 반영하려는 이슈(대상에 이슈 커밋이 하나도 없음)는 해당 없음 → 기존대로 PR 안내
   same_content() {   # same_content <번호> <앞 단계> <대상>
-    local fl=() cnt
-    git rev-parse --verify --quiet "origin/$2" >/dev/null && git rev-parse --verify --quiet "origin/$3" >/dev/null || return 1
-    mapfile -t fl < <(git log --no-merges --name-only --format= -E --grep="^#$1( |\$)" "${SB[@]}" 2>/dev/null | sort -u | grep .)
-    [ "${#fl[@]}" -gt 0 ] || return 1
-    git diff --quiet "origin/$2" "origin/$3" -- "${fl[@]}" 2>/dev/null || return 1
-    printf '확인 필요(커밋 기준 판정 불가 — 커밋은 %s 에 없지만 바꾼 파일 %s개의 내용이 %s 와 같음 · 다른 이슈가 옮겼을 수 있음)' "$3" "${#fl[@]}" "$2"
+    local c cnt=0 idx="$TMP/idx-same" pf="$TMP/same.patch" miss=() present=0 files=() other="" ok=1 f
+    git rev-parse --verify --quiet "origin/$3" >/dev/null || return 1
+    while read -r c; do
+      [ -n "$c" ] || continue
+      if git merge-base --is-ancestor "$c" "origin/$3" 2>/dev/null; then present=$((present+1)); else miss+=("$c"); fi
+    done < <(git log --no-merges --format=%H -E --grep="^#$1( |\$)" "${SB[@]}" 2>/dev/null)
+    [ "${#miss[@]}" -gt 0 ] || return 1
+    rm -f "$idx"; GIT_INDEX_FILE="$idx" git read-tree "origin/$3" 2>/dev/null || ok=0
+    for c in "${miss[@]}"; do
+      [ "$ok" = 1 ] || break
+      git diff "$c^" "$c" > "$pf" 2>/dev/null; [ -s "$pf" ] || { ok=0; break; }
+      GIT_INDEX_FILE="$idx" git apply --cached --reverse --check "$pf" 2>/dev/null || ok=0
+    done
+    if [ "$ok" = 1 ]; then
+      printf '확인 필요(커밋 기준 판정 불가 — 커밋은 %s 에 없지만 그 이슈 커밋 %s개의 변경 내용이 %s 에 이미 들어 있음 · 다른 이슈가 옮겼을 수 있음)' "$3" "${#miss[@]}" "$3"; return 0
+    fi
+    [ "$present" -gt 0 ] || return 1
+    mapfile -t files < <(for c in "${miss[@]}"; do git diff-tree --no-commit-id --name-only -r "$c"; done | sort -u | grep .)
+    [ "${#files[@]}" -gt 0 ] || return 1
+    other="$(git log --no-merges --format='%s' "origin/$3" --not "${miss[@]}" -- "${files[@]}" 2>/dev/null | awk -v n="#$1" '{ if (substr($0, 1, length(n) + 1) != n " " && match($1, /^#[0-9]+$/)) { print $1; exit } }')"
+    [ -n "$other" ] || return 1
+    printf '확인 필요(커밋 기준 판정 불가 — 이 이슈 커밋 일부는 %s 에 있고 나머지 %s개는 없는데, %s 에는 같은 파일을 고친 다른 이슈 커밋(%s)이 있어 변경이 옮겨졌는지 알 수 없음)' "$3" "${#miss[@]}" "$3" "$other"
   }
   # st_one <번호> <이슈 줄> — 한 줄 출력 · 요약 재료 기록 (PROD 까지 갔거나 작업 없이 닫혔는지를 ST_PROD_OK 에)
   st_one() {
