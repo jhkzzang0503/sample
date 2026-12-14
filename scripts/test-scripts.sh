@@ -597,7 +597,7 @@ t_issues() {
 35	qa	issue/1-run	false	MERGEABLE	false
 ' > "$stub/prs.tsv"
     : > "$stub/log"; cp "$stub/issues.tsv" "$stub/issues.bak"; cp "$stub/ms.tsv" "$stub/ms.bak"
-    check "status — 번호 지정: #3 은 dev ✅ · qa ❌ → qa 선택 창 · 충돌 표시" 0 "#3 개발 반영된 일 · 담당 dev2 | dev ✅ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: qa 선택 창 (PR #31) ⚠ 충돌" "" -- $R $I status 3
+    check "status — 번호 지정: #3 은 dev ✅ · qa ❌ → qa 선택 창 · 충돌 표시" 0 "#3 개발 반영된 일 · 담당 dev2 · 열림 | dev ✅ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: qa 선택 창 (PR #31) ⚠ 충돌" "" -- $R $I status 3
     check "status — #2 qa ✅ · QAS 태그 없음 → QAS 릴리스 · 결정 대기에 표시" 0 "다음: QAS 릴리스" "" -- $R $I status 2
     printf '%s' "$OUT" | grep -qF "QAS 릴리스 대기: #2" && ok "status — 사람 결정 대기에 「QAS 릴리스 대기: #2」" || bad "status — QAS 대기 줄 이상" "$OUT"
     printf '%s' "$OUT" | grep -qF "#33 prod ← issue/2-b (이슈 #2) — 보류" && ! printf '%s' "$OUT" | grep -qF "#33 (이슈 #2) prod 선택 창" && ok "status — 보류 PR 은 열린 PR 에 「보류」 · 선택 창 대기에는 안 넣음" || bad "status — 보류 PR 표시 이상" "$OUT"
@@ -606,14 +606,28 @@ t_issues() {
     check "status — 브랜치도 커밋도 없는 #4 는 착수 전 · 초안 PR 은 열린 PR 에 「초안」" 0 "다음: 착수 전" "" -- $R $I status 4
     printf '%s' "$OUT" | grep -qF "#32 dev ← issue/4-y (이슈 #4) — 초안" && ok "status — 초안 PR 표시" || bad "status — 초안 PR 표시 이상" "$OUT"
     row 20 open dev1 dev1 "$now" "$today" "" "브랜치만 있는 일" >> "$stub/issues.tsv"
-    check "status — 이슈 브랜치만 있고 dev 에 없는 #20 → dev ❌ · 수정 중 → dev PR" 0 "#20 브랜치만 있는 일 · 담당 dev1 | dev ❌ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: 수정 중 → dev PR" "" -- $R $I status 20
+    check "status — 이슈 브랜치만 있고 dev 에 없는 #20 → dev ❌ · 수정 중 → dev PR" 0 "#20 브랜치만 있는 일 · 담당 dev1 · 열림 | dev ❌ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: 수정 중 → dev PR" "" -- $R $I status 20
     cp "$stub/issues.bak" "$stub/issues.tsv"
     check "status — 남의 #6 은 조회 범위 밖 · 없는 #999 는 확인 못 함 (종료 0)" 0 "#6 — 조회 범위 밖" "" -- env STUB_ME=dev1 $I status 6 999
     printf '%s' "$OUT" | grep -qF "#999 — 확인 못 함" && ok "status — 없는 번호는 「확인 못 함」" || bad "status — 없는 번호 안내 이상" "$OUT"
     : > "$stub/gql"
     check "status — 번호 없으면 열린 배포 마일스톤 전체 · 열린 이슈 없는 마일스톤은 안내 · 완료 처리 안내" 0 "[배포-20261208 (배포일 2026-12-08)]" "" -- $R $I status
-    printf '%s' "$OUT" | grep -qF "[배포-20261222 (배포일 2026-12-22)]" && printf '%s' "$OUT" | grep -qF "열린 이슈 없음" && printf '%s' "$OUT" | grep -qF "배포-20261208 완료 처리 (열린 이슈 1건 모두 PROD)"       && ! printf '%s' "$OUT" | grep -qE '^#(8|10) ' && ok "status — 전체: 마일스톤 3개 · 빈 마일스톤 · 배포-20261208 은 완료 처리 대기 · 닫힌 이슈 제외" || bad "status — 전체 출력 이상" "$OUT"
+    printf '%s' "$OUT" | grep -qF "[배포-20261222 (배포일 2026-12-22)]" && printf '%s' "$OUT" | grep -qF "이슈 없음" && printf '%s' "$OUT" | grep -qF "배포-20261208 완료 처리 (이슈 3건 모두 PROD 또는 작업 없이 닫힘)"       && ok "status — 전체: 마일스톤 3개 · 빈 마일스톤 · 배포-20261208 은 완료 처리 대기" || bad "status — 전체 출력 이상" "$OUT"
+    printf '%s' "$OUT" | grep -qF "#10 자동으로 닫힌 일 · 담당 dev2 · 닫힘 | dev ✅ | qa ✅ | QAS - | prod ✅ | PROD PROD-20261208-01 | 다음: 배포 완료 처리(이미 닫힘)"       && printf '%s' "$OUT" | grep -qF "#8 완료 처리된 일 · 담당 dev2 · 닫힘 | dev ❌ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: 닫힘(작업 없음)"       && ok "status — (#290 보완) 마일스톤의 닫힌 이슈도 포함 · 열림/닫힘 표시 · 닫힌 #10 은 PROD 완료 · 닫힌 #8 은 작업 없음" || bad "status — 닫힌 이슈 표시 이상" "$OUT"
     [ "$(wc -l < "$stub/gql")" = 1 ] && cmp -s "$stub/issues.tsv" "$stub/issues.bak" && [ ! -s "$stub/log" ] && ok "status — 열린 PR 은 한 번만 조회 · 쓰기(PATCH · 댓글) 없음" || bad "status — PR 조회 횟수 또는 쓰기 이상" "$(cat "$stub/gql" "$stub/log")"
+    # 커밋 기준으로 판정 못 하는 경우(#290 보완) — dev 에만 커밋 · qa 에는 다른 이슈 커밋이 같은 파일 내용(#30) 또는 번호 언급(#32). 시험 뒤 원래 ref 로 되돌림
+    dev0="$(git rev-parse refs/remotes/origin/dev)"; qa0="$(git rev-parse refs/remotes/origin/qa)"
+    blob="$(echo c | git hash-object -w --stdin)"
+    for b in dev qa; do rm -f "$work/.git/idx-$b"; GIT_INDEX_FILE="$work/.git/idx-$b" git read-tree "origin/$b" && GIT_INDEX_FILE="$work/.git/idx-$b" git update-index --add --cacheinfo "100644,$blob,docs/c.md"; done
+    t_dev="$(GIT_INDEX_FILE="$work/.git/idx-dev" git write-tree)"; t_qa="$(GIT_INDEX_FILE="$work/.git/idx-qa" git write-tree)"; rm -f "$work/.git/idx-dev" "$work/.git/idx-qa"
+    c1="$(git commit-tree "$t_dev" -p "$dev0" -m "#30 c 파일")"; c2="$(git commit-tree "$t_dev" -p "$c1" -m "#32 d")"
+    q1="$(git commit-tree "$t_qa" -p "$qa0" -m "#40 이관 — c 파일")"; q2="$(git commit-tree "$t_qa" -p "$q1" -m "#41 메모 (#32 포함)")"
+    git update-ref refs/remotes/origin/dev "$c2"; git update-ref refs/remotes/origin/qa "$q2"
+    row 30 open dev1 dev1 "$now" "$today" "" "내용만 옮겨진 일" >> "$stub/issues.tsv"; row 32 open dev1 dev1 "$now" "$today" "" "언급된 일" >> "$stub/issues.tsv"
+    check "status — (#290 보완) #30: 커밋은 qa 에 없지만 바꾼 파일 내용이 dev 와 같음 → 확인 필요 · 「qa PR 만들기」 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — 커밋은 qa 에 없지만 바꾼 파일 1개의 내용이 dev 와 같음" "qa PR 만들기" -- $R $I status 30
+    check "status — (#290 보완) #32: 다른 이슈(#41) 커밋이 번호를 언급 → 확인 필요 · 행동 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — #41 커밋이 #32 을 언급)" "qa PR 만들기" -- $R $I status 32
+    check "status — (#290 보완) 영향 없는 이슈 #3(dev 만 · 파일 없음)은 그대로 qa 선택 창" 0 "다음: qa 선택 창 (PR #31)" "확인 필요" -- $R $I status 3
+    git update-ref refs/remotes/origin/dev "$dev0"; git update-ref refs/remotes/origin/qa "$qa0"; cp "$stub/issues.bak" "$stub/issues.tsv"
     check "status — 개발자 dev1 은 조회 범위 안만 (#6 · #2 담당 아님 → #1 · #2 만 생성자)" 0 "요청자 dev1(개발자)" "#6 " -- env STUB_ME=dev1 $I status
     check "status — 열린 PR 을 못 읽어도 끝남(종료 0) · 「확인 못 함」 표시" 0 "열린 PR 을 읽지 못함(확인 못 함)" "" -- env STUB_PRS_FAIL=1 $R $I status 3
     check "status — 이슈 목록을 못 읽으면 「확인 못 함」으로 끝남(종료 0)" 0 "확인 못 함 — GitHub 에서 이슈 · 마일스톤을 읽지 못했습니다" "다음:" -- env STUB_ISSUES_FAIL=1 $R $I status
