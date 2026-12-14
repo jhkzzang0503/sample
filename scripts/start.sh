@@ -316,11 +316,11 @@ if [ "$MODE" = next ]; then
 3. 끝나면 AGENTS 9번 형식으로 원래 세션에 보고하고 멈춘다(커밋 해시 · 브랜치 · 확인한 명령과 결과)." ;;
     dev)
       T="dev 반영 — dev PR · dev 머지 · qa PR"
-      S3="- 수정 · 커밋 · push 끝. dev 반영 단계 — dev PR · dev 머지 · qa PR(올리기만) 까지."
-      S4="1. \`bash scripts/issues.sh can-work $N\` 로 담당을 확인한다(지침 3.2).
+      S3="- 수정 · 로컬 커밋 끝(push 는 아직일 수 있음). dev 반영 단계 — push 확인 · dev PR · dev 머지 · qa PR(올리기만) 까지."
+      S4="1. \`bash scripts/issues.sh can-work $N\` 로 담당을 확인한다(지침 3.2). 이슈 브랜치가 아직 push 전이면 먼저 push 한다.
 2. \`bash scripts/pr.sh $NB $N dev --merge\` — 검사 실패 · 충돌이면 우회하지 않고 출력 그대로 보고하고 멈춘다(충돌은 지침 3.15).
 3. dev 머지가 끝나면 \`bash scripts/pr.sh $NB $N qa\` 로 qa PR 을 올리기만 한다(\`--merge\` 없음). qa 승인 · 머지는 릴리스 담당이 브리핑 선택 창에서 고른 것만 — 하지 않는다.
-4. 단계마다 커밋 해시 · 브랜치 · PR 번호를 원래 세션에 보고하고 멈춘다." ;;
+4. dev 머지 · qa PR 까지 마친 뒤 커밋 해시 · 브랜치 · PR 번호를 한 번에 원래 세션에 보고하고 멈춘다(중간 보고 없음 — 실패 · 충돌이면 그 자리에서 보고)." ;;
     prod-pr)
       T="prod PR — qa 머지 뒤"
       S3="- qa 승인 · 머지 완료(릴리스 담당). prod PR 올리기 단계."

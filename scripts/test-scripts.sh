@@ -975,7 +975,7 @@ FAKE
     for k in "pr.sh issue/5-validate 5 dev --merge" "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "질문 · 보고는 원래 세션(abc12345)으로" "서명 줄(공동 작성자" "원래 세션의 지시 대기" "이 스크립트는 보내지 않음"; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "next dev 메시지에 「$k」" || bad "next dev 메시지에 「$k」 없음" "$OUT"
     done
-    sed -n '/^## 3\. 현재 상태/,/^## 5\./p' "$HF5" | grep -qF "dev PR · dev 머지 · qa PR(올리기만)" && sed -n '/^## 4\. 다음 할 일/,/^## 5\./p' "$HF5" | grep -qF "can-work 5"       && ok "next dev — 작업지시서 3장 · 4장이 단계 문구로 바뀜" || bad "작업지시서 3 · 4장이 안 바뀜" "$(cat "$HF5")"
+    sed -n '/^## 3\. 현재 상태/,/^## 5\./p' "$HF5" | grep -qF "수정 · 로컬 커밋 끝" && sed -n '/^## 4\. 다음 할 일/,/^## 5\./p' "$HF5" | grep -qF "한 번에 원래 세션에 보고" && sed -n '/^## 4\. 다음 할 일/,/^## 5\./p' "$HF5" | grep -qF "can-work 5"       && ok "next dev — 작업지시서 3장 · 4장이 단계 문구로 바뀜" || bad "작업지시서 3 · 4장이 안 바뀜" "$(cat "$HF5")"
     grep -qF "## 인계 블록 (자동 생성" "$HF5" && grep -qF "## 5. 이 문서 갱신" "$HF5" && grep -qF "## 6. 병렬 후보" "$HF5" && ok "next — 3 · 4장 밖(인계 블록 · 5 · 6장)은 그대로" || bad "3 · 4장 밖이 바뀜" "$(cat "$HF5")"
     # 경계 — 같은 단계 두 번이면 같은 결과 · --note 없이도 동작 · --note 는 3장에 한 줄
     NA="$(cat "$HF5")"; bash scripts/start.sh next 5 dev >/dev/null 2>&1
