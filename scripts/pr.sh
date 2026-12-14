@@ -194,6 +194,29 @@ else
 fi
 echo "$(gh_ pr view "$PRN" --json url --jq .url)"
 
+# GitHub 판정 확인 (#286) — 사전 확인(merge-tree)은 깨끗한데 GitHub 가 CONFLICTING 이면 바로 알린다(qa · prod 사이 공통 조상이 여럿일 때 어긋남)
+# qa 는 아래 빌드 확인 단계가 같은 판정을 보므로 건너뜀. 맞으면(MERGEABLE) 출력 없음 · 늦으면 잠깐 기다려 다시 묻고 · 끝내 모르면 「판정 못 함」.
+if [ "$TGT" != qa ]; then
+  mg=""
+  for _ in $(seq 1 "${PR_JUDGE_TRIES:-10}"); do
+    mg="$(gh_ pr view "$PRN" --json mergeable --jq .mergeable 2>/dev/null)"
+    [ "$mg" = UNKNOWN ] || [ -z "$mg" ] || break; sleep "${PR_JUDGE_SLEEP:-2}"
+  done
+  case "$mg" in
+    MERGEABLE) ;;
+    CONFLICTING)
+      note "PR #$PRN ($SRC → $TGT) GitHub 판정: 충돌 — 사전 확인과 다름 · PR 은 그대로 둠"
+      echo "GitHub 판정: PR #$PRN 이 $TGT 와 충돌(CONFLICTING) — 사전 확인(git merge-tree)은 충돌 없음이었으나 GitHub 는 충돌로 봄(공통 조상이 여럿일 때 어긋날 수 있음). PR 은 그대로 두고 멈춤" >&2
+      if [ "$TGT" = prod ]; then
+        echo "  다음: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod PR 다시 (지침 3.15-5)" >&2
+      else
+        echo "  다음: bash scripts/conflict-merge.sh $N $TGT — 임시 브랜치 conflict/$N-$TGT 에서 풀고 다시 (지침 3.15 · 상대 이슈는 issues.sh overlap $N)" >&2
+      fi
+      exit 1 ;;
+    *) echo "GitHub 판정: 못 함(${mg:-응답 없음}) — 사전 확인 결과만 믿음 · PR 화면의 충돌 표시를 직접 확인" >&2 ;;
+  esac
+fi
+
 if [ "$TGT" = qa ]; then
   mg=""
   for _ in $(seq 1 30); do mg="$(gh_ pr view "$PRN" --json mergeable --jq .mergeable)"; [ "$mg" = UNKNOWN ] || [ -z "$mg" ] || break; sleep 2; done

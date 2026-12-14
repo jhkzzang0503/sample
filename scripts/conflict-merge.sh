@@ -65,7 +65,7 @@ unmerged() { git -C "$DIR" diff --name-only --diff-filter=U; }
 if [ "$MODE" = abort ]; then
   [ -d "$DIR" ] || die "작업 폴더가 없습니다: $DIR — 취소할 것이 없음"
   git -C "$DIR" merge --abort 2>/dev/null || true
-  git worktree remove --force "$DIR" 2>/dev/null || die "작업 폴더를 지우지 못했습니다: $DIR" 2
+  git worktree remove --force "$DIR" 2>/dev/null || die "작업 폴더를 지우지 못했습니다: $DIR — 셸 · 편집기의 작업 위치가 그 폴더 안이면 나와서 같은 명령을 다시 (Windows 는 쓰는 중인 폴더를 못 지움)" 2
   rmdir "$(dirname "$DIR")" 2>/dev/null || true
   echo "머지 취소 · 작업 폴더 정리: $DIR (브랜치 $CB 는 그대로 — 필요 없으면 직접 지움)"
   exit 0
@@ -141,7 +141,7 @@ fi
 git -C "$DIR" push --quiet -u origin "$CB" 2>&1 | sed 's/^/  /' >&2
 [ "${PIPESTATUS[0]}" = 0 ] || die "push 실패: $CB" 2
 echo "push: $CB"
-git worktree remove "$DIR" 2>/dev/null || die "작업 폴더를 지우지 못했습니다: $DIR — PR 전에 지워야 합니다 (#100)" 2
+git worktree remove "$DIR" 2>/dev/null || die "작업 폴더를 지우지 못했습니다: $DIR — 머지 커밋 · push 는 이미 끝났습니다. 셸 · 편집기의 작업 위치가 그 폴더 안이면 나와서(원래 이슈 작업 폴더에서) 같은 명령을 다시 — PR 전에 지워야 합니다 (#100)" 2
 rmdir "$(dirname "$DIR")" 2>/dev/null || true
 echo "작업 폴더 정리: $DIR"
 [ -n "$IB" ] || IB="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$N-*" | head -1)"
