@@ -947,6 +947,40 @@ FAKE
     touch "$stub/failbody"
     check "GitHub 조회 실패 — (회귀 #208) 멈추지 않고 「확인하지 못함」" 0 "## 이슈 본문 (원문) — 확인하지 못함" "" -- bash scripts/start.sh open 5 --new
     rm -f "$stub/failbody"
+    # PC 별 로컬 설정 local.env (#291) — 임시 폴더(WORKTREE_DIR)에만 만든다 · 실제 ax-wt/local.env 는 건드리지 않음
+    local LE="$W/handoff/wt/local.env" o1 o2 o3 o4 baseline
+    baseline="$(bash scripts/start.sh open 5 --new 2>&1)"
+    printf '%s' "$baseline" | grep -qF "이 PC 에서 여는 방법" && bad "(경계 #291) local.env 가 없는데 「여는 방법」 줄이 나옴" "$baseline" || ok "(경계 #291) local.env 가 없으면 「여는 방법」 줄 없음"
+    printf '%s' "$baseline" | grep -qF "원래 세션 ID: <원래 세션 ID — 이 지시를 주는 세션이 채움>" && ok "(경계 #291) local.env 가 없으면 --from 없을 때 자리표시 그대로" || bad "(경계 #291) 자리표시가 아님" "$baseline"
+    printf 'ORIGIN_SESSION=sess-local1
+ISSUE_SESSION_OPEN=app
+ISSUE_SESSION_MODEL=model-x
+' > "$LE"
+    o1="$(bash scripts/start.sh open 5 --new 2>&1)"
+    printf '%s' "$o1" | grep -qF "원래 세션 ID: sess-local1" && ok "(정상 #291) --from 없이 local.env 의 ORIGIN_SESSION 이 첫 지시에" || bad "(정상 #291) ORIGIN_SESSION 채움 실패" "$o1"
+    [ "$(printf '%s
+' "$o1" | tail -1)" = "이 PC 에서 여는 방법: 앱의 세션 만들기 기능으로 연다 (터미널 창 열기는 쓰지 않음) · 이슈 세션 모델 model-x" ] && ok "(정상 #291) 출력 끝에 「이 PC 에서 여는 방법」 한 줄(app · 모델)" || bad "(정상 #291) 여는 방법 줄 이상" "$(printf '%s
+' "$o1" | tail -3)"
+    o2="$(bash scripts/start.sh open 5 --new --from arg-sess9 2>&1)"
+    printf '%s' "$o2" | grep -qF "원래 세션 ID: arg-sess9" && ! printf '%s' "$o2" | grep -qF "sess-local1" && ok "(예외 #291) --from 인자가 local.env 보다 우선" || bad "(예외 #291) --from 우선 아님" "$o2"
+    printf 'ORIGIN_SESSION=a b!
+ISSUE_SESSION_OPEN=bogus
+FOO=1
+ISSUE_SESSION_MODEL=m1
+' > "$LE"
+    o3="$(bash scripts/start.sh open 5 --new 2>&1)"; local rc3=$?
+    for k in "ORIGIN_SESSION 값이 원래 세션 ID 형식" "ISSUE_SESSION_OPEN 은 app · wt · manual" "모르는 키 「FOO」"; do
+      printf '%s' "$o3" | grep -qF -- "$k" && ok "(예외 #291) 잘못된 값 · 모르는 키 무시 안내 「$k」" || bad "(예외 #291) 안내 없음 「$k」" "$o3"
+    done
+    printf '%s' "$o3" | grep -qF "원래 세션 ID: <원래 세션 ID" && [ "$rc3" = 0 ] && [ "$(printf '%s
+' "$o3" | tail -1)" = "이 PC 에서 여는 방법: (ISSUE_SESSION_OPEN 없음 — 지침 3.16-1 순서대로) · 이슈 세션 모델 m1" ] && ok "(예외 #291) 잘못된 값은 쓰지 않고 멈추지도 않음 · 유효한 모델만 반영" || bad "(예외 #291) 잘못된 값 처리 이상" "$o3"
+    printf 'ISSUE_SESSION_OPEN=wt
+' > "$LE"
+    o4="$(bash scripts/start.sh open 5 2>&1)"
+    [ "$(printf '%s
+' "$o4" | tail -1)" = "이 PC 에서 여는 방법: 새 터미널 창에서 자동 진행으로 연다" ] && ok "(정상 #291) open(이어서) 끝에도 여는 방법 한 줄(wt · 모델 없음)" || bad "(정상 #291) open 끝 줄 이상" "$(printf '%s
+' "$o4" | tail -3)"
+    rm -f "$LE"
     mv scripts/issues.sh "$W/handoff/issues.sh.bak"
     check "issues.sh 가 없으면 — (회귀 #208) 겹침만 「확인하지 못함」 · 멈추지 않음" 0 "scripts/issues.sh 가 이 브랜치에 없음" "" -- bash scripts/start.sh open 5 --new
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/handoff/pass"

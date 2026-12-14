@@ -11,8 +11,8 @@
 #                                                                             이슈를 만들고 시작 (본문은 3.1 형식)
 #   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
 #   --assignee <로그인|none>  new 의 담당자(필수 · 지침 3.1) — 레포 멤버(담당 가능자)만 · 담당 없이는 none(「미지정」)
-#   --from <ID>     원래 세션 ID — 작업지시서 2장 · 첫 지시에 넣는다(이슈 세션의 질문 · 보고가 갈 곳).
-#                   안 주면 자리표시를 출력하고, 세션을 만드는 AI 가 채운다
+#   --from <ID>     원래 세션 ID — 작업지시서 2장 · 첫 지시에 넣는다(이슈 세션의 질문 · 보고가 갈 곳). 안 주면 <WT_ROOT>/local.env 의 ORIGIN_SESSION(#291).
+#                   그것도 없으면 자리표시를 출력하고, 세션을 만드는 AI 가 채운다
 #   --no-worktree   작업 폴더를 만들지 않고 이 폴더에서 브랜치로 바꿈 (미커밋 변경이 있으면 멈춤)
 #   --dry-run       GitHub · git 을 바꾸지 않음 — 만들 이름 · 위치만 출력
 #   첫 지시 · 작업지시서에는 「인계 블록」이 자동으로 들어간다 (#208 · 지침 3.16-2) — 목적 · 현재 상태(담당자 · 마일스톤 · 진행 단계) · 범위 ·
@@ -72,6 +72,40 @@ COMMON="$(git rev-parse --path-format=absolute --git-common-dir)" || die "git �
 MAIN="$(cd "$(dirname "$COMMON")" && pwd)"            # 원래 레포 폴더 (worktree 안에서 실행해도 같음)
 WTBASE="${WORKTREE_DIR:-$(dirname "$MAIN")/ax-wt}"
 winpath() { cygpath -w "$1" 2>/dev/null || printf '%s' "$1"; }
+
+# PC 별 로컬 설정 <WT_ROOT>/local.env (레포 밖 · 값은 레포에 적지 않음 · #291) — source 하지 않고 줄마다 읽는다.
+# 키: ORIGIN_SESSION(원래 세션 ID) · ISSUE_SESSION_OPEN(app · wt · manual) · ISSUE_SESSION_MODEL. 없는 파일 · 모르는 키 · 잘못된 값은 무시(안내만).
+LOCAL_ENV="$WTBASE/local.env"; L_ORIGIN="" L_OPEN="" L_MODEL=""
+load_local_env() {
+  [ -f "$LOCAL_ENV" ] || return 0
+  local line k v
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in ''|'#'*) continue ;; esac
+    k="${line%%=*}"; v="${line#*=}"; k="${k//[[:space:]]/}"
+    [ "$k" != "$line" ] || { echo "주의: local.env 에서 「KEY=값」 모양이 아닌 줄을 무시했습니다" >&2; continue; }
+    v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; v="${v#\"}"; v="${v%\"}"; v="${v#\'}"; v="${v%\'}"
+    case "$k" in
+      ORIGIN_SESSION) [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] && L_ORIGIN="$v" || echo "주의: local.env 의 ORIGIN_SESSION 값이 원래 세션 ID 형식(영문 · 숫자 · . _ : - · 4~128자)이 아니라 무시했습니다" >&2 ;;
+      ISSUE_SESSION_OPEN) case "$v" in app|wt|manual) L_OPEN="$v" ;; *) echo "주의: local.env 의 ISSUE_SESSION_OPEN 은 app · wt · manual 중 하나여야 해서 무시했습니다" >&2 ;; esac ;;
+      ISSUE_SESSION_MODEL) [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$ ]] && L_MODEL="$v" || echo "주의: local.env 의 ISSUE_SESSION_MODEL 값이 올바르지 않아 무시했습니다" >&2 ;;
+      *) echo "주의: local.env 의 모르는 키 「$k」 를 무시했습니다 (ORIGIN_SESSION · ISSUE_SESSION_OPEN · ISSUE_SESSION_MODEL)" >&2 ;;
+    esac
+  done < "$LOCAL_ENV"
+}
+load_local_env
+[ -n "$FROM" ] || FROM="$L_ORIGIN"      # --from 인자가 있으면 인자가 이김
+# 출력 끝 한 줄 — 파일에 여는 방법 · 모델이 없으면 아무것도 내지 않는다(파일이 없으면 지금과 같음)
+print_local_hint() {
+  [ -n "$L_OPEN$L_MODEL" ] || return 0
+  local how=""
+  case "$L_OPEN" in
+    app) how="앱의 세션 만들기 기능으로 연다 (터미널 창 열기는 쓰지 않음)" ;;
+    wt) how="새 터미널 창에서 자동 진행으로 연다" ;;
+    manual) how="첫 지시를 사람에게 보여 주고 사람이 그 작업 폴더에서 직접 연다" ;;
+  esac
+  echo "이 PC 에서 여는 방법: ${how:-(ISSUE_SESSION_OPEN 없음 — 지침 3.16-1 순서대로)}${L_MODEL:+ · 이슈 세션 모델 $L_MODEL}"
+}
 
 # 원래 레포 폴더를 최신 origin/prod 로 맞춘다 — 이슈 세션이 거기서 읽는 AGENTS.md · 지침이 옛것이 아니게 (#101).
 # prod 브랜치 · 추적 파일 미커밋 변경 없음 · fast-forward 가능할 때만. 아니면 바꾸지 않고 경고만(진행은 계속). 추적 안 된 파일은 그대로.
@@ -273,6 +307,7 @@ if [ "$MODE" = open ]; then
     echo "  「아래 작업지시서 원문(3장 · 4장 갱신분 포함)의 4장 「다음 할 일」을 진행해. 질문 · 보고는 원래 세션($FROMV)으로.」"
     print_handoff "  "
   fi
+  print_local_hint
   exit 0
 fi
 
@@ -346,4 +381,5 @@ else write_handoff "작업 시작. 아직 변경 없음."; fi
 echo
 print_first "$DIR" "$N" "새 이슈 세션에 줄 첫 지시 (#$N):" "아래 작업지시서 원문의 4장 「다음 할 일」을 진행해."
 echo "이어서 지시할 때: bash scripts/start.sh open $N (새 세션으로: open $N --new)"
+print_local_hint
 exit 0
