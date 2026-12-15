@@ -321,7 +321,7 @@ if [ "$MODE" = next ]; then
   QA3="3. dev 머지가 끝나면 \`bash scripts/pr.sh $NB $N qa\` 로 qa PR 을 올리기만 한다(\`--merge\` 없음). qa 승인 · 머지는 릴리스 담당이 브리핑 선택 창에서 고른 것만 — 하지 않는다."
   CLOSE3="3. 원래 세션이 배포 완료 처리(지침 3.14) 전에 이 세션을 닫는다. 이슈에 다시 일이 생기면 \`start.sh open $N --new\` 로 새 세션을 연다."
   if [ "$TOOLCHG" = 1 ]; then
-    QA3="3. 이 이슈는 AI 도구 변경(지침 3.4-7)이다 — dev 머지가 끝나면 \`bash scripts/pr.sh $NB $N qa+prod --tests \"<바꾼 묶음별 시험 결과>\"\` 로 qa · prod PR 을 함께 올리기만 한다(QAS · PROD 릴리스 없음 · \`--merge\` 없음 · scripts/ 를 바꿨으면 --tests 필수). qa + prod 승인 · 머지는 릴리스 담당이 카드 한 장에서 고른 것만 — 하지 않는다."
+    QA3="3. 이 이슈는 AI 도구 변경(지침 3.4-7)이다 — dev 머지가 끝나면 \`bash scripts/pr.sh $NB $N qa+prod\` 로 qa · prod PR 을 함께 올리기만 한다(QAS · PROD 릴리스 없음 · \`--merge\` 없음 · scripts/ 를 바꿨으면 도구가 바꾼 묶음 시험을 직접 돌려 PR 본문에 「스크립트 시험: … 새 실패 K …」 줄을 씀 · 새 실패 0 이 prod 머지 조건 · 손으로 쓴 결과는 받지 않음). qa + prod 승인 · 머지는 릴리스 담당이 카드 한 장에서 고른 것만 — 하지 않는다."
     CLOSE3="3. 원래 세션이 \`issues.sh tool-done $N\`(AI 도구 변경 완료 처리 · 지침 3.14-7)으로 닫고 이 세션을 닫는다. 이슈에 다시 일이 생기면 \`start.sh open $N --new\` 로 새 세션을 연다."
   fi
   T="" S3="" S4=""
