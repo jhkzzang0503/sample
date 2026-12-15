@@ -102,13 +102,19 @@ else
     IFS=$'\t' read -r prn hr hsha _ <<<"$row"
     git merge-base --is-ancestor "$hsha" origin/prod 2>/dev/null || die "#$n PR #$prn 커밋이 origin/prod 에 없습니다" 1
     case "$hr" in issue/*)
-      git merge-base --is-ancestor "$hsha" "$LASTQ" || die "#$n PR #$prn ($hr) 이 최신 검수 $LASTQ 에 들어 있지 않았습니다 — 검수 없이 prod 에 머지됨, 보고" 1 ;;
+      # AI 도구 변경(#327 · 지침 3.4-7)은 QAS 없이 prod 에 들어간다 — 최신 검수 포함 확인 제외
+      if issue_tool_only_in_prod "$n" "${PREV:-}"; then echo "#$n: AI 도구 변경 — 최신 검수 포함 확인 생략 (릴리스 없이 반영)"
+      else git merge-base --is-ancestor "$hsha" "$LASTQ" || die "#$n PR #$prn ($hr) 이 최신 검수 $LASTQ 에 들어 있지 않았습니다 — 검수 없이 prod 에 머지됨, 보고" 1; fi ;;
     esac
     PRNO[$n]="$prn"
   done
   # 직전 운영 이후 prod 에 들어온 이슈 = 범위와 같아야 한다
   INPROD="$(issues "${PREV:+$PREV..}origin/prod")"
-  for x in $INPROD; do case " ${NUMS[*]} " in *" $x "*) ;; *) die "prod 에 범위 밖 이슈 #$x 가 머지돼 있습니다 (직전 운영 ${PREV:-없음} 이후) — 범위를 다시 지정하거나 보고" 1 ;; esac; done
+  # AI 도구 변경(#327 · 지침 3.4-7)은 릴리스 없이 prod 에 들어가므로 범위 밖으로 보지 않는다 — Release 기록에 따로 적는다
+  TOOLRL=""
+  for x in $INPROD; do case " ${NUMS[*]} " in *" $x "*) ;; *)
+    if issue_tool_only_in_prod "$x" "${PREV:-}"; then TOOLRL="$TOOLRL${TOOLRL:+ }#$x"; else die "prod 에 범위 밖 이슈 #$x 가 머지돼 있습니다 (직전 운영 ${PREV:-없음} 이후) — 범위를 다시 지정하거나 보고" 1; fi ;; esac; done
+  [ -z "$TOOLRL" ] || echo "AI 도구 변경 · 릴리스 없이 반영: $TOOLRL (범위 밖으로 보지 않음)"
   for n in "${NUMS[@]}"; do case " $INPROD " in *" $n "*) ;; *) die "#$n 은 직전 운영 $PREV 에 이미 들어 있습니다 — 범위 확인" 1 ;; esac; done
   INC="${NUMS[*]}"
 fi
@@ -177,6 +183,7 @@ else CHG="  - (원격 첫 $KIND 태그)"; fi
   echo "- 기준: $BR @ $SHA8 · $PREVWORD ${PREV:-없음}"
   echo "- 포함: $INCLINE"
   [ "$KIND" = PROD ] && echo "- 빠짐:${LEFT:- 없음}"
+  [ "$KIND" = PROD ] && [ -n "${TOOLRL:-}" ] && echo "- AI 도구 변경 · 릴리스 없이 반영: $TOOLRL"
   echo "- 혼입 검사: 통과 · 보안 검사: 통과 · 빌드: 성공"
   echo "- 변경 내역:"; echo "$CHG"
   echo "- 산출물"; echo "  - $A1"; echo "  - $A2"
