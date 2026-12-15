@@ -1160,9 +1160,13 @@ FAKE
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "시작 출력에 「$k」" || bad "시작 출력에 「$k」 없음" "$OUT"
     done
     printf '%s' "$OUT" | grep -qE "dev PR 전에 한 번|대응표" && bad "옛 문구 「dev PR 전에 한 번」 · 「대응표」가 남음" "$OUT" || ok "옛 문구 「dev PR 전에 한 번」 · 「대응표」 없음"
-    # 지침 기준 한 줄 (#254) — prod 짧은 커밋 + 읽을 절 · 첫 지시 · 재전송 지시문 각 1
-    GL="- 지침 기준: prod $(git rev-parse --short=7 origin/prod) · 읽을 절: AGENTS · 지침 0 · 1 · 2 · 3.2 · 3.3 · 3.6 · 3.15 · 4 · 5"
-    [ "$(printf '%s\n' "$OUT" | grep -cxF -- "$GL")" = 2 ] && ok "시작 — 「지침 기준」 줄(prod 커밋 · 읽을 절)이 첫 지시 · 재전송 지시문에 각 1" || bad "시작 — 「지침 기준」 줄 이상 (기대: $GL)" "$(printf '%s\n' "$OUT" | grep -F '지침 기준')"
+    # 지침 기준 한 줄 (#254) — prod 짧은 커밋 + 읽을 파일 · 첫 지시 · 재전송 지시문 각 1
+    # 읽을 파일 — 원래 레포 폴더(MAIN) 기준 절대 경로 · start.sh 와 같은 winpath(cygpath -w) 로 만든다(글자 고정 금지)
+    local mn mw g; mn="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" && pwd)"; mw() { cygpath -w "$1" 2>/dev/null || printf '%s' "$1"; }; g="$mn/docs/guide"
+    RF="AGENTS · $(mw "$mn/docs/ai-work-guide.md")(공통) · $(mw "$g/issue-work.md") · $(mw "$g/issue-session.md") · 필요할 때만: $(mw "$g/conflict.md")(충돌 안내를 받았을 때) · $(mw "$g/script-test.md")(스크립트를 고칠 때) · $(mw "$g/thread.md")(쪼갤 때) · $(mw "$mn/docs/secure-coding.md")(코드를 고칠 때 · AGENTS 4)"
+    GL="- 지침 기준: prod $(git rev-parse --short=7 origin/prod) · 읽을 파일: $RF"
+    [ "$(printf '%s\n' "$OUT" | grep -cxF -- "$GL")" = 2 ] && ok "시작 — 「지침 기준」 줄(prod 커밋 · 읽을 파일 절대 경로)이 첫 지시 · 재전송 지시문에 각 1" || bad "시작 — 「지침 기준」 줄 이상 (기대: $GL)" "$(printf '%s\n' "$OUT" | grep -F '지침 기준')"
+    [ "$(printf '%s\n' "$OUT" | grep -cxF -- "- 지침: 원래 레포 폴더의 읽을 파일 — $RF (형상관리 작업 전 읽음).")" -ge 1 ] && ok "시작 — 작업지시서 1장 「지침:」 줄이 같은 읽을 파일 목록" || bad "시작 — 작업지시서 「지침:」 줄 이상 (기대: $RF)" "$(printf '%s\n' "$OUT" | grep -F -- '- 지침:')"
     [ "$(printf '%s' "$OUT" | grep -cF -- "------ 작업지시서 원문")" = 2 ] && [ "$(printf '%s' "$OUT" | grep -cF "## 이슈 본문 (원문 · 이슈 #5)")" = 2 ] \
       && ok "재전송 지시문에도 이슈 본문 · 작업지시서 원문 (첫 지시와 같은 내용 · 2벌)" || bad "재전송 지시문에 원문 빠짐" "$OUT"
     printf '%s' "$OUT" | sed -n '/^메시지용 재전송 지시문/,$p' | grep -qF "원래 세션 ID: abc12345" && ok "재전송 지시문에 원래 세션 ID" || bad "재전송 지시문에 원래 세션 ID 없음" "$OUT"
@@ -1240,7 +1244,7 @@ FAKE
     # prod 커밋을 못 읽으면 「확인하지 못함」 · 멈추지 않음 — origin/prod 를 잠시 지우고 fetch 도 실패하게
     local psha ourl; psha="$(git rev-parse origin/prod)"; ourl="$(git remote get-url origin)"
     git update-ref -d refs/remotes/origin/prod; git remote set-url origin "$W/handoff/없는-origin.git"
-    check "open --new — (회귀 #254) prod 커밋을 못 읽으면 「지침 기준: prod 확인하지 못함」 · 멈추지 않음" 0 "- 지침 기준: prod 확인하지 못함 · 읽을 절: AGENTS" "" -- bash scripts/start.sh open 5 --new
+    check "open --new — (회귀 #254) prod 커밋을 못 읽으면 「지침 기준: prod 확인하지 못함」 · 멈추지 않음" 0 "- 지침 기준: prod 확인하지 못함 · 읽을 파일: AGENTS" "" -- bash scripts/start.sh open 5 --new
     git remote set-url origin "$ourl"; git update-ref refs/remotes/origin/prod "$psha"
     printf '%s' "$OUT" | grep -qF "접근 허용" && bad "옛 문구 「접근 허용」이 남음" "$OUT" || ok "옛 문구 「원래 레포 폴더 접근 허용」 없음"
     if F; then
