@@ -10,6 +10,9 @@
 #   --base <기준>    혼입 검사 기준 (기본 origin/prod · 핫픽스는 분기한 PROD- 태그)
 #   --title <요약>   PR 제목 요약 (기본: 이슈 제목) → 「#<번호> <요약> → <대상>」
 #   --dry-run        GitHub 을 바꾸지 않음 — 혼입 검사 · 빌드 판정 · PR 내용만 출력 (빌드도 안 함)
+#   --tests <결과>   스크립트 시험 결과 한 줄 — PR 본문에 「스크립트 시험: …」으로 적는다 (scripts/ 를 바꾼 AI 도구 변경은 통과 결과가 prod 머지 조건 · 지침 3.18)
+#   대상 qa+prod     AI 도구 변경(지침 3.4-7 · 파일이 모두 AGENTS.md · README.md · docs · scripts — build.sh 제외)만: qa PR · prod PR 을 차례로 올린다.
+#                    일반 이슈에 주면 이유를 출력하고 거부. 승인은 브리핑 카드 한 장 → review.sh approve qa+prod (지침 3.10)
 #   예) bash scripts/pr.sh issue/3-title-limit 3 dev --merge
 #       bash scripts/pr.sh issue/3-title-limit 3 qa                         (qa PR 만 · 머지는 릴리스 담당)
 #       bash scripts/pr.sh issue/3-title-limit 3 qa --temp conflict/3-qa
@@ -32,9 +35,9 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; }
 
-B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0
+B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0 TESTS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -43,6 +46,7 @@ while [ $# -gt 0 ]; do
     --temp) [ $# -ge 2 ] || die "--temp 뒤에 임시 브랜치를 적으세요"; T="${2#origin/}"; shift 2 ;;
     --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
     --title) [ $# -ge 2 ] || die "--title 뒤에 요약을 적으세요"; TITLE="$2"; shift 2 ;;
+    --tests) [ $# -ge 2 ] || die "--tests 뒤에 스크립트 시험 결과를 적으세요"; TESTS="$2"; shift 2 ;;
     -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
     *) if [ -z "$B" ]; then B="${1#origin/}"; elif [ -z "$N" ]; then N="$1"; elif [ -z "$TGT" ]; then TGT="${1#origin/}"
        else die "인자가 너무 많습니다: $1"; fi; shift ;;
@@ -50,7 +54,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$B" ] && [ -n "$N" ] && [ -n "$TGT" ] || { usage; die "이슈 브랜치 · 이슈 번호 · 대상(dev|qa|prod)이 필요합니다"; }
 [[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자만: $N"
-case "$TGT" in dev|qa|prod) ;; *) die "대상은 dev · qa · prod: $TGT" ;; esac
+case "$TGT" in dev|qa|prod|qa+prod) ;; *) die "대상은 dev · qa · prod · qa+prod: $TGT" ;; esac
 [ -z "$T" ] || [ "$TGT" != prod ] || die "--temp 는 dev · qa 대상에만 씁니다"
 if [ "$MERGE" = 1 ] && [ "$TGT" != dev ]; then
   die "$TGT 머지는 릴리스 담당이 합니다 — PR 만 올리고(--merge 빼고) 「PR 브리핑해」 → review.sh approve --merge (지침 3.10)"
@@ -59,6 +63,26 @@ fi
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git 레포 안에서 실행하세요"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+
+# ---- qa+prod (#327) — AI 도구 변경만: qa PR · prod PR 을 차례로 올린다 (각각 이 스크립트를 qa · prod 대상으로 다시 실행) ----
+if [ "$TGT" = qa+prod ]; then
+  [ -z "$T" ] || die "qa+prod 에는 --temp 를 쓰지 않습니다 (충돌 임시 브랜치는 qa 대상으로 따로 — 지침 3.15)"
+  # shellcheck disable=SC1091
+  . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
+  case "$B" in issue/*) ;; *) die "qa+prod 는 이슈 브랜치(issue/…)만 — $B" ;; esac
+  git rev-parse --verify --quiet "origin/$B" >/dev/null || die "origin/$B 를 찾을 수 없습니다 (push 먼저)"
+  if ! is_tool_only "$B" "${BASE:-origin/prod}"; then
+    echo "qa+prod 를 쓸 수 없음 — $TOOL_WHY (일반 이슈는 qa → QAS → prod 순서: 지침 3.4 · 3.7)" >&2; exit 1
+  fi
+  echo "AI 도구 변경 — qa · prod PR 을 함께 올림 (QAS · PROD 릴리스 없음 · 승인은 카드 한 장 · 지침 3.4-7)"
+  SUBA=(); [ "$DRY" = 0 ] || SUBA+=(--dry-run); [ -z "$BASE" ] || SUBA+=(--base "$BASE"); [ -z "$TITLE" ] || SUBA+=(--title "$TITLE"); [ -z "$TESTS" ] || SUBA+=(--tests "$TESTS")
+  PR_NO_NEXT=1 bash "$0" "$B" "$N" qa "${SUBA[@]+"${SUBA[@]}"}" || { echo "qa PR 단계 실패 — prod PR 은 올리지 않음" >&2; exit 1; }
+  PR_NO_NEXT=1 bash "$0" "$B" "$N" prod "${SUBA[@]+"${SUBA[@]}"}" || { echo "prod PR 단계 실패 — qa PR 은 이미 올라감 (원인 해결 뒤 같은 명령을 다시 실행하면 열린 PR 은 그대로 씀)" >&2; exit 1; }
+  [ "$DRY" = 1 ] && exit 0
+  echo "다음: qa PR · prod PR 을 올림 — 릴리스 담당(maintain)이면 「PR 브리핑」 카드 한 장(qa + prod)에서 사람이 고른 것만 review.sh approve qa+prod (AI 가 고르지 않음 · 지침 3.10) · 개발자면 PR 요청까지"
+  echo "QAS · PROD 릴리스는 만들지 않음 — 완료는 prod 머지 뒤 issues.sh tool-done $N (지침 3.14-7)"
+  exit 0
+fi
 
 # ---- 0. 충돌 임시 브랜치가 작업 폴더에 체크아웃돼 있으면 멈춤 (#100 — 머지의 브랜치 삭제가 그 폴더를 지움 · --dry-run 에서도) ----
 if [ -n "$T" ]; then
@@ -100,7 +124,7 @@ REMOVE=0
 if [ -n "$T" ]; then REMOVE=1; elif [ "$TGT" = prod ]; then case "$B" in hotfix/*) ;; *) REMOVE=1 ;; esac; fi
 COMMITS="$(git log --no-merges --format='- %s' "${BASE:-origin/prod}..origin/$B")"
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
-DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
+DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${TESTS:+$'\n'- 스크립트 시험: $TESTS}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
 
 # ---- 3-1. dev · qa PR 사전 충돌 확인 (PR 을 만들기 전 · 실제로 머지하지 않음 · 충돌이 없으면 멈추지 않음 — 지침 3.15) ----
 # 이슈 브랜치로 직접 PR 하는 경우만(--temp 는 이미 대상을 머지한 브랜치). git 2.38 이상(merge-tree --write-tree).
@@ -135,13 +159,22 @@ fi
 if [ "$TGT" = prod ]; then
   case "$B" in
     issue/*)
+      # AI 도구 변경(#327 · 지침 3.4-7)은 릴리스 없이 반영 — 최신 QAS 포함 확인만 건너뛴다 (혼입 · 보안 검사 · 충돌 모의 머지는 그대로)
+      type is_tool_only >/dev/null 2>&1 || . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
+      if is_tool_only "$B" "${BASE:-origin/prod}"; then
+        echo "prod 사전 확인: AI 도구 변경 — 최신 QAS 포함 확인 생략 (파일이 모두 AGENTS.md · README.md · docs · scripts · 지침 3.4-7)"
+        if tool_scripts_changed "$B" "${BASE:-origin/prod}" && [ -z "$TESTS" ]; then
+          echo "주의: scripts/ 를 바꾼 AI 도구 변경 — 바꾼 묶음 시험 통과 결과(--tests \"…\")가 PR 본문에 없으면 prod 머지가 막힘 (지침 3.18)" >&2
+        fi
+      else
       LASTQ="$(git ls-remote --tags --refs origin 'refs/tags/QAS-*' | sed 's#.*refs/tags/##' | grep -E '^QAS-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
       [ -n "$LASTQ" ] || { echo "원격에 QAS- 태그가 없습니다 — 검수 릴리스 먼저" >&2; exit 1; }
       git fetch --quiet origin "refs/tags/$LASTQ:refs/tags/$LASTQ" 2>/dev/null || git rev-parse --verify --quiet "refs/tags/$LASTQ" >/dev/null \
         || die "태그 $LASTQ 를 가져오지 못했습니다"
       git merge-base --is-ancestor "origin/$B" "$LASTQ" \
         || { echo "origin/$B 가 최신 검수 $LASTQ 에 들어 있지 않습니다 — qa 반영 · QAS 릴리스 먼저" >&2; exit 1; }
-      echo "prod 사전 확인: 최신 검수 $LASTQ 에 포함" ;;
+      echo "prod 사전 확인: 최신 검수 $LASTQ 에 포함"
+      fi ;;
     *) echo "prod 사전 확인: 최신 QAS 포함 확인 생략 ($B — 이슈 브랜치 아님)" ;;
   esac
   if mt="$(git merge-tree --write-tree --name-only origin/prod "origin/$SRC" 2>&1)"; then
@@ -242,6 +275,14 @@ if [ "$MERGE" != 1 ]; then
   WAIT=""; [ "$TGT" = dev ] || WAIT=" · 릴리스 담당 브리핑 · 승인 대기"
   note "PR #$PRN ($SRC → $TGT) 생성 · 머지 전$WAIT"$'\n'"$MIXLINE · $SECLINE${BUILDLINE:+ · $BUILDLINE}"
   if [ "$TGT" = dev ]; then echo "머지하지 않음 (--merge 없음)"; exit 0; fi
+  [ "${PR_NO_NEXT:-0}" != 1 ] || exit 0   # qa+prod 가 부른 것 — 안내는 부른 쪽이 한 번만
+  # AI 도구 변경이면 qa+prod 로 올릴 수 있다는 안내 한 줄만 (qa 동작은 그대로 · #327)
+  if [ "$TGT" = qa ] && [ -z "$T" ]; then
+    type is_tool_only >/dev/null 2>&1 || . "$HERE/gh-lib.sh"
+    if is_tool_only "$B" "${BASE:-origin/prod}"; then
+      echo "안내: AI 도구 변경 — bash scripts/pr.sh $B $N qa+prod 로 qa · prod PR 을 함께 올릴 수 있음 (QAS · PROD 릴리스 없이 카드 한 장 승인 · 지침 3.4-7)"
+    fi
+  fi
   # 다음 할 일은 지시한 계정의 권한으로 정한다 — AI 가 승인하지 않는다 (지침 0장 · 3.10)
   ROLE="$(gh_ api "repos/$(gh_repo)" --jq '.permissions | if (.admin or .maintain) then "maintain" else "write" end' 2>/dev/null)"
   if [ "$ROLE" = maintain ]; then
