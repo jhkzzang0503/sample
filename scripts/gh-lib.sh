@@ -241,14 +241,23 @@ is_tool_only() {
 }
 tool_scripts_changed_ref() { git diff --name-only "${2:-origin/prod}...$1" 2>/dev/null | grep -q '^scripts/'; }
 tool_scripts_changed() { tool_scripts_changed_ref "origin/${1#origin/}" "${2:-origin/prod}"; }
-# 스크립트 시험 결과 줄 확인 — PR 본문의 「스크립트 시험: …」 줄이 있고 「통과」가 있으며 「실패」가 없어야 한다 (scripts/ 를 바꾼 AI 도구 변경의 prod 머지 조건)
-#   tool_tests_ok <본문 텍스트>  — 0 통과 · 1 없음 또는 실패
+# 스크립트 시험 결과 줄 확인 (#334) — PR 본문의 「스크립트 시험:」 줄은 한 형식만 받는다 (pr.sh 가 tool-tests.sh 결과로 직접 쓴다):
+#   - 스크립트 시험: <묶음> 통과 N · 실패 M · 새 실패 K (기준 prod <커밋>)
+#   형식이 아닌 줄(손으로 쓴 문장) · 통과 0 · 새 실패 K ≠ 0 이면 실패 — 기존 실패 M 은 허용(카드 「확인」에 그대로 보임). 줄이 하나도 없어도 실패.
+#   tool_tests_ok <본문 텍스트>  — 0 통과 · 1 실패 (사유는 TOOL_TESTS_WHY)
+TOOL_TESTS_RE='^(- )?스크립트 시험: ([a-z]+) 통과 ([0-9]+) · 실패 ([0-9]+) · 새 실패 ([0-9]+) \(기준 prod ([0-9a-f]{7,40})\)$'
 tool_tests_ok() {
-  local line
-  line="$(printf '%s\n' "$1" | grep -m1 '^- 스크립트 시험: \|^스크립트 시험: ')" || return 1
-  case "$line" in *실패\ [1-9]*|*실패:*|*미통과*) return 1 ;; esac
-  case "$line" in *통과*) return 0 ;; esac
-  return 1
+  local line n=0
+  TOOL_TESTS_WHY=""
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    n=$((n+1))
+    if ! [[ "$line" =~ $TOOL_TESTS_RE ]]; then TOOL_TESTS_WHY="형식이 아닌 줄: $line"; return 1; fi
+    [ "${BASH_REMATCH[3]}" -ge 1 ] || { TOOL_TESTS_WHY="통과 0 — 묶음이 돌지 않음: ${BASH_REMATCH[2]}"; return 1; }
+    [ "${BASH_REMATCH[5]}" = 0 ] || { TOOL_TESTS_WHY="새 실패 ${BASH_REMATCH[5]} — ${BASH_REMATCH[2]} 묶음"; return 1; }
+  done < <(printf '%s\n' "$1" | grep '^\(- \)\{0,1\}스크립트 시험:')
+  [ "$n" -gt 0 ] || { TOOL_TESTS_WHY="「스크립트 시험:」 줄이 없음"; return 1; }
+  return 0
 }
 # prod 에 들어간 이슈가 AI 도구 변경이었는지 (이슈 브랜치가 이미 지워졌어도 판정) — prod 에 머지된 「#<번호> …」 비머지 커밋들의 파일로 본다
 #   issue_tool_only_in_prod <번호> [<범위 시작 — 이 커밋 · 태그 뒤만>]   0 AI 도구 변경 · 1 아님(또는 커밋 없음 — TOOL_WHY)
