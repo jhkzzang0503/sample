@@ -111,7 +111,7 @@ if [ "$PAIR" = 1 ]; then
   is_tool_only_ref "$PH" origin/prod || pbad "AI 도구 변경이 아님 — $TOOL_WHY"
   if tool_scripts_changed_ref "$PH" origin/prod; then
     pbody="$(gh_ pr view "$PPR" --json body --jq '.body // ""' 2>/dev/null)" || pbad "prod PR 본문을 읽지 못함"
-    tool_tests_ok "$pbody" || pbad "scripts/ 를 바꿨는데 PR 본문에 스크립트 시험 통과 결과가 없거나 실패 — prod 머지 조건(지침 3.18) · 바꾼 묶음 시험 뒤 PR 본문에 「스크립트 시험: …」을 적고 다시 브리핑"
+    tool_tests_ok "$pbody" || pbad "scripts/ 를 바꿨는데 PR 본문에 스크립트 시험 통과 결과가 없거나 실패 ($TOOL_TESTS_WHY) — prod 머지 조건(지침 3.18) · pr.sh 가 시험을 돌려 쓴 「스크립트 시험:」 줄(새 실패 0)이어야 함"
   fi
   echo "qa+prod 한 카드 승인 — 이슈 #$PIS · qa PR #$QPR → prod PR #$PPR (AI 도구 변경 · QAS · PROD 릴리스 없음)"
   SUBA=(--merge); [ "$DRY" = 0 ] || SUBA+=(--dry-run); [ -z "$REASON" ] || SUBA+=(--reason "$REASON")
@@ -199,7 +199,7 @@ if [ "$CMD" = brief ]; then
       "mix=\((.body // "") | [scan("혼입 검사: [^\n]*")] | first // "")",
       "sec=\((.body // "") | [scan("보안 검사: [^\n]*")] | first // "")",
       "build=\((.body // "") | [scan("빌드 확인: [^\n]*")] | first // "")",
-      "tests=\((.body // "") | [scan("스크립트 시험: [^\n]*")] | first // "")",
+      "tests=\((.body // "") | [scan("스크립트 시험: [^\n]*")] | join(" ¦ "))",
       "hold=\([.comments.nodes[]?, .reviews.nodes[]? | .body | select(startswith("릴리스 담당 보류")) | gsub("\n"; " ")] | last // "")",
       "commits=\([.commits.nodes[].commit.messageHeadline | select(startswith("Merge ") | not) | sub("^#[0-9]+ "; "")] | join(" ¦ "))",
       (.files.nodes[] | "file=\(.path)")' > "$TMP/prs.txt" || die "PR 목록을 읽지 못했습니다"
@@ -445,8 +445,8 @@ if [ "$CMD" = brief ]; then
         git_prod_conflict "$ps"; ppc=$?
         [ "$ppc" != 0 ] || { add_chk "❌ prod 충돌 — prod PR #$PP 가 origin/prod 와 충돌: conflict/ 임시 브랜치로 (3.15-5)"; bad=1; }
         if [ "$f_scr" = 1 ]; then
-          if [ -n "$pt" ] && tool_tests_ok "- $pt"; then add_chk "✅ $pt"
-          else add_chk "❌ scripts/ 를 바꿨는데 prod PR 본문에 스크립트 시험 통과 결과가 없거나 실패 — prod 머지 조건(지침 3.18)"; bad=1; fi
+          if [ -n "$pt" ] && tool_tests_ok "- ${pt// ¦ /$'\n'- }"; then add_chk "✅ $pt"
+          else add_chk "❌ scripts/ 를 바꿨는데 prod PR 본문의 스크립트 시험이 형식 · 새 실패 0 이 아님${TOOL_TESTS_WHY:+ ($TOOL_TESTS_WHY)} — prod 머지 조건(지침 3.18)"; bad=1; fi
         fi
       fi
       [ -n "$chk" ] || chk="없음 — 검사 통과 · 규칙상 확인할 항목 없음"
@@ -600,7 +600,7 @@ for n in "${PRS[@]}"; do
   if [ "$TOOLCHG" = 1 ] && [ "$base" = prod ] && tool_scripts_changed_ref "$sha" origin/prod; then
     pbody="$(gh_ pr view "$n" --json body --jq '.body // ""' 2>/dev/null)"
     if ! tool_tests_ok "$pbody"; then
-      echo "#${iss:-?} → prod (PR #$n): scripts/ 를 바꾼 AI 도구 변경인데 PR 본문에 스크립트 시험 통과 결과가 없거나 실패 — 승인 · 머지하지 않음 (지침 3.18 · 바꾼 묶음 시험 뒤 PR 본문에 「스크립트 시험: …」)" >&2; fail=1; continue
+      echo "#${iss:-?} → prod (PR #$n): scripts/ 를 바꾼 AI 도구 변경인데 PR 본문에 스크립트 시험 통과 결과가 없거나 실패($TOOL_TESTS_WHY) — 승인 · 머지하지 않음 (지침 3.18 · pr.sh 가 시험을 돌려 쓴 「스크립트 시험:」 줄 · 새 실패 0)" >&2; fail=1; continue
     fi
   fi
   # conflict/ 머지는 브랜치를 지우므로 작업 폴더 확인 (#100) — 체크아웃돼 있으면 승인 전에 멈춤

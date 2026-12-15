@@ -535,8 +535,13 @@ t_toolchg() {
     printf '%s' "$OUT" | grep -qF "→ qa" && printf '%s' "$OUT" | grep -qF "→ prod" && ok "qa PR · prod PR 둘 다 계획에 나옴" || bad "qa · prod 계획이 안 나옴" "$OUT"
     check "pr.sh prod — 일반 이슈는 지금처럼 QAS 태그 확인(원격에 QAS- 없음 → 멈춤)" 1 "QAS- 태그가 없습니다" "AI 도구 변경" -- bash scripts/pr.sh issue/62-app 62 prod --dry-run
     check "pr.sh prod — AI 도구 변경은 QAS 없이 통과(--dry-run)" 0 "AI 도구 변경 — 최신 QAS 포함 확인 생략" "QAS- 태그가 없습니다" -- bash scripts/pr.sh issue/60-doc 60 prod --dry-run
-    check "pr.sh --tests — 본문에 「스크립트 시험」 줄" 0 "스크립트 시험: 통과 3 · 실패 0" "" -- bash scripts/pr.sh issue/61-scr 61 prod --dry-run --tests "통과 3 · 실패 0"
-    check "scripts/ 를 바꾼 AI 도구 변경 — --tests 없으면 주의" 0 "바꾼 묶음 시험 통과 결과" "" -- bash scripts/pr.sh issue/61-scr 61 prod --dry-run
+    check "pr.sh --tests — (예외 #334) 손으로 쓰는 --tests 는 없어짐" 2 "--tests 는 없어졌습니다" "" -- bash scripts/pr.sh issue/61-scr 61 prod --dry-run --tests "통과 3 · 실패 0"
+    check "scripts/ 를 바꾼 AI 도구 변경 — (정상 #334) --dry-run 은 시험을 돌리지 않고 그 사실을 표시" 0 "스크립트 시험을 돌리지 않음" "" -- bash scripts/pr.sh issue/61-scr 61 prod --dry-run
+    check "scripts/ 를 바꾼 AI 도구 변경 — (정상 #334) 도구가 만든 줄이 본문에 들어감" 0 "- 스크립트 시험: brief 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" "" -- env TOOL_TEST_LINES="스크립트 시험: brief 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" bash scripts/pr.sh issue/61-scr 61 prod --dry-run
+    check "문서만 바꾼 AI 도구 변경 — (회귀 #334) 시험 줄 없음" 0 "AI 도구 변경 — 최신 QAS 포함 확인 생략" "스크립트 시험" -- bash scripts/pr.sh issue/60-doc 60 prod --dry-run
+    check "tool-tests.sh — (정상 #334) 이슈 브랜치와 기준에서 돌려 형식대로 한 줄 · 새 실패 0" 0 " 새 실패 0 (기준 prod " "" -- bash scripts/tool-tests.sh issue/61-scr --bundles wiki
+    printf '%s' "$OUT" | grep -qE '^스크립트 시험: wiki 통과 [1-9][0-9]* · 실패 0 · 새 실패 0 \(기준 prod [0-9a-f]{7,40}\)$' && ok "tool-tests.sh 출력이 tool_tests_ok 형식과 같음" || bad "tool-tests.sh 출력 형식 이상" "$OUT"
+    check "tool-tests.sh — (예외 #334) 알 수 없는 묶음은 거절" 2 "알 수 없는 묶음" "" -- bash scripts/tool-tests.sh issue/61-scr --bundles zzz
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass1"
   ) || { bad "pr.sh qa+prod 시험"; return; }
   PASS="$(cat "$W/tc/pass1")"
@@ -575,10 +580,11 @@ STUBEOF
     printf '%s' "$OUT" | grep -qF "issues.sh tool-done 60" && printf '%s' "$OUT" | grep -qF "AI 도구 변경 — PROD 릴리스 없음" && ok "prod 머지 뒤 「다음:」 — tool-done · PROD 릴리스 없음" || bad "다음 안내가 다름" "$OUT"
     : > "$STUB_LOG"
     check "qa+prod 승인 — scripts/ 를 바꿨는데 시험 줄 없음 → 머지하지 않음 (prod 머지 조건)" 1 "스크립트 시험 통과 결과가 없거나 실패" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 혼입 검사: 통과" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge
-    check "qa+prod 승인 — 시험이 실패면 머지하지 않음" 1 "스크립트 시험 통과 결과가 없거나 실패" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 스크립트 시험: 통과 10 · 실패 2" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge
+    check "qa+prod 승인 — (예외 #334) 손으로 쓴 문장(#321 PR 줄 같은 것)은 통과로 보지 않음 → 머지하지 않음" 1 "형식이 아닌 줄" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 스크립트 시험: …같은 1건만 실패 · 이번 변경으로 새 실패 없음(… 2건 통과)" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge
+    check "qa+prod 승인 — (예외 #334) 새 실패 1 이면 머지하지 않음" 1 "새 실패 1" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 1 (기준 prod ea9a0c2)" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge
     [ ! -s "$STUB_LOG" ] && ok "시험 없음 · 실패 — 머지 호출 없음" || bad "시험 결과가 없는데 머지됨" "$(cat "$STUB_LOG")"
     check "단독 prod 승인도 같은 조건 — scripts/ 변경 + 시험 줄 없음 → 거부" 1 "스크립트 시험 통과 결과가 없거나 실패" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="" bash scripts/review.sh approve prod pr:44 --head "$shaS" --merge
-    check "qa+prod 승인 — 시험 통과 줄이 있으면 머지" 0 "qa + prod 머지 완료" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 스크립트 시험: 통과 10 · 실패 0" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge
+    check "qa+prod 승인 — 시험 통과 줄이 있으면 머지" 0 "qa + prod 머지 완료" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge
     : > "$STUB_LOG"
     check "qa 머지 뒤 prod 실패 → 멈추고 「qa 만 들어간 상태」 보고" 1 "qa 만 들어간 상태" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" STUB_FAIL_PROD=1 bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
     [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 " ] && ok "qa 만 머지됨(prod 호출은 실패)" || bad "머지 기록이 다름" "$(cat "$STUB_LOG")"
@@ -624,9 +630,9 @@ STUBEOF
     [ "$(printf '%s\n' "$OUT" | grep -c '^{"questions"')" = 2 ] && ok "일반 이슈 — 선택 창 둘" || bad "일반 이슈 카드 수가 다름" "$OUT"
     { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "" scripts/x.sh; } > "$STUB_PRS"
     check "카드 — scripts/ 변경 + 시험 줄 없음 → 🔴 보류 · 이유" 0 "🔴 보류" "" -- bash scripts/review.sh brief
-    printf '%s' "$OUT" | grep -qF "스크립트 시험 통과 결과가 없거나 실패" && ok "카드 — 시험 결과 없음을 확인 칸에 표시" || bad "시험 결과 경고가 없음" "$OUT"
-    { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "스크립트 시험: 통과 10 · 실패 0" scripts/x.sh; } > "$STUB_PRS"
-    check "카드 — 시험 통과 줄이 prod PR 본문에 있으면 🟢" 0 "✅ 스크립트 시험: 통과 10 · 실패 0" "스크립트 시험 통과 결과가 없거나" -- bash scripts/review.sh brief
+    printf '%s' "$OUT" | grep -qF "새 실패 0 이 아님" && ok "카드 — 시험 결과 없음을 확인 칸에 표시" || bad "시험 결과 경고가 없음" "$OUT"
+    { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" scripts/x.sh; } > "$STUB_PRS"
+    check "카드 — 시험 통과 줄이 prod PR 본문에 있으면 🟢" 0 "✅ 스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" "새 실패 0 이 아님" -- bash scripts/review.sh brief
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass3"
   ) || { bad "브리핑 카드 시험"; return; }
   PASS="$(cat "$W/tc/pass3")"
@@ -1211,14 +1217,14 @@ FAKE
     # 예외 — 모르는 단계 · 작업지시서 없음 · 제목 못 찾음은 바꾸지 않고 멈춤
     check "next — (예외 #292) 모르는 단계는 거절" 2 "모르는 단계: zzz" "" -- bash scripts/start.sh next 5 zzz
     check "next — (예외 #292) 작업지시서가 없으면 멈춤" 2 "작업지시서가 없습니다" "" -- bash scripts/start.sh next 99 dev
-    NA="$(cat "$HF5")"; sed -i 's/^## 4\. 다음 할 일/## 4 다음 할 일/' "$HF5"
+    sed -i 's/^## 4\. 다음 할 일/## 4 다음 할 일/' "$HF5"; NA="$(cat "$HF5")"   # 거절 실행 전 내용 (#334 — 전후 비교)
     check "next — (예외 #292) 4장 제목을 못 찾으면 멈춤" 2 "제목을 하나씩 찾지 못했습니다" "" -- bash scripts/start.sh next 5 dev
-    printf '%s' "$(cat "$HF5")" | grep -qF "dev PR · dev 머지 · qa PR" && bad "(예외 #292) 제목을 못 찾았는데 파일이 바뀜" "" || ok "(예외 #292) 제목을 못 찾으면 작업지시서를 바꾸지 않음"
+    [ "$NA" = "$(cat "$HF5")" ] && ok "(예외 #292) 제목을 못 찾으면 작업지시서를 바꾸지 않음 (거절 실행 전후 내용이 같음 · #334)" || bad "(예외 #292) 제목을 못 찾았는데 파일이 바뀜" "$(diff <(printf '%s' "$NA") "$HF5" | head -5)"
     sed -i 's/^## 4 다음 할 일/## 4. 다음 할 일/' "$HF5"
     # AI 도구 변경 (#327 · 지침 3.4-7) — dev · close 단계 문구가 qa+prod · tool-done 으로 바뀜 (일반 이슈 #5 는 위에서 그대로)
     git checkout -q -b issue/56-tools origin/prod && echo "// d" >> docs/a.md && git commit -qam "#56 문서" && git push -q origin issue/56-tools 2>/dev/null; git checkout -q prod
     sed 's#issue/5-validate#issue/56-tools#g' "$HF5" > "$W/handoff/wt/handoff-56.md"
-    check "next dev — (정상 #327) AI 도구 변경이면 qa+prod 로 올리기 · --tests" 0 "pr.sh issue/56-tools 56 qa+prod --tests" "" -- bash scripts/start.sh next 56 dev
+    check "next dev — (정상 #327) AI 도구 변경이면 qa+prod 로 올리기 · --tests 안 씀 (#334)" 0 "pr.sh issue/56-tools 56 qa+prod" "--tests" -- bash scripts/start.sh next 56 dev
     printf '%s' "$OUT" | grep -qF "QAS · PROD 릴리스 없음" && ok "next dev — AI 도구 변경 문구에 「QAS · PROD 릴리스 없음」" || bad "AI 도구 변경 문구 없음" "$OUT"
     check "next close — (정상 #327) AI 도구 변경이면 issues.sh tool-done 안내" 0 "issues.sh tool-done 56" "" -- bash scripts/start.sh next 56 close
     check "next dev — (회귀 #327) 일반 이슈는 qa 만(qa+prod · tool-done 문구 없음)" 0 "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "qa+prod" -- bash scripts/start.sh next 5 dev
