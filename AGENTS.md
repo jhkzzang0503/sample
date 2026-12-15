@@ -9,7 +9,7 @@
 |---|---|---|
 | 1 | [`README.md`](README.md) | 처음 — 무엇을 하는 레포인가 · 실행 방법 |
 | 2 | 이 파일 | 처음 — 작업 환경 · 일하는 규칙 · 무엇을 어디서 보나 |
-| 3 | [`docs/ai-work-guide.md`](docs/ai-work-guide.md) (AI 작업 지침 · 규칙 원문) | 항상 — 형상관리 · 이슈 · 세션 · 일정 · 진척 · 기록 · 빌드 |
+| 3 | [`docs/ai-work-guide.md`](docs/ai-work-guide.md) (AI 작업 지침 · 공통 + 목차) | 항상 — 공통 규칙 · 목차표(절 → `docs/guide/` 파일). 할 일의 파일은 목차에서 찾아 읽는다(원래 세션은 필요한 절의 파일 · 이슈 세션은 첫 지시의 「읽을 파일」만) |
 | 4 | [`docs/secure-coding.md`](docs/secure-coding.md) (보안 개발 지침) | 코드를 만들거나 고칠 때 항상 |
 | 5 | [`docs/pm-guide.md`](docs/pm-guide.md) (PM 지침) | 「요청서 접수해」 · 「계획 세워」 · 「이번 주 시작해」 · 「주간보고 써」 등 PM 지시를 받았을 때 |
 | 6 | [`docs/sample-ops.md`](docs/sample-ops.md) (sample 운영) | 내부망 회신 반영 · 레포 역할(이 레포 · 시연 레포 · 리허설 레포) · 시연 준비 · 지침 변경 반영 · 규칙은 레포에 · 개선 기록(#175) 때 |
@@ -51,7 +51,7 @@
 
 ## 형상관리 · 업무 작업
 
-이슈 작성, 일정 · 진척 기록, 브랜치, 커밋, PR, 머지, 태그, 릴리스 기록, 빌드를 하기 전에 **[`docs/ai-work-guide.md`](docs/ai-work-guide.md)** 를 읽고 그대로 따른다.
+이슈 작성, 일정 · 진척 기록, 브랜치, 커밋, PR, 머지, 태그, 릴리스 기록, 빌드를 하기 전에 **[`docs/ai-work-guide.md`](docs/ai-work-guide.md)**(공통 · 항상)를 읽고, 목차표에서 할 일의 파일(`docs/guide/`)을 찾아 그대로 따른다. 이슈 세션은 첫 지시의 「읽을 파일」만 읽는다.
 
 | 할 일 | 쓰는 것 |
 |---|---|

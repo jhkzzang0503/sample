@@ -201,15 +201,20 @@ print_handoff() {
   echo "$1------ 작업지시서 끝 ------"
 }
 
-# 이슈 세션이 읽을 절 (고정 · 근거는 지침 3.16-2 「지침 기준」) — 역할 · 금지 · 이름 · 시작 · 소통 · dev 반영 · 충돌 · 시험 · 겹침 · 혼입 · 보고
-READ_SECTIONS="AGENTS · 지침 0 · 1 · 2 · 3.2 · 3.3 · 3.6 · 3.15 · 4 · 5"
+# 이슈 세션이 읽을 파일 (고정 · 근거는 지침 3.16-2 「지침 기준」) — 공통(역할 · 금지 · 이름 · 혼입 · 보고) + 이슈 작업 + 이슈 세션 운영 · 필요할 때만 충돌 · 시험 · 스레드 · 보안.
+# 이슈 세션은 작업 폴더로 옮겨 가므로 경로는 원래 레포 폴더 기준 절대 경로로 낸다(상대 경로면 이슈 브랜치 쪽 파일을 읽게 된다).
+read_files() {
+  local g="$MAIN/docs/guide"
+  printf '%s' "AGENTS · $(winpath "$MAIN/docs/ai-work-guide.md")(공통) · $(winpath "$g/issue-work.md") · $(winpath "$g/issue-session.md")" \
+    " · 필요할 때만: $(winpath "$g/conflict.md")(충돌 안내를 받았을 때) · $(winpath "$g/script-test.md")(스크립트를 고칠 때) · $(winpath "$g/thread.md")(쪼갤 때) · $(winpath "$MAIN/docs/secure-coding.md")(코드를 고칠 때 · AGENTS 4)"
+}
 # 첫 지시 본문 — 실행 인자로 넘길 첫 지시와 메시지용 재전송 지시문이 같은 내용을 쓴다(#254).
 # first_body <폴더> <이슈 번호> <할 일>
 first_body() {
   local dirw inst; dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"
   echo "작업 폴더: $dirw (이슈 #$2)"
   echo "먼저 원래 레포 폴더 $inst 의 AGENTS.md 를 읽고 따를 것."
-  echo "- 지침 기준: prod $(git -C "$MAIN" rev-parse --short=7 origin/prod 2>/dev/null || echo '확인하지 못함') · 읽을 절: $READ_SECTIONS"
+  echo "- 지침 기준: prod $(git -C "$MAIN" rev-parse --short=7 origin/prod 2>/dev/null || echo '확인하지 못함') · 읽을 파일: $(read_files)"
   echo "$3"
   echo; handoff_block "$2" "${B:-issue/$2-…}"; echo; print_issue_body "$2"; echo
   print_handoff ""
@@ -251,7 +256,7 @@ write_handoff() {
 ## 1. 기준 (복사본이 아니라 정본을 본다)
 - 요구사항: GitHub 이슈 #$N 본문 + 댓글 — \`gh issue view $N --comments\`
   이슈 본문 = 지금 유효한 내용 · 댓글 = 지나간 일 — 범위가 바뀌면(사람 결정) 본문을 고치고 「범위 변경」 댓글(지침 9장).
-- 지침: 원래 레포 폴더의 AGENTS.md · docs/ai-work-guide.md (형상관리 작업 전 읽음).
+- 지침: 원래 레포 폴더의 읽을 파일 — $(read_files) (형상관리 작업 전 읽음).
   작업 폴더의 지침이 원래 레포 폴더 것과 다르면 원래 레포 폴더 것을 따른다.
 
 ## 2. 경로 (이 PC) · 원래 세션
