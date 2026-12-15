@@ -24,6 +24,8 @@
 #   bash scripts/issues.sh milestone close <이름|날짜> [--tag <PROD 태그>] [--yes]  배포 완료 처리 (릴리스 담당만)
 #        --yes 로 닫은 뒤 이슈마다 issue/<번호>-… 작업 폴더 → 로컬 브랜치 → 원격 브랜치 → ax-wt 의 작업지시서 · 첫 지시 · 스레드 파일 정리 (#243)
 #        prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더면 그 이슈만 건너뛰고 「이 폴더는 직접 지우세요: <경로>」 (완료 처리는 막지 않음)
+#   bash scripts/issues.sh tool-done <번호> [--yes]          AI 도구 변경(지침 3.4-7)의 완료 처리 — prod 머지 직후 · 릴리스 · 마일스톤 없이 (릴리스 담당만 · 지침 3.14-7)
+#        파일이 모두 AGENTS.md · README.md · docs · scripts(build.sh 제외)인 이슈만. --yes 없으면 미리보기(종료 4) → 댓글 「운영 반영 완료 · AI 도구 변경 · 릴리스 없음 · prod <SHA>」 · 닫기(completed) · 3.14 와 같은 정리
 # 환경: ISSUES_PER_PAGE(기본 100 · 시험용으로 줄임)
 #
 # 상태 칸: 완료(배포-YYYYMMDD) — 배포 완료 처리로 닫힘 · 닫힘(그 밖의 이유) · prod 반영 · qa 반영 · dev 반영 · 작업 중(이슈 브랜치 있음) · 미착수
@@ -36,10 +38,10 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 deny() { printf '%s\n' "$1" >&2; exit 3; }
-usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
-case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; list|show|assign|members|can-work|overlap|status|milestone) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
+case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; list|show|assign|members|can-work|overlap|status|milestone|tool-done) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
 SUB="" ARGS=() DONE=0 PERIOD="" YES=0 TAG="" WEEKDAY=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -58,7 +60,7 @@ if [ "$CMD" = milestone ]; then
   case "$SUB" in create|add|move|remove|list|close) ;; *) die "milestone 하위 명령은 create · add · move · remove · list · close: $SUB" ;; esac
 fi
 if [ "$CMD" != list ] && { [ "$DONE" = 1 ] || [ -n "$PERIOD" ]; }; then die "--done · --period 는 list 에만 씁니다"; fi
-if [ "$YES" = 1 ] && [ "$CMD" != assign ] && [ "$CMD" != milestone ]; then die "--yes 는 assign · milestone 에만 씁니다"; fi
+if [ "$YES" = 1 ] && [ "$CMD" != assign ] && [ "$CMD" != milestone ] && [ "$CMD" != tool-done ]; then die "--yes 는 assign · milestone · tool-done 에만 씁니다"; fi
 if [ -n "$TAG" ] && [ "$SUB" != close ]; then die "--tag 는 milestone close 에만 씁니다"; fi
 if [ -n "$WEEKDAY" ] && [ "$SUB" != create ] && [ "$SUB" != add ]; then die "--weekday 는 milestone create · add 에만 씁니다"; fi
 SCOPE=""
@@ -69,6 +71,7 @@ case "$CMD" in
   assign) [ "${#ARGS[@]}" = 2 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "assign <번호> <로그인|none> 형식으로 적으세요" ;;
   members) [ "${#ARGS[@]}" -le 1 ] || die "인자가 너무 많습니다" ;;
   status) for n in "${ARGS[@]}"; do [[ "${n#\#}" =~ ^[0-9]+$ ]] || die "status 인자는 이슈 번호: $n"; done ;;
+  tool-done) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "tool-done <번호> [--yes] 형식으로 적으세요" ;;
   overlap) [ "${#ARGS[@]}" -ge 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "overlap <번호> [파일…] 형식으로 적으세요" ;;
 esac
 
@@ -131,8 +134,9 @@ fetch_ms() {
 
 # 완료 처리 코멘트가 있는 이슈 → $TMP/done (번호) — 닫힌 이슈 중 마일스톤이 배포-… 인 것만 댓글을 본다
 MARK='운영 반영 완료 · 배포-'
-has_done_comment() {  # has_done_comment <번호> → 0 있음
-  gh_pages "repos/$REPO/issues/$1/comments" "if (.body | startswith(\"$MARK\")) then \"Y\" else \"N\" end" 2>/dev/null | grep -q '^Y$'
+MARK_TOOL='운영 반영 완료 · AI 도구 변경'   # AI 도구 변경 완료 처리(tool-done · #327) 댓글의 머리말
+has_done_comment() {  # has_done_comment <번호> → 0 있음 (배포 완료 처리 또는 AI 도구 변경 완료 처리)
+  gh_pages "repos/$REPO/issues/$1/comments" "if ((.body | startswith(\"$MARK\")) or (.body | startswith(\"$MARK_TOOL\"))) then \"Y\" else \"N\" end" 2>/dev/null | grep -q '^Y$'
 }
 fetch_done() {
   : > "$TMP/done"
@@ -195,7 +199,7 @@ render() {
       split(as, asa, ","); a1 = asa[1]; extra = (as ~ /,/) ? " 외" : ""
       mine = 0; for (i in asa) if (asa[i] == me) mine = 1
       made = (au == me)
-      if (st == "closed") { fin = 1; if (n in dn) s = "완료(" ms ")"; else s = "닫힘"; o = 4 }
+      if (st == "closed") { fin = 1; if (n in dn) s = (ms == "" ? "완료(릴리스 없음)" : "완료(" ms ")"); else s = "닫힘"; o = 4 }
       else { fin = 0
         if (n in prod) { s = "prod 반영"; o = 3 } else if (n in qa) { s = "qa 반영"; o = 2 } else if (n in dev) { s = "dev 반영"; o = 1 }
         else if (n in br) { s = "작업 중"; o = 0 } else { s = "미착수"; o = 0 } }
@@ -559,6 +563,34 @@ overlap)
     echo "#$on ($other · $stg) — 겹치는 파일 $(printf '%s\n' "$common" | grep -c .)개: $(printf '%s\n' "$common" | tr '\n' ' ')"
   done < <(git for-each-ref --format='%(refname:short)' 'refs/remotes/origin/issue/' 'refs/remotes/origin/hotfix/')
   [ "$hits" -gt 0 ] || echo "겹치는 이슈: 없음 (#$NUM · 바꾼 파일 ${#FILES[@]}개 기준)"
+  ;;
+
+tool-done)
+  # AI 도구 변경 완료 처리 (#327 · 지침 3.14-7) — prod 머지 직후 · QAS · PROD 태그 · 배포 마일스톤 없이 닫는다
+  NUM="${ARGS[0]#\#}"
+  [ "$OWNER" = 1 ] || deny "릴리스 담당만 할 수 있음 — AI 도구 변경 완료 처리 (지금 계정 $ME · $PERM)"
+  git fetch --quiet origin prod 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 origin/prod 기준" >&2
+  git rev-parse --verify --quiet origin/prod >/dev/null || conn "origin/prod 를 찾을 수 없습니다"
+  issue_tool_only_in_prod "$NUM" || die "#$NUM 은 완료 처리할 AI 도구 변경이 아님 — $TOOL_WHY (일반 이슈는 운영 릴리스 뒤 milestone close · 지침 3.14)"
+  row="$(gh_ api "repos/$REPO/issues/$NUM" --jq "$ROW" 2>/dev/null)" || conn "이슈 #$NUM 을 읽지 못했습니다"
+  ist="$(col "$row" 2)"; ims="$(col "$row" 11)"; ititle="$(col "$row" 12)"
+  [ -z "$ims" ] || die "#$NUM 은 배포 마일스톤($ims)에 들어 있음 — AI 도구 변경은 마일스톤에 넣지 않음. 마일스톤에서 뺀 뒤(milestone remove $NUM) 다시"
+  if has_done_comment "$NUM"; then echo "#$NUM 이미 완료 코멘트가 있음 — 정리만 다시 실행"; ALREADY=1; else ALREADY=0; fi
+  PSHA="$(git log --no-merges --format='%H %s' origin/prod | awk -v p="#$NUM " 'index($0, " " p) == 41 { print substr($1,1,9); exit }')"
+  echo "[AI 도구 변경 완료 처리 미리보기] #$NUM $ititle · 상태 $ist · prod $PSHA"
+  if [ "$ALREADY" = 0 ]; then echo "  코멘트 「$MARK_TOOL · 릴리스 없음 · prod $PSHA」 + 닫기(completed) — QAS · PROD 태그 · 배포 마일스톤 없음"; fi
+  echo "  이어서 정리 — 작업 폴더 · 로컬 브랜치 · 원격 브랜치 · 작업지시서 · 첫 지시 파일 (prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더면 건너뜀)"
+  [ "$YES" = 1 ] || { echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; }
+  if [ "$ALREADY" = 0 ]; then
+    gh_ api "repos/$REPO/issues/$NUM/comments" -f "body=$MARK_TOOL · 릴리스 없음 · prod $PSHA" >/dev/null || conn "#$NUM 완료 코멘트를 남기지 못함"
+    if [ "$ist" != closed ]; then
+      printf '{"state":"closed","state_reason":"completed"}' | gh_ api -X PATCH "repos/$REPO/issues/$NUM" --input - >/dev/null || conn "#$NUM 코멘트는 남았지만 이슈를 닫지 못함"
+    fi
+    echo "  #$NUM 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod $PSHA)"
+  fi
+  echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
+  gh_issue_cleanup "$NUM" || echo "정리 건너뜀 — 완료 처리는 끝남. 위 안내대로 정리한 뒤 같은 명령을 다시 실행하면 남은 것만 정리됨"
+  echo "다음: 닫은 이슈와 파일이 겹치는 열린 이슈는 prod 반영 권장 — bash scripts/issues.sh overlap $NUM (지침 3.14)"
   ;;
 
 milestone)

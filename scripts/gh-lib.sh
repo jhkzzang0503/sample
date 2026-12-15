@@ -207,3 +207,54 @@ gh_prod_untagged() {
   git rev-parse --verify --quiet "refs/tags/$last" >/dev/null || git fetch --quiet origin "refs/tags/$last:refs/tags/$last" 2>/dev/null || return 0
   git log --no-merges --format=%s "$last..origin/prod" | grep -oE '^#[0-9]+' | sort -u -t'#' -k2,2n | tr '\n' ' ' | sed 's/ $//' || true
 }
+
+# ---- AI 도구 변경 판정 (#327 · 지침 3.4-7) ----
+# 바뀐 파일이 모두 AGENTS.md · README.md · docs/** · scripts/** (scripts/build.sh 제외)인 이슈 = 「AI 도구 변경」.
+# 앱 파일(backend · frontend · 설정 · 마이그레이션 · scripts/build.sh 등)이 하나라도 섞이면 일반 이슈. 이 한 곳이 판정의 전부다.
+#   tool_only_files          — 표준 입력의 파일 경로(줄마다 하나)가 모두 AI 도구 파일이고 하나 이상이면 0 · 아니면 1.
+#                              1 이면 TOOL_WHY 에 이유(처음 걸린 파일)를 남긴다.
+#   is_tool_only <브랜치> [기준] — origin/<브랜치> 가 기준(기본 origin/prod)과 다른 파일로 판정 (merge-base 기준 · 이슈 브랜치 자기 변경만)
+#   tool_scripts_changed <브랜치> [기준] — 그 변경에 scripts/ 가 있으면 0
+TOOL_WHY=""
+tool_only_files() {
+  local f n=0
+  TOOL_WHY=""
+  while IFS= read -r f; do
+    f="${f%$'\r'}"; [ -n "$f" ] || continue
+    n=$((n+1))
+    case "$f" in
+      scripts/build.sh) TOOL_WHY="scripts/build.sh 는 산출물을 만든다 — 일반 이슈"; return 1 ;;
+      AGENTS.md|README.md|docs/*|scripts/*) ;;
+      *) TOOL_WHY="AI 도구 파일이 아닌 파일이 섞임: $f — 일반 이슈"; return 1 ;;
+    esac
+  done
+  [ "$n" -gt 0 ] || { TOOL_WHY="바뀐 파일 없음 — 일반 이슈"; return 1; }
+  return 0
+}
+is_tool_only_ref() {   # 임의의 커밋 · ref (PR HEAD SHA 등)
+  tool_only_files < <(git diff --name-only "${2:-origin/prod}...$1" 2>/dev/null)   # 파이프가 아니라 대입 — TOOL_WHY 가 부른 쪽에 남는다
+}
+is_tool_only() {
+  local b="${1#origin/}" base="${2:-origin/prod}"
+  git rev-parse --verify --quiet "origin/$b" >/dev/null || { TOOL_WHY="origin/$b 를 찾을 수 없음 — 일반 이슈"; return 1; }
+  is_tool_only_ref "origin/$b" "$base"
+}
+tool_scripts_changed_ref() { git diff --name-only "${2:-origin/prod}...$1" 2>/dev/null | grep -q '^scripts/'; }
+tool_scripts_changed() { tool_scripts_changed_ref "origin/${1#origin/}" "${2:-origin/prod}"; }
+# 스크립트 시험 결과 줄 확인 — PR 본문의 「스크립트 시험: …」 줄이 있고 「통과」가 있으며 「실패」가 없어야 한다 (scripts/ 를 바꾼 AI 도구 변경의 prod 머지 조건)
+#   tool_tests_ok <본문 텍스트>  — 0 통과 · 1 없음 또는 실패
+tool_tests_ok() {
+  local line
+  line="$(printf '%s\n' "$1" | grep -m1 '^- 스크립트 시험: \|^스크립트 시험: ')" || return 1
+  case "$line" in *실패\ [1-9]*|*실패:*|*미통과*) return 1 ;; esac
+  case "$line" in *통과*) return 0 ;; esac
+  return 1
+}
+# prod 에 들어간 이슈가 AI 도구 변경이었는지 (이슈 브랜치가 이미 지워졌어도 판정) — prod 에 머지된 「#<번호> …」 비머지 커밋들의 파일로 본다
+#   issue_tool_only_in_prod <번호> [<범위 시작 — 이 커밋 · 태그 뒤만>]   0 AI 도구 변경 · 1 아님(또는 커밋 없음 — TOOL_WHY)
+issue_tool_only_in_prod() {
+  local n="$1" from="${2:-}" c cs=()
+  while IFS= read -r c; do [ -n "$c" ] && cs+=("$c"); done < <(git log --no-merges --format='%H %s' "${from:+$from..}origin/prod" 2>/dev/null | awk -v p="#$n " 'index($0, " " p) == 41 { print $1 }')
+  [ "${#cs[@]}" -gt 0 ] || { TOOL_WHY="prod 에 #$n 커밋 없음 — 일반 이슈"; return 1; }
+  tool_only_files < <(for c in "${cs[@]}"; do git show --no-renames --name-only --format= "$c"; done)
+}
