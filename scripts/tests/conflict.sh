@@ -1,0 +1,93 @@
+# 시험 묶음 conflict — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh conflict 로
+# shellcheck shell=bash
+# ============================================================ conflict
+t_conflict() {
+  echo "[conflict] conflict-merge.sh · pr.sh 사전 충돌 확인 — 레포 밖 임시 레포 (실제 git)"
+  mkrepo conflict || { bad "시험 레포 준비 실패"; return; }
+  local work="$W/conflict/work" ok_before
+  (
+    cd "$work" || exit 1
+    export CONFLICT_DIR="$W/conflict/cw"
+    git remote get-url origin >/dev/null || exit 1
+    git checkout -q prod && echo "line=base" > docs/c.md && git add -A && git commit -qm "base" && git push -q origin prod 2>/dev/null || exit 1
+    git checkout -q qa && git merge -q prod && git push -q origin qa 2>/dev/null; git checkout -q -b dev qa && git push -q origin dev 2>/dev/null
+    # #2 는 c.md 를 mine 으로, dev · qa 에 들어간 #1 은 같은 줄을 theirs 로
+    git checkout -q -b issue/2-a prod && echo "line=mine" > docs/c.md && git commit -qam "#2 mine" && git push -q origin issue/2-a 2>/dev/null
+    git checkout -q dev && echo "line=theirs" > docs/c.md && git commit -qam "#1 theirs" && git push -q origin dev 2>/dev/null
+    git checkout -q qa && echo "line=theirs" > docs/c.md && git commit -qam "#1 theirs" && git push -q origin qa 2>/dev/null
+    git checkout -q issue/2-a && git fetch -q origin
+    CM="bash scripts/conflict-merge.sh"
+    check "pr.sh 사전 확인 — dev 와 충돌이면 이슈 브랜치 PR 을 만들지 않음 · 충돌 파일 · conflict-merge 안내" 1 "충돌 파일: docs/c.md" "충돌 사전 확인: 없음" -- bash scripts/pr.sh issue/2-a 2 dev --dry-run
+    check "conflict-merge dev — 충돌에서 멈춤 (종료 3) · 직접 풀 파일" 3 "직접 풀 파일:" "" -- $CM 2 dev
+    [ -d "$CONFLICT_DIR/2-dev" ] && ok "작업 폴더가 레포 밖에 만들어짐" || bad "작업 폴더 없음"
+    check "같은 임시 브랜치가 이미 있으면 멈춤 · 지우지 않음 (종료 1)" 1 "이미 있습니다" "" -- $CM 2 dev
+    [ -d "$CONFLICT_DIR/2-dev" ] && ok "기존 작업 폴더가 그대로 남음" || bad "기존 작업 폴더가 지워짐"
+    check "충돌 표시가 남은 채 --finish — 거부 (종료 3)" 3 "충돌 표시" "" -- $CM 2 dev --finish --no-pr
+    echo "line=resolved" > "$CONFLICT_DIR/2-dev/docs/c.md"
+    check "해결 후 --finish — 머지 커밋 · push · 작업 폴더 정리" 0 "push: conflict/2-dev" "" -- $CM 2 dev --finish --no-pr
+    [ -n "$(git ls-remote --heads origin conflict/2-dev)" ] && ok "임시 브랜치가 push 됨" || bad "push 안 됨"
+    [ "$(git log --merges --format=%s origin/conflict/2-dev -1 2>/dev/null | grep -c .)" = 1 ] && ok "머지 커밋이 하나" || bad "머지 커밋 이상"
+    git show origin/conflict/2-dev:docs/c.md | grep -qx "line=resolved" && ok "해결 내용이 머지 커밋에 있음" || bad "해결 내용 없음"
+    # rerere — qa 의 같은 충돌은 기억한 대로 풀림(확인만)
+    check "conflict-merge qa — rerere 로 풀린 파일로 나옴 (종료 3)" 3 "rerere 로 풀린 파일" "" -- $CM 2 qa
+    grep -qx "line=resolved" "$CONFLICT_DIR/2-qa/docs/c.md" && ok "rerere 가 기억한 해결로 파일이 풀려 있음" || bad "rerere 해결 아님" "$(cat "$CONFLICT_DIR/2-qa/docs/c.md")"
+    check "--abort — 머지만 취소 · 브랜치는 지우지 않음" 0 "머지 취소" "" -- $CM 2 qa --abort
+    [ ! -d "$CONFLICT_DIR/2-qa" ] && git rev-parse --verify --quiet refs/heads/conflict/2-qa >/dev/null && ok "작업 폴더만 정리 · 브랜치는 남음" || bad "abort 결과 이상"
+    check "충돌 없는 이슈 — 사전 확인 없음 · conflict-merge 도 바로 마무리" 0 "충돌 없음" "" -- bash -c "git checkout -q -b issue/3-b prod && echo x > docs/d.md && git add -A && git commit -qm '#3 d' && git push -q origin issue/3-b 2>/dev/null; $CM 3 dev --no-pr"
+    # #259 — 충돌이 아닌 머지 실패(git 사용자 정보 없음)는 「충돌」이 아니라 종료 2 · git 오류 원문
+    # #342 — 시스템 · 전역 git 설정(PC 마다 다른 사용자 정보)을 막아 PC 설정과 무관하게 사용자 정보가 없게 한다
+    : > "$W/no-gitconfig"
+    git checkout -q -b issue/5-e prod && echo x > docs/e.md && git add -A && git commit -qm '#5 e' && git push -q origin issue/5-e 2>/dev/null
+    check "충돌 아닌 머지 실패(사용자 정보 없음) — 충돌 아님 · 종료 2 · 직접 풀 파일 목록 없음" 2 "충돌 아님" "직접 풀 파일" -- env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$W/no-gitconfig" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true $CM 5 dev --no-pr
+    $CM 5 dev --abort >/dev/null 2>&1   # 머지 실패 작업 폴더 정리 (다음 사례의 준비)
+    check "pr.sh 사전 확인 — 충돌 없으면 한 줄만 · 멈추지 않음" 0 "충돌 사전 확인: 없음" "" -- bash scripts/pr.sh issue/3-b 3 dev --dry-run
+    printf '%s' "$OUT" | grep -qiE 'closes|fixes|resolves' && bad "PR 본문에 닫는 키워드" "$OUT" || ok "PR 본문에 닫는 키워드 없음 (#<번호>만)"
+    # #260 A안 — 기본 해결 폴더 = 이슈 작업 폴더 안 .conflict/<대상> (CONFLICT_DIR 없이)
+    unset CONFLICT_DIR
+    IW6="$W/conflict/iw6"
+    git worktree add -q "$IW6" -b issue/6-f prod || exit 1
+    ( cd "$IW6" && echo "line=mine6" > docs/c.md && git commit -qam "#6 mine" && git push -q origin issue/6-f 2>/dev/null ) || exit 1
+    check "A안 — 이슈 작업 폴더가 없으면 멈춤 · 아무것도 만들지 않음" 2 "작업 폴더" "" -- $CM 3 dev
+    check "A안 — dev 충돌 시작: 해결 폴더가 이슈 작업 폴더 안 .conflict/dev (종료 3)" 3 "iw6/.conflict/dev" "" -- $CM 6 dev
+    git -C "$IW6" add -A >/dev/null 2>&1
+    git -C "$IW6" diff --cached --name-only | grep -q '^\.conflict' && bad ".conflict/ 가 바깥 git add -A 에 스테이징됨" || ok "바깥 git add -A 에 .conflict/ 가 섞이지 않음 (info/exclude)"
+    [ "$(git -C "$IW6" branch --show-current)" = issue/6-f ] && ok "이슈 브랜치 폴더는 그대로 issue/6-f" || bad "이슈 브랜치 폴더 변함"
+    # 3.14 정리: 해결 폴더가 남은 작업 폴더는 지우지 않음 (gh_issue_cleanup 의 판단 부분)
+    echo "line=resolved6" > "$IW6/.conflict/dev/docs/c.md"
+    check "A안 — --finish: 머지 커밋 · push · 해결 폴더 정리" 0 "작업 폴더 정리" "" -- $CM 6 dev --finish --no-pr
+    git worktree remove -f "$IW6" 2>/dev/null
+    # 3.14 정리 — 해결 폴더(.conflict/)가 남은 작업 폴더는 지우지 않고 건너뜀 (#260 · 5절 6번)
+    IW8="$W/conflict/iw8"; git worktree add -q "$IW8" -b issue/8-g prod && git worktree add -q --no-track -b conflict/8-dev "$IW8/.conflict/dev" prod || exit 1
+    out="$(bash -c ". scripts/gh-lib.sh; gh_repo() { echo t/s; }; gh_() { return 0; }; gh_issue_cleanup 8" 2>&1)"; rc=$?
+    [ "$rc" = 1 ] && printf '%s' "$out" | grep -qF "해결 폴더(worktree)가 남아 있음" && [ -d "$IW8/.conflict/dev" ] && [ -d "$IW8" ] && ok "정리 — 해결 폴더가 남은 작업 폴더는 건너뜀 · 아무것도 지우지 않음" || bad "정리가 해결 폴더를 건너뛰지 않음 (종료 $rc)" "$out"
+    git worktree remove -f "$IW8/.conflict/dev" && git branch -q -D conflict/8-dev
+    out="$(bash -c ". scripts/gh-lib.sh; gh_repo() { echo t/s; }; gh_() { return 0; }; gh_issue_cleanup 8" 2>&1)"; rc=$?
+    [ "$rc" = 0 ] && [ ! -d "$IW8" ] && ok "해결 폴더를 치운 뒤에는 정리가 작업 폴더를 지움" || bad "해결 폴더 없는 정리 이상 (종료 $rc)" "$out"
+    check "대상이 prod 면 거부 (이슈 브랜치에서 prod 머지)" 1 "대상은 dev · qa" "" -- $CM 3 prod
+    check "이슈 브랜치가 없으면 멈춤" 1 "이슈 브랜치가 없습니다" "" -- $CM 99 dev
+    # #286 — PR 뒤 GitHub 판정 확인 (가짜 gh · 사전 확인은 깨끗한 브랜치)
+    git checkout -q -b issue/12-z prod && echo "z" > docs/z.md && git add -A && git commit -qm "#12 z" && git push -q origin issue/12-z 2>/dev/null
+    mkdir -p "$W/conflict/stub"; cat > "$W/conflict/stub/gh" <<'GHEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "issue view") echo "제목-12" ;;
+  "pr list") exit 0 ;;
+  "pr create") echo "https://github.com/t/s/pull/77" ;;
+  "pr view") case "$*" in *mergeable*) printf '%s
+' "${STUB_MG:-MERGEABLE}" ;; *) echo "https://github.com/t/s/pull/77" ;; esac ;;
+  *) exit 0 ;;
+esac
+GHEOF
+    chmod +x "$W/conflict/stub/gh"
+    PRX=(env "PATH=$W/conflict/stub:$PATH" PR_JUDGE_TRIES=2 PR_JUDGE_SLEEP=0)
+    check "GitHub 판정 충돌 없음 — 출력은 지금과 같음(판정 문구 없음 · 종료 0)" 0 "충돌 사전 확인: 없음" "GitHub 판정" -- "${PRX[@]}" bash scripts/pr.sh issue/12-z 12 dev
+    check "사전 확인은 깨끗한데 GitHub 가 CONFLICTING — 알리고 멈춤 · 다음 할 일" 1 "GitHub 판정: PR #77 이 dev 와 충돌(CONFLICTING)" "" -- "${PRX[@]}" STUB_MG=CONFLICTING bash scripts/pr.sh issue/12-z 12 dev
+    check "GitHub 판정을 못 받으면 「판정 못 함」 · 사전 확인 결과로 계속(종료 0)" 0 "GitHub 판정: 못 함(UNKNOWN)" "" -- "${PRX[@]}" STUB_MG=UNKNOWN bash scripts/pr.sh issue/12-z 12 dev
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/conflict/pass"
+  ) || { bad "충돌 해결 임시 브랜치"; return; }
+  PASS="$(cat "$W/conflict/pass")"
+}
+
+bundle_conflict() { before=$FAIL; t_conflict; }
