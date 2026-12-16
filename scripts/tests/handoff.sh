@@ -86,13 +86,16 @@ FAKE
     rm -f "$stub/failbody" "$BH"
     check "(예외 #381) 해시 기록이 없는 작업 폴더 — 경고만 하고 진행" 0 "본문 기록이 없어" "" -- $PR381 --dry-run
     cp "$W/handoff/body.orig" "$stub/body.md"
-    # next — 단계별 지시 (#292) · 작업지시서 3 · 4장 고정 문구 + 이슈 세션에 보낼 메시지
+    # next — 단계별 지시 (#292) · 작업지시서 4장 고정 문구 + 이슈 세션에 보낼 메시지
     local HF5="$W/handoff/wt/handoff-5.md" NA
-    check "next dev — (정상 #292) 3 · 4장이 바뀌고 메시지가 나옴" 0 "#5 이슈 세션 지시 — dev 반영" "" -- nextf 5 dev
+    ! grep -q "^## 3\." "$HF5" && ok "작업지시서에 3장(현재 상태)이 없음 (#441)" || bad "작업지시서에 3장이 남음 (#441)" "$(grep "^## " "$HF5")"
+    sed -i "s/^## 4\. 다음 할 일/## 3. 현재 상태\n- 옛 상태 줄\n\n&/" "$HF5"   # 옛 작업지시서 모양
+    check "next dev — (정상 #292) 4장이 바뀌고 메시지가 나옴" 0 "#5 이슈 세션 지시 — dev 반영" "" -- nextf 5 dev
     for k in "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만"; do
       grep -qF -- "$k" <<< "$OUT" && ok "next dev 메시지에 「$k」" || bad "next dev 메시지에 「$k」 없음" "$OUT"
     done
-    grep -qF "## 인계 블록 (자동 생성" "$HF5" && grep -qF "## 5. 이 문서 갱신" "$HF5" && grep -qF "## 6. 병렬 후보" "$HF5" && ok "next — 3 · 4장 밖(인계 블록 · 5 · 6장)은 그대로" || bad "3 · 4장 밖이 바뀜" "$(cat "$HF5")"
+    grep -qF "## 인계 블록 (자동 생성" "$HF5" && grep -qF "## 5. 이 문서 갱신" "$HF5" && grep -qF "## 6. 병렬 후보" "$HF5" && ok "next — 4장 밖(인계 블록 · 5 · 6장)은 그대로" || bad "4장 밖이 바뀜" "$(cat "$HF5")"
+    ! grep -qE "^## 3\.|옛 상태 줄" "$HF5" && ok "next — 옛 작업지시서의 3장만 걷어 냄 (#441)" || bad "next — 옛 3장이 남음 (#441)" "$(cat "$HF5")"
     # 결정 댓글 (#306) — --note 가 있으면 이슈 댓글 · 없으면 없음 · 실패는 경고만 · 같은 note 두 번이면 댓글 두 번
     rm -f "$stub/comments.log"
     check "next --note — (정상 #306) 이슈 댓글을 남김" 0 "이슈 #5 댓글 남김" "" -- bash scripts/start.sh next 5 dev --note "제목은 100자"
@@ -113,7 +116,7 @@ FAKE
     check "next — (예외 #292) 모르는 단계는 거절" 2 "모르는 단계: zzz" "" -- bash scripts/start.sh next 5 zzz
     check "next — (예외 #292) 작업지시서가 없으면 멈춤" 2 "작업지시서가 없습니다" "" -- bash scripts/start.sh next 99 dev
     sed -i 's/^## 4\. 다음 할 일/## 4 다음 할 일/' "$HF5"; NA="$(cat "$HF5")"   # 거절 실행 전 내용 (#334 — 전후 비교)
-    check "next — (예외 #292) 4장 제목을 못 찾으면 멈춤" 2 "제목을 하나씩 찾지 못했습니다" "" -- bash scripts/start.sh next 5 dev
+    check "next — (예외 #292) 4장 제목을 못 찾으면 멈춤" 2 "제목을 하나만 찾지 못했습니다" "" -- bash scripts/start.sh next 5 dev
     [ "$NA" = "$(cat "$HF5")" ] && ok "(예외 #292) 제목을 못 찾으면 작업지시서를 바꾸지 않음 (거절 실행 전후 내용이 같음 · #334)" || bad "(예외 #292) 제목을 못 찾았는데 파일이 바뀜" "$(diff <(printf '%s' "$NA") "$HF5" | head -5)"
     sed -i 's/^## 4 다음 할 일/## 4. 다음 할 일/' "$HF5"
     # AI 도구 변경 (#327 · 지침 3.4-7) — dev · close 단계 문구가 qa+prod · tool-done 으로 바뀜 (일반 이슈 #5 는 위에서 그대로)

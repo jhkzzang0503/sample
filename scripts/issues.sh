@@ -453,8 +453,8 @@ status)
       printf '#%s %s ← %s (이슈 #%s)%s\n' "$pn" "$pb" "$ph" "$n" "${tg:+ — $tg}" >> "$TMP/w-prs"
       if { [ "$pb" = qa ] || [ "$pb" = prod ]; } && [ -z "$tg" ]; then printf '#%s (이슈 #%s) %s 선택 창\n' "$pn" "$n" "$pb" >> "$TMP/w-win"; fi
     done < <(awk -F'\t' -v n="$n" 'match($3, /^(issue|hotfix|conflict)\/[0-9]+-/) { s = substr($3, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); if (s == n) print }' "$TMP/prs.tsv")
-    # prod 에 머지됐는데 작업 폴더가 남은 이슈(열림 · 닫힘 모두) → 세션 닫기 대상
-    if [ "$p" = ✅ ]; then
+    # 이슈가 닫혔는데(완료 처리 뒤) 작업 폴더가 남은 이슈 → 세션 닫기 대상 — 열린 이슈는 아직 마무리 전이라 뺀다 (#441 · 지침 3.14-9)
+    if [ "$p" = ✅ ] && [ "$st" = closed ]; then
       w="$(awk -F'\t' -v n="$n" '$1 == n { print $2; exit }' "$TMP/wts.tsv")"
       if [ -n "$w" ] && [ -d "$w" ] && [ "$w" != "$main_wt" ]; then printf '#%s — %s\n' "$n" "$w" >> "$TMP/w-close"; fi
     fi
@@ -502,7 +502,7 @@ status)
   if [ -s "$TMP/w-win" ]; then sed 's/^/  /' "$TMP/w-win"; none=0; fi
   if [ -s "$TMP/w-done" ]; then sed 's/^/  /' "$TMP/w-done"; none=0; fi
   [ "$none" = 0 ] || echo "  없음"
-  echo "[세션 닫기 대상 — prod 머지됨 · 작업 폴더 남음] $(grep -c . "$TMP/w-close" || true)건"; sed 's/^/  /' "$TMP/w-close"
+  echo "[세션 닫기 대상 — 이슈 닫힘 · 작업 폴더 남음] $(grep -c . "$TMP/w-close" || true)건"; sed 's/^/  /' "$TMP/w-close"
   [ "$shown" -gt 0 ] || echo "(보이는 이슈 없음)"
   ;;
 
