@@ -40,7 +40,7 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 deny() { printf '%s\n' "$1" >&2; exit 3; }
-usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|milestone|tool-done) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
