@@ -41,16 +41,16 @@ X
   check "없는 옵션 → 오류 후보"                0 "docs/guide/x.md:5  a.sh 에 없는 옵션 --nope" "" -- run cmd
   local o="$OUT" w
   for w in "없는 하위 명령 fly" "없앤 옵션 --gone" "없는 스크립트 nofile.sh" "어느 스크립트에도 없는 옵션 --alone" "a.sh 에 없는 옵션 --msgbad"; do
-    if printf '%s' "$o" | grep -qF -- "$w"; then ok "오류 후보 — $w"; else bad "오류 후보 — $w 없음" "$o"; fi; done
-  if printf '%s' "$o" | grep -qE -- '옵션 --(good|shared)|명령 (go|stop)|x\.md:6 '; then bad "있는 명령 · source 한 파일의 옵션 · 「없다」고 적은 것은 안 나옴" "$o"; else ok "있는 명령 · source 한 파일의 옵션 · 「없다」고 적은 것은 안 나옴"; fi
+    if grep -qF -- "$w" <<< "$o"; then ok "오류 후보 — $w"; else bad "오류 후보 — $w 없음" "$o"; fi; done
+  if grep -qE -- '옵션 --(good|shared)|명령 (go|stop)|x\.md:6 ' <<< "$o"; then bad "있는 명령 · source 한 파일의 옵션 · 「없다」고 적은 것은 안 나옴" "$o"; else ok "있는 명령 · source 한 파일의 옵션 · 「없다」고 적은 것은 안 나옴"; fi
   # 가리키기
   check "없는 절 · 번호 · 파일 → 깨진 가리키기"  0 "x.md:5  3.1-9" "x.md:4 " -- run refs
   o="$OUT"
-  if printf '%s' "$o" | grep -qF "x.md:5  3.77" && printf '%s' "$o" | grep -qF "x.md:5  docs/none.md" && ! printf '%s' "$o" | grep -qE 'x\.md:6|AGENTS.md:'; then ok "없는 절 · 파일만 나오고 버전 · 크기 숫자는 안 나옴"; else bad "없는 절 · 파일만 나오고 버전 · 크기 숫자는 안 나옴" "$o"; fi
+  if grep -qF "x.md:5  3.77" <<< "$o" && grep -qF "x.md:5  docs/none.md" <<< "$o" && ! grep -qE 'x\.md:6|AGENTS.md:' <<< "$o"; then ok "없는 절 · 파일만 나오고 버전 · 크기 숫자는 안 나옴"; else bad "없는 절 · 파일만 나오고 버전 · 크기 숫자는 안 나옴" "$o"; fi
   # 언급 없음
   check "아무도 안 쓰는 옵션 → 언급 없음"        0 "a.sh:9  --idle" "--good" -- run unused
   o="$OUT"
-  if printf '%s' "$o" | grep -qF "  lost" && ! printf '%s' "$o" | grep -qE -- '--need|  go$'; then ok "안 쓰는 하위 명령은 나오고 쓰는 명령 · 스크립트가 요구하는 옵션은 안 나옴"; else bad "안 쓰는 하위 명령은 나오고 쓰는 명령 · 스크립트가 요구하는 옵션은 안 나옴" "$o"; fi
+  if grep -qF "  lost" <<< "$o" && ! grep -qE -- '--need|  go$' <<< "$o"; then ok "안 쓰는 하위 명령은 나오고 쓰는 명령 · 스크립트가 요구하는 옵션은 안 나옴"; else bad "안 쓰는 하위 명령은 나오고 쓰는 명령 · 스크립트가 요구하는 옵션은 안 나옴" "$o"; fi
   # 크기 전 → 후 — 글자 기준 400자(한글 300자 = 900바이트는 넘지 않음)
   { printf '가%.0s' $(seq 300); echo; printf '가%.0s' $(seq 401); echo; } >> "$r/AGENTS.md"
   git -C "$r" add -A; git -C "$r" commit -qm "뒤"
