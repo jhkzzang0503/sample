@@ -1042,8 +1042,10 @@ t_conflict() {
     [ ! -d "$CONFLICT_DIR/2-qa" ] && git rev-parse --verify --quiet refs/heads/conflict/2-qa >/dev/null && ok "작업 폴더만 정리 · 브랜치는 남음" || bad "abort 결과 이상"
     check "충돌 없는 이슈 — 사전 확인 없음 · conflict-merge 도 바로 마무리" 0 "충돌 없음" "" -- bash -c "git checkout -q -b issue/3-b prod && echo x > docs/d.md && git add -A && git commit -qm '#3 d' && git push -q origin issue/3-b 2>/dev/null; $CM 3 dev --no-pr"
     # #259 — 충돌이 아닌 머지 실패(git 사용자 정보 없음)는 「충돌」이 아니라 종료 2 · git 오류 원문
+    # #342 — 시스템 · 전역 git 설정(PC 마다 다른 사용자 정보)을 막아 PC 설정과 무관하게 사용자 정보가 없게 한다
+    : > "$W/no-gitconfig"
     git checkout -q -b issue/5-e prod && echo x > docs/e.md && git add -A && git commit -qm '#5 e' && git push -q origin issue/5-e 2>/dev/null
-    check "충돌 아닌 머지 실패(사용자 정보 없음) — 충돌 아님 · 종료 2 · 직접 풀 파일 목록 없음" 2 "충돌 아님" "직접 풀 파일" -- env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true $CM 5 dev --no-pr
+    check "충돌 아닌 머지 실패(사용자 정보 없음) — 충돌 아님 · 종료 2 · 직접 풀 파일 목록 없음" 2 "충돌 아님" "직접 풀 파일" -- env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$W/no-gitconfig" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true $CM 5 dev --no-pr
     printf '%s' "$OUT" | grep -qiE 'identity|ident|user\.|email|name' && ok "git 오류 원문이 출력에 있음" || bad "git 오류 원문 없음" "$OUT"
     check "머지 실패 뒤 --abort 로 정리" 0 "머지 취소" "" -- $CM 5 dev --abort
     check "pr.sh 사전 확인 — 충돌 없으면 한 줄만 · 멈추지 않음" 0 "충돌 사전 확인: 없음" "" -- bash scripts/pr.sh issue/3-b 3 dev --dry-run
