@@ -216,7 +216,7 @@ FROMV="${FROM:-<원래 세션 ID — 이 지시를 주는 세션이 채움>}"
 
 # ---- 인계 블록 (#208) — 새 이슈 세션이 되묻거나 범위를 벗어나지 않게, 시작할 때 자동으로 모은다 ----
 #   handoff_block <이슈 번호> <이슈 브랜치> → 블록 텍스트 (GitHub 조회 · issues.sh 가 안 되면 해당 항목만 「확인하지 못함」 · 멈추지 않음)
-#   겹치는 열린 이슈: 이슈 브랜치에 이미 변경이 있으면 그 변경 파일로, 아직 없으면(시작 때) 이슈 본문에 적힌 레포 파일 경로로 issues.sh overlap
+#   겹치는 열린 이슈: issues.sh overlap <번호> — 커밋한 파일 + 이슈 본문 「영향 범위」 (#474)
 ISSUE_BODY=""
 # 로그인 확인 · 이슈 조회는 실행당 한 번 (#431) — 결과를 전역에 둔다. $( ) 안에서 부르면 남지 않으므로 먼저 부모 셸에서 부른다.
 GH_OK=0
@@ -251,7 +251,7 @@ handoff_block() { prep_handoff "$1" "$2"; printf '%s\n' "$HB"; }
 issue_purpose() { printf '%s\n' "$ISSUE_BODY" | awk '/^## 목적/ { f = 1; next } f && /^## / { exit } f && NF { print; exit }'; }
 purpose_line() { echo "- 목적: #$1 ${2:-확인하지 못함}${3:+ — $3}"; }
 build_handoff() {
-  local n="$1" br="$2" ti as ms purpose stg changed files=() f ov="" nf
+  local n="$1" br="$2" ti as ms purpose stg ov=""
   ti="${ITITLE:-}"; as="확인하지 못함"; ms="확인하지 못함"
   if [ "$I_N" = "$n" ]; then
     ti="${ti:-$I_TITLE}"
@@ -263,18 +263,10 @@ build_handoff() {
   git rev-parse --verify --quiet "origin/$br" >/dev/null 2>&1 && stg="작업 중 (브랜치 있음)"
   for b in dev qa prod; do
     git rev-parse --verify --quiet "origin/$b" >/dev/null 2>&1 || continue
-    git log --no-merges --format=%s "origin/$b" 2>/dev/null | grep "^#$n " >/dev/null && stg="$b 반영"
+    grep "^#$n " <<< "$(git log --no-merges --format=%s "origin/$b" 2>/dev/null)" >/dev/null && stg="$b 반영"
   done
-  changed="$(git rev-list --count "origin/prod..origin/$br" 2>/dev/null || echo 0)"
   if [ -f "$HERE/issues.sh" ]; then
-    if [ "${changed:-0}" -gt 0 ]; then
-      ov="$(START_OVERLAP="$GH_OK" bash "$HERE/issues.sh" overlap "$n" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
-    else
-      while read -r f; do [ -n "$f" ] && git cat-file -e "origin/prod:$f" 2>/dev/null && files+=("$f"); done \
-        < <(printf '%s\n' "$ISSUE_BODY" | grep -oE '[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,5}' | sort -u | head -40)
-      if [ "${#files[@]}" -gt 0 ]; then ov="$(START_OVERLAP="$GH_OK" bash "$HERE/issues.sh" overlap "$n" "${files[@]}" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
-      else ov="본문에 적힌 레포 파일 경로가 없어 아직 모름 — 작업하며 \`bash scripts/issues.sh overlap $n\` 로 확인"; fi
-    fi
+    ov="$(START_OVERLAP="$GH_OK" bash "$HERE/issues.sh" overlap "$n" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
   else ov="확인하지 못함 (scripts/issues.sh 가 이 브랜치에 없음 — 담당자 · 겹침 조회는 #204 가 prod 에 들어간 뒤)"; fi
   echo "## 인계 블록 (자동 생성 · 사람이 쓰지 않음)"
   purpose_line "$n" "$ti" "$purpose"
@@ -572,6 +564,11 @@ if [ "$MODE" = batch ]; then
   [ -z "$FROM_ARG" ] || PASS_ARGS+=(--from "$FROM_ARG"); [ "$DRY" = 0 ] || PASS_ARGS+=(--dry-run)
   SECONDS=0; PIDS=()
   GHB=0; [ "$DRY" = 1 ] || { . "$HERE/gh-lib.sh" >/dev/null 2>&1 && gh_need_perm write "이슈 · 브랜치 생성" >/dev/null 2>&1 && GHB=1; }   # 실패하면 건마다 확인 · 안내
+  # 겹침 검사가 보는 열린 이슈 목록은 여기서 한 번만 받아 건마다 파일로 넘긴다 (#474)
+  if [ "$DRY" = 0 ] && [ -f "$HERE/issues.sh" ]; then
+    export OVERLAP_ISSUES="$TMPB/open.tsv"
+    OVERLAP_LIST_ONLY=1 START_OVERLAP="$GHB" NO_FETCH=1 bash "$HERE/issues.sh" overlap 0 >/dev/null 2>&1 || :
+  fi
   for ((i=0;i<${#ARGS[@]};i+=2)); do
     START_BATCH=1 START_GH_OK="$GHB" NO_FETCH=1 bash "$0" "${ARGS[i]}" "${ARGS[i+1]}" "${PASS_ARGS[@]+"${PASS_ARGS[@]}"}" > "$TMPB/$((i/2)).out" 2>&1 &
     PIDS+=($!)
@@ -600,6 +597,7 @@ lock() {
 unlock() { [ "$LOCKED" = 0 ] || { rmdir "$LOCK" 2>/dev/null; LOCKED=0; }; }
 
 [ "${START_BATCH:-0}" = 1 ] || git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
+export NO_FETCH=1   # 겹침 검사(issues.sh)가 방금 받은 것을 다시 받지 않게 (#474)
 git rev-parse --verify --quiet origin/prod >/dev/null || die "origin/prod 를 찾을 수 없습니다"
 BASE_SHA="$(git rev-parse --short=9 origin/prod)"
 [ "${START_BATCH:-0}" = 1 ] || sync_main

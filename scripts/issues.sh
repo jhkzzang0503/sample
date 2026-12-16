@@ -17,7 +17,7 @@
 #   bash scripts/issues.sh status [<번호>…]               원래 세션 상황판(읽기 전용 · #290) — 이슈별 dev · qa · QAS · prod · PROD · 다음 할 일 + 열린 PR · 사람 결정 대기 · 닫을 세션
 #        번호 없으면 열린 배포 마일스톤 전체(닫힌 이슈 포함 · 릴리스 담당 아니면 조회 범위 안만) · 번호를 주면 그 이슈만 · 읽지 못한 것은 「확인 못 함」으로 적고 0 으로 끝남
 #   bash scripts/issues.sh members [<검색어>]              담당자로 고를 수 있는 멤버
-#   bash scripts/issues.sh overlap <번호> [파일…]          그 이슈 브랜치와 같은 파일을 고친 다른 이슈 브랜치 (충돌 가능성)
+#   bash scripts/issues.sh overlap <번호> [파일…]          같은 파일을 고치는 다른 이슈 (커밋한 파일 + 본문 「영향 범위」 · 머지 순서 안내 · 막지 않음 · #474)
 #   bash scripts/issues.sh milestone create <날짜> [--weekday <요일>] [--yes]    배포 마일스톤 만들기 (릴리스 담당만)
 #        <날짜>: YYYY-MM-DD · MM/DD · next-week · this-week(요일 필요 — --weekday 월~일). 이름 배포-YYYYMMDD · 마감 = 배포 예정일
 #   bash scripts/issues.sh milestone add <날짜|이름|next|this-week|next-week> <번호…> [--yes]     이슈 묶기
@@ -92,7 +92,7 @@ git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실�
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || conn "GitHub 준비 실패"
-# start.sh 가 overlap 을 부를 때(START_OVERLAP=1 · 로그인은 start.sh 가 이미 확인)는 gh 를 부르지 않는다 — overlap 은 git 만 쓴다 (#431)
+# start.sh 가 overlap 을 부를 때(START_OVERLAP=1 · 로그인은 start.sh 가 이미 확인)는 로그인 · 권한 조회를 하지 않는다 (#431) — overlap 이 gh 로 읽는 것은 열린 이슈 본문 목록뿐 (#474)
 NOGH=0; [ "$CMD" = overlap ] && [ "${START_OVERLAP:-0}" = 1 ] && NOGH=1
 [ "$NOGH" = 1 ] || gh_auth_check || exit 2
 [ "$NOGH" = 1 ] || REPO="$(gh_repo)" || conn "origin 주소를 읽지 못했습니다"
@@ -100,14 +100,20 @@ TMP="$(mktemp -d)" || conn "임시 폴더를 만들 수 없습니다"
 trap 'rm -rf "$TMP"' EXIT
 PP="${ISSUES_PER_PAGE:-100}"; { [[ "$PP" =~ ^[0-9]+$ ]] && [ "$PP" -ge 1 ]; } || PP=100
 
-if [ "$NOGH" = 0 ]; then
 # ---- 요청자 · 릴리스 담당 (판별 못 하면 조회 · 변경하지 않음 — 요청서 3.7) ----
-ME="$(gh_ api user --jq .login 2>/dev/null)"; ME="${ME//[$'\r\n']/}"
-[ -n "$ME" ] || conn "요청자를 판별하지 못했습니다(gh api user 실패) — 조회 · 변경하지 않고 멈춤"
-PERM="$(gh_perm 2>/dev/null)"; PERM="${PERM//[$'\r\n']/}"
-[ -n "$PERM" ] || conn "레포 권한을 읽지 못했습니다 — 릴리스 담당 여부를 몰라 멈춤"
-OWNER=0; case "$PERM" in maintain|admin) OWNER=1 ;; esac
-ROLE="$([ "$OWNER" = 1 ] && echo 릴리스 담당 || echo 개발자)"
+# 명령마다 필요한 것만 조회 (#472): overlap 은 둘 다 안 씀 · members 는 권한을 안 씀 · show · can-work 는 담당자 · 생성자가 아닐 때만 권한
+OWNER="" PERM="" ROLE=""
+need_perm() {
+  [ -z "$OWNER" ] || return 0
+  PERM="$(gh_perm 2>/dev/null)"; PERM="${PERM//[$'\r\n']/}"
+  [ -n "$PERM" ] || conn "레포 권한을 읽지 못했습니다 — 릴리스 담당 여부를 몰라 멈춤"
+  OWNER=0; case "$PERM" in maintain|admin) OWNER=1 ;; esac
+  ROLE="$([ "$OWNER" = 1 ] && echo 릴리스 담당 || echo 개발자)"
+}
+if [ "$CMD" != overlap ]; then
+  ME="$(gh_ api user --jq .login 2>/dev/null)"; ME="${ME//[$'\r\n']/}"
+  [ -n "$ME" ] || conn "요청자를 판별하지 못했습니다(gh api user 실패) — 조회 · 변경하지 않고 멈춤"
+  case "$CMD" in members|show|can-work) ;; *) need_perm ;; esac
 fi
 
 # 모든 페이지를 끝까지 읽는다 — gh_pages <경로> <jq(항목마다 정확히 한 줄)> · 다 못 읽으면 일부 결과로 보여 주지 않고 실패
@@ -130,9 +136,9 @@ ROW='[.number, .state, .user.login, ((.assignees // []) | map(.login) | join(","
   (.updated_at | fromdateiso8601), (.created_at | fromdateiso8601), (if .closed_at then (.closed_at | fromdateiso8601) else "" end),
   (.updated_at | fromdateiso8601 + 32400 | strftime("%Y-%m-%d")), (.milestone.title // ""), (.title | gsub("[\t\r\n]"; " "))] | map(tostring) | join("\t")'
 
-fetch_issues() {   # 모든 이슈(PR 제외) → $TMP/issues.tsv
-  local out
-  out="$(gh_pages "repos/$REPO/issues?state=all" "if .pull_request then \"PR\" else ($ROW) end")" || conn "이슈 목록을 끝까지 읽지 못했습니다 (gh api repos/$REPO/issues)"
+fetch_issues() {   # fetch_issues [all|open] — 이슈(PR 제외) → $TMP/issues.tsv
+  local out st="${1:-all}"
+  out="$(gh_pages "repos/$REPO/issues?state=$st" "if .pull_request then \"PR\" else ($ROW) end")" || conn "이슈 목록을 끝까지 읽지 못했습니다 (gh api repos/$REPO/issues)"
   printf '%s\n' "$out" | grep -v '^PR$' | grep . > "$TMP/issues.tsv" || : > "$TMP/issues.tsv"
 }
 fetch_one() {      # fetch_one <번호> → 한 줄 (PR 이면 실패)
@@ -153,7 +159,8 @@ fetch_ms() {
 MARK='운영 반영 완료 · 배포-'
 MARK_TOOL='운영 반영 완료 · AI 도구 변경'   # AI 도구 변경 완료 처리(tool-done · #327) 댓글의 머리말
 has_done_comment() {  # has_done_comment <번호> → 0 있음 (배포 완료 처리 또는 AI 도구 변경 완료 처리)
-  gh_pages "repos/$REPO/issues/$1/comments" "if ((.body | startswith(\"$MARK\")) or (.body | startswith(\"$MARK_TOOL\"))) then \"Y\" else \"N\" end" 2>/dev/null | grep -q '^Y$'
+  local r; r="$(gh_pages "repos/$REPO/issues/$1/comments" "if ((.body | startswith(\"$MARK\")) or (.body | startswith(\"$MARK_TOOL\"))) then \"Y\" else \"N\" end" 2>/dev/null)" || return 1
+  grep -q '^Y$' <<< "$r"
 }
 fetch_done() {
   : > "$TMP/done"
@@ -176,8 +183,8 @@ cleanup_one() {   # cleanup_one <번호> — 정리하고 결과를 기록 · �
 }
 
 # ---- 진행 단계 (git) ----
-stages() {
-  git fetch --quiet --prune origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 브랜치 기준" >&2
+stages() {   # NO_FETCH=1 이면 방금 받은 것으로 본다 (start.sh · #474)
+  [ "${NO_FETCH:-0}" = 1 ] || git fetch --quiet --prune origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 브랜치 기준" >&2
   local b
   for b in prod qa dev; do
     if git rev-parse --verify --quiet "origin/$b" >/dev/null; then
@@ -254,7 +261,8 @@ render() {
 can_change() {   # can_change <이슈 줄> — 담당자 · 생성자 · 릴리스 담당이면 0
   local au as
   au="$(col "$1" 3)"; as="$(col "$1" 4)"
-  [ "$OWNER" = 1 ] || [ "$au" = "$ME" ] || [[ ",$as," == *",$ME,"* ]]
+  [ "$au" != "$ME" ] && [[ ",$as," != *",$ME,"* ]] || return 0
+  need_perm; [ "$OWNER" = 1 ]
 }
 
 # ---- 멤버(담당 가능자) ----
@@ -312,7 +320,7 @@ ms_find() {   # ms_find <참조> → 마일스톤 줄(번호 · 이름 · 상태
   today="$(kst +%Y-%m-%d)"
   case "$ref" in
     배포-*) awk -F'\t' -v n="$ref" '$2 == n' "$TMP/ms.tsv" ;;
-    next) awk -F'\t' -v t="$today" '$2 ~ /^배포-/ && $3 == "open" && $4 >= t' "$TMP/ms.tsv" | sort -t$'\t' -k4,4 | head -1 ;;
+    next) awk -F'\t' -v t="$today" '$2 ~ /^배포-/ && $3 == "open" && $4 >= t' "$TMP/ms.tsv" | sort -t$'\t' -k4,4 | sed -n 1p ;;
     this-week|next-week)
       ws="$(week_start "$today")"; if [ "$ref" = next-week ]; then ws="$(date -d "$ws +7 days" +%Y-%m-%d)"; fi; we="$(date -d "$ws +6 days" +%Y-%m-%d)"
       awk -F'\t' -v a="$ws" -v b="$we" '$2 ~ /^배포-/ && $4 >= a && $4 <= b' "$TMP/ms.tsv" | sort -t$'\t' -k4,4 ;;
@@ -509,7 +517,9 @@ list)
     [ "$OWNER" = 1 ] || deny "릴리스 담당만 조회할 수 있음 — 「$([ "$SCOPE" = all ] && echo 전체 || echo 미지정) 이슈」 (지금 계정 $ME · $PERM)"
   fi
   if [ -n "$PERIOD" ]; then period_bounds "$PERIOD"; fi
-  fetch_issues; stages; fetch_done
+  # 완료 · 닫힘을 보여 주지 않는 기본 목록은 열린 이슈만 읽고 완료 댓글도 보지 않는다 (#472)
+  if [ "$DONE" = 0 ] && [ -z "$PERIOD" ]; then fetch_issues open; : > "$TMP/done"; else fetch_issues; fetch_done; fi
+  stages
   if [ "$WITHTEST" = 0 ]; then HIDETEST=1; fi
   render | sort -t$'\t' -k1,1 -k2,2n -k3,3 > "$TMP/out"
   head="요청자 $ME($ROLE)"
@@ -545,7 +555,7 @@ can-work)
   asv="${as:+@$as}"; asv="${asv:-미지정}"
   [ "$st" = open ] || echo "주의: #$NUM 은 닫힌 이슈입니다" >&2
   if [[ ",$as," == *",$ME,"* ]]; then echo "작업 가능 — #$NUM 담당자는 요청자($ME)"; exit 0; fi
-  if [ "$au" = "$ME" ] || [ "$OWNER" = 1 ]; then
+  if [ "$au" = "$ME" ] || { need_perm; [ "$OWNER" = 1 ]; }; then
     echo "[확인 필요] #$NUM 담당자는 $asv — 담당자를 @$ME 로 바꾸고 진행할까요? (확인하면 bash scripts/issues.sh assign $NUM $ME --yes 후 작업 진행)" >&2
     exit 4
   fi
@@ -614,31 +624,96 @@ scope)
 
 overlap)
   NUM="${ARGS[0]#\#}"; FILES=("${ARGS[@]:1}")
-  [ "${NO_FETCH:-0}" = 1 ] || git fetch --quiet --prune origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 브랜치 기준" >&2
-  if [ "${#FILES[@]}" = 0 ]; then
-    b="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$NUM-*" "refs/remotes/origin/hotfix/$NUM-*" | head -1)"
-    [ -n "$b" ] || die "#$NUM 의 이슈 브랜치(origin/issue/$NUM-…)가 없습니다 — 파일을 직접 적거나 브랜치를 먼저 push"
-    mapfile -t FILES < <(git diff --name-only "origin/prod...$b")
+  # 열린 이슈 본문 목록 = 한 줄에 「번호<TAB>본문(줄바꿈은 \037)」. OVERLAP_ISSUES=<파일> 이 있으면 다시 조회하지 않는다 —
+  # start.sh 여러 건은 부모가 OVERLAP_LIST_ONLY=1 로 한 번 받아 건마다 넘긴다 (#474). 조회 실패는 「FAILED」 한 줄.
+  LIST="${OVERLAP_ISSUES:-$TMP/open.tsv}"
+  if [ "${OVERLAP_LIST_ONLY:-0}" = 1 ] || [ ! -f "$LIST" ]; then
+    [ -n "${REPO:-}" ] || REPO="$(gh_repo)" || REPO=""
+    if out="$(gh_pages "repos/$REPO/issues?state=open" 'if .pull_request then "PR" else "\(.number)\t\((.body // "") | gsub("\r"; "") | gsub("\t"; " ") | gsub("\n"; "\u001f"))" end' 2>/dev/null)"; then
+      printf '%s\n' "$out" > "$LIST"
+    else echo FAILED > "$LIST"; fi
   fi
-  [ "${#FILES[@]}" -gt 0 ] || { echo "겹치는 이슈: 없음 (#$NUM 은 바꾼 파일이 없음)"; exit 0; }
+  [ "${OVERLAP_LIST_ONLY:-0}" != 1 ] || exit 0
+  [ "$(head -1 "$LIST")" != FAILED ] || echo "주의: 열린 이슈 본문을 읽지 못함 — 커밋한 파일만 비교" >&2
   stages
-  hits=0
-  declare -A mine=(); for f in "${FILES[@]}"; do [ -z "$f" ] || mine[$f]=1; done
-  # prod 에 이미 머지된 브랜치는 prod...브랜치 차이가 비어 있으므로 git 한 번으로 거른다 (#431)
+  # 본문 「영향 범위」의 파일 → 「번호<TAB>경로」. 이름만 적은 것은 scripts/<이름> · 없으면 하나뿐인 같은 이름 파일. 경로(/)가 있으면 prod 에 없는 새 파일도 그대로.
+  git ls-tree -r --name-only origin/prod > "$TMP/tree" 2>/dev/null || : > "$TMP/tree"
+  awk -F'\t' '
+    FNR == NR { have[$0] = 1; k = $0; sub(/.*\//, "", k); cnt[k]++; full[k] = $0; next }
+    /^[0-9]+\t/ {
+      c = split($2, l, "\037"); on = 0
+      for (i = 1; i <= c; i++) {
+        if (l[i] ~ /^## /) { on = (l[i] ~ /^## 영향 범위/); continue }
+        if (!on) continue
+        s = l[i]
+        while (match(s, /[A-Za-z0-9_.\/-]+\.[A-Za-z0-9]+/)) {
+          t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); sub(/^\.\//, "", t)
+          if (t in have) p = t
+          else if (index(t, "/")) p = (t ~ /\.(sh|md|java|ts|tsx|js|json|ya?ml|yml|sql|css|html|gradle|properties|cmd)$/) ? t : ""
+          else if (("scripts/" t) in have) p = "scripts/" t
+          else p = (cnt[t] == 1) ? full[t] : ""
+          if (p != "") print $1 "\t" p
+        }
+      }
+    }' "$TMP/tree" "$LIST" | sort -u > "$TMP/body"
+  declare -A body=() open=() ahead=() mine=() planned=()
+  while IFS=$'\t' read -r n f; do body[$n]+="$f"$'\n'; done < "$TMP/body"
+  while IFS=$'\t' read -r n _; do [[ "$n" =~ ^[0-9]+$ ]] && open[$n]=1; done < "$LIST"
+  while read -r other; do [ -z "$other" ] || ahead[$other]=1; done < <(git for-each-ref --no-merged origin/prod --format='%(refname:short)' 'refs/remotes/origin/issue/' 'refs/remotes/origin/hotfix/')
+  declare -A inprod=() inqa=() indev=()
+  while read -r n; do inprod[$n]=1; done < "$TMP/in-prod"
+  while read -r n; do inqa[$n]=1; done < "$TMP/in-qa"
+  while read -r n; do indev[$n]=1; done < "$TMP/in-dev"
+  # 진행 정도 — 머지 순서: 더 나아간 이슈가 먼저 · 같으면 번호 작은 쪽
+  rank_of() {   # rank_of <번호> <커밋 있음 0|1> → STG · RANK
+    if [ -n "${inprod[$1]:-}" ]; then STG="prod 반영"; RANK=4; elif [ -n "${inqa[$1]:-}" ]; then STG="qa 반영"; RANK=3
+    elif [ -n "${indev[$1]:-}" ]; then STG="dev 반영"; RANK=2; else STG="작업 중"; RANK="$2"; fi
+  }
+  b="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$NUM-*" "refs/remotes/origin/hotfix/$NUM-*" | head -1)"
+  mycommit=0
+  if [ "${#FILES[@]}" = 0 ]; then
+    [ -n "$b" ] || [ -n "${body[$NUM]:-}" ] || die "#$NUM 의 이슈 브랜치(origin/issue/$NUM-…)가 없습니다 — 파일을 직접 적거나 브랜치를 먼저 push"
+    if [ -n "$b" ]; then mapfile -t FILES < <(git diff --name-only "origin/prod...$b"); fi
+    [ "${#FILES[@]}" = 0 ] || mycommit=1
+    for f in "${FILES[@]}"; do [ -z "$f" ] || mine[$f]=1; done
+    while IFS= read -r f; do [ -z "$f" ] || [ -n "${mine[$f]:-}" ] || { mine[$f]=1; planned[$f]=1; }; done <<< "${body[$NUM]:-}"
+  else
+    for f in "${FILES[@]}"; do [ -z "$f" ] || mine[$f]=1; done
+    [ -z "$b" ] || [ -z "${ahead[$b]:-}" ] || mycommit=1
+  fi
+  [ "${#mine[@]}" -gt 0 ] || { echo "겹치는 이슈: 없음 (#$NUM 은 바꾼 파일 · 본문 「영향 범위」의 레포 파일이 없어 비교하지 못함)"; exit 0; }
+  hits=0; : > "$TMP/order"
   while read -r other; do
-    [ -n "$other" ] || continue
-    on="$other"; [[ "$other" =~ ^origin/(issue|hotfix)/([0-9]+)- ]] && on="${BASH_REMATCH[2]}"
+    [ -n "$other" ] && [[ "$other" =~ ^origin/(issue|hotfix)/([0-9]+)- ]] || continue
+    on="${BASH_REMATCH[2]}"
     [ "$on" != "$NUM" ] || continue
-    common=""
-    while IFS= read -r f; do [ -z "$f" ] || [ -z "${mine[$f]:-}" ] || common+="$f"$'\n'; done < <(git diff --name-only "origin/prod...$other")
+    theirs=""; committed=0
+    [ -z "${ahead[$other]:-}" ] || { theirs="$(git diff --name-only "origin/prod...$other")"; [ -z "$theirs" ] || committed=1; }
+    declare -A got=(); common=""; fromtext=0
+    while IFS= read -r f; do
+      [ -n "$f" ] && [ -n "${mine[$f]:-}" ] || continue
+      got[$f]=1; common+="$f"$'\n'; [ -z "${planned[$f]:-}" ] || fromtext=1
+    done <<< "$theirs"
+    # 본문 파일은 열려 있고 아직 prod 반영이 끝나지 않은 이슈만 (머지 끝난 브랜치의 본문은 지난 일)
+    if [ -n "${open[$on]:-}" ] && { [ "$committed" = 1 ] || [ -z "${inprod[$on]:-}" ]; }; then
+      while IFS= read -r f; do
+        [ -n "$f" ] && [ -n "${mine[$f]:-}" ] && [ -z "${got[$f]:-}" ] || continue
+        got[$f]=1; common+="$f"$'\n'; fromtext=1
+      done <<< "${body[$on]:-}"
+    fi
+    unset got
     [ -n "$common" ] || continue
     common="$(printf '%s' "$common" | sort -u)"
     hits=$((hits+1))
-    stg="작업 중"
-    if grep -qx "$on" "$TMP/in-prod"; then stg="prod 반영"; elif grep -qx "$on" "$TMP/in-qa"; then stg="qa 반영"; elif grep -qx "$on" "$TMP/in-dev"; then stg="dev 반영"; fi
-    echo "#$on ($other · $stg) — 겹치는 파일 $(printf '%s\n' "$common" | grep -c .)개: $(printf '%s\n' "$common" | tr '\n' ' ')"
-  done < <(git for-each-ref --no-merged origin/prod --format='%(refname:short)' 'refs/remotes/origin/issue/' 'refs/remotes/origin/hotfix/')
-  [ "$hits" -gt 0 ] || echo "겹치는 이슈: 없음 (#$NUM · 바꾼 파일 ${#FILES[@]}개 기준)"
+    rank_of "$on" "$committed"; printf '%s %s\n' "$RANK" "$on" >> "$TMP/order"
+    note=""; [ "$fromtext" = 0 ] || note=" (본문 「영향 범위」 포함)"
+    echo "#$on ($other · $STG) — 겹치는 파일 $(printf '%s\n' "$common" | grep -c .)개: $(printf '%s\n' "$common" | tr '\n' ' ')$note"
+  done < <(git for-each-ref --format='%(refname:short)' 'refs/remotes/origin/issue/' 'refs/remotes/origin/hotfix/')
+  if [ "$hits" = 0 ]; then echo "겹치는 이슈: 없음 (#$NUM · 파일 ${#mine[@]}개 기준)"
+  else
+    rank_of "$NUM" "$mycommit"; printf '%s %s\n' "$RANK" "$NUM" >> "$TMP/order"
+    echo "머지 순서 권장 (안내 · 막지 않음): $(sort -k1,1nr -k2,2n -u "$TMP/order" | awk '{ printf "%s#%s", (NR > 1 ? " → " : ""), $2 }') — 뒤 이슈는 앞 이슈가 prod 에 들어간 뒤 prod 를 받는다"
+  fi
   ;;
 
 tool-done)

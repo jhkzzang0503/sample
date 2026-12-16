@@ -1,5 +1,8 @@
 # 시험 묶음 runner — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh runner 로
 # shellcheck shell=bash
+# 묶음순서: 100
+# 설명: wsl-run.sh WSL 실행기 — WSL 경로 · Git Bash 경로 · 환경 실패면 Git Bash 로 다시 · 시험 실패는 다시 안 돌림 · NO_WSL · 배포 고르기 · 점검 (가짜 wsl.exe · #448)
+# 설명: WSL 이 있으면 묶음을 WSL 에서 돌린다(「실행: WSL」 한 줄 · 없거나 NO_WSL=1 이면 Git Bash · release 는 항상 Git Bash) — 시험은 실제 네트워크에 접속하지 않음
 # ============================================================ runner (#448)
 # WSL 실행기(wsl-run.sh) — 가짜 wsl.exe(WSL_EXE)로 Windows · WSL 두 경로를 같은 PC 에서 돌린다. 진짜 WSL 은 쓰지 않는다.
 t_runner() {
@@ -41,7 +44,7 @@ EOF
 
   reset
   check "WSL 있으면 「실행: WSL」 · 안쪽에서만 ALLOW_WSL · 접두어 변수만 넘김 · 같은 폴더" 0 "inner allow=1 runner=wsl fwd=a other= dir=app" "실행: Git Bash" -- drv FAKE_DISTROS=Ubuntu TOOL_TESTS_X=a OTHER_X=b
-  printf '%s' "$OUT" | grep -q '^실행: WSL (Ubuntu)$' && [ "$(grep -c . "$TOOL_TESTS_RUNS")" = 1 ] && [ "$(cat "$R/probe")" = "ok Ubuntu" ] \
+  grep -q '^실행: WSL (Ubuntu)$' <<< "$OUT" && [ "$(grep -c . "$TOOL_TESTS_RUNS")" = 1 ] && [ "$(cat "$R/probe")" = "ok Ubuntu" ] \
     && ok "WSL 로 한 번만 실행 · 점검 결과 저장(ok Ubuntu)" || bad "WSL 실행 횟수 · 저장 이상" "$OUT"$'\n'"$(cat "$R/probe" 2>/dev/null)"
   : > "$FAKE_LOG"
   drv FAKE_DISTROS=Ubuntu >/dev/null 2>&1
@@ -53,12 +56,12 @@ EOF
 
   reset; echo "ok Ubuntu" > "$R/probe"
   check "환경 실패(wsl.exe 오류)면 알리고 Git Bash 로 다시" 0 "WSL 실행 실패(환경" "" -- drv FAKE_DISTROS=Ubuntu FAKE_BROKEN=1
-  printf '%s' "$OUT" | grep -q 'inner allow= runner=gitbash' && [ "$(grep -c . "$TOOL_TESTS_RUNS")" = 1 ] && [ ! -e "$R/probe" ] \
+  grep -q 'inner allow= runner=gitbash' <<< "$OUT" && [ "$(grep -c . "$TOOL_TESTS_RUNS")" = 1 ] && [ ! -e "$R/probe" ] \
     && ok "환경 실패 — Git Bash 로 1번 · ALLOW_WSL 없음 · 저장값 지움(다음에 다시 점검)" || bad "환경 실패 뒤 처리 이상" "$OUT"
 
   reset
   check "NO_WSL=1 이면 Git Bash · wsl.exe 를 부르지 않음" 0 "실행: Git Bash (NO_WSL=1)" "실행: WSL" -- drv FAKE_DISTROS=Ubuntu NO_WSL=1
-  [ ! -s "$FAKE_LOG" ] && printf '%s' "$OUT" | grep -q 'inner allow= runner=gitbash' && ok "NO_WSL=1 — wsl.exe 호출 없음 · Git Bash 실행" || bad "NO_WSL=1 인데 wsl.exe 호출" "$(cat "$FAKE_LOG" 2>/dev/null)"
+  [ ! -s "$FAKE_LOG" ] && grep -q 'inner allow= runner=gitbash' <<< "$OUT" && ok "NO_WSL=1 — wsl.exe 호출 없음 · Git Bash 실행" || bad "NO_WSL=1 인데 wsl.exe 호출" "$(cat "$FAKE_LOG" 2>/dev/null)"
 
   reset
   check "WSL 배포가 없으면 Git Bash 로 지금처럼" 0 "실행: Git Bash (WSL 없음" "실행: WSL" -- drv FAKE_DISTROS=

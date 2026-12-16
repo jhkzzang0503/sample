@@ -1,5 +1,7 @@
 # 시험 묶음 thread — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh thread 로
 # shellcheck shell=bash
+# 묶음순서: 90
+# 설명: thread.sh — plan-check(겹침 · 공유 파일 · 3개 초과 · 모듈 빌드 · 머지 순서표 · 마이그레이션 번호 · --others) · start · verify · commit · status · clean · 충돌 모드 (실제 git · 임시 레포) (#218)
 t_thread() {
   local tw="$W/thread"; mkdir -p "$tw"
   (
@@ -124,8 +126,8 @@ check "verify 실패 중에는 커밋 거부" 1 "커밋하지 않습니다" "" -
 git -C "$IW" checkout -q -- $B
 check "-m 없으면 거부" 2 "-m" "" -- bash "$T" commit 7 t1
 check "t1 커밋 — 담당 파일만" 0 "커밋:" "" -- bash "$T" commit 7 t1 -m "A 구현"
-yes "[ \"\$(git -C '$IW' log -1 --format=%s)\" = '#7 A 구현' ] && git -C '$IW' show --name-only --format= HEAD | grep -q 'NewTest' && ! git -C '$IW' show --name-only --format= HEAD | grep -q 'App.tsx'" "메시지 「#7 …」 · t1 파일만(t2 파일 안 들어감)"
-yes "git -C '$IW' status --porcelain | grep -q 'App.tsx'" "t2 변경은 그대로 남음"
+yes "[ \"\$(git -C '$IW' log -1 --format=%s)\" = '#7 A 구현' ] && grep -q 'NewTest' <<< \"\$(git -C '$IW' show --name-only --format= HEAD)\" && ! grep -q 'App.tsx' <<< \"\$(git -C '$IW' show --name-only --format= HEAD)\"" "메시지 「#7 …」 · t1 파일만(t2 파일 안 들어감)"
+yes "grep -q 'App.tsx' <<< \"\$(git -C '$IW' status --porcelain)\"" "t2 변경은 그대로 남음"
 check "clean 은 --yes 없이 거부" 1 "--yes" "" -- bash "$T" clean 7
 check "커밋 안 된 변경이 있으면 clean 거부" 1 "커밋하지 않은 변경" "" -- bash "$T" clean 7 --yes
 bash "$T" commit 7 t2 -m "화면" >/dev/null 2>&1; bash "$T" commit 7 t3 -m "스펙" >/dev/null 2>&1
