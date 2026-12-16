@@ -103,6 +103,10 @@ EOF
     check "conflict/ 가 작업 폴더에 체크아웃 — 머지하지 않고 멈춤 (회귀 #100)" 1 "conflict/41-qa 가 작업 폴더에 체크아웃돼 있음" "" -- env STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     [ ! -s "$STUB_LOG" ] && ok "conflict/ 체크아웃 — 머지 호출 없음" || bad "멈춰야 하는데 머지됨" "$(cat "$STUB_LOG")"
     git worktree remove "$W/pm/ax-wt/c41" || exit 1
+    # 이름이 ax-wt 가 아닌 작업 폴더도 WORKTREE_DIR 기준으로 알아봄 (#434)
+    git worktree add -q "$W/pm/other-wt/41" conflict/41-qa || exit 1
+    check "WORKTREE_DIR 의 이슈 작업 폴더 — switch 되돌리기 안내 (회귀 #434)" 1 "되돌리기: git -C " "git worktree remove" -- env WORKTREE_DIR="$W/pm/other-wt" STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    git worktree remove "$W/pm/other-wt/41" || exit 1
     check "conflict/ 체크아웃 없음 — 브랜치 삭제 켜고 머지" 0 "소스 브랜치 conflict/41-qa 삭제" "" -- env STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     grep -q -- '--delete-branch' "$STUB_LOG" && ok "conflict/ 머지 — --delete-branch 켬" || bad "conflict/ 머지에 브랜치 삭제 없음" "$(cat "$STUB_LOG")"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/pm/pass"
@@ -261,21 +265,21 @@ STUBEOF
   (
     cd "$work" || exit 1
     export PATH="$stub:$PATH" STUB_PRS="$W/tc/prs.txt"
-    sd="$(git rev-parse origin/issue/60-doc)"; sa="$(git rev-parse origin/issue/62-app)"
+    sd="$(git rev-parse origin/issue/60-doc)"; sa="$(git rev-parse origin/issue/62-app)"; ss="$(git rev-parse origin/issue/61-scr)"
     { pr_kv qa 43 issue/60-doc "$sd" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
     check "카드 — qa PR + prod PR(AI 도구 변경)이 카드 한 장 · 승인 대상에 PR · SHA 둘" 0 "승인 대상 qa+prod · qa PR #43 · HEAD $sd · prod PR #44 · HEAD $sd" "" -- bash scripts/review.sh brief --dialog questions
     [ "$(printf '%s\n' "$OUT" | grep -c '^{"questions"')" = 1 ] && ok "카드 — 선택 창 하나(prod 카드는 합쳐짐)" || bad "카드 수가 다름" "$OUT"
     { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; pr_kv prod 44 issue/62-app "$sa" "" backend/src/main/java/A.java; } > "$STUB_PRS"
     check "카드 — 일반 이슈는 qa 카드 · prod 카드 따로(지금과 같음)" 0 "승인 대상 prod · PR #44 · HEAD $sa" "qa+prod" -- bash scripts/review.sh brief --dialog questions
-    { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "" scripts/x.sh; } > "$STUB_PRS"
+    { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "" scripts/x.sh; } > "$STUB_PRS"
     check "카드 — scripts/ 변경 + 시험 줄 없음 → 🔴 보류 · 이유" 0 "🔴 보류" "" -- bash scripts/review.sh brief
-    { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" scripts/x.sh; } > "$STUB_PRS"
+    { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" scripts/x.sh; } > "$STUB_PRS"
     check "카드 — 시험 통과 줄이 prod PR 본문에 있으면 🟢" 0 "✅ 스크립트 시험 1묶음 · 통과 10 · 새 실패 0 · 실패 2 (기준 prod ea9a0c2)" "새 실패 0 이 아님" -- bash scripts/review.sh brief
     # 시험 줄 한 줄 요약 · 미리보기는 승인 선택지에만 (#387)
     two="스크립트 시험: brief 통과 10 · 실패 0 · 새 실패 0 (기준 prod ea9a0c2) ¦ 스크립트 시험: wiki 통과 5 · 실패 0 · 새 실패 0 (기준 prod ea9a0c2)"
-    { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "$two" scripts/x.sh; } > "$STUB_PRS"
+    { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "$two" scripts/x.sh; } > "$STUB_PRS"
     check "카드 시험 줄 — (#387) 묶음 여럿은 한 줄 합계" 0 "✅ 스크립트 시험 2묶음 · 통과 15 · 새 실패 0 (기준 prod ea9a0c2)" "wiki 통과" -- bash scripts/review.sh brief
-    { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "${two/wiki 통과 5 · 실패 0 · 새 실패 0/wiki 통과 4 · 실패 1 · 새 실패 1}" scripts/x.sh; } > "$STUB_PRS"
+    { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "${two/wiki 통과 5 · 실패 0 · 새 실패 0/wiki 통과 4 · 실패 1 · 새 실패 1}" scripts/x.sh; } > "$STUB_PRS"
     check "카드 시험 줄 — (#387) 새 실패가 있는 묶음만 따로 · 🔴 보류" 0 "새 실패 묶음: wiki 1" "새 실패 묶음: brief" -- bash scripts/review.sh brief
     check "선택 창 — (#387) 취소 · 보류는 미리보기 없이 설명만" 0 '"description":"PR 닫기 · 사유는 메모"},{"label":"⏸ 보류","description":"열어 둠 · 사유는 메모"}]' "" -- bash scripts/review.sh brief --dialog questions
     [ "$(printf '%s\n' "$OUT" | grep -o '"preview":' | grep -c .)" = 1 ] && ok "선택 창 — 미리보기는 승인 선택지 하나" || bad "미리보기 수가 다름" "$OUT"
@@ -370,4 +374,43 @@ t_toollazy() {
   PASS="$(cat "$W/lazy/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; }
+# qa 카드의 파일 수 · 분류 · +/− 는 이슈가 바꾼 것 기준 (#459) — 공통 조상이 여럿인 실제 레포 · 가짜 gh 는 섞인 값을 준다
+t_qasum() {
+  echo "[brief] qa 카드 요약은 이슈 변경 기준 (#459)"
+  mkrepo qs || { bad "qa 요약 시험 레포 준비 실패"; return; }
+  local d="$W/qs" work="$W/qs/work" stub="$W/qs/stub" sha
+  mkdir -p "$stub"
+  branch "$work" issue/90-a prod docs/other.md "#90 다른 문서" || { bad "시험 브랜치 준비 실패"; return; }
+  branch "$work" issue/91-b prod frontend/src/styles.css "#91 화면" || { bad "시험 브랜치 준비 실패"; return; }
+  sha="$(git -C "$work" rev-parse origin/issue/91-b)"
+  cat > "$stub/gh" <<STUBEOF
+#!/usr/bin/env bash
+case "\$1 \$2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api graphql")
+    case "\$*" in
+      *pullRequests*)
+        printf '@@@@PR qa 91\ntitle=#91 제목\nauthor=dev\ndate=12/16\nhead=issue/91-b\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=148\ndel=52\nurl=https://github.com/test/sample/pull/91\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=frontend/src/styles.css\nfile=docs/other.md\nfile=scripts/x.sh\n' "\${STUB_SHA:-$sha}" ;;
+    esac ;;
+  "pr diff") exit 0 ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+  chmod +x "$stub/gh"
+  (
+    cd "$work" || exit 1
+    git config url."$d/origin.git".insteadOf https://github.com/test/sample.git
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    check "qa 카드 — (정상) 섞인 GitHub 값이 아니라 이슈 변경의 분류 · 파일 수 · +/−" 0 "| 🖥 FE · 파일 1개 +1 −0 |" "파일 3개" -- bash scripts/review.sh brief qa
+    check "qa 카드 — (예외) 커밋을 못 가져오면 GitHub 값 + 「확인 못 함」 · 승인 권장 아님" 0 "❔ 파일 요약 확인 못 함(GitHub 값)" "승인 권장 |" -- env STUB_SHA=cccccccccccccccccccccccccccccccccccccccc bash scripts/review.sh brief qa
+    git push -q origin "$sha:refs/heads/prod" 2>/dev/null
+    check "qa 카드 — (경계) 이미 prod 에 있으면 조용히 GitHub 값" 0 "파일 3개 +148 −52" "파일 요약 확인 못 함" -- bash scripts/review.sh brief qa
+    check "list 안내문 — 지금 승인 형식 (#459)" 0 "review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge" "" -- env PATH="$stub:$PATH" bash -c 'grep -F "고를 때:" scripts/review.sh'
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
+  ) || { bad "qa 카드 요약"; return; }
+  PASS="$(cat "$d/pass")"
+}
+
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; before=$FAIL; t_qasum; }

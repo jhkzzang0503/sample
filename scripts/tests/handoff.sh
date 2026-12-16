@@ -6,6 +6,8 @@ t_handoff() {
   mkrepo handoff || { bad "시험 레포 준비 실패"; return; }
   local work="$W/handoff/work" stub="$W/handoff/stub" bare="$W/handoff/origin.git"
   mkdir -p "$stub"; : "$bare"
+  # WSL(리눅스)에는 cygpath 가 없다 — Git Bash 처럼 「cygpath -w」 가 역슬래시 경로를 주도록 가짜를 둔다 (#448 · start.sh winpath 사례가 두 곳에서 같게)
+  command -v cygpath >/dev/null 2>&1 || printf '#!/bin/sh\n[ "$1" = -w ] && shift\nprintf "%%s\\n" "$1" | tr / "\\\\\\\\"\n' > "$stub/cygpath" && chmod +x "$stub/cygpath" 2>/dev/null
   cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 D="$(dirname "$0")"
@@ -13,10 +15,11 @@ case "$*" in
   "auth status") exit 0 ;;
   "api repos/"*" --jq"*) echo write ;;
   "api user "*) echo dev1 ;;
-  "issue view "*"--json state,title"*) echo -e "OPEN\t인계 시험 이슈" ;;
-  "issue view "*"--json title"*) echo "인계 시험 이슈" ;;
-  "issue view "*"--json assignees"*) [ -e "$D/noassignee" ] && echo "" || echo "dev2,dev3" ;;
-  "issue view "*"--json milestone"*) [ -e "$D/nomilestone" ] && echo "" || echo "배포-20261215" ;;
+  "issue view "*"--json state,title,assignees,milestone,body"*) [ -e "$D/failbody" ] && exit 1; echo "$3" >> "$D/views.log"
+    echo OPEN; echo "인계 시험 이슈"
+    [ -e "$D/noassignee" ] && echo "" || echo "dev2,dev3"
+    [ -e "$D/nomilestone" ] && echo "" || echo "배포-20261215"
+    cat "$D/body.md"; echo . ;;
   "issue view "*"--json body"*) [ -e "$D/failbody" ] && exit 1; cat "$D/body.md" ;;
   "issue comment "*) echo "$*" >> "$D/comments.log"; [ -e "$D/failcomment" ] && exit 1; exit 0 ;;
   *) echo "가짜 gh: 모르는 호출 $*" >&2; exit 1 ;;
@@ -49,6 +52,7 @@ FAKE
     first() { bash scripts/start.sh "$@" || return $?; cat "$F5"; }
     nextf() { bash scripts/start.sh next "$@" || return $?; cat "$W/handoff/wt/prompt-$1.txt"; }
     check "시작 — 첫 지시 파일 저장 · 짧은 지시 출력" 0 "이 파일을 읽고 그대로 따를 것: " "## 인계 블록" -- bash scripts/start.sh 5 validate --from abc12345
+    [ "$(grep -c . "$stub/views.log" 2>/dev/null)" = 1 ] && ok "(정상 #431) 시작 한 건에 이슈 조회(gh issue view) 1번" || bad "(#431) 이슈 조회가 1번이 아님" "$(cat "$stub/views.log" 2>&1)"
     OUT="$(cat "$F5" 2>&1)"
     printf '%s' "$OUT" | grep -qF "## 인계 블록 (자동 생성" && ok "첫 지시 파일에 인계 블록 (#208)" || bad "첫 지시 파일에 인계 블록 없음" "$OUT"
     for k in "이 이슈 브랜치(issue/5-validate)만" "지시된 단계: 수정 · 로컬 커밋 · push · dev PR · dev 머지 · qa PR · prod PR" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "qa · prod 머지"; do
@@ -140,6 +144,25 @@ ISSUE_SESSION_MODEL=model-x
     [ "$(cat "$F5" | grep -n -e '첫 단계 — 작업 폴더로 이동' -e '^작업 폴더: ' | head -1 | grep -c '첫 단계')" = 1 ] && ok "(경계 #367) 이동 단계가 「작업 폴더:」 줄보다 앞" || bad "(경계 #367) 이동 단계가 맨 앞이 아님" "$(printf '%s\n' "$o1" | head -4)"
     printf '%s' "$o1" | grep -qF "AI 도구의 기억(메모)은 읽지 않는다" && ok "(정상 #367) 첫 지시에 기억(메모) 안 읽음 한 줄" || bad "(정상 #367) 메모 안내 없음" "$o1"
     rm -f "$LE"
+    # 원래 세션 ID 우선순위 · 작업지시서 갱신 (#434) — --from > 작업지시서 2장 > local.env
+    local H5="$W/handoff/wt/handoff-5.md" o
+    printf 'ORIGIN_SESSION=sess-local1\n' > "$LE"
+    o="$(first open 5 --new 2>&1)"
+    grep -qx -- '- 원래 세션 ID: abc12345' "$H5" && printf '%s' "$o" | grep -qx '원래 세션 ID: abc12345' && ok "(정상 #434) --from 없으면 작업지시서 ID 가 local.env 보다 먼저" || bad "(#434) 작업지시서 ID 우선 아님" "$o"
+    o="$(nextf 5 dev 2>&1)"
+    printf '%s' "$o" | grep -qF "원래 세션(abc12345)" && ok "(정상 #434) next 도 작업지시서 ID 가 먼저" || bad "(#434) next 의 ID" "$o"
+    o="$(first open 5 --new --from sess-new99 2>&1)"
+    grep -qx -- '- 원래 세션 ID: sess-new99' "$H5" && ! printf '%s' "$o" | grep -q '원래 세션 ID: abc12345' && ok "(회귀 #434) --from 이 다르면 작업지시서 2장 · 첫 지시가 같은 새 ID" || bad "(#434) --from 이 작업지시서에 반영 안 됨" "$o"
+    rm -f "$LE"
+    # open --new — 작업지시서의 옛 제목 · 목적 줄을 이슈에서 다시 읽어 바꿈 (#434)
+    sed -i 's/^# 작업지시서 — .*/# 작업지시서 — 이슈 #5 옛 제목/; s/^- 목적: .*/- 목적: #5 옛 제목/' "$H5"
+    bash scripts/start.sh open 5 --new >/dev/null 2>&1
+    grep -qx '# 작업지시서 — 이슈 #5 인계 시험 이슈' "$H5" && grep -qx -- '- 목적: #5 인계 시험 이슈 — A.java 의 검증을 고친다.' "$H5" && ok "(회귀 #434) open --new — 작업지시서 제목 · 목적 줄 갱신" || bad "(#434) 옛 제목이 남음" "$(head -20 "$H5")"
+    # 작업 폴더 위치에 다른 레포의 작업 폴더 (#434)
+    git init -q "$W/handoff/wt/99" && git -C "$W/handoff/wt/99" remote add origin https://github.com/test/other.git
+    check "다른 레포의 작업 폴더가 있으면 멈춤 (#434)" 1 "다른 레포의 작업 폴더" "" -- bash scripts/start.sh open 5
+    rm -rf "$W/handoff/wt/99"
+    check "다른 레포 폴더를 치우면 진행 (#434)" 0 "이어서 할 지시" "다른 레포" -- bash scripts/start.sh open 5
     # 여러 건 동시 시작 (#382) — 하나(이미 있는 #5)가 실패해도 나머지는 결과 · 파일
     check "여러 건 — 하나가 실패해도 나머지 진행 · 결과 표시 (종료 1)" 1 "#5 실패" "" -- bash scripts/start.sh 5 validate 8 eight 9 nine --from abc12345
     printf '%s' "$OUT" | grep -qF "#8 성공 · 첫 지시 파일" && printf '%s' "$OUT" | grep -qF "#9 성공 · 첫 지시 파일" && [ -s "$W/handoff/wt/first-8.txt" ] && [ -s "$W/handoff/wt/first-9.txt" ] \

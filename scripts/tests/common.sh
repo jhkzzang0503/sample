@@ -3,6 +3,10 @@
 W="$(mktemp -d)" || exit 2
 trap 'rm -rf "$W"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+# 실제 네트워크 접속 막기 (#448) — 시험 레포는 모두 로컬. git 은 file 전송만 · 아이디를 묻지 않음 (origin 주소 글자는 그대로라 gh_repo 는 그대로 읽음)
+export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file
+# 시험 모드 — gh-lib.sh 가 진짜 gh 설치를 확인하지 않음(시험은 PATH 의 가짜 gh · WSL 에 gh 불필요)
+export GH_LIB_TEST=1
 PASS=0 FAIL=0
 SKIPF="$W/skip"   # 기본에서 뺀 사례 하나당 한 줄 (하위 셸 · thread 의 W 재지정에도 안전하게 절대 경로를 따로 둠)
 F() { [ "$FULL" = 1 ]; }
@@ -12,10 +16,11 @@ bad() { FAIL=$((FAIL+1)); echo "  ❌ $1"; [ -z "${2:-}" ] || printf '%s\n' "$2"
 # check <이름> <기대 종료 코드> <출력에 있어야 할 글자(없으면 "")> <출력에 없어야 할 글자(없으면 "")> -- 명령…  (명령 출력은 $OUT)
 check() {
   local name="$1" want="$2" has="$3" not="$4"; shift 5
+  # 출력 비교는 here-string 으로 — 「printf | grep -q」 는 grep 이 먼저 끝나면 printf 가 SIGPIPE 로 실패해 pipefail 아래 우연히 실패함 (#448)
   OUT="$("$@" 2>&1)"; local rc=$?
   if [ "$rc" != "$want" ]; then bad "$name — 종료 코드 $rc (기대 $want)" "$OUT"; return; fi
-  if [ -n "$has" ] && ! printf '%s' "$OUT" | grep -qF -- "$has"; then bad "$name — 출력에 「$has」 없음" "$OUT"; return; fi
-  if [ -n "$not" ] && printf '%s' "$OUT" | grep -qF -- "$not"; then bad "$name — 출력에 「$not」 있음" "$OUT"; return; fi
+  if [ -n "$has" ] && ! grep -qF -- "$has" <<< "$OUT"; then bad "$name — 출력에 「$has」 없음" "$OUT"; return; fi
+  if [ -n "$not" ] && grep -qF -- "$not" <<< "$OUT"; then bad "$name — 출력에 「$not」 있음" "$OUT"; return; fi
   ok "$name"
 }
 fcheck() { if F; then check "$@"; else skip 1; fi; }   # 기본에서 뺀 사례 — --full 에서만 실행 (#266)
