@@ -3,6 +3,7 @@
 # 묶음순서: 20
 # 설명: qa 검사 실행 — 건너뜀 · 바뀐 쪽만 실행 · 컴파일 실패 · 타입 오류 · 검사 폴더 깨짐(종료 코드 1) · 폴더 재사용
 # 설명: 혼입 검사 ⑥ 서명 줄 — 공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄이면 실패 · 기준에 있던 커밋 · 본문 중간 언급은 통과 · 임시 브랜치 머지 커밋도 봄
+# 설명: 보안 검사 비밀값 — GitHub 토큰 · yml · properties 의 따옴표 없는 값 · 기본값 자리 · 자리표시 · 키 이름만은 통과 (#505)
 # 설명: 작업 폴더 commit-msg 훅(서명 줄 거부 · 없는 커밋은 통과 · 원래 레포 폴더는 그대로) · start.sh 요약 끝 닫는 키워드 거부 (#343)
 # ============================================================ check
 t_check() {
@@ -100,4 +101,38 @@ t_pipe() {
   cd "$HERE" || true
 }
 
-bundle_check() { t_check; t_mix; t_pipe; }
+# ============================================================ check — 보안 검사 SEC-010 비밀값 (#505)
+# 가짜 값은 실행 중에 조립한다 — 이 파일에 토큰 · 비밀값 모양을 남기지 않는다
+t_secret() {
+  echo "[check] 보안 검사 — 비밀값 형식 (#505)"
+  mkrepo sc || { bad "시험 레포 준비 실패"; return; }
+  local R="$W/sc/work" body pw n=0
+  cd "$R" || return
+  export NO_FETCH=1
+  body="$(printf 'A1b2%.0s' {1..9})"; pw="Zq9$(printf 'k%.0s' {1..5})"
+  # sec <사례 이름> <파일> <줄> <1 걸림 | 0 통과>
+  sec() {
+    n=$((n + 1))
+    git checkout -q -b "issue/$n-sec" prod && mkdir -p "$(dirname "$2")" && printf '%s\n' "$3" >> "$2" && git add -A && git commit -qm "#$n 시험" \
+      || { bad "$1 — 시험 브랜치 준비 실패"; return; }
+    if [ "$4" = 1 ]; then check "$1 → 실패" 1 "[실패] SEC-010" "$pw" -- bash scripts/check-security.sh HEAD --base prod
+    else check "$1 → 통과" 0 "걸린 항목 없음" "" -- bash scripts/check-security.sh HEAD --base prod; fi
+    git checkout -q prod
+  }
+  sec "GitHub 토큰 ghp_"                    docs/a.md "값 ghp_$body" 1
+  sec "GitHub 토큰 github_pat_"             backend/src/main/java/A.java "// github_pat_$body" 1
+  sec "sample 낱말이 있는 줄의 토큰"        docs/a.md "sample: ghs_$body" 1
+  sec "yml 따옴표 없는 password"            app.yml "    password: $pw" 1
+  sec "yml 목록 · 뒤 주석 · token"          app.yaml "  - api-token: $pw  # 운영" 1
+  sec "properties 따옴표 없는 db.password"  app.properties "db.password=$pw" 1
+  sec "yml 기본값 자리의 비밀번호"          app.yml "password: \${DB_PASSWORD:$pw}" 1
+  sec "properties 기본값 자리의 비밀번호"   app.properties "api.key=\${API_KEY:$pw}" 1
+  sec "자리표시 · 빈 값 · 참조 · 키 이름만" app.yml "$(printf '%s\n' 'password:' 'password: ""' 'password: ${DB_PASSWORD}' 'password: ${DB_PASSWORD:}' \
+    'password: ${DB_PASSWORD:changeme}' 'secret: <your-secret>' 'token: your-token-here' 'password: xxxxxxxx' 'secret: ENC(abcdefgh)' \
+    'token-expiry: 3600000' 'password: $DB_PASSWORD' '# BOARD_DB_PASSWORD 를 환경변수로 준다')" 0
+  sec "문서의 키 이름 · 자리표시 토큰"      docs/a.md "$(printf '%s\n' 'BOARD_DB_PASSWORD=<값>' 'password: 운영 값은 서버에서 설정' "ghp_$(printf 'x%.0s' {1..36})")" 0
+  unset NO_FETCH
+  cd "$HERE" || true
+}
+
+bundle_check() { t_check; t_mix; t_pipe; t_secret; }
