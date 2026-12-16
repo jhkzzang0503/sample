@@ -3,6 +3,12 @@
 # 인증은 사람이 한 번: gh auth login (브라우저) · 보드를 쓰면 gh auth refresh -s project.
 # 토큰 값은 출력하지 않는다. AI가 대신 로그인하지 않는다.
 
+# 서명 줄 규칙 — 한 곳. 커밋 메시지 줄 머리가 공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 이면 서명 줄(지침 1장 13).
+# 혼입 검사 ⑥(check-mix.sh)과 작업 폴더의 commit-msg 훅이 같이 쓴다. (gh 가 없어도 쓰도록 맨 위에 둔다)
+GH_SIGRE='^[[:space:]]*(co-authored-by:|(🤖[[:space:]]*)?generated (with|by)[[:space:]]|🤖)'
+# gh_sig_lines — 표준입력의 커밋 메시지에서 서명 줄을 출력한다. 있으면 0 · 없으면 1
+gh_sig_lines() { grep -iE "$GH_SIGRE"; }
+
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; return 2 2>/dev/null || exit 2
@@ -266,4 +272,38 @@ issue_tool_only_in_prod() {
   while IFS= read -r c; do [ -n "$c" ] && cs+=("$c"); done < <(git log --no-merges --format='%H %s' "${from:+$from..}origin/prod" 2>/dev/null | awk -v p="#$n " 'index($0, " " p) == 41 { print $1 }')
   [ "${#cs[@]}" -gt 0 ] || { TOOL_WHY="prod 에 #$n 커밋 없음 — 일반 이슈"; return 1; }
   tool_only_files < <(for c in "${cs[@]}"; do git show --no-renames --name-only --format= "$c"; done)
+}
+
+# ---------------------------------------------------------------- 커밋 · 머지 단계 막기 (#343)
+
+# gh_merge_msg <PR 번호> <대상 브랜치> <이슈 번호> — gh pr merge 에 줄 --subject · --body (배열 GH_MERGE_MSG 에 담음)
+# GitHub 기본 메시지는 「Merge pull request #N from …/<브랜치>」 + 빈 줄 + PR 제목이라, 브랜치 이름 끝 키워드(…-fix)와 다음 줄의 #번호가
+# 이어져 「fix #번호」로 읽힐 수 있다(#334). 브랜치 이름 · PR 제목 없이 쓴다.
+gh_merge_msg() {
+  GH_MERGE_MSG=(--subject "Merge PR #$1 → $2" --body "$([ -n "${3:-}" ] && printf '연결 이슈: #%s' "$3" || printf '연결 이슈 없음')")
+}
+
+# gh_install_commit_hook <작업 폴더> — 그 작업 폴더에서만 서명 줄이 든 커밋을 거부하는 commit-msg 훅을 설치한다.
+# 작업 폴더 전용 설정(extensions.worktreeConfig + core.hooksPath --worktree) — 원래 레포 폴더 · 다른 작업 폴더 · 사람 PC 전역 설정은 건드리지 않는다.
+# 훅은 그 작업 폴더의 scripts/gh-lib.sh 규칙을 쓴다(없으면 통과). 설치하지 못하면 경고만(0 반환 아님 → 1).
+gh_install_commit_hook() {
+  local dir="$1" gd hd
+  gd="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  hd="$gd/hooks"; mkdir -p "$hd" || return 1
+  cat > "$hd/commit-msg" <<'HOOK'
+#!/usr/bin/env bash
+# 서명 줄 거부 (지침 1장 13 · 이슈 #343) — start.sh 가 이 작업 폴더에만 설치한 훅. 규칙은 scripts/gh-lib.sh 한 곳.
+top="$(git rev-parse --show-toplevel 2>/dev/null)"
+[ -f "$top/scripts/gh-lib.sh" ] || exit 0
+hits="$(. "$top/scripts/gh-lib.sh" >/dev/null 2>&1; grep -v '^#' "$1" | gh_sig_lines)"
+if [ -n "$hits" ]; then
+  printf 'ERROR: 커밋 메시지에 서명 줄(공동 작성자 · 생성 도구 표시)이 있어 커밋하지 않음 — 이 줄을 빼고 다시 커밋 (AGENTS 8 · 지침 1장 13)\n' >&2
+  printf '%s\n' "$hits" | sed 's/^/      /' >&2
+  exit 1
+fi
+exit 0
+HOOK
+  chmod +x "$hd/commit-msg" 2>/dev/null
+  git -C "$dir" config extensions.worktreeConfig true 2>/dev/null || return 1
+  git -C "$dir" config --worktree core.hooksPath "$hd" 2>/dev/null || return 1
 }

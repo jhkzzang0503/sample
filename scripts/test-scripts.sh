@@ -13,6 +13,7 @@
 #   judge    qa 검사 「바뀐 쪽 판단」 — 문서만 · BE 만 · FE 만 · 둘 다
 #   check    qa 검사 실행 — 건너뜀 · 바뀐 쪽만 실행 · 컴파일 실패 · 타입 오류 · 검사 폴더 깨짐(종료 코드 1) · 폴더 재사용
 #            혼입 검사 ⑥ 서명 줄 — 공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄이면 실패 · 기준에 있던 커밋 · 본문 중간 언급은 통과 · 임시 브랜치 머지 커밋도 봄
+#            작업 폴더 commit-msg 훅(서명 줄 거부 · 없는 커밋은 통과 · 원래 레포 폴더는 그대로) · start.sh 요약 끝 닫는 키워드 거부 (#343)
 #   release  release.sh — 빌드 실패면 태그 없음 + 오류 파일을 바꾼 이슈 번호 · 성공이면 빌드 → 태그 → Release
 #   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만) · 카드의 prod 충돌 표시
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
@@ -169,6 +170,17 @@ Co-authored-by: x <x@x>" && git push -q origin conflict/10-qa 2>/dev/null
   check "임시 브랜치 머지 커밋 정상 → 통과" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/10-after 10 --temp conflict/10-qa2 --target qa
   else skip 1; fi
   unset NO_FETCH
+  # 커밋 전 막기 (#343) — 작업 폴더 전용 commit-msg 훅 · start.sh 요약 끝 닫는 키워드 거부
+  git checkout -q prod; git worktree add -q --no-track -b issue/11-hook "$W/mx/wt11" prod && ( . "$R/scripts/gh-lib.sh" && gh_install_commit_hook "$W/mx/wt11" ) \
+    || { bad "훅 시험 준비 실패"; cd "$HERE"; return; }
+  echo x >> "$W/mx/wt11/docs/a.md"; git -C "$W/mx/wt11" add -A
+  check "훅 — 공동 작성자 줄이 든 커밋은 거부(사유 출력)" 1 "서명 줄" "" -- git -C "$W/mx/wt11" commit -q -m "$(printf '#11 수정\n\nCo-Authored-By: x <x@x>')"
+  check "훅 — 서명 줄 없는 커밋은 그대로" 0 "" "서명 줄" -- git -C "$W/mx/wt11" commit -q -m "#11 정상 커밋"
+  echo y >> "$R/docs/a.md"; git -C "$R" add -A
+  check "훅 — 원래 레포 폴더는 건드리지 않음(서명 줄도 통과)" 0 "" "서명 줄" -- git -C "$R" commit -q -m "$(printf '#0 시험\n\nCo-Authored-By: x <x@x>')"
+  git -C "$R" reset -q --hard HEAD~1
+  check "start.sh — 요약이 …-fix 로 끝나면 거부" 1 "닫는 키워드(fix)" "" -- bash scripts/start.sh 12 test-judge-fix
+  check "start.sh — 요약이 …-fixes 로 끝나도 거부" 1 "닫는 키워드(fixes)" "" -- bash scripts/start.sh 12 bug-fixes
   cd "$HERE" || true
 }
 
@@ -350,6 +362,8 @@ EOF
     check "prod 머지 — 작업 폴더가 열려 있어도 머지 · 남김 안내" 0 "이슈 브랜치 · 작업 폴더는 남김" "소스 브랜치" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     printf '%s' "$OUT" | grep -qF "다음: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시" && printf '%s' "$OUT" | grep -qF "배포 완료 처리" && printf '%s' "$OUT" | grep -qF "bash scripts/start.sh next 41 close" && ok "prod 머지 뒤 「다음:」 — PROD 릴리스(요청 시) · 배포 완료 처리 · next 41 close (#292)" || bad "prod 머지 뒤 「다음:」 안내 없음" "$OUT"
     grep -q '^MERGE ' "$STUB_LOG" && ! grep -q -- '--delete-branch' "$STUB_LOG" && ok "머지 호출에 --delete-branch 없음" || bad "머지 인자 이상" "$(cat "$STUB_LOG")"
+    grep '^MERGE ' "$STUB_LOG" | grep -q -- '--subject Merge PR #43 → prod' && ! grep '^MERGE ' "$STUB_LOG" | grep -q 'issue/41' \
+      && ok "머지 메시지 — 브랜치 이름 없이 「Merge PR #43 → prod」 (#343)" || bad "머지 메시지에 브랜치 이름이 있거나 --subject 없음" "$(cat "$STUB_LOG")"
     [ -d "$W/pm/ax-wt/41" ] && git rev-parse --verify --quiet refs/heads/issue/41-demo >/dev/null && git worktree list | grep -q 'ax-wt/41' \
       && ok "머지 뒤 작업 폴더 · 로컬 브랜치 · worktree 등록이 그대로" || bad "작업 폴더 · 브랜치가 사라짐" "$(git worktree list)"
     if F; then
