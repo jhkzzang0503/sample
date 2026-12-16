@@ -90,7 +90,7 @@
 | 3.11 · 3.12 · 3.13 · 3.14 | 이슈 조회 · 담당자 변경 · 배포 마일스톤 · 배포 완료 처리 | `docs/guide/issue-admin.md` | 원래 세션 |
 | 3.15 | 충돌 처리 | `docs/guide/conflict.md` | 충돌 안내를 받았을 때(이슈 세션 · 원래 세션) |
 | 3.16-1 | 열기 — 새 세션 | `docs/guide/origin-session.md` | 원래 세션 |
-| 3.16-2 · 3 · 4 · 5 | 첫 지시 · 역할 · 검증 · 소통 · 수명 | `docs/guide/issue-session.md` | 이슈 세션 · 원래 세션 |
+| 3.16-2 · 3 · 4 · 5 | 첫 지시 · 역할 · 검증 · 소통 · 수명 | `docs/guide/issue-session.md` · 3.16-4 원래 세션 쪽(판단 · 질문 창)은 `docs/guide/origin-session.md` | 이슈 세션 · 원래 세션 |
 | 3.16-6 | 보조 세션 | `docs/guide/origin-session.md` | 원래 세션 |
 | 3.16-7 · 8 | 범위 밖 일 · 복구 | `docs/guide/issue-session.md` | 이슈 세션 · 원래 세션 |
 | 3.17 | 스레드 병렬 | `docs/guide/thread.md` | 일을 쪼갤 때 |

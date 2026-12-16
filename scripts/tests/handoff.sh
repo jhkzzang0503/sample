@@ -1,0 +1,153 @@
+# 시험 묶음 handoff — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh handoff 로
+# shellcheck shell=bash
+# ============================================================ handoff
+t_handoff() {
+  echo "[handoff] start.sh 인계 블록 (#208) — 가짜 gh · 실제 git (origin 은 같은 폴더의 bare)"
+  mkrepo handoff || { bad "시험 레포 준비 실패"; return; }
+  local work="$W/handoff/work" stub="$W/handoff/stub" bare="$W/handoff/origin.git"
+  mkdir -p "$stub"; : "$bare"
+  cat > "$stub/gh" <<'STUB'
+#!/usr/bin/env bash
+D="$(dirname "$0")"
+case "$*" in
+  "auth status") exit 0 ;;
+  "api repos/"*" --jq"*) echo write ;;
+  "api user "*) echo dev1 ;;
+  "issue view "*"--json state,title"*) echo -e "OPEN\t인계 시험 이슈" ;;
+  "issue view "*"--json title"*) echo "인계 시험 이슈" ;;
+  "issue view "*"--json assignees"*) [ -e "$D/noassignee" ] && echo "" || echo "dev2,dev3" ;;
+  "issue view "*"--json milestone"*) [ -e "$D/nomilestone" ] && echo "" || echo "배포-20261215" ;;
+  "issue view "*"--json body"*) [ -e "$D/failbody" ] && exit 1; cat "$D/body.md" ;;
+  "issue comment "*) echo "$*" >> "$D/comments.log"; [ -e "$D/failcomment" ] && exit 1; exit 0 ;;
+  *) echo "가짜 gh: 모르는 호출 $*" >&2; exit 1 ;;
+esac
+STUB
+  chmod +x "$stub/gh"
+  printf '## 목적\nA.java 의 검증을 고친다.\n\n## 영향 범위\nBE `backend/src/main/java/A.java` · 문서 docs/a.md\n' > "$stub/body.md"
+  (
+    cd "$work" || exit 1
+    git checkout -q prod && git fetch -q origin 2>/dev/null
+    # 다른 열린 이슈 브랜치 #7 이 A.java 를 고침
+    git checkout -q -b issue/7-other origin/prod && echo "// other" >> backend/src/main/java/A.java && git commit -qam "#7 other" && git push -q origin issue/7-other 2>/dev/null
+    git checkout -q prod
+    # issues.sh 대역 — 실제 overlap 처럼 git 으로 파일이 겹치는 다른 이슈 브랜치를 찾아 같은 모양으로 출력
+    cat > scripts/issues.sh <<'FAKE'
+#!/usr/bin/env bash
+[ "$1" = overlap ] || exit 1
+n="$2"; shift 2; files=("$@")
+if [ "${#files[@]}" = 0 ]; then mapfile -t files < <(git diff --name-only "origin/prod...origin/issue/$n-validate"); fi
+for b in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/issue/); do
+  on="$(printf '%s' "$b" | sed -E 's#^origin/issue/([0-9]+)-.*#\1#')"; [ "$on" != "$n" ] || continue
+  c="$(comm -12 <(printf '%s\n' "${files[@]}" | sort -u) <(git diff --name-only "origin/prod...$b" | sort -u))"
+  [ -n "$c" ] && echo "#$on ($b · 작업 중) — 겹치는 파일 $(printf '%s\n' "$c" | grep -c .)개: $(printf '%s\n' "$c" | tr '\n' ' ')"
+done
+exit 0
+FAKE
+    export PATH="$stub:$PATH" WORKTREE_DIR="$W/handoff/wt"
+    local F5="$W/handoff/wt/first-5.txt"
+    # first — 지시 파일 내용까지 $OUT 으로 (파일이 정본 · #382)
+    first() { bash scripts/start.sh "$@" || return $?; cat "$F5"; }
+    nextf() { bash scripts/start.sh next "$@" || return $?; cat "$W/handoff/wt/prompt-$1.txt"; }
+    check "시작 — 첫 지시 파일 저장 · 짧은 지시 출력" 0 "이 파일을 읽고 그대로 따를 것: " "## 인계 블록" -- bash scripts/start.sh 5 validate --from abc12345
+    OUT="$(cat "$F5" 2>&1)"
+    printf '%s' "$OUT" | grep -qF "## 인계 블록 (자동 생성" && ok "첫 지시 파일에 인계 블록 (#208)" || bad "첫 지시 파일에 인계 블록 없음" "$OUT"
+    for k in "이 이슈 브랜치(issue/5-validate)만" "지시된 단계: 수정 · 로컬 커밋 · push · dev PR · dev 머지 · qa PR · prod PR" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "qa · prod 머지"; do
+      printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
+    done
+    # 본문 해시 (#381) — 첫 지시에 넣은 본문을 기록 · pr.sh 가 PR 전에 비교 · ack 로 갱신
+    local BH PR381="bash scripts/pr.sh issue/5-validate 5 qa"
+    BH="$(git rev-parse --path-format=absolute --git-common-dir)/issue-body/5"
+    cp "$stub/body.md" "$W/handoff/body.orig"
+    [ -s "$BH" ] && ok "(정상 #381) start — 본문 해시를 git 공용 폴더에 기록" || bad "(#381) 해시 기록 없음"
+    echo "// five" >> "$W/handoff/wt/5/backend/src/main/java/A.java"; git -C "$W/handoff/wt/5" commit -qam "#5 five" && git -C "$W/handoff/wt/5" push -q origin issue/5-validate 2>/dev/null
+    git fetch -q origin 2>/dev/null
+    check "(정상 #381) 본문 그대로 — pr.sh 는 지금과 같음" 0 "[--dry-run] PR:" "이슈 본문" -- $PR381 --dry-run
+    printf -- '- [ ] 완료 조건\n' >> "$stub/body.md"; bash scripts/start.sh ack 5 >/dev/null 2>&1
+    sed -i 's/^- \[ \] 완료 조건/- [x] 완료 조건/' "$stub/body.md"
+    check "(정상 #381) 완료 조건 체크만 바뀜 — 멈추지 않음" 0 "[--dry-run] PR:" "이슈 본문" -- $PR381 --dry-run
+    echo "- 범위 추가" >> "$stub/body.md"
+    check "(정상 #381) 본문이 바뀜 — PR 을 만들기 전에 멈춤" 1 "이슈 본문이 바뀜" "가짜 gh: 모르는 호출" -- $PR381
+    check "(정상 #381) next — 바뀐 본문의 기준은 덮지 않고 메시지에 안내" 0 "start.sh ack 5" "" -- bash scripts/start.sh next 5 dev
+    check "(#381) next 뒤에도 pr.sh 는 멈춤" 1 "이슈 본문이 바뀜" "" -- $PR381 --dry-run
+    check "(정상 #381) ack — 지금 본문을 보여 주고 기준 갱신" 0 "- 범위 추가" "" -- bash scripts/start.sh ack 5
+    check "(정상 #381) 기준 갱신 뒤 pr.sh 진행" 0 "[--dry-run] PR:" "이슈 본문" -- $PR381 --dry-run
+    touch "$stub/failbody"
+    check "(예외 #381) 본문 조회 실패 — 확인하지 못함 경고 후 진행" 0 "본문을 확인하지 못함" "" -- $PR381 --dry-run
+    check "(예외 #381) ack — 조회 실패면 기준을 바꾸지 않음" 2 "기준을 바꾸지 않음" "" -- bash scripts/start.sh ack 5
+    rm -f "$stub/failbody" "$BH"
+    check "(예외 #381) 해시 기록이 없는 작업 폴더 — 경고만 하고 진행" 0 "본문 기록이 없어" "" -- $PR381 --dry-run
+    cp "$W/handoff/body.orig" "$stub/body.md"
+    # next — 단계별 지시 (#292) · 작업지시서 3 · 4장 고정 문구 + 이슈 세션에 보낼 메시지
+    local HF5="$W/handoff/wt/handoff-5.md" NA
+    check "next dev — (정상 #292) 3 · 4장이 바뀌고 메시지가 나옴" 0 "#5 이슈 세션 지시 — dev 반영" "" -- nextf 5 dev
+    for k in "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만"; do
+      printf '%s' "$OUT" | grep -qF -- "$k" && ok "next dev 메시지에 「$k」" || bad "next dev 메시지에 「$k」 없음" "$OUT"
+    done
+    grep -qF "## 인계 블록 (자동 생성" "$HF5" && grep -qF "## 5. 이 문서 갱신" "$HF5" && grep -qF "## 6. 병렬 후보" "$HF5" && ok "next — 3 · 4장 밖(인계 블록 · 5 · 6장)은 그대로" || bad "3 · 4장 밖이 바뀜" "$(cat "$HF5")"
+    # 결정 댓글 (#306) — --note 가 있으면 이슈 댓글 · 없으면 없음 · 실패는 경고만 · 같은 note 두 번이면 댓글 두 번
+    rm -f "$stub/comments.log"
+    check "next --note — (정상 #306) 이슈 댓글을 남김" 0 "이슈 #5 댓글 남김" "" -- bash scripts/start.sh next 5 dev --note "제목은 100자"
+    rm -f "$stub/comments.log"
+    check "next — (예외 #306) --note 없으면 댓글 없음" 0 "#5 이슈 세션 지시 — dev 반영" "" -- nextf 5 dev
+    [ ! -e "$stub/comments.log" ] && ok "--note 없음 — 댓글 호출 없음" || bad "--note 없는데 댓글이 남음" "$(cat "$stub/comments.log")"
+    # 「원래 세션 확인」 첫 줄 (#382)
+    local today line; today="$(date +%F)"
+    msg1() { bash scripts/start.sh next 5 dev "$@" 2>/dev/null | awk 'f { print; exit } /^-{20,}$/ { f = 1 }'; }
+    line="$(msg1 --note "X" --by human)"
+    [ "$line" = "원래 세션 확인($today · 사람 확인 · 질문 창): X" ] && grep -qxF "$line" "$HF5" && ok "next --by human — 메시지 첫 줄 · 4장에 사람 확인 줄 (#382)" || bad "next --by human 첫 줄" "$line"
+    line="$(msg1 --note "X")"
+    [ "$line" = "원래 세션 확인($today): X" ] && grep -qxF "$line" "$HF5" && ok "next --note — --by 없으면 원래 세션 확인 줄 (#382)" || bad "next --note 첫 줄" "$line"
+    line="$(msg1)"
+    [[ "$line" == "#5 이슈 세션 지시 — dev 반영 — dev PR · dev 머지 · qa PR · 이 파일을 읽고 그대로 따를 것: "* ]] && ! grep -qF "원래 세션 확인(" <(sed -n '/^## 4\./,/^## 5\./p' "$HF5") && ok "next — --note 없으면 확인 줄 없음 (#382)" || bad "--note 없는데 첫 줄이 다름" "$line"
+    bash scripts/start.sh next 5 close >/dev/null 2>&1   # 아래 #292 시험은 close 문구가 들어 있는 상태에서 시작
+    # 예외 — 모르는 단계 · 작업지시서 없음 · 제목 못 찾음은 바꾸지 않고 멈춤
+    check "next — (예외 #292) 모르는 단계는 거절" 2 "모르는 단계: zzz" "" -- bash scripts/start.sh next 5 zzz
+    check "next — (예외 #292) 작업지시서가 없으면 멈춤" 2 "작업지시서가 없습니다" "" -- bash scripts/start.sh next 99 dev
+    sed -i 's/^## 4\. 다음 할 일/## 4 다음 할 일/' "$HF5"; NA="$(cat "$HF5")"   # 거절 실행 전 내용 (#334 — 전후 비교)
+    check "next — (예외 #292) 4장 제목을 못 찾으면 멈춤" 2 "제목을 하나씩 찾지 못했습니다" "" -- bash scripts/start.sh next 5 dev
+    [ "$NA" = "$(cat "$HF5")" ] && ok "(예외 #292) 제목을 못 찾으면 작업지시서를 바꾸지 않음 (거절 실행 전후 내용이 같음 · #334)" || bad "(예외 #292) 제목을 못 찾았는데 파일이 바뀜" "$(diff <(printf '%s' "$NA") "$HF5" | head -5)"
+    sed -i 's/^## 4 다음 할 일/## 4. 다음 할 일/' "$HF5"
+    # AI 도구 변경 (#327 · 지침 3.4-7) — dev · close 단계 문구가 qa+prod · tool-done 으로 바뀜 (일반 이슈 #5 는 위에서 그대로)
+    git checkout -q -b issue/56-tools origin/prod && echo "// d" >> docs/a.md && git commit -qam "#56 문서" && git push -q origin issue/56-tools 2>/dev/null; git checkout -q prod
+    sed 's#issue/5-validate#issue/56-tools#g' "$HF5" > "$W/handoff/wt/handoff-56.md"
+    check "next dev — (정상 #327) AI 도구 변경이면 qa+prod 로 올리기 · --tests 안 씀 (#334)" 0 "pr.sh issue/56-tools 56 qa+prod" "--tests" -- nextf 56 dev
+    check "next dev — (회귀 #327) 일반 이슈는 qa 만(qa+prod · tool-done 문구 없음)" 0 "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "qa+prod" -- nextf 5 dev
+    # 이미 시작한 이슈 (#254) — 종료 1 그대로 · open --new 안내
+    check "이미 있음(원격 브랜치) — (회귀 #254) 멈추고 open 5 --new 안내" 1 "bash scripts/start.sh open 5 --new" "" -- bash scripts/start.sh 5 validate --from abc12345
+    mkdir -p "$W/handoff/wt/6"
+    check "이미 있음(작업 폴더) — 멈추고 open 6 --new 안내" 1 "bash scripts/start.sh open 6 --new" "" -- bash scripts/start.sh 6 other --from abc12345
+    rmdir "$W/handoff/wt/6"
+    # prod 커밋을 못 읽으면 「확인하지 못함」 · 멈추지 않음 — origin/prod 를 잠시 지우고 fetch 도 실패하게
+    local psha ourl; psha="$(git rev-parse origin/prod)"; ourl="$(git remote get-url origin)"
+    git update-ref -d refs/remotes/origin/prod; git remote set-url origin "$W/handoff/없는-origin.git"
+    check "open --new — (회귀 #254) prod 커밋을 못 읽으면 「지침 기준: prod 확인하지 못함」 · 멈추지 않음" 0 "- 지침 기준: prod 확인하지 못함 · 읽을 파일: AGENTS" "" -- first open 5 --new
+    git remote set-url origin "$ourl"; git update-ref refs/remotes/origin/prod "$psha"
+    touch "$stub/failbody"
+    check "GitHub 조회 실패 — (회귀 #208) 멈추지 않고 「확인하지 못함」" 0 "## 이슈 본문 (원문) — 확인하지 못함" "" -- first open 5 --new
+    rm -f "$stub/failbody"
+    # PC 별 로컬 설정 local.env (#291) — 임시 폴더(WORKTREE_DIR)에만 만든다 · 실제 ax-wt/local.env 는 건드리지 않음
+    local LE="$W/handoff/wt/local.env" o1 o2 o3 o4 baseline
+    baseline="$(first open 5 --new 2>&1)"
+    printf 'ORIGIN_SESSION=sess-local1
+ISSUE_SESSION_OPEN=app
+ISSUE_SESSION_MODEL=model-x
+' > "$LE"
+    o1="$(first open 5 --new 2>&1)"
+    printf '%s' "$o1" | grep -qE '^세션을 옮길 작업 폴더 \(이 표기 그대로\): .*\\' && ! printf '%s' "$o1" | grep -E '^세션을 옮길 작업 폴더' | grep -q '/' && printf '%s' "$o1" | grep -qE '^세션 열 폴더: ' && ok "(정상 #310 · #367) app 이면 「세션 열 폴더」 · 역슬래시 「세션을 옮길 작업 폴더」 줄(open --new)" || bad "(정상 #310 · #367) app 폴더 줄 없음 · 슬래시 섞임" "$(printf '%s\n' "$o1" | grep '폴더')"
+    printf '%s' "$o1" | grep -qF "[첫 단계 — 작업 폴더로 이동 (지침 3.16-1)]" && printf '%s' "$baseline" | grep -qF "[첫 단계 — 작업 폴더로 이동 (지침 3.16-1)]" && ok "(정상 #367) 첫 지시 맨 앞에 이동 단계 — app · local.env 없음 둘 다(open --new)" || bad "(정상 #367) 첫 지시에 이동 단계 없음" "$o1"
+    [ "$(cat "$F5" | grep -n -e '첫 단계 — 작업 폴더로 이동' -e '^작업 폴더: ' | head -1 | grep -c '첫 단계')" = 1 ] && ok "(경계 #367) 이동 단계가 「작업 폴더:」 줄보다 앞" || bad "(경계 #367) 이동 단계가 맨 앞이 아님" "$(printf '%s\n' "$o1" | head -4)"
+    printf '%s' "$o1" | grep -qF "AI 도구의 기억(메모)은 읽지 않는다" && ok "(정상 #367) 첫 지시에 기억(메모) 안 읽음 한 줄" || bad "(정상 #367) 메모 안내 없음" "$o1"
+    rm -f "$LE"
+    # 여러 건 동시 시작 (#382) — 하나(이미 있는 #5)가 실패해도 나머지는 결과 · 파일
+    check "여러 건 — 하나가 실패해도 나머지 진행 · 결과 표시 (종료 1)" 1 "#5 실패" "" -- bash scripts/start.sh 5 validate 8 eight 9 nine --from abc12345
+    printf '%s' "$OUT" | grep -qF "#8 성공 · 첫 지시 파일" && printf '%s' "$OUT" | grep -qF "#9 성공 · 첫 지시 파일" && [ -s "$W/handoff/wt/first-8.txt" ] && [ -s "$W/handoff/wt/first-9.txt" ] \
+      && [ "$(git -C "$W/handoff/wt/8" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" = origin/issue/8-eight ] && [ "$(git -C "$W/handoff/wt/9" branch --show-current)" = issue/9-nine ] \
+      && ok "여러 건 — 성공한 건은 작업 폴더 · 업스트림 · 첫 지시 파일" || bad "여러 건 결과 이상" "$OUT"
+    mv scripts/issues.sh "$W/handoff/issues.sh.bak"
+    check "issues.sh 가 없으면 — (회귀 #208) 겹침만 「확인하지 못함」 · 멈추지 않음" 0 "scripts/issues.sh 가 이 브랜치에 없음" "" -- first open 5 --new
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/handoff/pass"
+  ) || { bad "시작 인계 블록"; return; }
+  PASS="$(cat "$W/handoff/pass")"
+}
+
+bundle_handoff() { before=$FAIL; t_handoff; }
