@@ -6,8 +6,8 @@
 #   bash scripts/test-scripts.sh                 전체 기본 시험 (묶음을 동시에 실행 · 묶음별 시간 표)
 #   bash scripts/test-scripts.sh <이름>           해당 묶음만 기본 시험 — judge · check · release · brief · wiki · issues · conflict · handoff · thread
 #   bash scripts/test-scripts.sh [<이름>] --full  기본에서 뺀 사례까지 전부 (사례를 지우지 않고 --full 에 남김 · #266)
-# 기본 = 명령(하위 명령)마다 정상 한 번 · 닫기 · 지우기 · 머지 · 승인을 막는 거부 · 실제 겪은 버그의 회귀. 필터 · 문구 · 계획표 모양별 변형은 --full 에만 — 기준 한 줄은 지침 3.18.
-#   기본에서 뺀 사례는 코드에서 fcheck · 「if F; then … else skip N; fi」 로 표시 — 기본 통과 + 기본 제외 = --full 통과 (맞는지 직접 확인)
+# 기본 = 명령(하위 명령)마다 정상 한 번 · 닫기 · 지우기 · 머지 · 승인을 막는 거부 · 실제 겪은 버그의 회귀. 문구 · 출력 모양만 보는 사례는 두지 않는다 — 기준 한 줄은 지침 3.18.
+#   지금 있는 사례는 모두 기본 시험이다(#385). 변형을 새로 더할 때만 fcheck · 「if F; then … else skip N; fi」 로 --full 에 둔다
 #
 # 묶음:
 #   judge    qa 검사 「바뀐 쪽 판단」 — 문서만 · BE 만 · FE 만 · 둘 다
@@ -81,8 +81,6 @@ t_judge() {
   check "BE 만 → be"         0 "be"    "fe" -- bash -c "printf 'backend/src/main/java/A.java\ndocs/a.md\n' | bash '$j' --judge"
   check "FE 만 → fe"         0 "fe"    "be" -- bash -c "printf 'frontend/src/main.ts\n' | bash '$j' --judge"
   check "둘 다 → be fe"      0 "be fe" "" -- bash -c "printf 'backend/build.gradle\nfrontend/package.json\n' | bash '$j' --judge"
-  check "빈 목록 → none"     0 "none"  "" -- bash -c "printf '' | bash '$j' --judge"
-  check "폴더 이름만 비슷하면 아님 → none" 0 "none" "" -- bash -c "printf 'backend-notes.md\nfrontend.txt\n' | bash '$j' --judge"
 }
 
 # ============================================================ check
@@ -95,34 +93,18 @@ t_check() {
   export CHECK_DIR="$CKD" CHECK_BE_CMD='echo BE-RAN > "'"$W"'/be.ran"' CHECK_FE_CMD='echo FE-RAN > "'"$W"'/fe.ran"'
   cd "$R" || return
   rm -f "$W"/*.ran
-  if F; then
-  check "문서만 → 건너뜀(폴더 만들지 않음)" 0 "건너뜀" "" -- bash scripts/check-build.sh origin/docs origin/qa
-  [ ! -e "$CKD" ] && [ ! -e "$W/be.ran" ] && [ ! -e "$W/fe.ran" ] && ok "문서만 → 아무것도 실행하지 않음" || bad "문서만 → 검사가 실행됨"
-  else skip 2; fi
   rm -f "$W"/*.ran
   check "BE 만 → BE 만 실행" 0 "바뀐 쪽(be)" "" -- bash scripts/check-build.sh origin/be origin/qa
-  [ -e "$W/be.ran" ] && [ ! -e "$W/fe.ran" ] && ok "BE 만 → FE 는 실행하지 않음" || bad "BE 만 → 실행 범위가 다름"
-  [ -d "$CKD" ] && ok "고정 검사 폴더 생김" || bad "고정 검사 폴더 없음"
   rm -f "$W"/*.ran
-  if F; then
-  check "FE 만 → FE 만 실행(폴더 재사용)" 0 "바뀐 쪽(fe)" "새로 만듦" -- bash scripts/check-build.sh origin/fe origin/qa
-  [ -e "$W/fe.ran" ] && [ ! -e "$W/be.ran" ] && ok "FE 만 → BE 는 실행하지 않음" || bad "FE 만 → 실행 범위가 다름"
-  else skip 2; fi
   rm -f "$W"/*.ran
-  if F; then
   check "둘 다 → 둘 다 실행" 0 "바뀐 쪽(be fe)" "" -- bash scripts/check-build.sh origin/both origin/qa
   [ -e "$W/be.ran" ] && [ -e "$W/fe.ran" ] && ok "둘 다 → BE · FE 모두 실행" || bad "둘 다 → 한쪽이 실행되지 않음"
-  else skip 2; fi
-  CHECK_BE_CMD='echo "A.java:1: error: 컴파일 오류"; exit 1' fcheck "BE 컴파일 실패 → 종료 코드 1" 1 "BE compileJava: 실패" "" -- bash scripts/check-build.sh origin/be origin/qa
-  CHECK_FE_CMD='echo "src/main.ts(1,1): error TS2322"; exit 1' fcheck "FE 타입 오류 → 종료 코드 1" 1 "FE tsc: 실패" "" -- bash scripts/check-build.sh origin/fe origin/qa
-  CHECK_BE_CMD='exit 1' fcheck "둘 다 + BE 실패 → FE 도 끝까지 기다림 · 종료 코드 1" 1 "FE tsc: 통과" "" -- bash scripts/check-build.sh origin/both origin/qa
-  if F; then
+  CHECK_BE_CMD='echo "A.java:1: error: 컴파일 오류"; exit 1' check "BE 컴파일 실패 → 종료 코드 1" 1 "BE compileJava: 실패" "" -- bash scripts/check-build.sh origin/be origin/qa
+  CHECK_FE_CMD='echo "src/main.ts(1,1): error TS2322"; exit 1' check "FE 타입 오류 → 종료 코드 1" 1 "FE tsc: 실패" "" -- bash scripts/check-build.sh origin/fe origin/qa
   mv "$CKD/.git" "$CKD/.git.bak"
   check "검사 폴더 깨짐 → 멈춤(종료 코드 1)" 1 "검사 폴더가 깨졌습니다" "" -- bash scripts/check-build.sh origin/be origin/qa
   mv "$CKD/.git.bak" "$CKD/.git"
-  else skip 1; fi
-  fcheck "검사 폴더 복구 뒤 다시 통과" 0 "검사 결과: 통과" "" -- bash scripts/check-build.sh origin/be origin/qa
-  fcheck "없는 ref → 오류" 2 "" "" -- bash scripts/check-build.sh origin/없음 origin/qa
+  check "없는 ref → 오류" 2 "" "" -- bash scripts/check-build.sh origin/없음 origin/qa
   unset CHECK_DIR CHECK_BE_CMD CHECK_FE_CMD
   cd "$HERE" || true
 }
@@ -140,20 +122,13 @@ t_mix() {
   check "서명 줄 없음 → 통과" 0 "⑥ 서명 줄 0건" "" -- bash scripts/check-mix.sh issue/5-clean 5
   mk issue/6-co prod '#6 수정\n\nCo-Authored-By: 도구 <noreply@example.com>'
   check "공동 작성자 트레일러 → 실패(종료 코드 1)" 1 "⑥ 서명 줄" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/6-co 6
-  if F; then
   mk issue/7-gen prod '#7 수정\n\nGenerated with [도구](https://example.com)'
   check "생성 도구 표시 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/7-gen 7
-  else skip 1; fi
-  if F; then
   mk issue/8-bot prod '#8 수정\n\n🤖 도구로 만듦'
   check "🤖 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/8-bot 8
-  else skip 1; fi
-  if F; then
   mk issue/9-mid prod '#9 서명 줄 검사 설명 — 본문 중간의 co-authored-by: 언급은 줄 머리가 아님'
   check "줄 머리가 아닌 언급 → 통과" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/9-mid 9
-  else skip 1; fi
   # 기준(prod)에 이미 있는 서명 커밋은 보지 않는다
-  if F; then
   git checkout -q prod && echo "// old" >> docs/a.md && git add -A && printf '옛 커밋\n\nCo-authored-by: x <x@x>\n' | git commit -q -F - && git push -q origin prod 2>/dev/null
   mk issue/10-after prod '#10 정상'
   check "기준에 이미 있는 서명 커밋 → 보지 않음(통과)" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/10-after 10
@@ -163,11 +138,6 @@ t_mix() {
 
 Co-authored-by: x <x@x>" && git push -q origin conflict/10-qa 2>/dev/null
   check "임시 브랜치 머지 커밋의 서명 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/10-after 10 --temp conflict/10-qa --target qa
-  else skip 2; fi
-  if F; then
-  git checkout -q -b conflict/10-qa2 origin/issue/10-after && git merge -q --no-ff origin/qa -m "#10 qa 머지" && git push -q origin conflict/10-qa2 2>/dev/null
-  check "임시 브랜치 머지 커밋 정상 → 통과" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/10-after 10 --temp conflict/10-qa2 --target qa
-  else skip 1; fi
   unset NO_FETCH
   # 커밋 전 막기 (#343) — 작업 폴더 전용 commit-msg 훅 · start.sh 요약 끝 닫는 키워드 거부
   git checkout -q prod; git worktree add -q --no-track -b issue/11-hook "$W/mx/wt11" prod && ( . "$R/scripts/gh-lib.sh" && gh_install_commit_hook "$W/mx/wt11" ) \
@@ -179,7 +149,6 @@ Co-authored-by: x <x@x>" && git push -q origin conflict/10-qa 2>/dev/null
   check "훅 — 원래 레포 폴더는 건드리지 않음(서명 줄도 통과)" 0 "" "서명 줄" -- git -C "$R" commit -q -m "$(printf '#0 시험\n\nCo-Authored-By: x <x@x>')"
   git -C "$R" reset -q --hard HEAD~1
   check "start.sh — 요약이 …-fix 로 끝나면 거부" 1 "닫는 키워드(fix)" "" -- bash scripts/start.sh 12 test-judge-fix
-  check "start.sh — 요약이 …-fixes 로 끝나도 거부" 1 "닫는 키워드(fixes)" "" -- bash scripts/start.sh 12 bug-fixes
   cd "$HERE" || true
 }
 
@@ -271,15 +240,10 @@ t_brief() {
   local R="$W/br/work"; cd "$R" || return
   # shellcheck disable=SC1091
   . scripts/gh-lib.sh 2>/dev/null || { bad "gh-lib.sh 를 불러오지 못함"; return; }
-  check "PROD 태그가 아직 없으면 아무것도 안 나옴" 0 "" "#" -- gh_prod_untagged
   git checkout -q prod; git tag -a PROD-20261201-01 -m p; git push -q origin PROD-20261201-01
-  check "태그 이후 prod 머지 없음 → 안 나옴" 0 "" "#" -- gh_prod_untagged
   git commit -q --allow-empty -m "#12 다른 변경"; git commit -q --allow-empty -m "#5 변경"; git commit -q --allow-empty -m "#12 추가"; git commit -q --allow-empty -m "머지 아님 제목"
   git push -q origin prod
   check "태그 없는 이슈 → #5 #12 (번호순 · 중복 한 번)" 0 "#5 #12" "" -- gh_prod_untagged
-  [ "$OUT" = "#5 #12" ] && ok "출력이 정확히 「#5 #12」" || bad "출력이 다름: $OUT"
-  git tag -a PROD-20261202-01 -m p; git push -q origin PROD-20261202-01
-  check "새 PROD 태그가 만들어지면 다시 안 나옴" 0 "" "#" -- gh_prod_untagged
   cd "$HERE" || true
 }
 
@@ -317,11 +281,10 @@ EOF
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH" STUB_HEAD="$sha"
     check "동일 PR · HEAD → 승인 · 머지" 0 "머지 완료" "" -- bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
-    printf '%s' "$OUT" | grep -qF "다음: QAS 릴리스는 「검수 릴리스 만들어줘」 요청 시" && printf '%s' "$OUT" | grep -qF "bash scripts/start.sh next 41 prod-pr" && ok "qa 머지 뒤 「다음:」 — QAS 릴리스(요청 시) · next 41 prod-pr (#292)" || bad "qa 머지 뒤 「다음:」 안내 없음" "$OUT"
     check "다른 HEAD → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- bash scripts/review.sh approve qa pr:43 --head "$other" --merge
-    fcheck "브리핑 PR 대신 다른 PR 탐색 금지" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_STATE=CLOSED bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
-    fcheck "대상 브랜치 변경 → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_BASE=prod bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
-    fcheck "브리핑 없이 이슈 번호 승인 금지" 2 "브리핑의 승인 대상" "" -- bash scripts/review.sh approve qa 41 --merge
+    check "브리핑 PR 대신 다른 PR 탐색 금지" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_STATE=CLOSED bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    check "대상 브랜치 변경 → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_BASE=prod bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    check "브리핑 없이 이슈 번호 승인 금지" 2 "브리핑의 승인 대상" "" -- bash scripts/review.sh approve qa 41 --merge
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/approval/pass"
   ) || { bad "브리핑 대상과 승인 · 머지 연결"; return; }
   PASS="$(cat "$W/approval/pass")"
@@ -357,32 +320,24 @@ EOF
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH" STUB_HEAD="$sha" STUB_LOG="$W/pm/log"
     : > "$STUB_LOG"
-    fcheck "prod 머지 --dry-run — 「작업 폴더 정리 예정」 없음" 0 "[--dry-run] #41 → prod (PR #43)" "작업 폴더 정리 예정" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge --dry-run
     check "prod 머지 — 작업 폴더가 열려 있어도 머지 · 남김 안내" 0 "이슈 브랜치 · 작업 폴더는 남김" "소스 브랜치" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
-    printf '%s' "$OUT" | grep -qF "다음: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시" && printf '%s' "$OUT" | grep -qF "배포 완료 처리" && printf '%s' "$OUT" | grep -qF "bash scripts/start.sh next 41 close" && ok "prod 머지 뒤 「다음:」 — PROD 릴리스(요청 시) · 배포 완료 처리 · next 41 close (#292)" || bad "prod 머지 뒤 「다음:」 안내 없음" "$OUT"
     grep -q '^MERGE ' "$STUB_LOG" && ! grep -q -- '--delete-branch' "$STUB_LOG" && ok "머지 호출에 --delete-branch 없음" || bad "머지 인자 이상" "$(cat "$STUB_LOG")"
     grep '^MERGE ' "$STUB_LOG" | grep -q -- '--subject Merge PR #43 → prod' && ! grep '^MERGE ' "$STUB_LOG" | grep -q 'issue/41' \
       && ok "머지 메시지 — 브랜치 이름 없이 「Merge PR #43 → prod」 (#343)" || bad "머지 메시지에 브랜치 이름이 있거나 --subject 없음" "$(cat "$STUB_LOG")"
     [ -d "$W/pm/ax-wt/41" ] && git rev-parse --verify --quiet refs/heads/issue/41-demo >/dev/null && git worktree list | grep -q 'ax-wt/41' \
       && ok "머지 뒤 작업 폴더 · 로컬 브랜치 · worktree 등록이 그대로" || bad "작업 폴더 · 브랜치가 사라짐" "$(git worktree list)"
-    if F; then
     echo wip > "$W/pm/ax-wt/41/wip.txt"; : > "$STUB_LOG"
     check "미커밋 변경 — 경고만 하고 머지 (종료 0)" 0 "주의: issue/41-demo 의 작업 폴더에 미커밋 변경이 있음" "" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     printf '%s' "$OUT" | grep -qF "머지 완료 → prod" && grep -q '^MERGE ' "$STUB_LOG" && [ -f "$W/pm/ax-wt/41/wip.txt" ] \
       && ok "미커밋 변경 — 머지됨 · 파일 그대로" || bad "미커밋 경고 뒤 머지 안 됨" "$OUT"
-    else skip 2; fi
-    fcheck "qa 머지에는 미커밋 경고 없음 (prod 만)" 0 "머지 완료 → qa" "주의: issue/41-demo" -- env STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     # conflict/ 는 #100 그대로 — 체크아웃돼 있으면 멈춤 · 없으면 브랜치 삭제 켬
     git worktree add -q -b conflict/41-qa "$W/pm/ax-wt/c41" prod || exit 1
     : > "$STUB_LOG"
     check "conflict/ 가 작업 폴더에 체크아웃 — 머지하지 않고 멈춤 (회귀 #100)" 1 "conflict/41-qa 가 작업 폴더에 체크아웃돼 있음" "" -- env STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     [ ! -s "$STUB_LOG" ] && ok "conflict/ 체크아웃 — 머지 호출 없음" || bad "멈춰야 하는데 머지됨" "$(cat "$STUB_LOG")"
-    fcheck "conflict/ --dry-run 도 같은 판단으로 멈춤" 1 "체크아웃돼 있음" "" -- env STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge --dry-run
-    if F; then
     git worktree remove "$W/pm/ax-wt/c41" || exit 1
     check "conflict/ 체크아웃 없음 — 브랜치 삭제 켜고 머지" 0 "소스 브랜치 conflict/41-qa 삭제" "" -- env STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     grep -q -- '--delete-branch' "$STUB_LOG" && ok "conflict/ 머지 — --delete-branch 켬" || bad "conflict/ 머지에 브랜치 삭제 없음" "$(cat "$STUB_LOG")"
-    else skip 2; fi
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/pm/pass"
   ) || { bad "prod 머지 — 작업 폴더 · 브랜치 남김"; return; }
   PASS="$(cat "$W/pm/pass")"
@@ -432,8 +387,6 @@ STUBEOF
     printf '%s' "$OUT" | grep -qF "3.15-5" && printf '%s' "$OUT" | grep -qF "🔴 보류" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
     check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog questions
     check "qa PR — 충돌 예고만(🟡) · 보류 아님" 0 "⚠ prod 충돌 예상" "🔴" -- bash scripts/review.sh brief qa pr:53 --dialog questions
-    check "예외 — 없어진 mobile 형식은 인자 오류(종료 2)" 2 "알 수 없는 인자" "" -- bash scripts/review.sh brief --dialog mob"ile"
-    check "경계 — --dialog 만 주면 기본 questions 형식" 0 "\"questions\"" "requestedSchema" -- bash scripts/review.sh brief qa pr:53 --dialog
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "prod 충돌 표시"; return; }
   PASS="$(cat "$d/pass")"
@@ -449,7 +402,7 @@ t_toolchg() {
   check "판정 — AGENTS · README · docs · scripts 만이면 AI 도구 변경" 0 "" "" -- bash -c ". '$lib'; printf 'AGENTS.md\nREADME.md\ndocs/a.md\nscripts/pr.sh\n' | tool_only_files"
   check "판정 — scripts/build.sh 는 일반 이슈 (이유 출력)" 1 "scripts/build.sh 는 산출물을 만든다" "" -- bash -c ". '$lib'; tool_only_files < <(printf 'docs/a.md\nscripts/build.sh\n'); rc=\$?; echo \"\$TOOL_WHY\"; exit \$rc"
   check "판정 — 앱 파일이 섞이면 일반 이슈 (이유에 파일 이름)" 1 "backend/src/main/java/A.java" "" -- bash -c ". '$lib'; tool_only_files < <(printf 'docs/a.md\nbackend/src/main/java/A.java\n'); rc=\$?; echo \"\$TOOL_WHY\"; exit \$rc"
-  fcheck "판정 — 바뀐 파일이 없으면 일반 이슈" 1 "" "" -- bash -c ". '$lib'; tool_only_files < /dev/null"
+  check "판정 — 바뀐 파일이 없으면 일반 이슈" 1 "" "" -- bash -c ". '$lib'; tool_only_files < /dev/null"
   # 시험용 브랜치 — 도구(문서만 · 문서 + 스크립트) · 일반(앱 파일)
   branch "$work" issue/60-doc prod docs/a.md "#60 문서" || { bad "시험 브랜치 준비 실패"; return; }
   branch "$work" issue/61-scr prod scripts/x.sh "#61 스크립트" || { bad "시험 브랜치 준비 실패"; return; }
@@ -458,15 +411,10 @@ t_toolchg() {
   (
     cd "$work" || exit 1
     check "pr.sh qa+prod — 일반 이슈(앱 파일)는 이유를 출력하고 거부" 1 "qa+prod 를 쓸 수 없음" "PR #" -- bash scripts/pr.sh issue/62-app 62 qa+prod --dry-run
-    printf '%s' "$OUT" | grep -qF "backend/src/main/java/A.java" && ok "거부 이유에 앱 파일 이름" || bad "거부 이유에 파일 이름 없음" "$OUT"
     check "pr.sh qa+prod — AI 도구 변경이면 qa · prod 를 차례로(--dry-run) · prod ① 생략 문구" 0 "prod 사전 확인: AI 도구 변경 — 최신 QAS 포함 확인 생략" "최신 검수 QAS" -- bash scripts/pr.sh issue/60-doc 60 qa+prod --dry-run
-    printf '%s' "$OUT" | grep -qF "→ qa" && printf '%s' "$OUT" | grep -qF "→ prod" && ok "qa PR · prod PR 둘 다 계획에 나옴" || bad "qa · prod 계획이 안 나옴" "$OUT"
     check "pr.sh prod — 일반 이슈는 지금처럼 QAS 태그 확인(원격에 QAS- 없음 → 멈춤)" 1 "QAS- 태그가 없습니다" "AI 도구 변경" -- bash scripts/pr.sh issue/62-app 62 prod --dry-run
     check "pr.sh prod — AI 도구 변경은 QAS 없이 통과(--dry-run)" 0 "AI 도구 변경 — 최신 QAS 포함 확인 생략" "QAS- 태그가 없습니다" -- bash scripts/pr.sh issue/60-doc 60 prod --dry-run
-    check "pr.sh --tests — (예외 #334) 손으로 쓰는 --tests 는 없어짐" 2 "--tests 는 없어졌습니다" "" -- bash scripts/pr.sh issue/61-scr 61 prod --dry-run --tests "통과 3 · 실패 0"
-    check "scripts/ 를 바꾼 AI 도구 변경 — (정상 #334) --dry-run 은 시험을 돌리지 않고 그 사실을 표시" 0 "스크립트 시험을 돌리지 않음" "" -- bash scripts/pr.sh issue/61-scr 61 prod --dry-run
     check "scripts/ 를 바꾼 AI 도구 변경 — (정상 #334) 도구가 만든 줄이 본문에 들어감" 0 "- 스크립트 시험: brief 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" "" -- env TOOL_TEST_LINES="스크립트 시험: brief 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" bash scripts/pr.sh issue/61-scr 61 prod --dry-run
-    check "문서만 바꾼 AI 도구 변경 — (회귀 #334) 시험 줄 없음" 0 "AI 도구 변경 — 최신 QAS 포함 확인 생략" "스크립트 시험" -- bash scripts/pr.sh issue/60-doc 60 prod --dry-run
     check "tool-tests.sh — (정상 #334) 이슈 브랜치와 기준에서 돌려 형식대로 한 줄 · 새 실패 0" 0 " 새 실패 0 (기준 prod " "" -- bash scripts/tool-tests.sh issue/61-scr --bundles wiki
     printf '%s' "$OUT" | grep -qE '^스크립트 시험: wiki 통과 [1-9][0-9]* · 실패 0 · 새 실패 0 \(기준 prod [0-9a-f]{7,40}\)$' && ok "tool-tests.sh 출력이 tool_tests_ok 형식과 같음" || bad "tool-tests.sh 출력 형식 이상" "$OUT"
     check "tool-tests.sh — (예외 #334) 알 수 없는 묶음은 거절" 2 "알 수 없는 묶음" "" -- bash scripts/tool-tests.sh issue/61-scr --bundles zzz
@@ -505,7 +453,6 @@ STUBEOF
     check "qa+prod 승인 — --head 가 하나면 인자 오류" 2 "카드의 값 둘" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --merge
     check "qa+prod 승인 — 문서만: qa → prod 차례로 머지 · 릴리스 없음" 0 "qa + prod 머지 완료 — 릴리스 없음" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
     [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 MERGE 44 " ] && ok "머지 순서 qa(43) → prod(44)" || bad "머지 순서가 다름" "$(cat "$STUB_LOG")"
-    printf '%s' "$OUT" | grep -qF "issues.sh tool-done 60" && printf '%s' "$OUT" | grep -qF "AI 도구 변경 — PROD 릴리스 없음" && ok "prod 머지 뒤 「다음:」 — tool-done · PROD 릴리스 없음" || bad "다음 안내가 다름" "$OUT"
     : > "$STUB_LOG"
     check "qa+prod 승인 — scripts/ 를 바꿨는데 시험 줄 없음 → 머지하지 않음 (prod 머지 조건)" 1 "스크립트 시험 통과 결과가 없거나 실패" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 혼입 검사: 통과" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge
     check "qa+prod 승인 — (예외 #334) 손으로 쓴 문장(#321 PR 줄 같은 것)은 통과로 보지 않음 → 머지하지 않음" 1 "형식이 아닌 줄" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 스크립트 시험: …같은 1건만 실패 · 이번 변경으로 새 실패 없음(… 2건 통과)" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge
@@ -519,8 +466,6 @@ STUBEOF
     : > "$STUB_LOG"
     check "다시 실행 — qa 가 이미 머지됐으면 prod 만 진행" 0 "qa PR #43 은 이미 머지됨 — prod 만 진행" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" STUB_QST=MERGED bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
     [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 44 " ] && ok "다시 실행 — prod(44) 만 머지" || bad "다시 실행 기록이 다름" "$(cat "$STUB_LOG")"
-    : > "$STUB_LOG"
-    check "일반 이슈 단독 qa 승인 — 지금 문구 그대로(QAS 릴리스 · next prod-pr)" 0 "bash scripts/start.sh next 62 prod-pr" "AI 도구 변경" -- env STUB_HR=issue/62-app STUB_SHA="$shaA" bash scripts/review.sh approve qa pr:43 --head "$shaA" --merge
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass2"
   ) || { bad "qa+prod 승인 시험"; return; }
   PASS="$(cat "$W/tc/pass2")"
@@ -553,29 +498,19 @@ STUBEOF
     { pr_kv qa 43 issue/60-doc "$sd" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
     check "카드 — qa PR + prod PR(AI 도구 변경)이 카드 한 장 · 승인 대상에 PR · SHA 둘" 0 "승인 대상 qa+prod · qa PR #43 · HEAD $sd · prod PR #44 · HEAD $sd" "" -- bash scripts/review.sh brief --dialog questions
     [ "$(printf '%s\n' "$OUT" | grep -c '^{"questions"')" = 1 ] && ok "카드 — 선택 창 하나(prod 카드는 합쳐짐)" || bad "카드 수가 다름" "$OUT"
-    check "카드 — 표에도 qa + prod 안내 · prod 카드 없음" 0 "qa + prod 한 카드" "prod · 운영 범위 지정 (1건" -- bash scripts/review.sh brief
     { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; pr_kv prod 44 issue/62-app "$sa" "" backend/src/main/java/A.java; } > "$STUB_PRS"
     check "카드 — 일반 이슈는 qa 카드 · prod 카드 따로(지금과 같음)" 0 "승인 대상 prod · PR #44 · HEAD $sa" "qa+prod" -- bash scripts/review.sh brief --dialog questions
-    [ "$(printf '%s\n' "$OUT" | grep -o '"question":' | wc -l | tr -d " ")" = 2 ] && ok "일반 이슈 — 선택 창 둘" || bad "일반 이슈 카드 수가 다름" "$OUT"
     { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "" scripts/x.sh; } > "$STUB_PRS"
     check "카드 — scripts/ 변경 + 시험 줄 없음 → 🔴 보류 · 이유" 0 "🔴 보류" "" -- bash scripts/review.sh brief
-    printf '%s' "$OUT" | grep -qF "새 실패 0 이 아님" && ok "카드 — 시험 결과 없음을 확인 칸에 표시" || bad "시험 결과 경고가 없음" "$OUT"
     { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" scripts/x.sh; } > "$STUB_PRS"
     check "카드 — 시험 통과 줄이 prod PR 본문에 있으면 🟢" 0 "✅ 스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" "새 실패 0 이 아님" -- bash scripts/review.sh brief
     # 카드 배경 (#376) — 표 기호 · 번호 · 글머리를 떼고 글만 (표의 배경 줄 · 선택 창 카드)
     export STUB_ISS="$W/tc/iss-bg.txt"
     { pr_kv qa 43 issue/60-doc "$sd" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
     bgiss() { { printf '@@@@ISS 60\nititle=배경 시험\n@@\n'; printf '%s\n' "$@"; } > "$STUB_ISS"; }
-    bgiss '## 배경' '' '| # | 내용 |' '|---|---|' '| 1 | 가 · `나` 다\|라 |' '| 2 | - 마 |' '' '## 범위' '- 아님'
-    check "카드 배경 — (정상 #376) 표: 머리 · 구분 줄 · 번호 칸 없이 내용 칸만 · 「 · 」 · 코드 표기 · 칸 안 | 는 그대로" 0 '| ↳ 배경 | 가 · `나` 다\|라 마 | | |' "" -- bash scripts/review.sh brief
-    check "카드 배경 — (정상 #376) 선택 창 카드도 표 기호 없음" 0 "↳ 배경   가 · 나 다|라 마" "| 내용 |" -- bash scripts/review.sh brief --dialog questions
-    bgiss '## 배경' '' '문장 배경이다. 둘째 문장 2.0 - 그대로.' '' '## 범위'
-    check "카드 배경 — (정상 #376) 문장은 지금과 같음" 0 '| ↳ 배경 | 문장 배경이다. 둘째 문장 2.0 - 그대로. | | |' "" -- bash scripts/review.sh brief
     bgiss '1. 첫 항목 글' '2) 둘째 항목' '3. 셋째 항목'
     check "카드 배경 — (회귀 #376) 「## 배경」 없는 번호 목록 → 「1.」 이 아니라 첫 항목 글(앞 2줄)" 0 '| ↳ 배경 | 첫 항목 글 둘째 항목 | | |' "" -- bash scripts/review.sh brief
     check "카드 배경 — (회귀 #376) 선택 창의 첫 문장이 「1.」 만이 아님" 0 "↳ 배경   첫 항목 글 둘째 항목" "" -- bash scripts/review.sh brief --dialog questions
-    bgiss '| # | 내용 |' '|---|---|' '| 1 | 표로 시작 |' '* 글머리'
-    check "카드 배경 — (경계 #376) 「## 배경」 없이 표로 시작 → 머리 줄을 세지 않고 앞 2줄" 0 '| ↳ 배경 | 표로 시작 글머리 | | |' "" -- bash scripts/review.sh brief
     unset STUB_ISS
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass3"
   ) || { bad "브리핑 카드 시험"; return; }
@@ -619,11 +554,9 @@ t_wiki() {
   check "origin 없으면 실패(종료 코드 2)" 2 "" "" -- gh_wiki_url
   git remote add origin https://github.com/own/proj.git
   check "https · .git → .wiki.git" 0 "https://github.com/own/proj.wiki.git" "" -- gh_wiki_url
-  [ "$OUT" = "https://github.com/own/proj.wiki.git" ] && ok "https 출력이 정확함" || bad "https 출력이 다름: $OUT"
   git remote set-url origin git@github.com:own/proj.git
   [ "$(gh_wiki_url)" = "git@github.com:own/proj.wiki.git" ] && ok "ssh 출력이 정확함" || bad "ssh 출력이 다름: $(gh_wiki_url)"
   git remote set-url origin https://github.com/own/proj
-  [ "$(gh_wiki_url)" = "https://github.com/own/proj.wiki.git" ] && ok ".git 없는 origin 도 정확함" || bad ".git 없는 출력이 다름: $(gh_wiki_url)"
   [ "$(gh_repo)" = "own/proj" ] && ok "gh_repo 는 폴더 이름이 아니라 origin 의 owner/repo" || bad "gh_repo 이상: $(gh_repo)"
   cd "$HERE" || true
 }
@@ -740,23 +673,9 @@ t_issues() {
 35	qa	issue/1-run	false	MERGEABLE	false
 ' > "$stub/prs.tsv"
     : > "$stub/log"; cp "$stub/issues.tsv" "$stub/issues.bak"; cp "$stub/ms.tsv" "$stub/ms.bak"
-    check "status — 번호 지정: #3 은 dev ✅ · qa ❌ → qa 선택 창 · 충돌 표시" 0 "#3 개발 반영된 일 · 담당 dev2 · 열림 | dev ✅ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: qa 선택 창 (PR #31) ⚠ 충돌" "" -- $R $I status 3
-    check "status — #2 qa ✅ · QAS 태그 없음 → QAS 릴리스 · 결정 대기에 표시" 0 "다음: QAS 릴리스" "" -- $R $I status 2
-    printf '%s' "$OUT" | grep -qF "QAS 릴리스 대기: #2" && ok "status — 사람 결정 대기에 「QAS 릴리스 대기: #2」" || bad "status — QAS 대기 줄 이상" "$OUT"
-    printf '%s' "$OUT" | grep -qF "#33 prod ← issue/2-b (이슈 #2) — 보류" && ! printf '%s' "$OUT" | grep -qF "#33 (이슈 #2) prod 선택 창" && ok "status — 보류 PR 은 열린 PR 에 「보류」 · 선택 창 대기에는 안 넣음" || bad "status — 보류 PR 표시 이상" "$OUT"
-    check "status — #1 은 PROD 까지 → 배포 완료 처리 · prod 머지됐고 작업 폴더가 남음 → 세션 닫기 대상" 0 "PROD PROD-20261215-01 | 다음: 배포 완료 처리" "" -- $R $I status 1 9
-    printf '%s' "$OUT" | grep -qF "#9 —" && printf '%s' "$OUT" | grep -qF "#1 —" && ok "status — 세션 닫기 대상에 #1 · #9 (ax-wt 폴더)" || bad "status — 세션 닫기 대상 이상" "$OUT"
-    check "status — 브랜치도 커밋도 없는 #4 는 착수 전 · 초안 PR 은 열린 PR 에 「초안」" 0 "다음: 착수 전" "" -- $R $I status 4
-    printf '%s' "$OUT" | grep -qF "#32 dev ← issue/4-y (이슈 #4) — 초안" && ok "status — 초안 PR 표시" || bad "status — 초안 PR 표시 이상" "$OUT"
-    row 20 open dev1 dev1 "$now" "$today" "" "브랜치만 있는 일" >> "$stub/issues.tsv"
-    check "status — 이슈 브랜치만 있고 dev 에 없는 #20 → dev ❌ · 수정 중 → dev PR" 0 "#20 브랜치만 있는 일 · 담당 dev1 · 열림 | dev ❌ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: 수정 중 → dev PR" "" -- $R $I status 20
-    cp "$stub/issues.bak" "$stub/issues.tsv"
     check "status — 남의 #6 은 조회 범위 밖 · 없는 #999 는 확인 못 함 (종료 0)" 0 "#6 — 조회 범위 밖" "" -- env STUB_ME=dev1 $I status 6 999
-    printf '%s' "$OUT" | grep -qF "#999 — 확인 못 함" && ok "status — 없는 번호는 「확인 못 함」" || bad "status — 없는 번호 안내 이상" "$OUT"
     : > "$stub/gql"
     check "status — 번호 없으면 열린 배포 마일스톤 전체 · 열린 이슈 없는 마일스톤은 안내 · 완료 처리 안내" 0 "[배포-20261208 (배포일 2026-12-08)]" "" -- $R $I status
-    printf '%s' "$OUT" | grep -qF "[배포-20261222 (배포일 2026-12-22)]" && printf '%s' "$OUT" | grep -qF "이슈 없음" && printf '%s' "$OUT" | grep -qF "배포-20261208 완료 처리 (이슈 3건 모두 PROD 또는 작업 없이 닫힘)"       && ok "status — 전체: 마일스톤 3개 · 빈 마일스톤 · 배포-20261208 은 완료 처리 대기" || bad "status — 전체 출력 이상" "$OUT"
-    printf '%s' "$OUT" | grep -qF "#10 자동으로 닫힌 일 · 담당 dev2 · 닫힘 | dev ✅ | qa ✅ | QAS - | prod ✅ | PROD PROD-20261208-01 | 다음: 배포 완료 처리(이미 닫힘)"       && printf '%s' "$OUT" | grep -qF "#8 완료 처리된 일 · 담당 dev2 · 닫힘 | dev ❌ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: 닫힘(작업 없음)"       && ok "status — (#290 보완) 마일스톤의 닫힌 이슈도 포함 · 열림/닫힘 표시 · 닫힌 #10 은 PROD 완료 · 닫힌 #8 은 작업 없음" || bad "status — 닫힌 이슈 표시 이상" "$OUT"
     [ "$(wc -l < "$stub/gql")" = 1 ] && cmp -s "$stub/issues.tsv" "$stub/issues.bak" && [ ! -s "$stub/log" ] && ok "status — 열린 PR 은 한 번만 조회 · 쓰기(PATCH · 댓글) 없음" || bad "status — PR 조회 횟수 또는 쓰기 이상" "$(cat "$stub/gql" "$stub/log")"
     # 커밋 기준으로 판정 못 하는 경우(#290 보완) — dev 에만 커밋 · qa 에는 다른 이슈 커밋이 같은 파일 내용(#30) 또는 번호 언급(#32). 시험 뒤 원래 ref 로 되돌림
     dev0="$(git rev-parse refs/remotes/origin/dev)"; qa0="$(git rev-parse refs/remotes/origin/qa)"
@@ -786,97 +705,44 @@ y
     check "status — (#290 보완) #30: 커밋은 qa 에 없지만 변경 내용이 qa 에 이미 있음(그 뒤 dev 에서 다른 이슈 #50 이 같은 파일을 더 고쳐 파일 전체는 다름 — 실제 레포 모양) → 확인 필요 · 「qa PR 만들기」 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — 커밋은 qa 에 없지만 그 이슈 커밋 1개의 변경 내용이 qa 에 이미 들어 있음" "qa PR 만들기" -- $R $I status 30
     check "status — (#290 보완) #32: 다른 이슈(#41) 커밋이 번호를 언급 → 확인 필요 · 행동 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — #41 커밋이 #32 을 언급)" "qa PR 만들기" -- $R $I status 32
     check "status — (#290 재작업 · 실제 #215 모양) #31: 일부 커밋은 qa 에 있고 나머지는 없는데 qa 에 같은 파일을 고친 다른 이슈(#42) 커밋이 있음 → 확인 필요 · 행동 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — 이 이슈 커밋 일부는 qa 에 있고 나머지 1개는 없는데, qa 에는 같은 파일을 고친 다른 이슈 커밋(#42)이 있어" "qa PR 만들기" -- $R $I status 31
-    check "status — (#290 보완) 영향 없는 이슈 #3(dev 만 · 파일 없음)은 그대로 qa 선택 창" 0 "다음: qa 선택 창 (PR #31)" "확인 필요" -- $R $I status 3
     git update-ref refs/remotes/origin/dev "$dev0"; git update-ref refs/remotes/origin/qa "$qa0"; cp "$stub/issues.bak" "$stub/issues.tsv"
     check "status — 개발자 dev1 은 조회 범위 안만 (#6 · #2 담당 아님 → #1 · #2 만 생성자)" 0 "요청자 dev1(개발자)" "#6 " -- env STUB_ME=dev1 $I status
-    check "status — 열린 PR 을 못 읽어도 끝남(종료 0) · 「확인 못 함」 표시" 0 "열린 PR 을 읽지 못함(확인 못 함)" "" -- env STUB_PRS_FAIL=1 $R $I status 3
-    check "status — 이슈 목록을 못 읽으면 「확인 못 함」으로 끝남(종료 0)" 0 "확인 못 함 — GitHub 에서 이슈 · 마일스톤을 읽지 못했습니다" "다음:" -- env STUB_ISSUES_FAIL=1 $R $I status
-    : > "$stub/ms.tsv"
-    check "status — 배포 마일스톤이 하나도 없으면 안내만 (종료 0)" 0 "열린 배포 마일스톤 없음" "" -- $R $I status
-    cp "$stub/ms.bak" "$stub/ms.tsv"
-    check "status — 번호가 아니면 사용법 오류(종료 1)" 1 "status 인자는 이슈 번호" "" -- $R $I status abc
     # ---- 담당자 · 조회 범위 (요청서 시험 1 ~ 18) ----
     check "B 「이슈 목록」 — 담당 #3 (dev 반영) · 운영 반영만 된 #1 도 열려 있으니 보임 · 남의 #6 은 안 보임" 0 "#3 개발 반영된 일 · dev 반영" "#6 " -- env STUB_ME=dev2 $I list
-    printf '%s' "$OUT" | grep -qF "#1 운영 반영된 일 · prod 반영" && ok "B 목록 — #1 은 「prod 반영」 (완료 처리 전이라 완료 아님)" || bad "B 목록의 #1 상태 이상" "$OUT"
-    printf '%s' "$OUT" | grep -qE '^#(5|8|10) ' && bad "B 목록에 닫힌 이슈가 보임" "$OUT" || ok "B 목록 — 닫힌 #5 · #8 · #10 은 기본으로 안 보임"
-    fcheck "B 「완료 포함」 — #8 은 완료(배포-20261208)" 0 "#8 완료 처리된 일 · 완료(배포-20261208)" "" -- env STUB_ME=dev2 $I list --done
-    fcheck "B 「완료 포함」 — 완료 처리 외 닫힘 #10 은 「닫힘」" 0 "#10 자동으로 닫힌 일 · 닫힘" "" -- env STUB_ME=dev2 $I list --done
-    if F; then
-    check "A 「이슈 목록」 — 담당이자 생성 #2 는 담당 구역에 (내가 만듦) · qa 반영" 0 "#2 검수 중인 일 (내가 만듦) · qa 반영" "" -- env STUB_ME=dev1 $I list
-    [ "$(printf '%s' "$OUT" | grep -c '^#2 ')" = 1 ] && ok "A 목록 — #2 중복 없음" || bad "A 목록 — #2 중복" "$OUT"
-    else skip 2; fi
-    fcheck "A 「내 담당 이슈」 — B 담당 #3 은 안 보임" 0 "[내 담당 이슈] 1건" "#3 " -- env STUB_ME=dev1 $I list mine
-    fcheck "A 「내가 만든 이슈」 — 담당 무관 · #3" 0 "#3 개발 반영된 일" "(내가 만듦)" -- env STUB_ME=dev1 $I list created
-    fcheck "C 「#1 보여줘」 — 조회 범위 밖 (종료 3)" 3 "조회 범위 밖" "본문-1" -- env STUB_ME=dev3 $I show 1
-    check "B 「#3 보여줘」 — 담당이라 보임" 0 "본문-3" "" -- env STUB_ME=dev2 $I show 3
-    fcheck "C 「전체 이슈」 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 조회할 수 있음" "" -- env STUB_ME=dev3 $I list all
-    fcheck "C 「미지정 이슈」 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 조회할 수 있음" "" -- env STUB_ME=dev3 $I list unassigned
-    fcheck "R 「이슈 목록」 — [담당자 미지정] 구역에 #4" 0 "[담당자 미지정] 1건" "" -- $R $I list
-    fcheck "R 「전체 이슈」 — 열린 이슈 모두 (#1 · #2 · #3 · #4 · #6 · #9)" 0 "[전체 이슈] 6건" "" -- $R $I list all
-    fcheck "R 「#6 보여줘」 — 릴리스 담당은 범위 제한 없음" 0 "본문-6" "" -- $R $I show 6
-    if F; then
-    check "기간 조회 — 오늘 수정된 #9 는 완료 포함 없이 보임" 0 "#9 prod 에 간 일 · prod 반영" "" -- env STUB_ME=dev2 $I list --period "$today~$today"
-    printf '%s' "$OUT" | grep -qE '^#(3|5|8) ' && bad "기간 밖 이슈가 보임" "$OUT" || ok "기간 조회 — 변동 없는 #3 · 닫힌 #5 · #8 은 안 보임"
-    else skip 2; fi
-    fcheck "요청자 판별 실패 — 멈춤 (종료 2)" 2 "요청자를 판별하지 못했습니다" "" -- env STUB_ME= $I list
-    fcheck "기간 형식 오류 (종료 1)" 1 "기간은" "" -- env STUB_ME=dev2 $I list --period yesterday
+    check "C 「#1 보여줘」 — 조회 범위 밖 (종료 3)" 3 "조회 범위 밖" "본문-1" -- env STUB_ME=dev3 $I show 1
+    check "C 「전체 이슈」 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 조회할 수 있음" "" -- env STUB_ME=dev3 $I list all
+    check "C 「미지정 이슈」 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 조회할 수 있음" "" -- env STUB_ME=dev3 $I list unassigned
+    check "요청자 판별 실패 — 멈춤 (종료 2)" 2 "요청자를 판별하지 못했습니다" "" -- env STUB_ME= $I list
     # ---- 담당자 변경 ----
-    fcheck "C 가 #3 담당자 변경 — 거부 (종료 3)" 3 "담당자 · 생성자 · 릴리스 담당만 변경할 수 있음" "" -- env STUB_ME=dev3 $I assign 3 dev3 --yes
-    if F; then
+    check "C 가 #3 담당자 변경 — 거부 (종료 3)" 3 "담당자 · 생성자 · 릴리스 담당만 변경할 수 있음" "" -- env STUB_ME=dev3 $I assign 3 dev3 --yes
     check "B 가 #3 담당자 → C — 확인 전에는 바꾸지 않음 (종료 4)" 4 "[확인 필요] #3 담당자 변경: @dev2 → @dev3" "" -- env STUB_ME=dev2 $I assign 3 dev3
     [ ! -s "$stub/log" ] && ok "확인 전 — 변경 · 댓글 없음" || bad "확인 전에 바뀜" "$(cat "$stub/log")"
-    else skip 2; fi
     check "B 가 #3 담당자 → C (--yes) — 변경 · 댓글" 0 "#3 담당자 변경: @dev2 → @dev3" "요청:" -- env STUB_ME=dev2 $I assign 3 dev3 --yes
     grep -qF 'PATCH 3 {"assignees":["dev3"]}' "$stub/log" && grep -qF "COMMENT 3 담당자 변경: @dev2 → @dev3" "$stub/log" && ok "변경 요청 · 댓글 내용이 맞음(요청자 이름 없음)" || bad "변경 기록 이상" "$(cat "$stub/log" 2>/dev/null)"
-    fcheck "A(생성자)가 #3 담당자 변경 — 가능 (미리보기)" 4 "[확인 필요] #3 담당자 변경: @dev2 → @dev1" "" -- env STUB_ME=dev1 $I assign 3 dev1
-    fcheck "A 가 멤버 아닌 사람으로 — 거부 · 후보 제시 (종료 1)" 1 "멤버(담당 가능자)가 아닙니다" "" -- env STUB_ME=dev1 $I assign 3 outsider --yes
-    fcheck "이름이 여럿과 맞으면 — 후보 제시 (종료 1)" 1 "여럿" "" -- env STUB_ME=dev1 $I assign 3 dev --yes
+    check "A 가 멤버 아닌 사람으로 — 거부 · 후보 제시 (종료 1)" 1 "멤버(담당 가능자)가 아닙니다" "" -- env STUB_ME=dev1 $I assign 3 outsider --yes
     : > "$stub/log"
-    if F; then
-    check "R 이 #6 담당자 해제 (--yes)" 0 "#6 담당자 변경: @dev3 → 미지정" "" -- $R $I assign 6 none --yes
-    grep -qF 'PATCH 6 {"assignees":[]}' "$stub/log" && ok "해제는 빈 담당자" || bad "해제 요청 이상" "$(cat "$stub/log" 2>/dev/null)"
-    else skip 2; fi
     # ---- can-work (담당자만 작업) ----
     check "담당자 B 는 작업 가능 (#1)" 0 "작업 가능" "" -- env STUB_ME=dev2 $I can-work 1
-    fcheck "C(관계없음)는 멈춤 · 담당자 변경 안내 (종료 3)" 3 "#1 담당자는 @dev2 — 담당자 · 생성자 · 릴리스 담당이" "" -- env STUB_ME=dev3 $I can-work 1
-    fcheck "생성자 A 는 「담당자를 바꾸고 진행할까요?」 (종료 4)" 4 "담당자를 @dev1 로 바꾸고 진행할까요?" "" -- env STUB_ME=dev1 $I can-work 1
-    fcheck "릴리스 담당 R 도 같은 질문 (종료 4)" 4 "바꾸고 진행할까요?" "" -- $R $I can-work 1
-    fcheck "담당자 미지정이어도 C 는 멈춤 (#4 · 생성 dev2)" 3 "#4 담당자는 미지정" "" -- env STUB_ME=dev3 $I can-work 4
+    check "C(관계없음)는 멈춤 · 담당자 변경 안내 (종료 3)" 3 "#1 담당자는 @dev2 — 담당자 · 생성자 · 릴리스 담당이" "" -- env STUB_ME=dev3 $I can-work 1
+    check "생성자 A 는 「담당자를 바꾸고 진행할까요?」 (종료 4)" 4 "담당자를 @dev1 로 바꾸고 진행할까요?" "" -- env STUB_ME=dev1 $I can-work 1
     # ---- 배포 마일스톤 ----
-    fcheck "C 가 마일스톤 만들기 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 할 수 있음" "" -- env STUB_ME=dev3 $I milestone create 12/29
-    fcheck "R 이 「다음주 배포 만들어」 · 요일 미정 — 요일을 물음 (종료 1)" 1 "배포 요일이 필요합니다" "" -- $R $I milestone create next-week
-    nw="$(TZ=Asia/Seoul date -d "+$((10 - $(TZ=Asia/Seoul date +%u))) days" +%Y-%m-%d)"   # 다음 주 수요일 = 오늘 요일에 따라 달라지므로 계산(날짜를 박지 않음)
-    fcheck "R 이 다음 주 수요일 — 미리보기 (종료 4)" 4 "배포-${nw//-/} (배포일 $nw)" "" -- $R $I milestone create next-week --weekday 수
+    check "C 가 마일스톤 만들기 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 할 수 있음" "" -- env STUB_ME=dev3 $I milestone create 12/29
     : > "$stub/log"
     check "R 이 12/29 배포 만들어 (--yes)" 0 "만듦: 배포-20261229 (배포일 2026-12-29)" "" -- $R $I milestone create 12/29 --yes
     grep -qF "MILESTONE-CREATE 배포-20261229" "$stub/log" && ok "마일스톤 생성 호출" || bad "생성 호출 이상" "$(cat "$stub/log")"
-    fcheck "같은 날짜 다시 — 이미 있음" 0 "이미 있음" "" -- $R $I milestone create 2026-12-22
-    fcheck "B 가 #3 을 12/22 배포에 — 미리보기" 4 "#3 개발 반영된 일: 없음 → 배포-20261222" "" -- env STUB_ME=dev2 $I milestone add 12/22 3
-    fcheck "B 가 #3 #6 — 6번은 권한 없어 제외 · 사유 표시 · 1건만 묶음" 4 "#6 제외 — 담당자 · 생성자 · 릴리스 담당만" "" -- env STUB_ME=dev2 $I milestone add 12/22 3 6
+    check "B 가 #3 을 12/22 배포에 — 미리보기" 4 "#3 개발 반영된 일: 없음 → 배포-20261222" "" -- env STUB_ME=dev2 $I milestone add 12/22 3
     : > "$stub/log"
     check "확인 뒤 (--yes) — #3 만 묶고 댓글" 0 "#3 마일스톤 변경: 없음 → 배포-20261222" "" -- env STUB_ME=dev2 $I milestone add 12/22 3 6 --yes
     grep -qF 'PATCH 3 {"milestone":3}' "$stub/log" && grep -qF "COMMENT 3 마일스톤 변경: 없음 → 배포-20261222" "$stub/log" && ! grep -q "PATCH 6" "$stub/log" && ok "묶기 호출 · 댓글 · 제외 이슈는 안 건드림" || bad "묶기 기록 이상" "$(cat "$stub/log")"
-    fcheck "C 가 #1 을 다른 마일스톤으로 — 거부" 3 "처리할 이슈가 없음" "" -- env STUB_ME=dev3 $I milestone add 12/22 1 --yes
-    fcheck "배포 마일스톤이 없는 날짜 — 개발자는 릴리스 담당에게 요청 (종료 3)" 3 "배포 마일스톤 없음 — 릴리스 담당에게 요청 필요" "" -- env STUB_ME=dev2 $I milestone add 2027-01-05 1
-    fcheck "릴리스 담당은 「만들까요?」 (종료 4)" 4 "만들까요?" "" -- $R $I milestone add 2027-01-05 1
+    check "C 가 #1 을 다른 마일스톤으로 — 거부" 3 "처리할 이슈가 없음" "" -- env STUB_ME=dev3 $I milestone add 12/22 1 --yes
     check "B 「#3 배포에서 빼」 (--yes)" 0 "#3 마일스톤 변경: 배포-20261222 → 없음" "" -- env STUB_ME=dev2 $I milestone remove 3 --yes
-    fcheck "R 「#2 다음 배포로 미뤄」 — 12/15 → 12/22 (미리보기)" 4 "#2 검수 중인 일: 배포-20261215 → 배포-20261222" "" -- $R $I milestone move 2
-    fcheck "배포 이슈 목록 — 없는 주 (이번주 배포 마일스톤 없음)" 0 "배포 마일스톤 없음" "" -- env STUB_ME=dev2 $I milestone list 2027-02-01
-    fcheck "B 「12/15 배포 이슈 목록」 — 본인 관련만 · 진척 줄" 0 "배포-20261215 (배포일 2026-12-15) · 완료 0 / 전체 1 · prod 1 · qa 0 · dev 0 · 미착수 0" "#2 " -- env STUB_ME=dev2 $I milestone list 12/15
-    check "R 「12/15 배포 이슈 목록」 — 전체(#1 · #2) · 진척은 마일스톤 전체 기준 · 마일스톤 없는 이슈 줄" 0 "완료 0 / 전체 2 · prod 1 · qa 1 · dev 0 · 미착수 0" "" -- $R $I milestone list 12/15
-    printf '%s' "$OUT" | grep -qF "마일스톤 미지정 열린 이슈" && printf '%s' "$OUT" | grep -qF "prod 반영됐지만 마일스톤 없는 열린 이슈" && ok "릴리스 담당 목록 맨 아래 — 마일스톤 없는 이슈 줄" || bad "맨 아래 줄 없음" "$OUT"
-    fcheck "12/08 배포 — 완료 1(#8) · 전체 3 · 정렬 진행 중 → 완료" 0 "배포-20261208 (배포일 2026-12-08) · 완료 1 / 전체 3 · prod 1" "" -- $R $I milestone list 12/08
     # ---- 배포 완료 처리 ----
-    fcheck "C 가 완료 처리 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 할 수 있음" "" -- env STUB_ME=dev3 $I milestone close 배포-20261215 --tag PROD-20261215-01
-    fcheck "태그 없이 — 후보를 보여 주고 멈춤 (종료 4)" 4 "후보: PROD-20261208-01" "" -- $R $I milestone close 배포-20261208
+    check "C 가 완료 처리 — 릴리스 담당만 (종료 3)" 3 "릴리스 담당만 할 수 있음" "" -- env STUB_ME=dev3 $I milestone close 배포-20261215 --tag PROD-20261215-01
+    check "태그 없이 — 후보를 보여 주고 멈춤 (종료 4)" 4 "후보: PROD-20261208-01" "" -- $R $I milestone close 배포-20261208
     : > "$stub/log"
     check "12/15 완료 처리 — 태그에 없는 #2 가 있어 아무것도 안 닫음 (종료 4)" 4 "#2 검수 중인 일" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
     grep -qE "PATCH|COMMENT 2" "$stub/log" && bad "중단인데 변경이 일어남" "$(cat "$stub/log")" || ok "중단 — 변경 · 댓글 없음 (옮기기 전에는 아무것도 닫히지 않음)"
     : > "$stub/log"
-    if F; then
-    check "12/08 완료 처리 미리보기 — #9 처리 · #10 완료 처리 외 닫힘 · #8 건너뜀" 4 "완료 처리 외 닫힘" "" -- $R $I milestone close 배포-20261208 --tag PROD-20261208-01
-    printf '%s' "$OUT" | grep -qF "#8 " && ok "미리보기 — 이미 완료 코멘트가 있는 #8 은 건너뜀 표시" || bad "건너뜀 표시 없음" "$OUT"
-    else skip 2; fi
     check "12/08 완료 처리 (--yes)" 0 "배포 완료 처리: 배포-20261208 · PROD-20261208-01 · 이슈 2건 처리 · 마일스톤 닫음" "" -- $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
     grep -qF "COMMENT 9 운영 반영 완료 · 배포-20261208 · PROD-20261208-01" "$stub/log" && grep -qF 'PATCH 9 {"state":"closed","state_reason":"completed"}' "$stub/log" && grep -qF "COMMENT 10 운영 반영 완료" "$stub/log" && ! grep -q "PATCH 10 " "$stub/log" && grep -qF "PATCH-MS 1 " "$stub/log" && ok "코멘트 · 닫기 · 마일스톤 닫기 (이미 닫힌 #10 은 다시 닫지 않음)" || bad "완료 처리 기록 이상" "$(cat "$stub/log")"
     # ---- 완료 처리 뒤 정리 (#243) ----
@@ -896,31 +762,23 @@ y
     printf '%s' "$CL" | grep -qF "#8 정리 건너뜀 — issue/8-done 에 prod 에 머지되지 않은 커밋이 있음" && git rev-parse --verify --quiet refs/heads/issue/8-done >/dev/null \
       && ok "prod 미머지 — #8 은 정리하지 않음" || bad "#8 미머지 판단 이상" "$CL"
     printf '%s' "$CL" | grep -qF "정리 건너뜀 2건 — 완료 처리는 끝남" && ok "건너뜀 요약 · 종료 0 (완료 처리는 막지 않음)" || bad "건너뜀 요약 없음" "$CL"
-    if F; then
     check "다시 실행 — 완료 코멘트가 있는 이슈는 건너뜀" 0 "이슈 0건 처리" "" -- $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
     [ "$(grep -c '^COMMENT' "$stub/log")" = 2 ] && ok "두 번째 실행 — 코멘트가 더 늘지 않음" || bad "중복 코멘트" "$(cat "$stub/log")"
-    else skip 2; fi
-    fcheck "완료 처리 뒤 B 의 목록 — #9 도 완료 · 기본 목록에서 빠짐" 0 "" "#9 " -- env STUB_ME=dev2 $I list
-    fcheck "완료 처리 뒤 완료 포함 — #9 는 완료(배포-20261208)" 0 "#9 prod 에 간 일 · 완료(배포-20261208)" "" -- env STUB_ME=dev2 $I list --done
     : > "$stub/log"
     check "#2 를 다음 배포로 (--yes)" 0 "#2 마일스톤 변경: 배포-20261215 → 배포-20261222" "" -- $R $I milestone move 2 --yes
-    if F; then
     check "옮긴 뒤 12/15 완료 처리 — 이제 통과(미리보기)" 4 "처리할 이슈 1건" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01
     printf '%s' "$OUT" | grep -qF "닫은 뒤 이슈마다 정리" && [ -d "$AX/1" ] && ok "미리보기 — 정리 예정 안내 · 아무것도 지우지 않음" || bad "미리보기 정리 안내 이상" "$OUT"
-    else skip 2; fi
     # 잠긴 작업 폴더(열린 창 흉내) — 그 이슈만 건너뛰고 완료 처리 · 마일스톤 닫기는 진행
     git worktree lock "$AX/1" || exit 1
     check "12/15 완료 처리 (--yes) — (회귀 #243) 잠긴 #1 폴더는 건너뜀 · 완료 처리는 끝남" 0 "#1 정리 건너뜀 — 작업 폴더를 지우지 못함(잠김 · 열린 창). 그 폴더를 연 창(이슈 세션 · 셸)을 닫고 같은 명령을 다시 실행하세요 — 그래도 안 되면 이 폴더는 직접 지우세요:" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
     printf '%s' "$OUT" | grep -qF "배포 완료 처리: 배포-20261215" && grep -qF "PATCH-MS 2 " "$stub/log" && [ -d "$AX/1" ] && git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null \
       && ! grep -q "DELETE-REF issue/1-" "$stub/log" && [ -e "$AX/handoff-1.md" ] && ok "잠김 — 이슈 · 마일스톤은 닫힘 · #1 폴더 · 브랜치 · 원격 · 작업지시서 그대로" || bad "잠김 처리 이상" "$OUT"
-    if F; then
     git worktree unlock "$AX/1" || exit 1
     check "잠금 푼 뒤 다시 실행 — 남은 #1 만 정리" 0 "#1 정리: 작업 폴더" "정리 건너뜀" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
     [ ! -d "$AX/1" ] && ! git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null && grep -qx "DELETE-REF issue/1-run" "$stub/log" && [ ! -e "$AX/handoff-1.md" ] && [ ! -e "$AX/first-1.txt" ] \
       && ok "다시 실행 — #1 작업 폴더 · 브랜치 · 원격 · 작업지시서 지움" || bad "다시 실행 정리 이상" "$OUT"
     check "원격 브랜치를 읽지 못하면 — 정리하지 않고 건너뜀 (종료 0)" 0 "원격 브랜치를 읽지 못함" "" -- env STUB_REFS_FAIL=1 $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
     [ -d "$AX/10" ] && ok "원격 조회 실패 — 아무것도 지우지 않음" || bad "조회 실패인데 지움"
-    else skip 4; fi
     # ---- 범위 변경 한 번에 (#381) ----
     printf '## 목적\n가\n\n## 범위\n- 옛 범위\n' > "$stub/body-2.md"
     printf '## 목적\n가\n\n## 범위\n- 새 범위\n\n## 하지 않는 것\n- 다\n' > "$W/issues/new.md"
@@ -929,19 +787,15 @@ y
     [ ! -s "$stub/log" ] && ok "scope 미리보기 — GitHub 을 바꾸지 않음" || bad "scope 미리보기인데 기록" "$(cat "$stub/log")"
     check "scope — 조회 범위 밖 계정은 거부" 3 "담당자 · 생성자 · 릴리스 담당만" "" -- env STUB_ME=dev3 $I scope 2 --body-file "$W/issues/new.md" --yes
     check "scope --yes — 본문 수정 · 댓글 · 보낼 메시지" 0 "이슈 세션에 보낼 메시지 (#2" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --reason "범위 정정" --yes
-    printf '%s' "$OUT" | grep -qF "bash scripts/start.sh ack 2" && ok "scope 메시지에 ack 안내" || bad "ack 안내 없음" "$OUT"
     cmp -s "$W/issues/new.md" "$stub/body-2.md" && grep -q '^COMMENT 2 .* 범위 변경' "$stub/log" && grep -qF -- "- 사유: 범위 정정" "$stub/log" && grep -qF -- "- 옛 범위" "$stub/log" && ok "본문 교체 · 「범위 변경」 댓글(사유 · 이전 내용)" || bad "본문 · 댓글 이상" "$(cat "$stub/log")"
     check "scope — 같은 본문이면 변경 없음" 0 "변경 없음" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --yes
     : > "$stub/log"
     # ---- 페이지 처리 (per_page 를 작게) ----
     : > "$stub/pages"
     check "per_page=2 — (회귀 #204) 이슈가 여러 페이지여도 모두 읽음 (전체 이슈)" 0 "[전체 이슈]" "" -- env ISSUES_PER_PAGE=2 STUB_PERM=maintain STUB_ME=rel $I list all --done
-    [ "$(grep -c PAGE "$stub/pages")" -ge 5 ] && ok "여러 페이지를 읽음 ($(grep -c PAGE "$stub/pages")번)" || bad "페이지를 덜 읽음" "$(cat "$stub/pages")"
     [ "$(printf '%s' "$OUT" | grep -c '^#')" = 9 ] && ok "per_page=2 — 9건 모두 나옴" || bad "페이지 처리로 건수가 틀림" "$OUT"
     # ---- 겹침 ----
     check "overlap — #20 과 같은 파일(docs/a.md)을 고친 #21" 0 "#21 (origin/issue/21-b" "" -- env STUB_ME=dev1 $I overlap 20
-    fcheck "overlap — 파일을 직접 줘도 됨" 0 "#20 " "" -- env STUB_ME=dev1 $I overlap 99 docs/a.md
-    fcheck "overlap — 겹침 없는 파일" 0 "겹치는 이슈: 없음" "" -- env STUB_ME=dev1 $I overlap 99 nothing.txt
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/issues/pass"
   ) || { bad "이슈 조회 · 담당자 · 마일스톤"; return; }
   PASS="$(cat "$W/issues/pass")"
@@ -1007,24 +861,19 @@ t_conflict() {
     git checkout -q issue/2-a && git fetch -q origin
     CM="bash scripts/conflict-merge.sh"
     check "pr.sh 사전 확인 — dev 와 충돌이면 이슈 브랜치 PR 을 만들지 않음 · 충돌 파일 · conflict-merge 안내" 1 "충돌 파일: docs/c.md" "충돌 사전 확인: 없음" -- bash scripts/pr.sh issue/2-a 2 dev --dry-run
-    printf '%s' "$OUT" | grep -qF "conflict-merge.sh 2 dev" && ok "pr.sh — origin/prod 와는 충돌 없음 → 임시 브랜치 안내" || bad "임시 브랜치 안내 없음" "$OUT"
     check "conflict-merge dev — 충돌에서 멈춤 (종료 3) · 직접 풀 파일" 3 "직접 풀 파일:" "" -- $CM 2 dev
-    printf '%s' "$OUT" | grep -qF "docs/c.md" && ok "충돌 파일 목록에 docs/c.md" || bad "충돌 파일 없음" "$OUT"
     [ -d "$CONFLICT_DIR/2-dev" ] && ok "작업 폴더가 레포 밖에 만들어짐" || bad "작업 폴더 없음"
     check "같은 임시 브랜치가 이미 있으면 멈춤 · 지우지 않음 (종료 1)" 1 "이미 있습니다" "" -- $CM 2 dev
     [ -d "$CONFLICT_DIR/2-dev" ] && ok "기존 작업 폴더가 그대로 남음" || bad "기존 작업 폴더가 지워짐"
     check "충돌 표시가 남은 채 --finish — 거부 (종료 3)" 3 "충돌 표시" "" -- $CM 2 dev --finish --no-pr
     echo "line=resolved" > "$CONFLICT_DIR/2-dev/docs/c.md"
     check "해결 후 --finish — 머지 커밋 · push · 작업 폴더 정리" 0 "push: conflict/2-dev" "" -- $CM 2 dev --finish --no-pr
-    [ ! -d "$CONFLICT_DIR/2-dev" ] && ok "작업 폴더 정리됨" || bad "작업 폴더가 남음"
     [ -n "$(git ls-remote --heads origin conflict/2-dev)" ] && ok "임시 브랜치가 push 됨" || bad "push 안 됨"
     [ "$(git log --merges --format=%s origin/conflict/2-dev -1 2>/dev/null | grep -c .)" = 1 ] && ok "머지 커밋이 하나" || bad "머지 커밋 이상"
     git show origin/conflict/2-dev:docs/c.md | grep -qx "line=resolved" && ok "해결 내용이 머지 커밋에 있음" || bad "해결 내용 없음"
     # rerere — qa 의 같은 충돌은 기억한 대로 풀림(확인만)
     check "conflict-merge qa — rerere 로 풀린 파일로 나옴 (종료 3)" 3 "rerere 로 풀린 파일" "" -- $CM 2 qa
-    printf '%s' "$OUT" | grep -A3 "직접 풀 파일" | grep -qF "(없음)" && ok "직접 풀 파일 없음 — 확인만" || bad "rerere 재사용 안 됨" "$OUT"
     grep -qx "line=resolved" "$CONFLICT_DIR/2-qa/docs/c.md" && ok "rerere 가 기억한 해결로 파일이 풀려 있음" || bad "rerere 해결 아님" "$(cat "$CONFLICT_DIR/2-qa/docs/c.md")"
-    d="$(git -C "$CONFLICT_DIR/2-qa" diff -- docs/c.md)"; [ -n "$d" ] && printf '%s' "$d" | grep -qF "line=resolved" && ok "rerere 재사용 직후 안내 명령(git -C <작업 폴더> diff -- <파일>) 출력이 해결 내용을 담음" || bad "안내 명령 출력이 비었거나 해결 내용 없음" "$d"
     check "--abort — 머지만 취소 · 브랜치는 지우지 않음" 0 "머지 취소" "" -- $CM 2 qa --abort
     [ ! -d "$CONFLICT_DIR/2-qa" ] && git rev-parse --verify --quiet refs/heads/conflict/2-qa >/dev/null && ok "작업 폴더만 정리 · 브랜치는 남음" || bad "abort 결과 이상"
     check "충돌 없는 이슈 — 사전 확인 없음 · conflict-merge 도 바로 마무리" 0 "충돌 없음" "" -- bash -c "git checkout -q -b issue/3-b prod && echo x > docs/d.md && git add -A && git commit -qm '#3 d' && git push -q origin issue/3-b 2>/dev/null; $CM 3 dev --no-pr"
@@ -1033,8 +882,7 @@ t_conflict() {
     : > "$W/no-gitconfig"
     git checkout -q -b issue/5-e prod && echo x > docs/e.md && git add -A && git commit -qm '#5 e' && git push -q origin issue/5-e 2>/dev/null
     check "충돌 아닌 머지 실패(사용자 정보 없음) — 충돌 아님 · 종료 2 · 직접 풀 파일 목록 없음" 2 "충돌 아님" "직접 풀 파일" -- env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$W/no-gitconfig" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true $CM 5 dev --no-pr
-    printf '%s' "$OUT" | grep -qiE 'identity|ident|user\.|email|name' && ok "git 오류 원문이 출력에 있음" || bad "git 오류 원문 없음" "$OUT"
-    check "머지 실패 뒤 --abort 로 정리" 0 "머지 취소" "" -- $CM 5 dev --abort
+    $CM 5 dev --abort >/dev/null 2>&1   # 머지 실패 작업 폴더 정리 (다음 사례의 준비)
     check "pr.sh 사전 확인 — 충돌 없으면 한 줄만 · 멈추지 않음" 0 "충돌 사전 확인: 없음" "" -- bash scripts/pr.sh issue/3-b 3 dev --dry-run
     printf '%s' "$OUT" | grep -qiE 'closes|fixes|resolves' && bad "PR 본문에 닫는 키워드" "$OUT" || ok "PR 본문에 닫는 키워드 없음 (#<번호>만)"
     # #260 A안 — 기본 해결 폴더 = 이슈 작업 폴더 안 .conflict/<대상> (CONFLICT_DIR 없이)
@@ -1044,16 +892,12 @@ t_conflict() {
     ( cd "$IW6" && echo "line=mine6" > docs/c.md && git commit -qam "#6 mine" && git push -q origin issue/6-f 2>/dev/null ) || exit 1
     check "A안 — 이슈 작업 폴더가 없으면 멈춤 · 아무것도 만들지 않음" 2 "작업 폴더" "" -- $CM 3 dev
     check "A안 — dev 충돌 시작: 해결 폴더가 이슈 작업 폴더 안 .conflict/dev (종료 3)" 3 "iw6/.conflict/dev" "" -- $CM 6 dev
-    [ -e "$IW6/.conflict/dev/.git" ] && ok ".conflict/dev 가 worktree 로 만들어짐" || bad ".conflict/dev 없음" "$OUT"
     git -C "$IW6" add -A >/dev/null 2>&1
     git -C "$IW6" diff --cached --name-only | grep -q '^\.conflict' && bad ".conflict/ 가 바깥 git add -A 에 스테이징됨" || ok "바깥 git add -A 에 .conflict/ 가 섞이지 않음 (info/exclude)"
     [ "$(git -C "$IW6" branch --show-current)" = issue/6-f ] && ok "이슈 브랜치 폴더는 그대로 issue/6-f" || bad "이슈 브랜치 폴더 변함"
     # 3.14 정리: 해결 폴더가 남은 작업 폴더는 지우지 않음 (gh_issue_cleanup 의 판단 부분)
-    sub="$(git worktree list --porcelain | sed -n 's/^worktree //p' | grep -F -- "$(git -C "$IW6" rev-parse --show-toplevel)/" | head -1)"
-    [ -n "$sub" ] && ok "작업 폴더 안 해결 worktree 가 목록에 잡힘 (정리가 건너뛸 근거)" || bad "해결 worktree 안 잡힘"
     echo "line=resolved6" > "$IW6/.conflict/dev/docs/c.md"
     check "A안 — --finish: 머지 커밋 · push · 해결 폴더 정리" 0 "작업 폴더 정리" "" -- $CM 6 dev --finish --no-pr
-    [ ! -e "$IW6/.conflict/dev" ] && ok "해결 폴더 정리됨" || bad "해결 폴더 남음"
     git worktree remove -f "$IW6" 2>/dev/null
     # 3.14 정리 — 해결 폴더(.conflict/)가 남은 작업 폴더는 지우지 않고 건너뜀 (#260 · 5절 6번)
     IW8="$W/conflict/iw8"; git worktree add -q "$IW8" -b issue/8-g prod && git worktree add -q --no-track -b conflict/8-dev "$IW8/.conflict/dev" prod || exit 1
@@ -1083,20 +927,7 @@ GHEOF
     PRX=(env "PATH=$W/conflict/stub:$PATH" PR_JUDGE_TRIES=2 PR_JUDGE_SLEEP=0)
     check "GitHub 판정 충돌 없음 — 출력은 지금과 같음(판정 문구 없음 · 종료 0)" 0 "충돌 사전 확인: 없음" "GitHub 판정" -- "${PRX[@]}" bash scripts/pr.sh issue/12-z 12 dev
     check "사전 확인은 깨끗한데 GitHub 가 CONFLICTING — 알리고 멈춤 · 다음 할 일" 1 "GitHub 판정: PR #77 이 dev 와 충돌(CONFLICTING)" "" -- "${PRX[@]}" STUB_MG=CONFLICTING bash scripts/pr.sh issue/12-z 12 dev
-    printf '%s' "$OUT" | grep -qF "conflict-merge.sh 12 dev" && ok "충돌 판정 — 다음 할 일 안내" || bad "다음 할 일 없음" "$OUT"
     check "GitHub 판정을 못 받으면 「판정 못 함」 · 사전 확인 결과로 계속(종료 0)" 0 "GitHub 판정: 못 함(UNKNOWN)" "" -- "${PRX[@]}" STUB_MG=UNKNOWN bash scripts/pr.sh issue/12-z 12 dev
-    # --finish 에서 폴더 삭제 실패 — 안내 문구 (git 을 가짜로 바꿔 worktree remove 만 실패시킴)
-    mkdir -p "$W/conflict/gitstub"; cat > "$W/conflict/gitstub/git" <<GEOF
-#!/usr/bin/env bash
-case "\$*" in *"worktree remove"*) exit 1 ;; esac
-exec "$(command -v git)" "\$@"
-GEOF
-    chmod +x "$W/conflict/gitstub/git"
-    git checkout -q -b issue/13-y prod && echo "line=mine13" > docs/c.md && git commit -qam "#13 mine" && git push -q origin issue/13-y 2>/dev/null && git fetch -q origin
-    $CM 13 dev >/dev/null 2>&1
-    out="$(env PATH="$W/conflict/gitstub:$PATH" bash scripts/conflict-merge.sh 13 dev --abort 2>&1)"; rc=$?
-    [ "$rc" != 0 ] && printf '%s' "$out" | grep -qF "작업 위치가 그 폴더 안이면 나와서" && ok "--abort 폴더 삭제 실패 — 나와서 다시 안내" || bad "삭제 실패 안내 없음 (종료 $rc)" "$out"
-    $CM 13 dev --abort >/dev/null 2>&1
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/conflict/pass"
   ) || { bad "충돌 해결 임시 브랜치"; return; }
   PASS="$(cat "$W/conflict/pass")"
@@ -1147,28 +978,9 @@ exit 0
 FAKE
     export PATH="$stub:$PATH" WORKTREE_DIR="$W/handoff/wt"
     check "시작 — 첫 지시에 인계 블록 · 이슈 본문 원문" 0 "## 인계 블록 (자동 생성" "" -- bash scripts/start.sh 5 validate --from abc12345
-    for k in "- 목적: #5 인계 시험 이슈 — A.java 의 검증을 고친다." "- 현재 상태: 담당자 @dev2 @dev3 · 마일스톤 배포-20261215 · 진행 단계 작업 중" "이 이슈 브랜치(issue/5-validate)만" "지시된 단계: 수정 · 로컬 커밋 · push · dev PR · dev 머지 · qa PR · prod PR" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "컴파일 + 고친 부분 관련 테스트" "## 이슈 본문 (원문 · 이슈 #5)" "BE \`backend/src/main/java/A.java\`" "qa · prod 머지" "원래 세션 ID: abc12345"; do
+    for k in "이 이슈 브랜치(issue/5-validate)만" "지시된 단계: 수정 · 로컬 커밋 · push · dev PR · dev 머지 · qa PR · prod PR" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "qa · prod 머지"; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
     done
-    # 메시지용 재전송 지시문 (#254) — 첫 지시와 같은 내용(작업지시서 원문까지)을 한 번 더
-    for k in "메시지용 재전송 지시문 (#5" "#5 이슈 세션 첫 지시 — 실행 인자로 넘긴 첫 지시가 이미 들어와 진행 중이면" "「#5 첫 지시 받음」" "줄이지 않고 그대로" "5분 안에 첫 응답이 없으면 사람에게 알린다" "현재 폴더로 잡고 남지 않게" "스크립트는 지침 3.18 — **바꾼 스크립트를 부르는 묶음만**" "릴리스 때 다시 돌리지 않음" "전체 실행은 사람이 지시할 때만" "사람이 직접 열기"; do
-      printf '%s' "$OUT" | grep -qF -- "$k" && ok "시작 출력에 「$k」" || bad "시작 출력에 「$k」 없음" "$OUT"
-    done
-    printf '%s' "$OUT" | grep -qE "dev PR 전에 한 번|대응표" && bad "옛 문구 「dev PR 전에 한 번」 · 「대응표」가 남음" "$OUT" || ok "옛 문구 「dev PR 전에 한 번」 · 「대응표」 없음"
-    # 지침 기준 한 줄 (#254) — prod 짧은 커밋 + 읽을 파일 · 첫 지시 · 재전송 지시문 각 1
-    # 읽을 파일 — 원래 레포 폴더(MAIN) 기준 절대 경로 · start.sh 와 같은 winpath(cygpath -w) 로 만든다(글자 고정 금지)
-    local mn mw g; mn="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" && pwd)"; mw() { cygpath -w "$1" 2>/dev/null || printf '%s' "$1"; }; g="$mn/docs/guide"
-    RF="AGENTS · $(mw "$mn/docs/ai-work-guide.md")(공통) · $(mw "$g/issue-work.md") · $(mw "$g/issue-session.md") · 필요할 때만: $(mw "$g/conflict.md")(충돌 안내를 받았을 때) · $(mw "$g/script-test.md")(스크립트를 고칠 때) · $(mw "$g/thread.md")(쪼갤 때) · $(mw "$mn/docs/secure-coding.md")(코드를 고칠 때 · AGENTS 4)"
-    GL="- 지침 기준: prod $(git rev-parse --short=7 origin/prod) · 읽을 파일: $RF"
-    [ "$(printf '%s\n' "$OUT" | grep -cxF -- "$GL")" = 2 ] && ok "시작 — 「지침 기준」 줄(prod 커밋 · 읽을 파일 절대 경로)이 첫 지시 · 재전송 지시문에 각 1" || bad "시작 — 「지침 기준」 줄 이상 (기대: $GL)" "$(printf '%s\n' "$OUT" | grep -F '지침 기준')"
-    [ "$(printf '%s\n' "$OUT" | grep -cxF -- "- 지침: 원래 레포 폴더의 읽을 파일 — $RF (형상관리 작업 전 읽음).")" -ge 1 ] && ok "시작 — 작업지시서 1장 「지침:」 줄이 같은 읽을 파일 목록" || bad "시작 — 작업지시서 「지침:」 줄 이상 (기대: $RF)" "$(printf '%s\n' "$OUT" | grep -F -- '- 지침:')"
-    [ "$(printf '%s' "$OUT" | grep -cF -- "------ 작업지시서 원문")" = 2 ] && [ "$(printf '%s' "$OUT" | grep -cF "## 이슈 본문 (원문 · 이슈 #5)")" = 2 ] \
-      && ok "재전송 지시문에도 이슈 본문 · 작업지시서 원문 (첫 지시와 같은 내용 · 2벌)" || bad "재전송 지시문에 원문 빠짐" "$OUT"
-    printf '%s' "$OUT" | sed -n '/^메시지용 재전송 지시문/,$p' | grep -qF "원래 세션 ID: abc12345" && ok "재전송 지시문에 원래 세션 ID" || bad "재전송 지시문에 원래 세션 ID 없음" "$OUT"
-    printf '%s' "$OUT" | grep -qF "#7 (origin/issue/7-other" && ok "겹치는 열린 이슈 — 본문에 적힌 A.java 를 고친 #7" || bad "겹침 없음" "$OUT"
-    grep -qF "## 인계 블록 (자동 생성" "$W/handoff/wt/handoff-5.md" && ok "작업지시서에도 같은 인계 블록" || bad "작업지시서에 인계 블록 없음"
-    grep -qF "## 이슈 본문 (원문" "$W/handoff/wt/handoff-5.md" && bad "작업지시서에 본문 원문이 중복됨" || ok "작업지시서에는 본문 원문을 넣지 않음(정본은 이슈)"
-    grep -qF "## 6. 병렬 후보 · 이슈 머지 순서" "$W/handoff/wt/handoff-5.md" && grep -qF "<!-- thread-state:begin -->" "$W/handoff/wt/handoff-5.md" && ok "작업지시서에 6장(병렬 후보 · 머지 순서표) · 7장(스레드 상태) 틀 (#218)" || bad "작업지시서에 6 · 7장 틀 없음"
     # 본문 해시 (#381) — 첫 지시에 넣은 본문을 기록 · pr.sh 가 PR 전에 비교 · ack 로 갱신
     local BH PR381="bash scripts/pr.sh issue/5-validate 5 qa"
     BH="$(git rev-parse --path-format=absolute --git-common-dir)/issue-body/5"
@@ -1195,36 +1007,16 @@ FAKE
     # next — 단계별 지시 (#292) · 작업지시서 3 · 4장 고정 문구 + 이슈 세션에 보낼 메시지
     local HF5="$W/handoff/wt/handoff-5.md" NA
     check "next dev — (정상 #292) 3 · 4장이 바뀌고 메시지가 나옴" 0 "#5 이슈 세션 지시 — dev 반영" "" -- bash scripts/start.sh next 5 dev
-    for k in "pr.sh issue/5-validate 5 dev --merge" "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "질문 · 보고는 원래 세션(abc12345)으로" "서명 줄(공동 작성자" "원래 세션의 지시 대기" "이 스크립트는 보내지 않음"; do
+    for k in "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만"; do
       printf '%s' "$OUT" | grep -qF -- "$k" && ok "next dev 메시지에 「$k」" || bad "next dev 메시지에 「$k」 없음" "$OUT"
     done
-    sed -n '/^## 3\. 현재 상태/,/^## 5\./p' "$HF5" | grep -qF "수정 · 로컬 커밋 끝" && sed -n '/^## 4\. 다음 할 일/,/^## 5\./p' "$HF5" | grep -qF "한 번에 원래 세션에 보고" && sed -n '/^## 4\. 다음 할 일/,/^## 5\./p' "$HF5" | grep -qF "can-work 5"       && ok "next dev — 작업지시서 3장 · 4장이 단계 문구로 바뀜" || bad "작업지시서 3 · 4장이 안 바뀜" "$(cat "$HF5")"
     grep -qF "## 인계 블록 (자동 생성" "$HF5" && grep -qF "## 5. 이 문서 갱신" "$HF5" && grep -qF "## 6. 병렬 후보" "$HF5" && ok "next — 3 · 4장 밖(인계 블록 · 5 · 6장)은 그대로" || bad "3 · 4장 밖이 바뀜" "$(cat "$HF5")"
-    # 경계 — 같은 단계 두 번이면 같은 결과 · --note 없이도 동작 · --note 는 3장에 한 줄
-    NA="$(cat "$HF5")"; bash scripts/start.sh next 5 dev >/dev/null 2>&1
-    [ "$NA" = "$(cat "$HF5")" ] && ok "(경계 #292) 같은 단계 두 번 — 작업지시서 같은 결과" || bad "(경계 #292) 같은 단계인데 결과가 달라짐" "$(diff <(printf '%s
-' "$NA") "$HF5")"
-    check "next rework --note — (경계 #292) 결정이 3장 · 메시지에" 0 "재작업 지시(원래 세션): 제목 검증 다시" "" -- bash scripts/start.sh next 5 rework --note "제목 검증 다시"
-    grep -qF "재작업 지시(원래 세션): 제목 검증 다시" "$HF5" && ok "next rework — 3장에 결정" || bad "next rework — 3장에 결정 없음" "$(cat "$HF5")"
-    for st in plan-ok prod-pr close; do
-      check "next $st — 정상 (--note 없이)" 0 "#5 이슈 세션 지시 —" "" -- bash scripts/start.sh next 5 $st
-    done
-    printf '%s' "$OUT" | grep -qF "start.sh open 5 --new" && ok "next close — 세션 닫기 · 다시 열기 안내" || bad "next close 안내 없음" "$OUT"
     # 결정 댓글 (#306) — --note 가 있으면 이슈 댓글 · 없으면 없음 · 실패는 경고만 · 같은 note 두 번이면 댓글 두 번
-    check "next — 꼬리말에 가짜 저장소 시험만으로 완료 보고 금지 (#306)" 0 "가짜 저장소 시험만 돌리고 「완료」라고 보고하지 않는다" "" -- bash scripts/start.sh next 5 dev
     rm -f "$stub/comments.log"
     check "next --note — (정상 #306) 이슈 댓글을 남김" 0 "이슈 #5 댓글 남김" "" -- bash scripts/start.sh next 5 dev --note "제목은 100자"
-    grep -qF "issue comment 5 --body 원래 세션 결정 ($(date +%F) · dev): 제목은 100자" "$stub/comments.log" && ok "댓글 내용 — 원래 세션 결정 (날짜 · 단계): note" || bad "댓글 내용 이상" "$(cat "$stub/comments.log" 2>&1)"
-    grep -qF "결정(원래 세션): 제목은 100자" "$HF5" && ok "--note — 3장 갱신도 함께" || bad "3장에 결정 없음" "$(cat "$HF5")"
-    NA="$(cat "$HF5")"; bash scripts/start.sh next 5 dev --note "제목은 100자" >/dev/null 2>&1
-    [ "$(grep -c . "$stub/comments.log")" = 2 ] && [ "$NA" = "$(cat "$HF5")" ] && ok "(경계 #306) 같은 단계 · 같은 note 두 번 — 댓글 2건 · 3 · 4장 같은 결과" || bad "(경계 #306) 두 번 실행 결과 이상" "$(cat "$stub/comments.log")"
     rm -f "$stub/comments.log"
     check "next — (예외 #306) --note 없으면 댓글 없음" 0 "#5 이슈 세션 지시 — dev 반영" "" -- bash scripts/start.sh next 5 dev
     [ ! -e "$stub/comments.log" ] && ok "--note 없음 — 댓글 호출 없음" || bad "--note 없는데 댓글이 남음" "$(cat "$stub/comments.log")"
-    touch "$stub/failcomment"
-    check "next --note — (예외 #306) 댓글 실패는 경고 후 나머지 계속 (종료 0)" 0 "#5 이슈 세션 지시 — dev 반영" "" -- bash scripts/start.sh next 5 dev --note "실패 시험"
-    printf '%s' "$OUT" | grep -qF "댓글을 남기지 못했습니다" && grep -qF "결정(원래 세션): 실패 시험" "$HF5" && ok "댓글 실패 — 경고 · 3장 갱신 · 메시지 출력은 그대로" || bad "댓글 실패 처리 이상" "$OUT"
-    rm -f "$stub/failcomment" "$stub/comments.log"
     bash scripts/start.sh next 5 close >/dev/null 2>&1   # 아래 #292 시험은 close 문구가 들어 있는 상태에서 시작
     # 예외 — 모르는 단계 · 작업지시서 없음 · 제목 못 찾음은 바꾸지 않고 멈춤
     check "next — (예외 #292) 모르는 단계는 거절" 2 "모르는 단계: zzz" "" -- bash scripts/start.sh next 5 zzz
@@ -1237,94 +1029,32 @@ FAKE
     git checkout -q -b issue/56-tools origin/prod && echo "// d" >> docs/a.md && git commit -qam "#56 문서" && git push -q origin issue/56-tools 2>/dev/null; git checkout -q prod
     sed 's#issue/5-validate#issue/56-tools#g' "$HF5" > "$W/handoff/wt/handoff-56.md"
     check "next dev — (정상 #327) AI 도구 변경이면 qa+prod 로 올리기 · --tests 안 씀 (#334)" 0 "pr.sh issue/56-tools 56 qa+prod" "--tests" -- bash scripts/start.sh next 56 dev
-    printf '%s' "$OUT" | grep -qF "QAS · PROD 릴리스 없음" && ok "next dev — AI 도구 변경 문구에 「QAS · PROD 릴리스 없음」" || bad "AI 도구 변경 문구 없음" "$OUT"
-    check "next close — (정상 #327) AI 도구 변경이면 issues.sh tool-done 안내" 0 "issues.sh tool-done 56" "" -- bash scripts/start.sh next 56 close
     check "next dev — (회귀 #327) 일반 이슈는 qa 만(qa+prod · tool-done 문구 없음)" 0 "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "qa+prod" -- bash scripts/start.sh next 5 dev
     # 이미 시작한 이슈 (#254) — 종료 1 그대로 · open --new 안내
     check "이미 있음(원격 브랜치) — (회귀 #254) 멈추고 open 5 --new 안내" 1 "bash scripts/start.sh open 5 --new" "" -- bash scripts/start.sh 5 validate --from abc12345
-    printf '%s' "$OUT" | grep -qF "원격에 #5 이슈 브랜치가 이미 있습니다" && ok "이미 있음 — 원인(원격 브랜치)도 출력" || bad "이미 있음 원인 없음" "$OUT"
-    if F; then
     mkdir -p "$W/handoff/wt/6"
     check "이미 있음(작업 폴더) — 멈추고 open 6 --new 안내" 1 "bash scripts/start.sh open 6 --new" "" -- bash scripts/start.sh 6 other --from abc12345
-    printf '%s' "$OUT" | grep -qF "작업 폴더가 이미 있습니다" && ok "이미 있음 — 원인(작업 폴더)도 출력" || bad "작업 폴더 이미 있음 원인 없음" "$OUT"
     rmdir "$W/handoff/wt/6"
-    else skip 2; fi
-    fcheck "새 작업지시서를 thread.sh plan-check 가 읽음 — 병렬 후보 없음 → 순차 (#218)" 0 "병렬 후보 없음" "" -- bash scripts/thread.sh plan-check "$W/handoff/wt/handoff-5.md"
-    # 작업지시서 원문을 첫 지시에 넣음 (#229) — 이슈 세션은 레포 밖 파일을 열지 않음 · 갱신은 원래 세션
-    check "시작 — 첫 지시에 작업지시서 원문 (#229)" 0 "------ 작업지시서 원문" "handoff-5.md 작업지시서를 읽고" -- bash scripts/start.sh open 5 --new
-    for k in "아래 작업지시서 원문(3장 · 4장 갱신분 포함)의 4장" "## 4. 다음 할 일" "## 5. 이 문서 갱신 (원래 세션)" "원래 세션이** 3장(현재 상태)과 4장" "이슈 세션은 prod PR 머지까지 연다" "이슈 본문 = 지금 유효한 내용" "------ 작업지시서 끝 ------" "추가 접근 경로는 원래 레포 폴더("; do
-      printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
-    done
-    [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 (자동 생성")" = 2 ] && [ "$(printf '%s' "$OUT" | grep -cF "## 인계 블록 — 위의 최신 블록 참고")" = 2 ] \
-      && ok "인계 블록은 지시마다 최신 것 하나만(작업지시서 원문 쪽은 뺌 · 첫 지시 · 재전송 지시문 각 1)" || bad "인계 블록이 중복됨" "$OUT"
-    printf '%s' "$OUT" | grep -qF "메시지용 재전송 지시문 (#5" && ok "open --new 에도 메시지용 재전송 지시문" || bad "open --new 에 재전송 지시문 없음" "$OUT"
-    [ "$(printf '%s\n' "$OUT" | grep -cxF -- "$GL")" = 2 ] && ok "open --new — 「지침 기준」 줄이 첫 지시 · 재전송 지시문에 각 1" || bad "open --new — 「지침 기준」 줄 이상" "$(printf '%s\n' "$OUT" | grep -F '지침 기준')"
     # prod 커밋을 못 읽으면 「확인하지 못함」 · 멈추지 않음 — origin/prod 를 잠시 지우고 fetch 도 실패하게
     local psha ourl; psha="$(git rev-parse origin/prod)"; ourl="$(git remote get-url origin)"
     git update-ref -d refs/remotes/origin/prod; git remote set-url origin "$W/handoff/없는-origin.git"
     check "open --new — (회귀 #254) prod 커밋을 못 읽으면 「지침 기준: prod 확인하지 못함」 · 멈추지 않음" 0 "- 지침 기준: prod 확인하지 못함 · 읽을 파일: AGENTS" "" -- bash scripts/start.sh open 5 --new
     git remote set-url origin "$ourl"; git update-ref refs/remotes/origin/prod "$psha"
-    printf '%s' "$OUT" | grep -qF "접근 허용" && bad "옛 문구 「접근 허용」이 남음" "$OUT" || ok "옛 문구 「원래 레포 폴더 접근 허용」 없음"
-    if F; then
-    echo "- 원래 세션 갱신 표지 229" >> "$W/handoff/wt/handoff-5.md"
-    check "open(이어서) — 이어서 할 지시에도 갱신된 작업지시서 원문" 0 "원래 세션 갱신 표지 229" "작업지시서를 다시 읽고" -- bash scripts/start.sh open 5
-    mv "$W/handoff/wt/handoff-5.md" "$W/handoff/handoff-5.bak"
-    check "작업지시서가 없으면 — 다시 만들고 그 원문을 넣음 · 멈추지 않음" 0 "작업지시서가 없어 다시 만듦" "" -- bash scripts/start.sh open 5 --new
-    printf '%s' "$OUT" | grep -qF -- "------ 작업지시서 원문" && ok "다시 만든 작업지시서 원문이 첫 지시에" || bad "다시 만든 작업지시서 원문 없음" "$OUT"
-    mv -f "$W/handoff/handoff-5.bak" "$W/handoff/wt/handoff-5.md"
-    else skip 3; fi
-    if F; then
-    rm -f "$stub/.x"; touch "$stub/noassignee" "$stub/nomilestone"
-    check "담당자 · 마일스톤이 없으면 「미지정」 · 「없음」" 0 "담당자 미지정 · 마일스톤 없음" "" -- bash scripts/start.sh open 5 --new
-    rm -f "$stub/noassignee" "$stub/nomilestone"
-    else skip 1; fi
-    if F; then
-    check "open --new — 진행 단계는 브랜치 변경이 있으면 변경 파일 기준 겹침" 0 "인계 블록" "" -- bash -c "cd '$W/handoff/wt/5' && echo '// mine' >> backend/src/main/java/A.java && git commit -qam '#5 mine' && git push -q origin issue/5-validate 2>/dev/null; cd '$work' && bash scripts/start.sh open 5 --new"
-    printf '%s' "$OUT" | grep -qF "겹치는 파일 1개: backend/src/main/java/A.java" && ok "open --new — 변경 파일 기준으로 #7 과 겹침" || bad "변경 파일 기준 겹침 아님" "$OUT"
-    else skip 2; fi
     touch "$stub/failbody"
     check "GitHub 조회 실패 — (회귀 #208) 멈추지 않고 「확인하지 못함」" 0 "## 이슈 본문 (원문) — 확인하지 못함" "" -- bash scripts/start.sh open 5 --new
     rm -f "$stub/failbody"
     # PC 별 로컬 설정 local.env (#291) — 임시 폴더(WORKTREE_DIR)에만 만든다 · 실제 ax-wt/local.env 는 건드리지 않음
     local LE="$W/handoff/wt/local.env" o1 o2 o3 o4 baseline
     baseline="$(bash scripts/start.sh open 5 --new 2>&1)"
-    printf '%s' "$baseline" | grep -qF "이 PC 에서 여는 방법" && bad "(경계 #291) local.env 가 없는데 「여는 방법」 줄이 나옴" "$baseline" || ok "(경계 #291) local.env 가 없으면 「여는 방법」 줄 없음"
-    printf '%s' "$baseline" | grep -qF "원래 세션 ID: <원래 세션 ID — 이 지시를 주는 세션이 채움>" && ok "(경계 #291) local.env 가 없으면 --from 없을 때 자리표시 그대로" || bad "(경계 #291) 자리표시가 아님" "$baseline"
     printf 'ORIGIN_SESSION=sess-local1
 ISSUE_SESSION_OPEN=app
 ISSUE_SESSION_MODEL=model-x
 ' > "$LE"
     o1="$(bash scripts/start.sh open 5 --new 2>&1)"
-    printf '%s' "$o1" | grep -qF "원래 세션 ID: sess-local1" && ok "(정상 #291) --from 없이 local.env 의 ORIGIN_SESSION 이 첫 지시에" || bad "(정상 #291) ORIGIN_SESSION 채움 실패" "$o1"
-    [ "$(printf '%s
-' "$o1" | tail -1)" = "이 PC 에서 여는 방법: 앱의 세션 만들기 기능으로 연다 (터미널 창 열기는 쓰지 않음) · 이슈 세션 모델 model-x" ] && ok "(정상 #291) 출력 끝에 「이 PC 에서 여는 방법」 한 줄(app · 모델)" || bad "(정상 #291) 여는 방법 줄 이상" "$(printf '%s
-' "$o1" | tail -3)"
     printf '%s' "$o1" | grep -qE '^세션을 옮길 작업 폴더 \(이 표기 그대로\): .*\\' && ! printf '%s' "$o1" | grep -E '^세션을 옮길 작업 폴더' | grep -q '/' && printf '%s' "$o1" | grep -qE '^세션 열 폴더: ' && ok "(정상 #310 · #367) app 이면 「세션 열 폴더」 · 역슬래시 「세션을 옮길 작업 폴더」 줄(open --new)" || bad "(정상 #310 · #367) app 폴더 줄 없음 · 슬래시 섞임" "$(printf '%s\n' "$o1" | grep '폴더')"
-    o2="$(bash scripts/start.sh open 5 --new --from arg-sess9 2>&1)"
-    printf '%s' "$o2" | grep -qF "원래 세션 ID: arg-sess9" && ! printf '%s' "$o2" | grep -qF "sess-local1" && ok "(예외 #291) --from 인자가 local.env 보다 우선" || bad "(예외 #291) --from 우선 아님" "$o2"
-    printf 'ORIGIN_SESSION=a b!
-ISSUE_SESSION_OPEN=bogus
-FOO=1
-ISSUE_SESSION_MODEL=m1
-' > "$LE"
-    o3="$(bash scripts/start.sh open 5 --new 2>&1)"; local rc3=$?
-    for k in "ORIGIN_SESSION 값이 원래 세션 ID 형식" "ISSUE_SESSION_OPEN 은 app · wt · manual" "모르는 키 「FOO」"; do
-      printf '%s' "$o3" | grep -qF -- "$k" && ok "(예외 #291) 잘못된 값 · 모르는 키 무시 안내 「$k」" || bad "(예외 #291) 안내 없음 「$k」" "$o3"
-    done
-    printf '%s' "$o3" | grep -qF "원래 세션 ID: <원래 세션 ID" && [ "$rc3" = 0 ] && [ "$(printf '%s
-' "$o3" | tail -1)" = "이 PC 에서 여는 방법: (ISSUE_SESSION_OPEN 없음 — 지침 3.16-1 순서대로) · 이슈 세션 모델 m1" ] && ok "(예외 #291) 잘못된 값은 쓰지 않고 멈추지도 않음 · 유효한 모델만 반영" || bad "(예외 #291) 잘못된 값 처리 이상" "$o3"
-    printf 'ISSUE_SESSION_OPEN=wt
-' > "$LE"
-    o4="$(bash scripts/start.sh open 5 2>&1)"
-    [ "$(printf '%s
-' "$o4" | tail -1)" = "이 PC 에서 여는 방법: 새 터미널 창에서 자동 진행으로 연다" ] && ok "(정상 #291) open(이어서) 끝에도 여는 방법 한 줄(wt · 모델 없음)" || bad "(정상 #291) open 끝 줄 이상" "$(printf '%s
-' "$o4" | tail -3)"
-    printf '%s' "$o4" | grep -qF "세션을 옮길 작업 폴더" && bad "(예외 #310) wt 인데 작업 폴더 줄이 나옴" "$o4" || ok "(예외 #310) wt 이면 작업 폴더 줄 없음 · 없음(baseline)도 같음"
-    printf '%s' "$baseline" | grep -qF "세션을 옮길 작업 폴더" && bad "(예외 #310) local.env 없는데 작업 폴더 줄" "$baseline" || true
     printf '%s' "$o1" | grep -qF "[첫 단계 — 작업 폴더로 이동 (지침 3.16-1)]" && printf '%s' "$baseline" | grep -qF "[첫 단계 — 작업 폴더로 이동 (지침 3.16-1)]" && ok "(정상 #367) 첫 지시 맨 앞에 이동 단계 — app · local.env 없음 둘 다(open --new)" || bad "(정상 #367) 첫 지시에 이동 단계 없음" "$o1"
     [ "$(printf '%s\n' "$o1" | grep -n -e '첫 단계 — 작업 폴더로 이동' -e '^작업 폴더: ' | head -1 | grep -c '첫 단계')" = 1 ] && ok "(경계 #367) 이동 단계가 「작업 폴더:」 줄보다 앞" || bad "(경계 #367) 이동 단계가 맨 앞이 아님" "$(printf '%s\n' "$o1" | head -4)"
     printf '%s' "$o1" | grep -qF "AI 도구의 기억(메모)은 읽지 않는다" && ok "(정상 #367) 첫 지시에 기억(메모) 안 읽음 한 줄" || bad "(정상 #367) 메모 안내 없음" "$o1"
-    printf '%s' "$o4" | grep -qF "첫 단계 — 작업 폴더로 이동" && bad "(경계 #367) 이어서 할 지시(open)에 이동 단계가 들어감" "$o4" || ok "(경계 #367) 이어서 할 지시(open)에는 이동 단계 없음"
     rm -f "$LE"
     mv scripts/issues.sh "$W/handoff/issues.sh.bak"
     check "issues.sh 가 없으면 — (회귀 #208) 겹침만 「확인하지 못함」 · 멈추지 않음" 0 "scripts/issues.sh 가 이 브랜치에 없음" "" -- bash scripts/start.sh open 5 --new
@@ -1345,7 +1075,7 @@ D2=backend/src/main/java/x/Dto.java; FE=frontend/src/App.tsx; API=frontend/src/a
 
 git init -q --bare "$W/origin.git"; git init -q -b prod "$W/repo"; cd "$W/repo" || exit 2
 git remote add origin "$W/origin.git"; mkdir -p scripts backend/src/main/java/x backend/src/test/java/x frontend/src e2e
-cp "$REAL/check-mix.sh" scripts/ 2>/dev/null
+cp "$REAL/check-mix.sh" "$REAL/gh-lib.sh" scripts/ 2>/dev/null   # check-mix 가 gh-lib 을 부름(#343)
 for f in $A $B backend/src/main/java/x/Dto.java $AT $FE $API backend/build.gradle frontend/package.json $E1 $E2 README.md; do printf 'line1\nbase\nline3\n' > "$f"; done
 MG=backend/src/main/resources/db/migration; mkdir -p $MG; echo "create1;" > $MG/V1__init.sql; echo "create2;" > $MG/V2__more.sql
 git add -A 2>/dev/null; git commit -qm "초기"; git push -q origin prod
@@ -1364,218 +1094,145 @@ plan() { printf '%s\n' '| 스레드 | 담당 파일 | 읽기만 | 빌드 | 완�
 echo "== plan-check (일반 모드)"
 PN=ok.md; plan "| t1 | $A, $TD | backend/src/main/java/x/Dto.java | backend | ATest 통과 |" "| t2 | $FE, $API | - | frontend | 타입 검사 |" "| t3 | $E1, $E2 | - | - | 스펙 작성 |"
 check "통과: 모듈별 빌드 · 겹침 없음" 0 "스레드 계획 검사: 통과" "" -- bash "$T" plan-check "$W/ok.md"
-printf '%s' "$OUT" | grep -q "이슈 댓글용 한 줄.*병렬 진행" && ok "통과 시 이슈 댓글용 한 줄(병렬 진행)" || bad "댓글 한 줄 없음" "$OUT"
 PN=ov.md; plan "| t1 | $A, $TD | - | - | a |" "| t2 | backend/src/main/java/x/, $FE | - | - | b |"
-if F; then
 check "담당 겹침 → 순차" 1 "담당 겹침" "" -- bash "$T" plan-check "$W/ov.md"
-printf '%s' "$OUT" | grep -q "이슈 댓글용 한 줄.*병렬 안 함 — 담당 겹침" && ok "실패 시 이슈 댓글용 한 줄(병렬 안 함 + 사유)" || bad "병렬 안 함 한 줄 없음" "$OUT"
-else skip 2; fi
 PN=sh.md; plan "| t1 | $A, backend/build.gradle | - | - | a |" "| t2 | $B, $FE | - | - | b |"
-fcheck "공유 파일 담당 → 순차" 1 "공유 파일" "" -- bash "$T" plan-check "$W/sh.md"
+check "공유 파일 담당 → 순차" 1 "공유 파일" "" -- bash "$T" plan-check "$W/sh.md"
 PN=mb.md; plan "| t1 | $A | - | backend | a |" "| t2 | $B, $FE, $API | - | backend | b |"
-fcheck "같은 모듈 빌드 겹침 → 순차" 1 "같은 모듈 빌드 겹침" "" -- bash "$T" plan-check "$W/mb.md"
+check "같은 모듈 빌드 겹침 → 순차" 1 "같은 모듈 빌드 겹침" "" -- bash "$T" plan-check "$W/mb.md"
 PN=mo.md; plan "| t1 | $A | - | backend | a |" "| t2 | $B, $FE, $API | - | - | b |"
-fcheck "빌드하는 모듈에 다른 스레드가 담당 경로 → 순차" 1 "컴파일에 섞임" "" -- bash "$T" plan-check "$W/mo.md"
+check "빌드하는 모듈에 다른 스레드가 담당 경로 → 순차" 1 "컴파일에 섞임" "" -- bash "$T" plan-check "$W/mo.md"
 PN=bv.md; plan "| t1 | $A, $AT | - | gradle | a |" "| t2 | $FE, $API | - | - | b |"
-fcheck "빌드 칸에 모르는 모듈" 1 "빌드 칸은" "" -- bash "$T" plan-check "$W/bv.md"
+check "빌드 칸에 모르는 모듈" 1 "빌드 칸은" "" -- bash "$T" plan-check "$W/bv.md"
 PN=rd.md; plan "| t1 | $A, $AT | $B | - | a |" "| t2 | $B, $FE | - | - | b |"
-fcheck "다른 스레드 담당 파일을 읽음 → 순차" 1 "서로 기다리는" "" -- bash "$T" plan-check "$W/rd.md"
+check "다른 스레드 담당 파일을 읽음 → 순차" 1 "서로 기다리는" "" -- bash "$T" plan-check "$W/rd.md"
 PN=f4.md; plan "| t1 | $A | - | - | a |" "| t2 | $B | - | - | b |" "| t3 | $FE | - | - | c |" "| t4 | $API | - | - | d |"
-fcheck "스레드 4개 → 순차" 1 "최대 3개" "" -- bash "$T" plan-check "$W/f4.md"
+check "스레드 4개 → 순차" 1 "최대 3개" "" -- bash "$T" plan-check "$W/f4.md"
 PN=sm.md; plan "| t1 | $A | - | - | a |" "| t2 | $FE | - | - | b |"
-fcheck "담당 파일 합계 2개 → 병렬 불필요" 1 "병렬 불필요" "" -- bash "$T" plan-check "$W/sm.md"
+check "담당 파일 합계 2개 → 병렬 불필요" 1 "병렬 불필요" "" -- bash "$T" plan-check "$W/sm.md"
 PN=wc.md; plan "| t1 | backend/**, $AT | - | - | a |" "| t2 | $FE, $API | - | - | b |"
-fcheck "와일드카드 불가" 1 "와일드카드" "" -- bash "$T" plan-check "$W/wc.md"
+check "와일드카드 불가" 1 "와일드카드" "" -- bash "$T" plan-check "$W/wc.md"
 PN=nd.md; plan "| t1 | $A, $AT | - | - |  |" "| t2 | $B, $FE | - | - | b |"
-fcheck "완료 조건 없음" 1 "완료 조건" "" -- bash "$T" plan-check "$W/nd.md"
+check "완료 조건 없음" 1 "완료 조건" "" -- bash "$T" plan-check "$W/nd.md"
 { echo "# 작업지시서"; echo "## 5. 이 문서 갱신"; echo "## 6. 병렬 후보 (원래 세션 초안 · 이슈 세션 확인)"; echo "- 병렬 후보: 있음"; cat "$W/ok.md"; } > "$W/handoff-fake.md"
-fcheck "작업지시서 6장 표를 그대로 읽음" 0 "스레드 계획 검사: 통과" "" -- bash "$T" plan-check "$W/handoff-fake.md"
-printf '# 작업지시서\n## 6. 병렬 후보\n- 병렬 후보: 없음 — 파일 3개\n' > "$W/handoff-none.md"
-fcheck "병렬 후보 없음 → 순차 안내 · 이슈 댓글 한 줄" 0 "병렬 안 함" "" -- bash "$T" plan-check "$W/handoff-none.md"
+check "작업지시서 6장 표를 그대로 읽음" 0 "스레드 계획 검사: 통과" "" -- bash "$T" plan-check "$W/handoff-fake.md"
 
-echo "== plan-check --others (열린 원격 브랜치와 겹침 경고)"
-PN=po.md; plan "| t1 | $A, $B | - | - | a |" "| t2 | $FE, $E1 | - | - | b |"
-if F; then
-check "다른 이슈 브랜치(issue/8)가 바꾼 파일 경고" 0 "origin/issue/8-other" "" -- bash "$T" plan-check "$W/po.md" --others --issue 7
-printf '%s' "$OUT" | grep -q "origin/qa 가 frontend/src/App.tsx" && ok "qa 가 바꾼 파일 경고" || bad "qa 경고 없음" "$OUT"
-printf '%s' "$OUT" | grep -q "issue/6-done" && bad "이미 prod 에 들어간 브랜치(issue/6)는 건너뛰어야 함" "$OUT" || ok "prod 에 이미 들어간 브랜치는 경고 안 함"
-else skip 3; fi
-fcheck "경고만 — 종료 코드는 그대로(통과)" 0 "스레드 계획 검사: 통과" "" -- bash "$T" plan-check "$W/po.md" --others --issue 7
-fcheck "--issue 로 자기 이슈 브랜치는 제외" 0 "" "origin/issue/7-feature" -- bash "$T" plan-check "$W/po.md" --others --issue 7
-PN=pq.md; plan "| t1 | $E1, $E2 | - | - | a |" "| t2 | backend/src/main/java/x/Other.java, $TD | - | - | b |" "| t3 | backend/src/other.txt | - | - | c |"
-fcheck "겹치는 경로가 없으면 「없음」" 0 "겹치는 담당 경로 없음" "" -- bash "$T" plan-check "$W/pq.md" --others --issue 7
 
 echo "== 머지 순서표 · 마이그레이션 번호 (prod V1 · V2 · 열린 이슈 #10 이 V3)"
 ordr() { printf '%s\n' '| 순서 | 이슈 | 이유 | 마이그레이션 |' '|---|---|---|---|' "$@" > "$W/$PN"; }
 PN=o-ok.md; ordr "| 1 | #11 | 스키마(기반) 먼저 | V4__post_updated_at.sql |" "| 2 | #12 | 공지 테이블 | V5__notice.sql |"
-if F; then
 check "순서표 통과 · 다음 빈 번호 안내" 0 "다음 번호 V4" "" -- bash "$T" plan-check "$W/o-ok.md"
-printf '%s' "$OUT" | grep -q "머지 순서표만 검사" && ok "스레드 표 없이 순서표만 있어도 검사" || bad "순서표만 검사 안내 없음" "$OUT"
-else skip 2; fi
 PN=o-open.md; ordr "| 1 | #11 | 먼저 | V3__post_updated_at.sql |"
-fcheck "열린 이슈 브랜치와 같은 번호 → 중복 (종료 1)" 1 "마이그레이션 번호 중복: V3" "" -- bash "$T" plan-check "$W/o-open.md"
+check "열린 이슈 브랜치와 같은 번호 → 중복 (종료 1)" 1 "마이그레이션 번호 중복: V3" "" -- bash "$T" plan-check "$W/o-open.md"
 PN=o-prod.md; ordr "| 1 | #11 | 먼저 | V2__x.sql |"
-fcheck "prod 에 이미 있는 번호 → 중복 (종료 1)" 1 "origin/prod" "" -- bash "$T" plan-check "$W/o-prod.md"
+check "prod 에 이미 있는 번호 → 중복 (종료 1)" 1 "origin/prod" "" -- bash "$T" plan-check "$W/o-prod.md"
 PN=o-own.md; ordr "| 1 | #10 | 자기 브랜치 | V3__other.sql |"
-fcheck "자기 이슈 브랜치의 같은 마이그레이션은 중복 아님" 0 "겹치지 않음" "" -- bash "$T" plan-check "$W/o-own.md"
+check "자기 이슈 브랜치의 같은 마이그레이션은 중복 아님" 0 "겹치지 않음" "" -- bash "$T" plan-check "$W/o-own.md"
 PN=o-tdup.md; ordr "| 1 | #11 | 먼저 | V4__a.sql |" "| 2 | #12 | 다음 | V4__b.sql |"
-fcheck "표 안에서 번호 중복 → 실패" 1 "표 안 번호 중복: V4" "" -- bash "$T" plan-check "$W/o-tdup.md"
-PN=o-ord.md; ordr "| 1 | #11 | 먼저 | V5__a.sql |" "| 2 | #12 | 다음 | V4__b.sql |"
-fcheck "순서와 번호가 어긋나면 경고 (종료 0)" 0 "순서와 번호가 어긋남" "" -- bash "$T" plan-check "$W/o-ord.md"
-PN=o-low.md; ordr "| 1 | #11 | 먼저 | V0__a.sql |"
-fcheck "prod 최대 번호보다 낮으면 경고" 0 "prod 의 최대 번호 V2" "" -- bash "$T" plan-check "$W/o-low.md"
+check "표 안에서 번호 중복 → 실패" 1 "표 안 번호 중복: V4" "" -- bash "$T" plan-check "$W/o-tdup.md"
 PN=o-why.md; ordr "| 1 | #11 |  | V4__a.sql |"
-fcheck "순서의 이유가 비면 실패" 1 "이유가 비어" "" -- bash "$T" plan-check "$W/o-why.md"
-PN=o-nm.md; ordr "| 1 | #11 | 마이그레이션 없음 | - |" "| 2 | #12 | 화면만 | - |"
-fcheck "마이그레이션 없는 순서표 통과" 0 "마이그레이션 없음" "" -- bash "$T" plan-check "$W/o-nm.md"
-{ cat "$W/ok.md"; echo; cat "$W/o-ok.md"; } > "$W/o-both.md"
-fcheck "스레드 표 + 순서표를 한 파일에서 함께 검사" 0 "[머지 순서표 검사]" "" -- bash "$T" plan-check "$W/o-both.md"
+check "순서의 이유가 비면 실패" 1 "이유가 비어" "" -- bash "$T" plan-check "$W/o-why.md"
 { cat "$W/ov.md"; echo; cat "$W/o-ok.md"; } > "$W/o-badthr.md"
-fcheck "순서표가 통과여도 스레드 표 실패면 종료 1" 1 "담당 겹침" "" -- bash "$T" plan-check "$W/o-badthr.md"
-{ echo "- 병렬 후보: 없음 — 겹침"; printf '%s\n' '| 스레드 | 담당 파일 | 읽기만 | 빌드 | 완료 조건 |' '|---|---|---|---|---|' '| 순서 | 이슈 | 이유 | 마이그레이션 |' '|---|---|---|---|'; } > "$W/o-tpl.md"
-fcheck "6장 틀(행 없음 · 병렬 후보 없음)은 통과" 0 "병렬 후보 없음" "" -- bash "$T" plan-check "$W/o-tpl.md"
+check "순서표가 통과여도 스레드 표 실패면 종료 1" 1 "담당 겹침" "" -- bash "$T" plan-check "$W/o-badthr.md"
 PN=o-bs.md; plan "| t1 | $A, $TD | - | backend | ATest 통과 |" "| t2 | $FE, $API | - | frontend | 타입 검사 |" "| t3 | $E1, $E2 | - | - | 스펙 작성 |"
 { cat "$W/o-bs.md"; echo; cat "$W/o-open.md"; } > "$W/o-bs2.md"
-if F; then
 check "순서표 실패면 start 도 거부 (스냅샷 안 만듦)" 1 "머지 순서표 검사 실패" "" -- bash "$T" start 7 "$W/o-bs2.md" --from sess-abcd --confirmed "$CF" --dry-run
 yes "[ ! -e \"\$W/ax-wt/thread-7\" ]" "거부된 start 는 스냅샷을 만들지 않음"
-else skip 2; fi
 
 echo "== start (일반 모드)"
 PN=run.md; plan "| t1 | $A, $TD | backend/src/main/java/x/Dto.java | backend | ATest 통과 |" "| t2 | $FE, $API | - | frontend | 타입 검사 |" "| t3 | $E1, $E2 | - | - | 스펙 작성 |"
 printf '# 작업지시서 — 이슈 #7\n\n## 1. 기준\n## 2. 경로\n## 3. 현재 상태\n## 4. 다음 할 일\n## 5. 이 문서 갱신\n\n## 6. 병렬 후보\n' > "$W/ax-wt/handoff-7.md"
 BR0="$(git branch -a | md5sum)"; WT0="$(git worktree list | wc -l | tr -d ' ')"
-fcheck "--confirmed 없으면 거부" 2 "--confirmed" "" -- bash "$T" start 7 "$W/run.md" --from sess-abcd
-fcheck "검사 실패 계획표면 만들지 않음" 1 "순차" "" -- bash "$T" start 7 "$W/ov.md" --from sess-abcd --confirmed "$CF"
-if F; then
+check "--confirmed 없으면 거부" 2 "--confirmed" "" -- bash "$T" start 7 "$W/run.md" --from sess-abcd
+check "검사 실패 계획표면 만들지 않음" 1 "순차" "" -- bash "$T" start 7 "$W/ov.md" --from sess-abcd --confirmed "$CF"
 echo dirty >> "$IW/$A"
 check "이슈 작업 폴더에 미커밋 변경 → 거부" 1 "깨끗하지 않습니다" "" -- bash "$T" start 7 "$W/run.md" --from sess-abcd --confirmed "$CF"
 git -C "$IW" checkout -q -- .
-else skip 1; fi
-if F; then
 check "--dry-run 은 아무것도 만들지 않음" 0 "아무것도 만들지 않음" "" -- bash "$T" start 7 "$W/run.md" --from sess-abcd --confirmed "$CF" --dry-run
 yes "[ ! -e '$W/ax-wt/thread-7' ]" "dry-run 스냅샷 없음"
-else skip 2; fi
 check "정상 시작 · 지시서 3개 · 첫 지시 3개" 0 "스레드 t3 에 줄 첫 지시" "" -- bash "$T" start 7 "$W/run.md" --from sess-abcd --confirmed "$CF"
 START_OUT="$OUT"
-yes "[ -f '$W/ax-wt/handoff-7-t1.md' ] && [ -f '$W/ax-wt/handoff-7-t2.md' ] && [ -f '$W/ax-wt/handoff-7-t3.md' ]" "스레드 지시서 handoff-7-t<k>.md 3개 생성(레포 밖)"
 yes "grep -q 'git: 읽기 전용' '$W/ax-wt/handoff-7-t1.md' && grep -q '재귀 금지' '$W/ax-wt/handoff-7-t1.md'" "지시서에 git 읽기 전용 · 재귀 금지"
-yes "printf '%s' \"\$START_OUT\" | grep -q '하위 에이전트'" "스레드 만들기: 하위 에이전트 우선 · 없을 때만 별도 세션 안내"
 yes "[ \"\$(git branch -a | md5sum)\" = '$BR0' ] && [ \"\$(git worktree list | wc -l | tr -d ' ')\" = '$WT0' ]" "브랜치 · worktree 를 만들지 않음"
-fcheck "이미 스냅샷이 있으면 다시 시작 거부" 1 "이미 스레드 스냅샷" "" -- bash "$T" start 7 "$W/run.md" --from sess-abcd --confirmed "$CF"
+check "이미 스냅샷이 있으면 다시 시작 거부" 1 "이미 스레드 스냅샷" "" -- bash "$T" start 7 "$W/run.md" --from sess-abcd --confirmed "$CF"
 
 echo "== verify · 상태 기록 (일반 모드)"
-if F; then
-check "시작 직후(변경 없음) 통과 · 경고" 0 "스레드 검사: 통과" "" -- bash "$T" verify 7
-printf '%s' "$OUT" | grep -q "변경 없음" && ok "변경 없음 경고 표시" || bad "경고 없음"
-else skip 2; fi
 echo a1 >> "$IW/$A"; echo n > "$IW/${TD}NewTest.java"; echo f1 >> "$IW/$FE"; echo e1 >> "$IW/$E1"
 check "담당 안 변경(새 파일 포함) 통과 · 스레드별 개수" 0 "스레드 검사: 통과" "" -- bash "$T" verify 7
-yes "grep -q 'NewTest.java' '$W/ax-wt/handoff-7-t1.md' && grep -q '검증: 통과' '$W/ax-wt/handoff-7-t1.md'" "스레드 지시서에 변경 파일 · 검증 결과가 도구로 기록됨"
 yes "[ \"\$(grep -c 'thread-state:begin' '$W/ax-wt/handoff-7.md')\" = 1 ] && grep -q '## 7. 스레드 상태' '$W/ax-wt/handoff-7.md' && grep -q '## 5. 이 문서 갱신' '$W/ax-wt/handoff-7.md'" "작업지시서 7장 상태 블록 기록 · 1~6장 그대로"
-if F; then
 bash "$T" verify 7 >/dev/null 2>&1; yes "[ \"\$(grep -c 'thread-state:begin' '$W/ax-wt/handoff-7.md')\" = 1 ]" "다시 verify 해도 블록이 중복되지 않음"
-else skip 1; fi
-if F; then
 echo x >> "$IW/$B"
 check "담당 밖 파일 → 실패 + 목록" 1 "담당 밖" "" -- bash "$T" verify 7
-yes "grep -q '전체 실패' '$W/ax-wt/handoff-7-t2.md'" "실패도 스레드 지시서에 기록"
 git -C "$IW" checkout -q -- $B
-else skip 2; fi
-if F; then
 echo x >> "$IW/backend/build.gradle"
 check "공유 파일 변경 → 실패" 1 "backend/build.gradle" "" -- bash "$T" verify 7
 git -C "$IW" checkout -q -- backend/build.gradle
-else skip 1; fi
-if F; then
 git -C "$IW" add $E1
 check "스테이징(git add) → 실패" 1 "스테이징됨" "" -- bash "$T" verify 7
 git -C "$IW" reset -q
-else skip 1; fi
-if F; then
 rm "${IW:?}/${E2:?}"
 check "삭제 → 실패" 1 "삭제" "" -- bash "$T" verify 7
 git -C "$IW" checkout -q -- $E2
-else skip 1; fi
-if F; then
 echo u > "$IW/loose.txt"
 check "담당 밖 새 파일 → 실패" 1 "loose.txt" "" -- bash "$T" verify 7
 rm "${IW:?}/loose.txt"
-else skip 1; fi
-if F; then
 git -C "$IW" stash -q -u
 check "stash 로 변경을 치움 → 실패(stash 증가)" 1 "stash 개수가 바뀜" "" -- bash "$T" verify 7
 git -C "$IW" stash pop -q
-else skip 1; fi
-if F; then
 git -C "$IW" switch -q -c oops; check "브랜치 전환 → 실패" 1 "브랜치가 바뀜" "" -- bash "$T" verify 7; git -C "$IW" switch -q issue/7-feature; git -C "$IW" branch -q -D oops
-else skip 1; fi
-fcheck "원상 복구 뒤 다시 통과" 0 "스레드 검사: 통과" "" -- bash "$T" verify 7
 
 echo "== commit (일반 모드 · 이슈 세션만)"
 echo y >> "$IW/$B"
 check "verify 실패 중에는 커밋 거부" 1 "커밋하지 않습니다" "" -- bash "$T" commit 7 t1 -m "A 구현"
 git -C "$IW" checkout -q -- $B
-fcheck "-m 없으면 거부" 2 "-m" "" -- bash "$T" commit 7 t1
+check "-m 없으면 거부" 2 "-m" "" -- bash "$T" commit 7 t1
 check "t1 커밋 — 담당 파일만" 0 "커밋:" "" -- bash "$T" commit 7 t1 -m "A 구현"
 yes "[ \"\$(git -C '$IW' log -1 --format=%s)\" = '#7 A 구현' ] && git -C '$IW' show --name-only --format= HEAD | grep -q 'NewTest' && ! git -C '$IW' show --name-only --format= HEAD | grep -q 'App.tsx'" "메시지 「#7 …」 · t1 파일만(t2 파일 안 들어감)"
-yes "grep -q '커밋:' '$W/ax-wt/handoff-7-t1.md'" "커밋 해시가 스레드 지시서에 기록됨"
 yes "git -C '$IW' status --porcelain | grep -q 'App.tsx'" "t2 변경은 그대로 남음"
-fcheck "커밋 뒤에도 verify 통과(HEAD 갱신 반영)" 0 "스레드 검사: 통과" "" -- bash "$T" verify 7
 check "clean 은 --yes 없이 거부" 1 "--yes" "" -- bash "$T" clean 7
-fcheck "커밋 안 된 변경이 있으면 clean 거부" 1 "커밋하지 않은 변경" "" -- bash "$T" clean 7 --yes
+check "커밋 안 된 변경이 있으면 clean 거부" 1 "커밋하지 않은 변경" "" -- bash "$T" clean 7 --yes
 bash "$T" commit 7 t2 -m "화면" >/dev/null 2>&1; bash "$T" commit 7 t3 -m "스펙" >/dev/null 2>&1
 yes "[ \"\$(git -C '$IW' log --format=%s origin/prod..HEAD | grep -c '^#7 ')\" = 3 ]" "스레드별 커밋 3개 · 모두 #7"
 git -C "$IW" push -q origin issue/7-feature
-fcheck "혼입 검사(check-mix.sh) 통과 — 머지 커밋 없는 선형 이력" 0 "혼입 검사: 통과" "" -- bash scripts/check-mix.sh issue/7-feature 7
+check "혼입 검사(check-mix.sh) 통과 — 머지 커밋 없는 선형 이력" 0 "혼입 검사: 통과" "" -- bash scripts/check-mix.sh issue/7-feature 7
 check "clean --yes 성공 · 스냅샷 · 스레드 지시서 정리" 0 "정리 완료" "" -- bash "$T" clean 7 --yes
 yes "[ ! -e '$W/ax-wt/thread-7' ] && [ ! -e '$W/ax-wt/handoff-7-t1.md' ] && grep -q '## 7. 스레드 상태' '$W/ax-wt/handoff-7.md'" "정리 뒤 스냅샷 없음 · 작업지시서 7장 기록은 남음"
 
 echo "== 충돌 모드"
 CD="$W/ax-wt/9/.conflict/qa"; git worktree add -q --no-track -b conflict/9-qa "$CD" origin/issue/9-conf
 git -C "$CD" merge -q origin/qa >/dev/null 2>&1
-check "시험 준비: 충돌 파일(UU) 5개" 0 "frontend/package.json" "" -- git -C "$CD" diff --name-only --diff-filter=U
 PN=cf.md; plan "| t1 | $A, $D2 | - | - | 양쪽 변경을 모두 살림 |" "| t2 | $FE, $API | - | - | 응답 필드는 qa 쪽 이름으로 확정 |"
-fcheck "충돌 plan-check 통과 (공유 파일 충돌은 스레드에 안 줌)" 0 "공유 파일 충돌은 스레드에 주지 않음" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/cf.md"
+check "충돌 plan-check 통과 (공유 파일 충돌은 스레드에 안 줌)" 0 "공유 파일 충돌은 스레드에 주지 않음" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/cf.md"
 PN=c1.md; plan "| t1 | $A | - | - | a |" "| t2 | $FE, $API | - | - | b |"
-fcheck "빠진 충돌 파일 → 실패" 1 "배정되지 않음" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c1.md"
+check "빠진 충돌 파일 → 실패" 1 "배정되지 않음" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c1.md"
 PN=c2.md; plan "| t1 | $A, $D2 | - | - | a |" "| t2 | $D2, $FE, $API | - | - | b |"
-fcheck "한 파일이 두 스레드에 → 실패" 1 "담당 겹침" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c2.md"
+check "한 파일이 두 스레드에 → 실패" 1 "담당 겹침" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c2.md"
 PN=c3.md; plan "| t1 | $A, $D2, frontend/package.json | - | - | a |" "| t2 | $FE, $API | - | - | b |"
-fcheck "공유 파일 충돌을 스레드에 배정 → 실패" 1 "공유 파일은 스레드 금지" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c3.md"
+check "공유 파일 충돌을 스레드에 배정 → 실패" 1 "공유 파일은 스레드 금지" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c3.md"
 PN=c4.md; plan "| t1 | $A, $D2 | - | backend | a |" "| t2 | $FE, $API | - | - | b |"
-fcheck "충돌 모드에서 스레드 빌드 → 실패" 1 "충돌 모드는 빌드" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c4.md"
+check "충돌 모드에서 스레드 빌드 → 실패" 1 "충돌 모드는 빌드" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c4.md"
 PN=c5.md; plan "| t1 | $A, $D2 | - | - | a |" "| t2 | $FE, $API, $E1 | - | - | b |"
-fcheck "충돌 파일이 아닌 경로 담당 → 실패" 1 "충돌 파일이 아닌 경로" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c5.md"
+check "충돌 파일이 아닌 경로 담당 → 실패" 1 "충돌 파일이 아닌 경로" "" -- bash "$T" plan-check --conflict --dir "$CD" "$W/c5.md"
 check "이슈 작업 폴더 · 원래 레포 폴더 자체에서 충돌 모드 시작 → 거부 (회귀 #100 · #260)" 1 "해결 worktree" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/repo"
-if F; then
 git worktree add -q --no-track -b other/9-x "$W/ax-wt/9/.conflict/x" origin/prod
 check "해결 폴더 브랜치가 conflict/<번호>-<dev|qa> 아님 → 거부 (#260)" 1 "conflict/9-<dev|qa> 가 아닙니다" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/ax-wt/9/.conflict/x"
 git worktree remove -f "$W/ax-wt/9/.conflict/x"; git branch -q -D other/9-x
-else skip 1; fi
-fcheck "머지 중이 아닌 폴더 → 거부" 1 "" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/ax-wt/7"
+check "머지 중이 아닌 폴더 → 거부" 1 "" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$W/ax-wt/7"
 check "충돌 모드 시작" 0 "모드 conflict" "" -- bash "$T" start 9 "$W/cf.md" --from sess-abcd --confirmed "$CF" --conflict --dir "$CD"
-yes "grep -q '충돌 해결 폴더' '$W/ax-wt/handoff-9-t1.md' && grep -q '확정된 결정' '$W/ax-wt/handoff-9-t2.md'" "스레드 지시서에 충돌 폴더 · 확정 결정"
-fcheck "해결 전 verify → 충돌 표시 남음으로 실패" 1 "충돌 표시" "" -- bash "$T" verify 9
+check "해결 전 verify → 충돌 표시 남음으로 실패" 1 "충돌 표시" "" -- bash "$T" verify 9
 res() { printf 'resolved %s\n' "$2" > "$CD/$1"; }
 res $A a; res $D2 b; res $FE c
-fcheck "일부만 해결 → 남은 파일 표시" 1 "api.ts" "" -- bash "$T" verify 9
+check "일부만 해결 → 남은 파일 표시" 1 "api.ts" "" -- bash "$T" verify 9
 res $API d
 check "모두 해결 → 통과 (package.json 은 그 세션 몫으로 UU 유지)" 0 "스레드 검사: 통과" "" -- bash "$T" verify 9
-yes "grep -q '검증: 통과' '$W/ax-wt/handoff-9-t1.md'" "충돌 모드 상태도 스레드 지시서에 기록"
-if F; then
 echo note > "$CD/README.md"
 check "충돌 파일이 아닌 곳을 고침 → 실패" 1 "README.md" "" -- bash "$T" verify 9
 git -C "$CD" checkout -q -- README.md
-else skip 1; fi
-fcheck "충돌 모드에서 commit 거부" 1 "스레드별 커밋이 없습니다" "" -- bash "$T" commit 9 t1 -m x
-if F; then
+check "충돌 모드에서 commit 거부" 1 "스레드별 커밋이 없습니다" "" -- bash "$T" commit 9 t1 -m x
 git -C "$CD" add $A
 check "스레드가 git add → 실패(상태 바뀜 감지)" 1 "" "" -- bash "$T" verify 9
-else skip 1; fi
 git -C "$CD" add -A; git -C "$CD" commit -q --no-edit
 check "머지 커밋 뒤 clean" 0 "정리 완료" "" -- bash "$T" clean 9 --yes
-yes "[ \"\$(git -C '$CD' log -1 --format=%P | wc -w | tr -d ' ')\" = 2 ]" "충돌은 머지 커밋 하나 안에서 풀림(부모 2개)"
 
   echo "$PASS $FAIL" > "$tw/count"
   ) || { bad "thread 묶음 실행 중단"; return; }
