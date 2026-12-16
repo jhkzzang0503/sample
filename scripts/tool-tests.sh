@@ -33,7 +33,14 @@ done
 [ -n "$B" ] || die "이슈 브랜치가 필요합니다"
 git rev-parse --verify --quiet "origin/$B" >/dev/null || die "origin/$B 를 찾을 수 없습니다 (push 먼저)"
 git rev-parse --verify --quiet "$BASE" >/dev/null || die "기준 $BASE 를 찾을 수 없습니다"
-ALL="judge check release brief wiki issues conflict handoff thread runner guide"
+# 전체 묶음 = 이슈 브랜치의 scripts/tests/*.sh (common.sh 제외) · 「묶음순서」 순 — test-scripts.sh 와 같은 규칙 (#470)
+ALL="$(git ls-tree --name-only "origin/$B" scripts/tests/ | while IFS= read -r f; do
+    b="${f##*/}"; case "$b" in common.sh) continue ;; *.sh) ;; *) continue ;; esac
+    n="$(git show "origin/$B:$f" | sed -n 's/^# 묶음순서: *\([0-9][0-9]*\).*/\1/p')"; n="${n%%$'\n'*}"
+    echo "${n:-999999} ${b%.sh}"
+  done | LC_ALL=C sort -k1,1n -k2,2 | cut -d' ' -f2 | tr '\n' ' ')"
+ALL="${ALL% }"
+[ -n "$ALL" ] || die "origin/$B 의 scripts/tests/ 에 시험 묶음이 없습니다"
 
 # 바꾼 스크립트(scripts/ 아래 경로) → 부르는 묶음 (test-scripts.sh 가 그 스크립트를 부르는 묶음 · 지침 3.18). 새 스크립트는 여기에 더한다.
 bundles_for() {
@@ -120,6 +127,14 @@ run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>
   mkdir -p "$TMP/$side"
   git archive "$ref" | tar -x -C "$TMP/$side" || die "$ref 를 내려받지 못했습니다"
   [ -f "$TMP/$side/scripts/test-scripts.sh" ] || die "$ref 에 scripts/test-scripts.sh 가 없습니다"
+  if [ "$side" = base ]; then   # 기준에 아직 없는 새 묶음은 돌릴 것이 없음 — 기준 실패 0
+    local have=""
+    for b in $run; do
+      if [ -f "$TMP/base/scripts/tests/$b.sh" ]; then have="$have $b"
+      else echo 0 > "$TMP/base.$b.pass"; : > "$TMP/base.$b.fails"; echo "기준에 없는 새 묶음 · $b — 기준 실패 없음" >&2; fi
+    done
+    run="$have"; [ -n "$run" ] || return 0
+  fi
   echo "스크립트 시험을 돌립니다 — $what · 묶음:$run (몇 분 걸릴 수 있음)" >&2
   for b in $run; do
     while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done

@@ -1,5 +1,10 @@
 # 시험 묶음 brief — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh brief 로
 # shellcheck shell=bash
+# 묶음순서: 40
+# 설명: review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만) · 카드의 prod 충돌 표시 · 배경 다듬기
+# 설명: 브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
+# 설명: approve --merge 뒤 「다음:」 안내 — qa: QAS 릴리스(요청 시) · next prod-pr / prod: PROD 릴리스(요청 시) · 배포 완료 처리 · next close (#292)
+# 설명: prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
 # ============================================================ brief
 t_brief() {
   echo "[brief] 브리핑 참고 줄 — prod 머지 · PROD 태그 없음"
@@ -372,6 +377,30 @@ t_toolpick() {
   PASS="$(cat "$W/pick/pass")"
 }
 
+# 묶음 파일 자동 등록 (#470) — 파일 하나만 더하면 실행 · 전체 · tool-tests.sh 에 나온다
+t_bundleauto() {
+  echo "[brief] 시험 묶음 자동 등록 (#470) — 새 묶음 파일 하나"
+  mkrepo auto || { bad "자동 등록 시험 레포 준비 실패"; return; }
+  local work="$W/auto/work"
+  (
+    cd "$work" || exit 1
+    export NO_WSL=1
+    git checkout -q -b issue/74-new prod || exit 1
+    printf '# 새 묶음\n# 묶음순서: 5\n# 설명: 새 묶음 설명\nbundle_zz-new() { ok "새 사례"; }\n' > scripts/tests/zz-new.sh
+    git add -A && git commit -qm "#74 새 묶음" && git push -q origin issue/74-new 2>/dev/null || exit 1
+    check "자동 등록 — (정상) tool-tests.sh 가 새 묶음 파일만 고름" 0 "zz-new" "wiki" -- bash scripts/tool-tests.sh issue/74-new --print-bundles
+    check "자동 등록 — (정상) 기준에 없는 새 묶음은 기준 실패 없이 한 줄" 0 "스크립트 시험: zz-new 통과 1 · 실패 0 · 새 실패 0 " "" -- env TOOL_TESTS_NO_CACHE=1 bash scripts/tool-tests.sh issue/74-new
+    check "자동 등록 — (정상) 이름으로 실행" 0 "결과: 통과 1 · 실패 0" "" -- bash scripts/test-scripts.sh zz-new
+    check "자동 등록 — (정상) -h 에 이름 · 설명" 0 "새 묶음 설명" "" -- bash scripts/test-scripts.sh -h
+    find scripts/tests -name '*.sh' ! -name common.sh ! -name zz-new.sh ! -name wiki.sh -delete   # 전체 실행은 작은 묶음 둘로
+    check "자동 등록 — (정상) 전체 실행에 포함" 0 "  zz-new    통과 1 " "" -- bash scripts/test-scripts.sh
+    check "자동 등록 — (예외) 모르는 이름 거절" 2 "알 수 없는 묶음: zzz" "" -- bash scripts/test-scripts.sh zzz
+    check "자동 등록 — (예외) common 은 묶음이 아님" 2 "알 수 없는 묶음: common" "" -- bash scripts/test-scripts.sh common
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/auto/pass"
+  ) || { bad "시험 묶음 자동 등록 시험"; return; }
+  PASS="$(cat "$W/auto/pass")"
+}
+
 # tool-tests.sh 결과 재사용 (#385) — 실제 git · 가장 빠른 wiki 묶음으로
 t_toolcache() {
   echo "[brief] tool-tests.sh 결과 재사용 (#385) — 같은 scripts 트리 · 같은 기준만"
@@ -469,7 +498,10 @@ case "\$1 \$2" in
       *pullRequests*)
         printf '@@@@PR qa 91\ntitle=#91 제목\nauthor=dev\ndate=12/16\nhead=issue/91-b\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=148\ndel=52\nurl=https://github.com/test/sample/pull/91\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=frontend/src/styles.css\nfile=docs/other.md\nfile=scripts/x.sh\n' "\${STUB_SHA:-$sha}" ;;
     esac ;;
-  "pr diff") exit 0 ;;
+  "pr view")
+    printf 'PR #91 · #91 제목\n대상: issue/91-b → qa · 작성 dev · 2026-12-16 · 머지 MERGEABLE · 리뷰 아직 · +148 -52\nPR: https://github.com/test/sample/pull/91\n검사: 혼입 검사: 통과\nHEAD: %s\n@@files\n  frontend/src/styles.css  +100 -50\n  docs/other.md  +48 -2\n' "\${STUB_SHA:-$sha}" ;;
+  "issue view") printf '제목: #91 화면\n' ;;
+  "pr diff") printf '+++ b/docs/other.md\n' ;;
   *) exit 1 ;;
 esac
 STUBEOF
@@ -479,14 +511,19 @@ STUBEOF
     git config url."$d/origin.git".insteadOf https://github.com/test/sample.git
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
+    check "show — (정상 #473) 이슈 변경의 파일 · +/− (brief 와 같은 1개 +1 −0) · 다른 이슈 파일 없음" 0 "  frontend/src/styles.css  +1 -0" "docs/other.md" -- bash scripts/review.sh show 91
+    grep -qF "리뷰 아직 · +1 -0" <<< "$OUT" && [ "$(grep -cE '^  .+  \+[0-9]+ -[0-9]+$' <<< "$OUT")" = 1 ] && grep -qF '+++ b/frontend/src/styles.css' <<< "$OUT" \
+      && ok "show — 머리 합계 · 파일 수 · 변경 내용이 이슈 변경" || bad "show 값이 다름" "$OUT"
+    check "show — (예외 #473) 커밋을 못 가져오면 GitHub 값 + 「확인 못 함」" 0 "❔ 파일 요약 확인 못 함(GitHub 값)" "" -- env STUB_SHA=cccccccccccccccccccccccccccccccccccccccc bash scripts/review.sh show 91
     check "qa 카드 — (정상) 섞인 GitHub 값이 아니라 이슈 변경의 분류 · 파일 수 · +/−" 0 "| 🖥 FE · 파일 1개 +1 −0 |" "파일 3개" -- bash scripts/review.sh brief qa
     check "qa 카드 — (예외) 커밋을 못 가져오면 GitHub 값 + 「확인 못 함」 · 승인 권장 아님" 0 "❔ 파일 요약 확인 못 함(GitHub 값)" "승인 권장 |" -- env STUB_SHA=cccccccccccccccccccccccccccccccccccccccc bash scripts/review.sh brief qa
     git push -q origin "$sha:refs/heads/prod" 2>/dev/null
     check "qa 카드 — (경계) 이미 prod 에 있으면 조용히 GitHub 값" 0 "파일 3개 +148 −52" "파일 요약 확인 못 함" -- bash scripts/review.sh brief qa
+    check "show — (경계 #473) 이미 prod 에 있으면 조용히 GitHub 값" 0 "  docs/other.md  +48 -2" "파일 요약 확인 못 함" -- bash scripts/review.sh show 91
     check "list 안내문 — 지금 승인 형식 (#459)" 0 "review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge" "" -- env PATH="$stub:$PATH" bash -c 'grep -F "고를 때:" scripts/review.sh'
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "qa 카드 요약"; return; }
   PASS="$(cat "$d/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; before=$FAIL; t_qasum; }
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; }
