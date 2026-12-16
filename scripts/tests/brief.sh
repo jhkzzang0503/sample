@@ -103,6 +103,10 @@ EOF
     check "conflict/ 가 작업 폴더에 체크아웃 — 머지하지 않고 멈춤 (회귀 #100)" 1 "conflict/41-qa 가 작업 폴더에 체크아웃돼 있음" "" -- env STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     [ ! -s "$STUB_LOG" ] && ok "conflict/ 체크아웃 — 머지 호출 없음" || bad "멈춰야 하는데 머지됨" "$(cat "$STUB_LOG")"
     git worktree remove "$W/pm/ax-wt/c41" || exit 1
+    # 이름이 ax-wt 가 아닌 작업 폴더도 WORKTREE_DIR 기준으로 알아봄 (#434)
+    git worktree add -q "$W/pm/other-wt/41" conflict/41-qa || exit 1
+    check "WORKTREE_DIR 의 이슈 작업 폴더 — switch 되돌리기 안내 (회귀 #434)" 1 "되돌리기: git -C " "git worktree remove" -- env WORKTREE_DIR="$W/pm/other-wt" STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    git worktree remove "$W/pm/other-wt/41" || exit 1
     check "conflict/ 체크아웃 없음 — 브랜치 삭제 켜고 머지" 0 "소스 브랜치 conflict/41-qa 삭제" "" -- env STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     grep -q -- '--delete-branch' "$STUB_LOG" && ok "conflict/ 머지 — --delete-branch 켬" || bad "conflict/ 머지에 브랜치 삭제 없음" "$(cat "$STUB_LOG")"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/pm/pass"

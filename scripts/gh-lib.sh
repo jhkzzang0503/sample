@@ -67,19 +67,22 @@ gh_need_perm() {
 #   그 밖의 브랜치 : 판단하지 않음(0) — prod 머지는 issue/… 브랜치 · 작업 폴더를 건드리지 않는다(#243 · 정리는 배포 완료 처리 3.14 의 gh_issue_cleanup)
 #   체크아웃된 곳이 없으면 아무것도 출력하지 않고 0
 gh_wt_guard() {
-  local br="${2#origin/}" ib="${3:-}" main n wt b rc=0
+  local br="${2#origin/}" ib="${3:-}" main n wt b rc=0 base
   case "$br" in conflict/*) ;; *) return 0 ;; esac
   main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  # 이슈 작업 폴더 루트 — 경로 표기(C:/ · /c/)가 달라도 같게 보이도록 pwd 로 맞춤 (#434)
+  base="$(cd "${WORKTREE_DIR:-$(dirname "$main")/ax-wt}" 2>/dev/null && pwd -P)"
   n="$(printf '%s' "$br" | sed -nE 's#^[a-z]+/([0-9]+)-.*#\1#p')"
   while IFS=$'\t' read -r wt b; do
     { [ "$b" = "refs/heads/$br" ] && [ -d "$wt" ]; } || continue
     printf 'ERROR: %s 가 작업 폴더에 체크아웃돼 있음: %s — 머지의 브랜치 삭제가 그 폴더를 지울 수 있어 머지하지 않고 멈춤\n' "$br" "$wt" >&2
     [ -z "$(git -C "$wt" status --porcelain 2>/dev/null | head -1)" ] \
       || printf '  먼저 커밋 · 정리: 그 폴더에 미커밋 변경이 있음 (git -C "%s" status)\n' "$wt" >&2
-    case "$wt" in
-      "$main"|*/ax-wt/"$n") printf '  되돌리기: git -C "%s" switch %s\n' "$wt" "${ib:-<이슈 브랜치>}" >&2 ;;
-      *) printf '  되돌리기: git worktree remove "%s"  (충돌은 이슈 작업 폴더 안 .conflict/<대상> 에서 풀고 PR 전에 지움 — 지침 3.15)\n' "$wt" >&2 ;;
-    esac
+    if [ "$wt" = "$main" ] || { [ -n "$base" ] && [ "$(cd "$wt" 2>/dev/null && pwd -P)" = "$base/$n" ]; }; then
+      printf '  되돌리기: git -C "%s" switch %s\n' "$wt" "${ib:-<이슈 브랜치>}" >&2
+    else
+      printf '  되돌리기: git worktree remove "%s"  (충돌은 이슈 작업 폴더 안 .conflict/<대상> 에서 풀고 PR 전에 지움 — 지침 3.15)\n' "$wt" >&2
+    fi
     rc=1
   done < <(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{w=substr($0,10)} /^branch /{print w "\t" substr($0,8)}')
   return "$rc"

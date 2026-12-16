@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # 이슈 작업 시작 한 번에 — (new 면) 이슈 생성 → origin/prod 에서 이슈 브랜치 · 이슈별 작업 폴더(worktree) → push → 이슈 댓글
 #   → 작업지시서 → 「새 이슈 세션에 줄 첫 지시」 출력. AI 작업 지침(docs/ai-work-guide.md) 3.1 · 3.2 · 3.16 을 그대로 실행한다.
-#   스크립트는 AI 도구를 실행하지 않는다 — 원래 세션의 AI 가 자기 도구를 새 터미널 창에서 자동 진행으로 실행해(작업 폴더에서 ·
-#   세션 이름 issue-<번호> · 추가 접근 경로는 원래 레포 폴더만) 이 첫 지시를 프롬프트로 준다. 안 되면 세션 만들기 기능, 그것도 없으면
-#   첫 지시를 사람에게 보여 주고 사람이 그 폴더에서 직접 연다 (PC 설정 없음). 작업지시서는 첫 지시에
+#   스크립트는 AI 도구를 실행하지 않는다 — 원래 세션의 AI 가 자기 도구를 새 터미널 창에서 자동 진행으로 실행해(원래 레포 폴더에서 ·
+#   세션 이름 issue-<번호> · 추가 접근 경로 없음) 이 첫 지시를 프롬프트로 준다(이슈 세션이 첫 단계에서 작업 폴더로 이동 · 지침 3.16-1).
+#   안 되면 세션 만들기 기능, 그것도 없으면 첫 지시를 사람에게 보여 주고 사람이 원래 레포 폴더에서 직접 연다 (PC 설정 없음). 작업지시서는 첫 지시에
 #   원문으로 넣으므로 이슈 세션은 레포 밖 파일을 열지 않고, 갱신은 원래 세션이 한다(3.16).
 #
 #   bash scripts/start.sh <이슈 번호> <요약> [--from <원래 세션 ID>]                       있는 이슈로 시작
@@ -24,7 +24,8 @@
 #   --note "결정"   next 에 사람 · 원래 세션의 결정을 한 줄로 덧붙임 (없어도 동작) — 있으면 이슈 댓글로도 남김 「원래 세션 결정 (날짜 · 단계): …」
 #                   (#306 · 같은 note 를 두 번 주면 댓글도 두 번 · 댓글 실패는 경고만 하고 3 · 4장 갱신 · 메시지 출력은 계속 · --note 없으면 댓글 없음)
 #   --assignee <로그인|none>  new 의 담당자(필수 · 지침 3.1) — 레포 멤버(담당 가능자)만 · 담당 없이는 none(「미지정」)
-#   --from <ID>     원래 세션 ID — 작업지시서 2장 · 첫 지시에 넣는다(이슈 세션의 질문 · 보고가 갈 곳). 안 주면 <WT_ROOT>/local.env 의 ORIGIN_SESSION(#291).
+#   --from <ID>     원래 세션 ID — 작업지시서 2장 · 첫 지시에 넣는다(이슈 세션의 질문 · 보고가 갈 곳). 우선순위: --from > 기존 작업지시서 2장 >
+#                   <WT_ROOT>/local.env 의 ORIGIN_SESSION(#291). --from 이 작업지시서와 다르면 2장을 고친다(#434).
 #                   그것도 없으면 자리표시를 출력하고, 세션을 만드는 AI 가 채운다
 #   --no-worktree   작업 폴더를 만들지 않고 이 폴더에서 브랜치로 바꿈 (미커밋 변경이 있으면 멈춤)
 #   --dry-run       GitHub · git 을 바꾸지 않음 — 만들 이름 · 위치만 출력
@@ -33,6 +34,7 @@
 #                   첫 지시 뒤에 같은 내용의 「메시지용 재전송 지시문」도 출력 — 첫 지시가 안 들어갔을 때 세션 간 메시지로 그대로 보냄 (#254)
 #   <요약>: 영문 소문자 · 숫자 · - (예: title-limit) → 브랜치 issue/<번호>-<요약>
 #   작업 폴더: 원래 레포 폴더 옆 ax-wt/<번호> · 작업지시서: ax-wt/handoff-<번호>.md (WORKTREE_DIR 로 바꿈)
+#                   그 안의 기존 작업 폴더가 다른 레포(origin 이 다름) 것이면 멈춘다(#434)
 #   예) bash scripts/start.sh 3 title-limit --from 1a2b3c4d
 #       bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file /tmp/3.md --assignee dev1
 # 종료 코드: 0 성공 · 1 이미 있음(브랜치 · 폴더 — start.sh open <번호> --new 안내) · 2 인자 · git · GitHub 오류
@@ -43,7 +45,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; }
 
 N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY=""
 ARGS=() PASS_ARGS=()
@@ -117,6 +119,19 @@ MAIN="$(cd "$(dirname "$COMMON")" && pwd)"            # 원래 레포 폴더 (wo
 WTBASE="${WORKTREE_DIR:-$(dirname "$MAIN")/ax-wt}"
 winpath() { cygpath -w "$1" 2>/dev/null || printf '%s' "$1"; }
 
+# 작업 폴더 루트 안의 기존 작업 폴더가 다른 레포 것이면 멈춘다 (#434 · WORKTREE_DIR 를 빠뜨려 다른 레포의 폴더를 쓰는 것을 막음)
+repo_key() { local u; u="$(git -C "$1" remote get-url origin 2>/dev/null)" || return 1; u="${u%/}"; printf '%s' "${u%.git}" | tr 'A-Z' 'a-z'; }
+check_wtbase_repo() {
+  local d mine other
+  mine="$(repo_key "$MAIN")" || return 0
+  for d in "$WTBASE"/[0-9]*/; do
+    [ -e "$d.git" ] || continue
+    other="$(repo_key "$d")" || continue
+    [ "$other" = "$mine" ] || die "작업 폴더 위치에 다른 레포의 작업 폴더가 있습니다: $(winpath "${d%/}") (origin $other · 지금 레포 $mine) — 이 레포용 폴더를 WORKTREE_DIR=<작업 폴더> 로 지정해 다시 실행하세요 (지침 3.16-1)" 1
+  done
+}
+[ "$MODE" = ack ] || check_wtbase_repo
+
 # PC 별 로컬 설정 <WT_ROOT>/local.env (레포 밖 · 값은 레포에 적지 않음 · #291) — source 하지 않고 줄마다 읽는다.
 # 키: ORIGIN_SESSION(원래 세션 ID) · ISSUE_SESSION_OPEN(app · wt · manual) · ISSUE_SESSION_MODEL. 없는 파일 · 모르는 키 · 잘못된 값은 무시(안내만).
 LOCAL_ENV="$WTBASE/local.env"; L_ORIGIN="" L_OPEN="" L_MODEL=""
@@ -138,7 +153,29 @@ load_local_env() {
   done < "$LOCAL_ENV"
 }
 load_local_env
-[ -n "$FROM" ] || FROM="$L_ORIGIN"      # --from 인자가 있으면 인자가 이김
+FROM_ARG="$FROM"
+[ -n "$FROM" ] || FROM="$L_ORIGIN"      # --from 인자가 있으면 인자가 이김 · 작업지시서가 있으면 resolve_from 이 다시 정함
+
+# resolve_from <작업지시서> — 원래 세션 ID: --from > 작업지시서 2장 > local.env (#434). FROM · FROMV 를 정하고 2장이 다르면 고친다.
+resolve_from() {
+  local hf="$1" cur="" id=""
+  if [ -f "$hf" ]; then
+    cur="$(sed -n 's/^- 원래 세션 ID: //p' "$hf" | head -1 | tr -d '\r')"
+    [[ "$cur" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] && id="$cur"
+  fi
+  FROM="${FROM_ARG:-${id:-$L_ORIGIN}}"
+  FROMV="${FROM:-<원래 세션 ID — 이 지시를 주는 세션이 채움>}"
+  [ -z "$FROM_ARG" ] && [ -n "$id" ] && [ -n "$L_ORIGIN" ] && [ "$id" != "$L_ORIGIN" ] \
+    && echo "주의: 원래 세션 ID 는 작업지시서의 $id 를 씀 (local.env 의 $L_ORIGIN 과 다름 · 바꾸려면 --from)" >&2
+  { [ -f "$hf" ] && [ -n "$FROM" ] && [ -n "$cur" ] && [ "$cur" != "$FROM" ] && [ "$DRY" = 0 ]; } || return 0
+  hf_replace "$hf" '^- 원래 세션 ID: ' "- 원래 세션 ID: $FROM" && echo "작업지시서 2장 원래 세션 ID 갱신: $cur → $FROM" >&2
+}
+# hf_replace <파일> <줄 정규식> <새 줄> — 처음 걸리는 한 줄만 바꾼다
+hf_replace() {
+  local tmp="$1.tmp.$$"
+  RE="$2" NEW="$3" awk '!done && $0 ~ ENVIRON["RE"] { print ENVIRON["NEW"]; done = 1; next } { print }' "$1" > "$tmp" && [ -s "$tmp" ] && mv -f "$tmp" "$1" \
+    || { rm -f "$tmp"; die "작업지시서를 바꾸지 못했습니다: $1"; }
+}
 # 출력 끝 한 줄 — 파일에 여는 방법 · 모델이 없으면 아무것도 내지 않는다(파일이 없으면 지금과 같음)
 print_local_hint() {
   [ -n "$L_OPEN$L_MODEL" ] || return 0
@@ -146,7 +183,7 @@ print_local_hint() {
   case "$L_OPEN" in
     app) how="앱의 세션 만들기 기능으로 연다 (터미널 창 열기는 쓰지 않음)" ;;
     wt) how="새 터미널 창에서 자동 진행으로 연다" ;;
-    manual) how="첫 지시를 사람에게 보여 주고 사람이 그 작업 폴더에서 직접 연다" ;;
+    manual) how="첫 지시를 사람에게 보여 주고 사람이 원래 레포 폴더에서 직접 연다" ;;
   esac
   # 앱으로 열 때: 원래 레포 폴더로 열고 작업 폴더로 옮긴다(지침 3.16-1) — 작업 폴더는 이 표기 그대로 쓴다. 슬래시 · 직접 조합은 앱이 다른 표기라며 거절함 (#310 · #367)
   [ "$L_OPEN" = app ] && [ -n "${1:-}" ] && { echo "세션 열 폴더: $(winpath "$MAIN")"; echo "세션을 옮길 작업 폴더 (이 표기 그대로): $(winpath "$1")"; }
@@ -206,6 +243,8 @@ prep_handoff() {
   HB="$(build_handoff "$1" "$2")"; HB_KEY="$1 $2"
 }
 handoff_block() { prep_handoff "$1" "$2"; printf '%s\n' "$HB"; }
+issue_purpose() { printf '%s\n' "$ISSUE_BODY" | awk '/^## 목적/ { f = 1; next } f && /^## / { exit } f && NF { print; exit }'; }
+purpose_line() { echo "- 목적: #$1 ${2:-확인하지 못함}${3:+ — $3}"; }
 build_handoff() {
   local n="$1" br="$2" ti as ms purpose stg changed files=() f ov="" nf
   ti="${ITITLE:-}"; as="확인하지 못함"; ms="확인하지 못함"
@@ -214,7 +253,7 @@ build_handoff() {
     as="${I_AS:+@${I_AS//,/ @}}"; as="${as:-미지정}"
     ms="${I_MS:-없음}"
   fi
-  purpose="$(printf '%s\n' "$ISSUE_BODY" | awk '/^## 목적/ { f = 1; next } f && /^## / { exit } f && NF { print; exit }')"
+  purpose="$(issue_purpose)"
   stg="미착수"
   git rev-parse --verify --quiet "origin/$br" >/dev/null 2>&1 && stg="작업 중 (브랜치 있음)"
   for b in dev qa prod; do
@@ -233,7 +272,7 @@ build_handoff() {
     fi
   else ov="확인하지 못함 (scripts/issues.sh 가 이 브랜치에 없음 — 담당자 · 겹침 조회는 #204 가 prod 에 들어간 뒤)"; fi
   echo "## 인계 블록 (자동 생성 · 사람이 쓰지 않음)"
-  echo "- 목적: #$n ${ti:-확인하지 못함}${purpose:+ — $purpose}"
+  purpose_line "$n" "$ti" "$purpose"
   echo "- 현재 상태: 담당자 $as · 마일스톤 $ms · 진행 단계 $stg · 브랜치 $br (origin/prod @ ${BASE_SHA:-?})"
   echo "- 범위: **이 이슈 브랜치($br)만** · **지시된 단계: 수정 · 로컬 커밋 · push · dev PR · dev 머지 · qa PR · prod PR · 충돌 해결 · 이슈 댓글까지**(사람 지시 · 작업지시서 4장이 좁히면 그 범위 · qa · prod 머지 · 릴리스는 하지 않음 · 지침 3.16-3) · **다른 이슈의 파일 · 브랜치를 건드리지 않음**"
   echo "- 검증: 이 세션은 **컴파일 + 고친 부분 관련 테스트**(\`--tests <클래스>\`)만 — 전체 빌드 · 전체 테스트는 dev 반영 빌드에서 한 번만(#215)"
@@ -300,10 +339,10 @@ print_first() {
   echo "------------------------------------------------------------"
   echo "#$2 이슈 세션 첫 지시 — 이 파일을 읽고 그대로 따를 것: $ffw (이미 읽고 진행 중이면 이 지시는 무시)"
   echo "------------------------------------------------------------"
-  echo "원래 세션: 자기 AI 도구를 새 터미널 창에서 자동 진행으로 실행해 이슈 세션을 연다 — 시작 폴더 $dirw · 세션 이름 issue-$2 · 추가 접근 경로는 원래 레포 폴더($inst)만 · 위 짧은 지시를 프롬프트로."
-  echo "  시작 폴더가 그 이슈의 작업 폴더인지 확인한다. 상위 폴더(ax-wt) · 다른 이슈 작업 폴더는 추가하지 않는다 — 작업지시서 원문은 첫 지시 파일에 들어 있다(세션은 그 파일만 읽음)."
-  echo "  세션을 띄운 셸 창이 작업 폴더를 현재 폴더로 잡고 남지 않게 한다 — 띄우는 셸의 현재 폴더는 작업 폴더 밖에 두고 시작 폴더만 작업 폴더로 지정한다(창 잠금 · 지침 3.16-1)."
-  echo "  안 되면 도구의 세션 만들기 기능으로, 그것도 없거나(원격 접속 중 포함) 작업 폴더가 그 도구의 신뢰 폴더가 아니면 위 짧은 지시를 사람에게 보여 주고 사람이 그 폴더에서 직접 연다(지침 3.16-1 「사람이 직접 열기」)."
+  echo "원래 세션: 자기 AI 도구를 새 터미널 창에서 자동 진행으로 실행해 이슈 세션을 연다 — 시작 폴더 $inst (원래 레포 폴더) · 세션 이름 issue-$2 · 추가 접근 경로 없음 · 위 짧은 지시를 프롬프트로."
+  echo "  작업 폴더($dirw)는 시작 폴더가 아니라 이동 대상 — 이슈 세션이 첫 단계에서 옮기고 턴을 끝내면, 이동 보고를 받아 「계속」을 보낸다(지침 3.16-1)."
+  echo "  세션을 띄운 셸 창이 작업 폴더를 현재 폴더로 잡고 남지 않게 한다 — 띄우는 셸의 현재 폴더와 시작 폴더는 원래 레포 폴더에 둔다(창 잠금 · 지침 3.16-1)."
+  echo "  안 되면 도구의 세션 만들기 기능으로, 그것도 없으면 위 짧은 지시를 사람에게 보여 주고 사람이 원래 레포 폴더에서 직접 연다(지침 3.16-1 「사람이 직접 열기」)."
   echo "  첫 지시 전달 확인: 연 뒤 이슈 세션의 첫 응답이 「#$2 첫 지시 받음」인지 본다. 아니면(빈 입력 · 엉뚱한 응답) 위 짧은 지시를 그대로 세션 간 메시지로 보낸다 — 파일 내용을 옮겨 적거나 요약해 보내지 않는다."
   echo "  5분 안에 첫 응답이 없으면 사람에게 알린다(그 창 상태 확인 · 필요하면 사람이 직접 열기)."
   echo "  새 창 세션은 원래 세션이 닫지 못할 수 있다 — 일이 끝나면 사람에게 창 닫기를 안내한다."
@@ -381,11 +420,7 @@ if [ "$MODE" = next ]; then
   c3="$(grep -c '^## 3\. 현재 상태' "$HF")"; c4="$(grep -c '^## 4\. 다음 할 일' "$HF")"
   [ "$c3" = 1 ] && [ "$c4" = 1 ] || die "작업지시서에서 「## 3. 현재 상태」 · 「## 4. 다음 할 일」 제목을 하나씩 찾지 못했습니다(3장 ${c3}개 · 4장 ${c4}개) — 바꾸지 않음: $(winpath "$HF")"
   [ "$(grep -n '^## 3\. 현재 상태' "$HF" | cut -d: -f1)" -lt "$(grep -n '^## 4\. 다음 할 일' "$HF" | cut -d: -f1)" ] || die "작업지시서의 3장이 4장보다 뒤에 있습니다 — 바꾸지 않음: $(winpath "$HF")"
-  if [ -z "$FROM" ]; then
-    FROM="$(sed -n 's/^- 원래 세션 ID: //p' "$HF" | head -1 | tr -d '\r')"
-    [[ "$FROM" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] || FROM=""
-  fi
-  FROMV="${FROM:-<원래 세션 ID — 이 지시를 주는 세션이 채움>}"
+  resolve_from "$HF"
   NB="$(sed -n 's/^- 브랜치: \([^ ]*\) .*/\1/p' "$HF" | head -1 | tr -d '\r')"; NB="${NB:-issue/$N-…}"
   # AI 도구 변경(#327 · 지침 3.4-7)이면 qa 다음이 prod-pr 이 아니라 qa+prod · 완료 처리다 (일반 이슈 문구는 그대로)
   TOOLCHG=0
@@ -501,8 +536,16 @@ if [ "$MODE" = open ]; then
   B="${B:-$(git for-each-ref --format='%(refname:short)' "refs/heads/issue/$N-*" | head -1)}"
   B="${B:-$(git -C "$DIR" branch --show-current 2>/dev/null)}"
   BASE_SHA="$(git merge-base "$B" origin/prod 2>/dev/null | cut -c1-9)"
+  resolve_from "$HF"
+  # 새 세션용이면 이슈 제목 · 본문을 다시 읽어 작업지시서에 반영 (#434) — 못 읽으면 그대로 둔다
+  ITITLE=""
+  if { [ "$NEWS" = 1 ] || [ ! -f "$HF" ]; } && gh_ready && load_issue "$N" 2>/dev/null; then ITITLE="$I_TITLE"; fi
+  if [ "$NEWS" = 1 ] && [ -n "$ITITLE" ] && [ -f "$HF" ] && [ "$DRY" = 0 ]; then
+    hf_replace "$HF" '^# 작업지시서 ' "# 작업지시서 — 이슈 #$N $ITITLE"
+    hf_replace "$HF" '^- 목적: ' "$(purpose_line "$N" "$ITITLE" "$(issue_purpose)")"
+  fi
   if [ ! -f "$HF" ] && [ "$DRY" = 0 ]; then
-    ITITLE="(제목 · 요구사항은 GitHub 이슈 #$N)"
+    ITITLE="${ITITLE:-(제목 · 요구사항은 GitHub 이슈 #$N)}"
     write_handoff "작업지시서가 없어 다시 만듦. 브랜치 커밋 $(git rev-list --count "origin/prod..$B" 2>/dev/null || echo '?')개 · 미커밋 변경 $(git -C "$DIR" status --porcelain | wc -l | tr -d ' ')건. 진행 내용은 이슈 #$N 댓글 · git log 로 확인."
   fi
   if [ "$NEWS" = 1 ]; then
@@ -521,7 +564,7 @@ if [ "$MODE" = batch ]; then
   git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
   sync_main
   TMPB="$(mktemp -d)" || die "임시 폴더를 만들지 못했습니다"; trap 'rm -rf "$TMPB"' EXIT
-  [ -z "$FROM" ] || PASS_ARGS+=(--from "$FROM"); [ "$DRY" = 0 ] || PASS_ARGS+=(--dry-run)
+  [ -z "$FROM_ARG" ] || PASS_ARGS+=(--from "$FROM_ARG"); [ "$DRY" = 0 ] || PASS_ARGS+=(--dry-run)
   SECONDS=0; PIDS=()
   GHB=0; [ "$DRY" = 1 ] || { . "$HERE/gh-lib.sh" >/dev/null 2>&1 && gh_need_perm write "이슈 · 브랜치 생성" >/dev/null 2>&1 && GHB=1; }   # 실패하면 건마다 확인 · 안내
   for ((i=0;i<${#ARGS[@]};i+=2)); do
@@ -625,6 +668,7 @@ gh_ issue comment "$N" --body "작업 시작 — 브랜치 \`$B\` (origin/prod @
 
 # ---- 4. 작업지시서 ----
 HF="$WTBASE/handoff-$N.md"; mkdir -p "$WTBASE"
+resolve_from "$HF"
 if [ -e "$HF" ]; then echo "작업지시서가 이미 있어 그대로 둡니다: $(winpath "$HF")"
 else write_handoff "작업 시작. 아직 변경 없음."; fi
 
