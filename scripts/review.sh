@@ -140,7 +140,7 @@ if [ "$PAIR" = 1 ]; then
     bash "$0" approve qa "pr:$QPR" --head "$QH" "${SUBA[@]}" || { echo "qa 단계 실패 — prod 는 하지 않음 (qa · prod 둘 다 머지 전)" >&2; exit 1; }
   fi
   bash "$0" approve prod "pr:$PPR" --head "$PH" "${SUBA[@]}" || { echo "⚠ prod 단계 실패 — qa 만 들어간 상태입니다(qa PR #$QPR 머지됨 · prod PR #$PPR 머지 전). 원인을 해결한 뒤 같은 명령을 다시 실행하면 prod 만 진행합니다" >&2; exit 1; }
-  [ "$DRY" = 1 ] || echo "qa + prod 머지 완료 — 릴리스 없음. 다음: 완료 처리 bash scripts/issues.sh tool-done $PIS (지침 3.14-7) · 이슈 세션 마무리 bash scripts/start.sh next $PIS close"
+  [ "$DRY" = 1 ] || echo "qa + prod 머지 완료 — 릴리스 없음. 다음(이 이슈의 마지막 PR 이면 · 지침 3.14-9): 이슈 세션 마무리 지시 bash scripts/start.sh next $PIS close → 완료 처리 bash scripts/issues.sh tool-done $PIS → 이슈 세션 닫기"
   exit 0
 fi
 
@@ -768,8 +768,8 @@ for n in "${PRS[@]}"; do
     case "$base" in
       qa) if [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — QAS 릴리스 없음 · prod PR 은 qa+prod 로 함께 올렸으면 이어서 승인(지침 3.4-7)"
           else echo "  다음: QAS 릴리스는 「검수 릴리스 만들어줘」 요청 시 (release.sh QAS) · QAS 에 들어간 뒤 이슈 세션에 prod PR 지시: bash scripts/start.sh next ${iss:-<번호>} prod-pr"; fi ;;
-      prod) if [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — PROD 릴리스 없음 · 완료 처리: bash scripts/issues.sh tool-done ${iss:-<번호>} (지침 3.14-7) · 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close"
-          else echo "  다음: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시 (release.sh PROD ${iss:-<번호>}) · 배포 완료 처리(지침 3.14) · 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close"; fi ;;
+      prod) if [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — PROD 릴리스 없음 · 이 이슈의 마지막 PR 이면(지침 3.14-9) 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close → 완료 처리: bash scripts/issues.sh tool-done ${iss:-<번호>} → 이슈 세션 닫기"
+          else echo "  다음: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시 (release.sh PROD ${iss:-<번호>}) · 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close → 배포 완료 처리(지침 3.14) → 이슈 세션 닫기"; fi ;;
     esac
   fi
 done

@@ -195,7 +195,7 @@ if [ "$TGT" = qa ] && [ "$DRY" = 1 ]; then BUILDLINE="빌드 확인: qa 머지 �
 
 # ---- 3. PR 내용 ----
 REMOVE=0
-if [ -n "$T" ]; then REMOVE=1; elif [ "$TGT" = prod ]; then case "$B" in hotfix/*) ;; *) REMOVE=1 ;; esac; fi
+if [ -n "$T" ]; then REMOVE=1; fi   # 지우는 것은 충돌 임시 브랜치뿐 — 이슈 브랜치는 완료 처리(지침 3.14) 때 정리 (#441)
 COMMITS="$(git log --no-merges --format='- %s' "${BASE:-origin/prod}..origin/$B")"
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
 
