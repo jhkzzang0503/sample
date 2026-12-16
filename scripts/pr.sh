@@ -26,6 +26,7 @@
 #   → 충돌이면 지침 3.15-5 순서: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod
 # qa · prod PR 을 올린 뒤 마지막 줄 「다음: …」 — 계정이 릴리스 담당(maintain)이면 바로 PR 브리핑 선택 창, 개발자(write)면 PR 요청까지.
 #   릴리스(QAS · PROD)는 「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만 (지침 0장 · 3.10).
+# 열린 PR 이 이미 있으면(재실행 #403) 본문의 검사 · 시험 줄(혼입 · 보안 · 빌드 확인 · 스크립트 시험)만 이번 결과로 바꿔 쓴다 — 그 밖의 본문은 그대로
 # 「머지 후 브랜치 삭제」: conflict 임시 브랜치는 켬, 그 밖은 끔 (qa · prod 머지의 삭제 규칙은 review.sh 가 적용).
 #   --temp 는 시작 전에 그 conflict 브랜치가 어느 작업 폴더에 체크아웃돼 있는지 보고, 있으면 멈춰 되돌리는 명령을 안내 (#100)
 # 보고 틀 (#382): 끝나면(성공 · 도중 멈춤 모두 · --dry-run 제외) 원래 세션에 보낼 보고 틀을 출력 — HEAD 전체 SHA · PR · 검사 결과는 채워져 있고 「한 일」 · 「못 한 것」만 채워 보냄
@@ -37,7 +38,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { R_WHY="$1"; printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0
 while [ $# -gt 0 ]; do
@@ -283,11 +284,53 @@ if [ "$TGT" = prod ]; then
   done < <(gh_ pr list --base prod --state open --limit 100 --json number,headRefName,headRefOid,labels              --jq '.[] | select([.labels[].name] | index("시연용") | not) | [(.number|tostring), .headRefName, .headRefOid] | @tsv' 2>/dev/null)
 fi
 
+# 본문의 검사 · 시험 줄 갱신 (#403) — 새 줄 파일에 있는 종류만 바꾼다. 혼입 · 보안 · 빌드는 「## 검사 결과」 절의 「- <이름>:」 줄,
+# 스크립트 시험은 본문 어디든(tool_tests_ok 가 읽는 줄 전부). 없는 종류는 마지막 검사 줄 뒤에 넣고, 그 밖의 줄은 그대로 둔다.
+body_merge() {   # body_merge <새 줄 파일> <옛 본문 파일>
+  awk '
+    function kind(l) {
+      if (index(l, "- 혼입 검사:") == 1) return "m"
+      if (index(l, "- 보안 검사:") == 1) return "s"
+      if (index(l, "- 빌드 확인:") == 1) return "b"
+      if (index(l, "- 스크립트 시험:") == 1 || index(l, "스크립트 시험:") == 1) return "t"
+      return ""
+    }
+    function missing(   i, k) { for (i = 1; i <= 4; i++) { k = substr("msbt", i, 1); if ((k in new) && !(k in seen)) print new[k] } }
+    NR == FNR { k = kind($0); new[k] = (k in new) ? new[k] "\n" $0 : $0; next }
+    { line[++n] = $0; l = $0; sub(/\r$/, "", l)
+      if (index(l, "## ") == 1) { sec = (l == "## 검사 결과"); if (sec) anchor = n }
+      k = kind(l); if (k == "") next
+      if (sec) anchor = n
+      if ((k in new) && (sec || k == "t")) { hit[n] = k; seen[k] = 1 }
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        if (i in hit) { k = hit[i]; if (!(k in done)) { print new[k]; done[k] = 1 } } else print line[i]
+        if (i == anchor) missing()
+      }
+      if (!anchor) { print ""; print "## 검사 결과"; missing() }
+    }' "$1" "$2"
+}
+body_refresh() {   # body_refresh <새 줄들> — PR #$PRN 본문을 읽어 검사 · 시험 줄만 바꿔 씀 (읽기 · 쓰기 실패면 1 · 본문은 그대로)
+  local old
+  old="$(gh_ pr view "$PRN" --json body --jq '.body // ""')" || return 1
+  printf '%s\n' "$old" > "$TMP/old.md"; printf '%s\n' "$1" > "$TMP/new.txt"
+  body_merge "$TMP/new.txt" "$TMP/old.md" > "$TMP/body.md" || return 1
+  if cmp -s "$TMP/old.md" "$TMP/body.md"; then echo "PR #$PRN 본문의 검사 · 시험 줄: 바뀐 것 없음"; return 0; fi
+  gh_ pr edit "$PRN" --body-file "$TMP/body.md" >/dev/null || return 1
+  echo "PR #$PRN 본문의 검사 · 시험 줄을 이번 결과로 바꿔 씀"
+}
+
 # 같은 소스 → 대상의 열린 PR 이 있으면 그것을 쓴다
 PRN="$(gh_ pr list --head "$SRC" --base "$TGT" --state open --json number --jq '.[0].number // empty')"
 if [ -n "$PRN" ]; then
   echo "열린 PR 이 이미 있음: #$PRN (새로 만들지 않음)"
   R_STATE="열림(이미 있던 PR) · 머지 전"
+  R_STAGE="PR 본문 갱신"
+  LINES_NOW="- $MIXLINE"$'\n'"- $SECLINE"
+  [ "$TGT" != qa ] || LINES_NOW="$LINES_NOW"$'\n'"- 빌드 확인: qa 머지 결과 · 확인 전"   # 옛 커밋의 빌드 결과를 남기지 않음 — 아래 빌드 확인이 다시 씀
+  [ -z "$TESTLINES" ] || LINES_NOW="$LINES_NOW"$'\n'"$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')"
+  body_refresh "$LINES_NOW" || die "PR #$PRN 본문의 검사 · 시험 줄을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
 else
   printf '%s\n' "$DESC" > "$TMP/body.md"
   DRAFT=(); [ "$TGT" = qa ] && DRAFT=(--draft)   # qa 는 머지 결과 빌드가 통과할 때까지 초안
@@ -336,12 +379,12 @@ if [ "$TGT" = qa ]; then
   if bash "$HERE/check-build.sh" "refs/pull/$PRN/merge" origin/qa > "$TMP/build.log" 2>&1; then
     cat "$TMP/build.log"
     BUILDLINE="빌드 확인: qa 머지 결과 · $(tail -1 "$TMP/build.log" | sed 's/^검사 결과: //')"; echo "$BUILDLINE"
-    printf '%s\n- %s\n' "$DESC" "$BUILDLINE" > "$TMP/body.md"
-    gh_ pr edit "$PRN" --body-file "$TMP/body.md" >/dev/null || echo "주의: PR 본문 갱신 실패" >&2
+    body_refresh "- $BUILDLINE" || echo "주의: PR 본문 갱신 실패" >&2
     if gh_ pr ready "$PRN" >/dev/null; then R_STATE="열림 · 머지 전"; else echo "주의: 초안 해제 실패" >&2; fi
   else
     tail -30 "$TMP/build.log" >&2
     BUILDLINE="빌드 확인: qa 머지 결과 실패"; R_WHY="qa 머지 결과 빌드 실패"
+    body_refresh "- $BUILDLINE" || echo "주의: PR 본문 갱신 실패" >&2
     note "PR #$PRN ($SRC → qa) 초안 · qa 머지 결과 빌드 실패 — 보고하고 멈춤"
     echo "빌드 확인: qa 머지 결과 실패 — PR 은 초안으로 두고 보고" >&2; exit 1
   fi
