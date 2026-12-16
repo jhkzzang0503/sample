@@ -6,7 +6,7 @@
 #   bash scripts/review.sh brief [qa|prod]               **브리핑 표 (고정 형식) — AI 는 출력을 그대로 보여 준다** (바꾸지 않음)
 #   bash scripts/review.sh brief [qa|prod] [번호…]        번호를 적으면 그 PR 만 — 이슈 번호 또는 pr:<PR 번호>
 #   bash scripts/review.sh brief --dialog [questions|schema]   선택 창 정의 — 쓰는 AI 도구 형식으로 골라 그대로 넘긴다
-#        questions: {questions:[{header, options:[{label, preview}]}]} (탭 · 미리보기 · 메모) · 창 하나 = 한 줄 · PR 4개까지
+#        questions: {questions:[{header, options:[{label, preview}]}]} (탭 · 미리보기 · 메모) · 창 하나 = 한 줄 · PR 4개까지 · 카드(미리보기)는 승인 선택지에만 (#387)
 #        schema   : {message, requestedSchema:{properties:{<대상>_<이슈 번호>: enum + 카드(description), <대상>_<이슈 번호>_reason}}} · 대상 하나 = 한 줄
 #   bash scripts/review.sh list [qa|prod]                 열린 PR 브리핑 (기본: qa · prod 둘 다) — 바꾸지 않음
 #   bash scripts/review.sh show <PR 번호> [<번호> …]      브리핑 재료 — PR · 연결 이슈 본문 · 바뀐 파일 · 변경 내용 (바꾸지 않음)
@@ -321,6 +321,21 @@ if [ "$CMD" = brief ]; then
     [ -z "$__h" ] || bgadd_v __o "$__h" 1
     printf -v "$1" '%s' "$__o"; }
   jesc_v() { local __j="$2"; __j="${__j//\\/\\\\}"; __j="${__j//\"/\\\"}"; __j="${__j//$'\t'/ }"; __j="${__j//$'\r'/}"; __j="${__j//$'\n'/\\n}"; printf -v "$1" '%s' "$__j"; }
+  # 카드의 스크립트 시험 줄 요약 (#387) — ¦ 로 이은 PR 본문 줄을 한 줄로. 새 실패가 있는 묶음만 뒤에 따로. 형식이 아닌 줄이 있으면 1
+  tsum_v() {
+    local __r="$2" __l __n=0 __p=0 __f=0 __k=0 __c="" __bad=""
+    while [ -n "$__r" ]; do
+      if [[ "$__r" == *" ¦ "* ]]; then __l="${__r%%" ¦ "*}"; __r="${__r#*" ¦ "}"; else __l="$__r"; __r=""; fi
+      __l="${__l%$'\r'}"
+      [[ "$__l" =~ $TOOL_TESTS_RE ]] || return 1
+      __n=$((__n+1)); __p=$((__p+BASH_REMATCH[3])); __f=$((__f+BASH_REMATCH[4])); __k=$((__k+BASH_REMATCH[5])); __c="${__c:-${BASH_REMATCH[6]}}"
+      [ "${BASH_REMATCH[5]}" = 0 ] || __bad="$__bad${__bad:+, }${BASH_REMATCH[2]} ${BASH_REMATCH[5]}"
+    done
+    [ "$__n" -gt 0 ] || return 1
+    __l="스크립트 시험 ${__n}묶음 · 통과 $__p · 새 실패 $__k"
+    [ "$__f" = 0 ] || __l="$__l · 실패 $__f"
+    printf -v "$1" '%s' "$__l (기준 prod $__c)${__bad:+ — 새 실패 묶음: $__bad}"
+  }
   : > "$TMP/md"; : > "$TMP/dlg"; : > "$TMP/dlg-schema"; cnt_all=0; cnt_fail=0; cnt_warn=0; cnt_demo=0; summary_t=""
   for t in "${TGTS[@]}"; do
     nums="$(sort -n "$TMP/nums-$t" 2>/dev/null)"
@@ -474,8 +489,9 @@ if [ "$CMD" = brief ]; then
         git_prod_conflict "$ps"; ppc=$?
         [ "$ppc" != 0 ] || { add_chk "❌ prod 충돌 — prod PR #$PP 가 origin/prod 와 충돌: conflict/ 임시 브랜치로 (3.15-5)"; bad=1; }
         if [ "$f_scr" = 1 ]; then
-          if [ -n "$pt" ] && tool_tests_ok "- ${pt// ¦ /$'\n'- }"; then add_chk "✅ $pt"
-          else add_chk "❌ scripts/ 를 바꿨는데 prod PR 본문의 스크립트 시험이 형식 · 새 실패 0 이 아님${TOOL_TESTS_WHY:+ ($TOOL_TESTS_WHY)} — prod 머지 조건(지침 3.18)"; bad=1; fi
+          tsum=""; tsum_v tsum "$pt" || tsum=""
+          if [ -n "$pt" ] && tool_tests_ok "- ${pt// ¦ /$'\n'- }"; then add_chk "✅ ${tsum:-$pt}"
+          else [ -z "$tsum" ] || add_chk "$tsum"; add_chk "❌ scripts/ 를 바꿨는데 prod PR 본문의 스크립트 시험이 형식 · 새 실패 0 이 아님${TOOL_TESTS_WHY:+ ($TOOL_TESTS_WHY)} — prod 머지 조건(지침 3.18)"; bad=1; fi
         fi
       fi
       [ -n "$chk" ] || chk="없음 — 검사 통과 · 규칙상 확인할 항목 없음"
@@ -501,7 +517,7 @@ if [ "$CMD" = brief ]; then
         echo "| ↳ 링크 | $links | | |"
         echo
       } >> "$TMP/md"
-      # 선택 창 카드 (모든 선택지에 같은 카드)
+      # 선택 창 카드 (questions 는 승인 선택지에만 미리보기 · #387)
       # 변경: 커밋 앞 4개 · 34자 (= sed 's/ ¦ /\n/g' | head -4 | cut1 34 · 빈 줄 뺌)
       chgc=""; rest="$commits"; k=0
       while [ "$k" -lt 4 ]; do
@@ -523,7 +539,7 @@ if [ "$CMD" = brief ]; then
       case "$op" in "🟢"*) key=1 ;; "🟡"*) key=2 ;; "🔴 보류 (시연용)") key=4 ;; *) key=3 ;; esac
       sp="\"${t}_${iss:-pr$n}\":{\"type\":\"string\",\"title\":\"$(jesc "$tl · #${iss:-?} ${ititle:-$title}")\",\"description\":\"$c\",\"enum\":[\"승인 · 머지\",\"취소\",\"보류\",\"건너뜀\"]},\"${t}_${iss:-pr$n}_reason\":{\"type\":\"string\",\"title\":\"#$n 사유\",\"description\":\"취소 · 보류는 필수 · 승인은 선택\"}"
       printf '%s\t%05d\t%s\t%s\n' "$key" "$n" "$sp" "${t}_${iss:-pr$n}" >> "$TMP/s-$t"
-      q="{\"question\":\"$(jesc "$ico $tl · 이슈 #${iss:-?} · ${ititle:-$title} (사유는 메모)")\",\"header\":\"$tl · #${iss:-?}\",\"multiSelect\":false,\"options\":[{\"label\":\"✅ 승인 · 머지\",\"description\":\"$(jesc "$op")\",\"preview\":\"$c\"},{\"label\":\"❌ 취소\",\"description\":\"PR 닫기 · 사유는 메모\",\"preview\":\"$c\"},{\"label\":\"⏸ 보류\",\"description\":\"열어 둠 · 사유는 메모\",\"preview\":\"$c\"}]}"
+      q="{\"question\":\"$(jesc "$ico $tl · 이슈 #${iss:-?} · ${ititle:-$title} (사유는 메모)")\",\"header\":\"$tl · #${iss:-?}\",\"multiSelect\":false,\"options\":[{\"label\":\"✅ 승인 · 머지\",\"description\":\"$(jesc "$op")\",\"preview\":\"$c\"},{\"label\":\"❌ 취소\",\"description\":\"PR 닫기 · 사유는 메모\"},{\"label\":\"⏸ 보류\",\"description\":\"열어 둠 · 사유는 메모\"}]}"
       printf '%s\t%05d\t%s\n' "$key" "$n" "$q" >> "$TMP/q-$t"
     done
     if [ -s "$TMP/q-$t" ]; then

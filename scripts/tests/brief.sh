@@ -270,7 +270,15 @@ STUBEOF
     { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "" scripts/x.sh; } > "$STUB_PRS"
     check "카드 — scripts/ 변경 + 시험 줄 없음 → 🔴 보류 · 이유" 0 "🔴 보류" "" -- bash scripts/review.sh brief
     { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" scripts/x.sh; } > "$STUB_PRS"
-    check "카드 — 시험 통과 줄이 prod PR 본문에 있으면 🟢" 0 "✅ 스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" "새 실패 0 이 아님" -- bash scripts/review.sh brief
+    check "카드 — 시험 통과 줄이 prod PR 본문에 있으면 🟢" 0 "✅ 스크립트 시험 1묶음 · 통과 10 · 새 실패 0 · 실패 2 (기준 prod ea9a0c2)" "새 실패 0 이 아님" -- bash scripts/review.sh brief
+    # 시험 줄 한 줄 요약 · 미리보기는 승인 선택지에만 (#387)
+    two="스크립트 시험: brief 통과 10 · 실패 0 · 새 실패 0 (기준 prod ea9a0c2) ¦ 스크립트 시험: wiki 통과 5 · 실패 0 · 새 실패 0 (기준 prod ea9a0c2)"
+    { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "$two" scripts/x.sh; } > "$STUB_PRS"
+    check "카드 시험 줄 — (#387) 묶음 여럿은 한 줄 합계" 0 "✅ 스크립트 시험 2묶음 · 통과 15 · 새 실패 0 (기준 prod ea9a0c2)" "wiki 통과" -- bash scripts/review.sh brief
+    { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "${two/wiki 통과 5 · 실패 0 · 새 실패 0/wiki 통과 4 · 실패 1 · 새 실패 1}" scripts/x.sh; } > "$STUB_PRS"
+    check "카드 시험 줄 — (#387) 새 실패가 있는 묶음만 따로 · 🔴 보류" 0 "새 실패 묶음: wiki 1" "새 실패 묶음: brief" -- bash scripts/review.sh brief
+    check "선택 창 — (#387) 취소 · 보류는 미리보기 없이 설명만" 0 '"description":"PR 닫기 · 사유는 메모"},{"label":"⏸ 보류","description":"열어 둠 · 사유는 메모"}]' "" -- bash scripts/review.sh brief --dialog questions
+    [ "$(printf '%s\n' "$OUT" | grep -o '"preview":' | grep -c .)" = 1 ] && ok "선택 창 — 미리보기는 승인 선택지 하나" || bad "미리보기 수가 다름" "$OUT"
     # 카드 배경 (#376) — 표 기호 · 번호 · 글머리를 떼고 글만 (표의 배경 줄 · 선택 창 카드)
     export STUB_ISS="$W/tc/iss-bg.txt"
     { pr_kv qa 43 issue/60-doc "$sd" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
