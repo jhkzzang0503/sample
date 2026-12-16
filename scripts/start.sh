@@ -71,6 +71,8 @@ elif [ "$N" = open ]; then
 else
   [ -n "$N" ] && [ -n "$SLUG" ] || { usage; die "이슈 번호(또는 new) · 요약이 필요합니다"; }
   [[ "$SLUG" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "요약은 영문 소문자 · 숫자 · - 만: $SLUG"
+  # 요약(브랜치 이름 끝)이 닫는 키워드면 머지 메시지가 「fix #번호」로 읽혀 이슈가 닫힐 수 있다 (#343 · 지침 3.14) — gh-lib.sh 와 같은 목록
+case "${SLUG##*-}" in close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved) die "요약이 닫는 키워드(${SLUG##*-})로 끝납니다 — 머지 메시지에서 이슈가 자동으로 닫힐 수 있어요(지침 3.14). 다른 낱말로 끝내세요: $SLUG" 1 ;; esac
   if [ "$N" = new ]; then
     [ -n "$TITLE" ] && [ -n "$BODY" ] || die "new 에는 --title 과 --body-file 이 필요합니다 (본문은 지침 3.1 형식)"
     [ -s "$BODY" ] || die "본문 파일이 없거나 비어 있습니다: $BODY"
@@ -397,7 +399,7 @@ if [ "$MODE" = open ]; then
       git branch --quiet --track "$B" "origin/$B" || die "브랜치를 가져오지 못했습니다: $B"
     fi
     if [ "$DRY" = 1 ]; then echo "[--dry-run] 작업 폴더 다시 만듦: $DIR ← $B"
-    else mkdir -p "$WTBASE"; git worktree add --quiet "$DIR" "$B" || die "작업 폴더를 다시 만들지 못했습니다: $DIR"; echo "작업 폴더를 다시 만들었습니다: $(winpath "$DIR") ← $B"; fi
+    else mkdir -p "$WTBASE"; git worktree add --quiet "$DIR" "$B" || die "작업 폴더를 다시 만들지 못했습니다: $DIR"; echo "작업 폴더를 다시 만들었습니다: $(winpath "$DIR") ← $B"; type gh_install_commit_hook >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_install_commit_hook "$DIR" || echo "주의: 서명 줄 거부 훅을 설치하지 못했습니다" >&2; fi
   fi
   HF="$WTBASE/handoff-$N.md"
   if [ ! -f "$HF" ] && [ "$DRY" = 0 ]; then
@@ -469,6 +471,7 @@ if [ "$WT" = 1 ]; then
 $AGAIN" 1
   mkdir -p "$WTBASE" || die "작업 폴더 위치를 만들 수 없습니다: $WTBASE"
   git worktree add --quiet --no-track -b "$B" "$DIR" origin/prod || die "작업 폴더 생성 실패"
+  gh_install_commit_hook "$DIR" && echo "서명 줄 거부 훅 설치(이 작업 폴더만)" || echo "주의: 서명 줄 거부 훅을 설치하지 못했습니다 — 커밋에 서명 줄을 넣지 마세요(pr.sh ⑥ 이 막음)" >&2
 else
   DIR="$(git rev-parse --show-toplevel)"
   git switch --quiet --no-track -c "$B" origin/prod || die "브랜치 생성 실패"

@@ -320,7 +320,8 @@ if [ "$st" != MERGEABLE ]; then
 fi
 DEL=(); [ "$REMOVE" = 1 ] && DEL=(--delete-branch)
 # sha 고정 — 확인 뒤 들어온 커밋은 머지하지 않는다
-gh_ pr merge "$PRN" --merge --match-head-commit "$SHA" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" || { cat "$TMP/merge.err" >&2; echo "머지 실패 — 보고하고 멈춤" >&2; exit 1; }
+gh_merge_msg "$PRN" "$TGT" "$N"
+gh_ pr merge "$PRN" --merge --match-head-commit "$SHA" "${GH_MERGE_MSG[@]}" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" || { cat "$TMP/merge.err" >&2; echo "머지 실패 — 보고하고 멈춤" >&2; exit 1; }
 MC="$(gh_ pr view "$PRN" --json mergeCommit --jq '.mergeCommit.oid // empty')"
 note "PR #$PRN ($SRC → $TGT) 머지 완료 · 머지 커밋 ${MC:0:9}"$'\n'"$MIXLINE · $SECLINE${BUILDLINE:+ · $BUILDLINE}"
 echo "머지 완료: PR #$PRN → $TGT · 머지 커밋 ${MC:0:9}$([ "$REMOVE" = 1 ] && echo " · 소스 브랜치 $SRC 삭제")"
