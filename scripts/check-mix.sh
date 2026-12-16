@@ -77,7 +77,8 @@ C2=0; [ -z "$O2" ] || C2="$(printf '%s\n' "$O2" | wc -l | tr -d ' ')"
 if [ "$C2" = 0 ]; then ok "② 기준이 아닌 머지 0건"; else bad "② 기준이 아닌 머지 ${C2}건 (dev · qa 를 머지했는지 확인)"; printf '%s\n' "$O2" | sed 's/^/      /'; fi
 
 # ③ 시작점 — 첫 커밋의 부모가 기준 안
-F="$(git rev-list --reverse --no-merges "$BASE..origin/$B" | head -1)"
+# 목록을 다 받은 뒤 첫 줄 — 「| head -1」 은 git 이 SIGPIPE(141)로 멈춤 (#469). 「-n 1」 은 --reverse 보다 먼저 적용돼 쓰지 않음
+F="$(git rev-list --reverse --no-merges "$BASE..origin/$B")"; F="${F%%$'\n'*}"
 if [ -z "$F" ]; then R3="커밋 없음"; bad "③ 이 이슈의 커밋이 없습니다 — PR 하지 않고 보고"
 elif git merge-base --is-ancestor "$F^" "$BASE"; then R3="OK"; ok "③ 시작점 OK"
 else R3="기준 밖"; bad "③ 시작점이 기준 밖 (dev · qa 에서 분기했는지 확인)"; fi
@@ -126,7 +127,9 @@ SIGC="$(git rev-list "$BASE..origin/$B")"
 [ -z "$T" ] || SIGC="$SIGC $(git rev-list "origin/$T" "^origin/$B" "^origin/$TGT")"
 O6=""
 for c in $SIGC; do
-  if git log -1 --format=%B "$c" | grep -qiE "$SIGRE"; then O6="$O6$(git log -1 --format='%h %s' "$c")"$'\n'; fi
+  # 메시지를 다 받은 뒤 찾는다 — 파이프로 넘기면 SIGPIPE 로 서명 줄을 놓침 (#469)
+  MSG="$(git log -1 --format=%B "$c")" || die "커밋 메시지를 읽지 못했습니다: $c"
+  if grep -qiE "$SIGRE" <<< "$MSG"; then O6="$O6$(git log -1 --format='%h %s' "$c")"$'\n'; fi
 done
 O6="${O6%$'\n'}"
 C6=0; [ -z "$O6" ] || C6="$(printf '%s\n' "$O6" | wc -l | tr -d ' ')"
