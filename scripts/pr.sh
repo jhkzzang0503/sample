@@ -7,7 +7,7 @@
 #   bash scripts/pr.sh <이슈 브랜치> <이슈 번호> <dev|qa|prod> [옵션]
 #   --merge          PR 을 만든 뒤 머지까지 — dev 만 (qa · prod 는 거부: 릴리스 담당 승인 · 머지)
 #   --temp <브랜치>  충돌 해결 임시 브랜치(conflict/…)를 소스로 PR (대상은 dev · qa 만)
-#   --base <기준>    혼입 검사 기준 (기본 origin/prod · 핫픽스는 분기한 PROD- 태그)
+#   --base <기준>    혼입 검사 기준 (기본 origin/prod · 핫픽스는 분기한 PROD- 태그) — origin/prod 의 조상만 · 그 밖(이슈 브랜치 중간 커밋 · qa · dev)은 거부 (#503)
 #   --title <요약>   PR 제목 요약 (기본: 이슈 제목) → 「#<번호> <요약> → <대상>」
 #   --dry-run        GitHub 을 바꾸지 않음 — 혼입 검사 · 빌드 판정 · PR 내용만 출력 (빌드도 안 함)
 #   (본문 확인 #381) 이슈 세션을 연 뒤 이슈 본문(댓글 제외)이 바뀌었으면 PR 을 만들지 않고 멈춤 → 다시 읽고 bash scripts/start.sh ack <번호> 후 다시. 기록이 없거나 조회 실패면 경고만 하고 진행
@@ -31,6 +31,7 @@
 # 「머지 후 브랜치 삭제」: conflict 임시 브랜치는 켬, 그 밖은 끔 (qa · prod 머지의 삭제 규칙은 review.sh 가 적용).
 #   --temp 는 시작 전에 그 conflict 브랜치가 어느 작업 폴더에 체크아웃돼 있는지 보고, 있으면 멈춰 되돌리는 명령을 안내 (#100)
 # 보고 틀 (#382): 끝나면(성공 · 도중 멈춤 모두 · --dry-run 제외) 원래 세션에 보낼 보고 틀을 출력 — HEAD 전체 SHA · PR · 검사 결과는 채워져 있고 「한 일」 · 「못 한 것」만 채워 보냄
+#   (검사 출처 #503) 혼입 · 보안 검사 · 스크립트 시험 실행기 · AI 도구 변경 판정은 origin/prod 의 scripts/ 판으로 실행 — 이슈 브랜치가 고친 검사의 새 판정은 시험 묶음으로만 확인
 # 종료 코드: 0 성공 · 1 혼입 검사 · 보안 검사 · 빌드 · 머지 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
@@ -39,7 +40,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { R_WHY="$1"; printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0
 while [ $# -gt 0 ]; do
@@ -100,14 +101,34 @@ report() {   # report <종료 코드>
 }
 trap 'rc=$?; report "$rc"; rm -rf "$TMP"' EXIT
 
+# 검사 · 판정은 origin/prod 판으로 (#503) — 이슈 브랜치(작업 폴더)가 고친 검사로 자기를 검사하지 않는다.
+[ "${NO_FETCH:-}" = 1 ] || { git fetch --quiet origin prod && { git fetch --quiet --tags origin 2>/dev/null || true; }; } || die "origin/prod 를 받지 못했습니다 (GitHub 연결 확인)"
+git rev-parse --verify --quiet "origin/prod^{commit}" >/dev/null || die "origin/prod 를 찾을 수 없습니다"
+# --base (#503) — prod 의 조상(PROD- 태그 포함)만. 중간 커밋 · qa · dev 를 주면 검사 범위가 줄고 최신 QAS 확인이 빠진다. 뒤 단계는 커밋 SHA 로 고정.
+if [ -n "$BASE" ]; then
+  bsha="$(git rev-parse --verify --quiet "$BASE^{commit}")" || die "기준을 찾을 수 없습니다: $BASE"
+  git merge-base --is-ancestor "$bsha" origin/prod || die "--base 는 PROD- 태그(또는 prod 의 조상 커밋)만 — $BASE 는 origin/prod 에 없는 커밋"
+  BASE="$bsha"
+fi
+if [ -n "$(git ls-tree --name-only origin/prod scripts/)" ]; then
+  mkdir -p "$TMP/prod" && git archive origin/prod scripts > "$TMP/prod.tar" && tar -xf "$TMP/prod.tar" -C "$TMP/prod" || die "origin/prod 의 scripts/ 를 내려받지 못했습니다"
+fi
+# origin/prod 에 그 파일이 아예 없을 때만 실행 폴더 것
+prod_script() { if [ -f "$TMP/prod/scripts/$1" ]; then echo "$TMP/prod/scripts/$1"; else echo "$HERE/$1"; fi; }
+# 판정 함수(gh-lib.sh)만 prod 판을 하위 셸에서 부른다 — 그 밖의 함수는 실행 폴더 것 그대로. 읽지 못하면 「아님」(엄격한 쪽). 이유는 TOOL_WHY
+prod_judge() {   # prod_judge <gh-lib 함수> [인자…]
+  local out rc
+  out="$( . "$(prod_script gh-lib.sh)" >/dev/null 2>&1 || exit 2; "$@"; rc=$?; printf '%s' "${TOOL_WHY:-}"; exit "$rc" )"; rc=$?
+  TOOL_WHY="$out"; return "$rc"
+}
+
 # 스크립트 시험 줄 (#334) — scripts/ 를 바꾼 AI 도구 변경이면 tool-tests.sh 가 이슈 브랜치와 기준(prod)에서 직접 돌려 만든다. 결과는 TESTLINES.
 #   TOOL_TEST_LINES 가 있으면(qa+prod 가 하위 실행에 넘김 · 시험용) 그대로 쓴다 — 어차피 gh-lib.sh tool_tests_ok 의 형식 · 새 실패 0 판정을 받는다.
 tool_test_lines() {   # tool_test_lines <이슈 브랜치>
   TESTLINES="${TOOL_TEST_LINES:-}"; [ -z "$TESTLINES" ] || return 0
-  type is_tool_only >/dev/null 2>&1 || . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
-  is_tool_only "$1" "${BASE:-origin/prod}" && tool_scripts_changed "$1" "${BASE:-origin/prod}" || return 0
+  prod_judge is_tool_only "$1" "${BASE:-origin/prod}" && prod_judge tool_scripts_changed "$1" "${BASE:-origin/prod}" || return 0
   if [ "$DRY" = 1 ]; then TESTLINES="(--dry-run 이라 스크립트 시험을 돌리지 않음 — 실제 실행에서는 tool-tests.sh 가 「스크립트 시험:」 줄을 만듦)"; return 0; fi
-  TESTLINES="$(bash "$HERE/tool-tests.sh" "$1" ${BASE:+--base "$BASE"})" || die "스크립트 시험을 돌리지 못했습니다 — PR 을 만들지 않음 (위 출력 참고)"
+  TESTLINES="$(bash "$(prod_script tool-tests.sh)" "$1" ${BASE:+--base "$BASE"})" || die "스크립트 시험을 돌리지 못했습니다 — PR 을 만들지 않음 (위 출력 참고)"
   [ -n "$TESTLINES" ] || die "스크립트 시험 결과가 비었습니다 — PR 을 만들지 않음"
   printf '%s\n' "$TESTLINES" | sed 's/^/  /'
 }
@@ -116,8 +137,7 @@ tool_test_lines() {   # tool_test_lines <이슈 브랜치>
 #   GUIDE_CHECK_LINES 가 있으면(qa+prod 가 하위 실행에 넘김) 그대로 쓴다.
 guide_lines() {   # guide_lines <이슈 브랜치>
   GUIDELINES="${GUIDE_CHECK_LINES:-}"; [ -z "$GUIDELINES" ] || return 0
-  type is_tool_only >/dev/null 2>&1 || . "$HERE/gh-lib.sh" || return 0
-  is_tool_only "$1" "${BASE:-origin/prod}" || return 0
+  prod_judge is_tool_only "$1" "${BASE:-origin/prod}" || return 0
   GUIDELINES="$(bash "$HERE/guide-check.sh" --diff "${BASE:-origin/prod}" --ref "origin/$1")" || { GUIDELINES=""; echo "주의: 지침 점검을 하지 못함 — PR 본문에서 빼고 진행 (guide-check.sh)" >&2; return 0; }
   printf '%s\n' "$GUIDELINES" | sed 's/^/  /'
   case "$GUIDELINES" in *"후보 0건 · 깨진 가리키기 0건"*) ;; *) echo "주의: 지침 점검 후보가 있음 — bash scripts/guide-check.sh cmd · refs 로 확인 (막지 않음)" >&2 ;; esac
@@ -137,7 +157,7 @@ if [ "$TGT" = qa+prod ]; then
   . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
   case "$B" in issue/*) ;; *) die "qa+prod 는 이슈 브랜치(issue/…)만 — $B" ;; esac
   git rev-parse --verify --quiet "origin/$B" >/dev/null || die "origin/$B 를 찾을 수 없습니다 (push 먼저)"
-  if ! is_tool_only "$B" "${BASE:-origin/prod}"; then
+  if ! prod_judge is_tool_only "$B" "${BASE:-origin/prod}"; then
     R_WHY="qa+prod 를 쓸 수 없음 — $TOOL_WHY"
     echo "qa+prod 를 쓸 수 없음 — $TOOL_WHY (일반 이슈는 qa → QAS → prod 순서: 지침 3.4 · 3.7)" >&2; exit 1
   fi
@@ -166,7 +186,7 @@ fi
 # ---- 1. 혼입 검사 ----
 CM=("$B" "$N"); [ -z "$BASE" ] || CM+=(--base "$BASE"); [ -z "$T" ] || CM+=(--temp "$T" --target "$TGT")
 R_STAGE="혼입 검사"
-bash "$HERE/check-mix.sh" "${CM[@]}" | tee "$TMP/mix.txt"; rc="${PIPESTATUS[0]}"
+bash "$(prod_script check-mix.sh)" "${CM[@]}" | tee "$TMP/mix.txt"; rc="${PIPESTATUS[0]}"
 case "$rc" in 0) ;; 1) MIXLINE="$(tail -1 "$TMP/mix.txt")"; R_WHY="혼입 검사 실패"; exit 1 ;; *) die "혼입 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
 MIXLINE="$(tail -1 "$TMP/mix.txt")"
 SRC="${T:-$B}"
@@ -174,10 +194,7 @@ SHA="$(git rev-parse "origin/$SRC")" || die "origin/$SRC 를 찾을 수 없습�
 
 # ---- 1-2. 보안 검사 (이슈 브랜치의 추가된 줄만 · 임시 브랜치는 dev · qa 내용이 섞여 이슈 브랜치로 본다) ----
 R_STAGE="보안 검사"
-CS="$HERE/check-security.sh"
-if [ ! -f "$CS" ] && git cat-file -e "origin/$B:scripts/check-security.sh" 2>/dev/null; then
-  CS="$TMP/check-security.sh"; git show "origin/$B:scripts/check-security.sh" > "$CS"
-fi
+CS="$(prod_script check-security.sh)"
 if [ -f "$CS" ]; then
   NO_FETCH=1 bash "$CS" "$B" --base "${BASE:-origin/prod}" | tee "$TMP/sec.txt"; rc="${PIPESTATUS[0]}"
   case "$rc" in 0) ;; 1) SECLINE="$(tail -1 "$TMP/sec.txt")"; R_WHY="보안 검사 실패"; echo "보안 검사 실패 — PR 을 만들지 않고 보고 (docs/secure-coding.md)" >&2; exit 1 ;;
@@ -237,8 +254,7 @@ if [ "$TGT" = prod ]; then
   case "$B" in
     issue/*)
       # AI 도구 변경(#327 · 지침 3.4-7)은 릴리스 없이 반영 — 최신 QAS 포함 확인만 건너뛴다 (혼입 · 보안 검사 · 충돌 모의 머지는 그대로)
-      type is_tool_only >/dev/null 2>&1 || . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
-      if is_tool_only "$B" "${BASE:-origin/prod}"; then
+      if prod_judge is_tool_only "$B" "${BASE:-origin/prod}"; then
         echo "prod 사전 확인: AI 도구 변경 — 최신 QAS 포함 확인 생략 (파일이 모두 AGENTS.md · README.md · docs · scripts · 지침 3.4-7)"
       else
       LASTQ="$(git ls-remote --tags --refs origin 'refs/tags/QAS-*' | sed 's#.*refs/tags/##' | grep -E '^QAS-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
@@ -414,8 +430,7 @@ if [ "$MERGE" != 1 ]; then
   [ "${PR_NO_NEXT:-0}" != 1 ] || exit 0   # qa+prod 가 부른 것 — 안내는 부른 쪽이 한 번만
   # AI 도구 변경이면 qa+prod 로 올릴 수 있다는 안내 한 줄만 (qa 동작은 그대로 · #327)
   if [ "$TGT" = qa ] && [ -z "$T" ]; then
-    type is_tool_only >/dev/null 2>&1 || . "$HERE/gh-lib.sh"
-    if is_tool_only "$B" "${BASE:-origin/prod}"; then
+    if prod_judge is_tool_only "$B" "${BASE:-origin/prod}"; then
       echo "안내: AI 도구 변경 — bash scripts/pr.sh $B $N qa+prod 로 qa · prod PR 을 함께 올릴 수 있음 (QAS · PROD 릴리스 없이 카드 한 장 승인 · 지침 3.4-7)"
     fi
   fi
