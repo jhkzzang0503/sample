@@ -588,7 +588,7 @@ scope)
 
 overlap)
   NUM="${ARGS[0]#\#}"; FILES=("${ARGS[@]:1}")
-  git fetch --quiet --prune origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 브랜치 기준" >&2
+  [ "${NO_FETCH:-0}" = 1 ] || git fetch --quiet --prune origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 브랜치 기준" >&2
   if [ "${#FILES[@]}" = 0 ]; then
     b="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$NUM-*" "refs/remotes/origin/hotfix/$NUM-*" | head -1)"
     [ -n "$b" ] || die "#$NUM 의 이슈 브랜치(origin/issue/$NUM-…)가 없습니다 — 파일을 직접 적거나 브랜치를 먼저 push"
