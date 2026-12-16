@@ -13,10 +13,11 @@ case "$*" in
   "auth status") exit 0 ;;
   "api repos/"*" --jq"*) echo write ;;
   "api user "*) echo dev1 ;;
-  "issue view "*"--json state,title"*) echo -e "OPEN\t인계 시험 이슈" ;;
-  "issue view "*"--json title"*) echo "인계 시험 이슈" ;;
-  "issue view "*"--json assignees"*) [ -e "$D/noassignee" ] && echo "" || echo "dev2,dev3" ;;
-  "issue view "*"--json milestone"*) [ -e "$D/nomilestone" ] && echo "" || echo "배포-20261215" ;;
+  "issue view "*"--json state,title,assignees,milestone,body"*) [ -e "$D/failbody" ] && exit 1; echo "$3" >> "$D/views.log"
+    echo OPEN; echo "인계 시험 이슈"
+    [ -e "$D/noassignee" ] && echo "" || echo "dev2,dev3"
+    [ -e "$D/nomilestone" ] && echo "" || echo "배포-20261215"
+    cat "$D/body.md"; echo . ;;
   "issue view "*"--json body"*) [ -e "$D/failbody" ] && exit 1; cat "$D/body.md" ;;
   "issue comment "*) echo "$*" >> "$D/comments.log"; [ -e "$D/failcomment" ] && exit 1; exit 0 ;;
   *) echo "가짜 gh: 모르는 호출 $*" >&2; exit 1 ;;
@@ -49,6 +50,7 @@ FAKE
     first() { bash scripts/start.sh "$@" || return $?; cat "$F5"; }
     nextf() { bash scripts/start.sh next "$@" || return $?; cat "$W/handoff/wt/prompt-$1.txt"; }
     check "시작 — 첫 지시 파일 저장 · 짧은 지시 출력" 0 "이 파일을 읽고 그대로 따를 것: " "## 인계 블록" -- bash scripts/start.sh 5 validate --from abc12345
+    [ "$(grep -c . "$stub/views.log" 2>/dev/null)" = 1 ] && ok "(정상 #431) 시작 한 건에 이슈 조회(gh issue view) 1번" || bad "(#431) 이슈 조회가 1번이 아님" "$(cat "$stub/views.log" 2>&1)"
     OUT="$(cat "$F5" 2>&1)"
     printf '%s' "$OUT" | grep -qF "## 인계 블록 (자동 생성" && ok "첫 지시 파일에 인계 블록 (#208)" || bad "첫 지시 파일에 인계 블록 없음" "$OUT"
     for k in "이 이슈 브랜치(issue/5-validate)만" "지시된 단계: 수정 · 로컬 커밋 · push · dev PR · dev 머지 · qa PR · prod PR" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "qa · prod 머지"; do
