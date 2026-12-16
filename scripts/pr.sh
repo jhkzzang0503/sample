@@ -28,6 +28,7 @@
 #   릴리스(QAS · PROD)는 「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만 (지침 0장 · 3.10).
 # 「머지 후 브랜치 삭제」: conflict 임시 브랜치는 켬, 그 밖은 끔 (qa · prod 머지의 삭제 규칙은 review.sh 가 적용).
 #   --temp 는 시작 전에 그 conflict 브랜치가 어느 작업 폴더에 체크아웃돼 있는지 보고, 있으면 멈춰 되돌리는 명령을 안내 (#100)
+# 보고 틀 (#382): 끝나면(성공 · 도중 멈춤 모두 · --dry-run 제외) 원래 세션에 보낼 보고 틀을 출력 — HEAD 전체 SHA · PR · 검사 결과는 채워져 있고 「한 일」 · 「못 한 것」만 채워 보냄
 # 종료 코드: 0 성공 · 1 혼입 검사 · 보안 검사 · 빌드 · 머지 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
@@ -35,8 +36,8 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; exit 2
 fi
 
-die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; }
+die()  { R_WHY="$1"; printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
+usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0
 while [ $# -gt 0 ]; do
@@ -63,7 +64,39 @@ fi
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git 레포 안에서 실행하세요"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"
+
+# ---- 보고 틀 (#382) — 끝날 때(EXIT) 출력. qa+prod 가 부른 하위 실행은 PR_REPORT_OUT 파일에 자기 줄만 쓰고, 부른 쪽이 모아 한 번 출력 ----
+R_STAGE="본문 확인" R_WHY="" R_PR="" R_STATE="" R_CONF="" SHA="" MIXLINE="" SECLINE="" BUILDLINE="" TESTLINES=""
+report_rows() {   # report_rows <종료 코드>
+  local t="[$TGT]" l
+  echo "- $t PR: ${R_PR:+#$R_PR · $R_STATE}${R_PR:-없음}"
+  echo "- $t ${MIXLINE:-혼입 검사: 실행 전}"
+  echo "- $t ${SECLINE:-보안 검사: 실행 전}"
+  echo "- $t 충돌: ${R_CONF:-확인 전}"
+  [ -z "$BUILDLINE" ] || echo "- $t $BUILDLINE"
+  if [ -n "$TESTLINES" ]; then while IFS= read -r l; do echo "- $t $l"; done <<< "$TESTLINES"
+  else echo "- $t 스크립트 시험: 이 실행에서 돌리지 않음"; fi
+  [ "$1" = 0 ] || echo "- $t 멈춘 단계: $R_STAGE — ${R_WHY:-위 오류 출력 참고} (종료 코드 $1)"
+}
+report() {   # report <종료 코드>
+  [ "$DRY" = 0 ] || return 0
+  if [ -n "${PR_REPORT_OUT:-}" ]; then report_rows "$1" > "$PR_REPORT_OUT"; return 0; fi
+  local head="${SHA:-$(git rev-parse --verify --quiet "origin/${T:-$B}")}"
+  echo
+  echo "---- 원래 세션에 보낼 보고 (「한 일」 · 「못 한 것」만 채워 그대로 보냄 · 지침 3.16) ----"
+  echo "#$N 보고 — 대상 $TGT · $([ "$1" = 0 ] && echo 완료 || echo 멈춤)"
+  echo "- HEAD: ${head:-확인 못 함} (origin/${T:-$B})"
+  if [ "$TGT" = qa+prod ]; then
+    cat "$TMP/rep.qa" "$TMP/rep.prod" 2>/dev/null
+    [ "$1" = 0 ] || echo "- 멈춘 단계: $R_STAGE — ${R_WHY:-위 오류 출력 참고} (종료 코드 $1)"
+  else report_rows "$1"; fi
+  echo "한 일:"
+  echo "못 한 것:"
+  echo "사람이 할 일: 원래 세션의 지시 대기"
+  echo "----"
+}
+trap 'rc=$?; report "$rc"; rm -rf "$TMP"' EXIT
 
 # 스크립트 시험 줄 (#334) — scripts/ 를 바꾼 AI 도구 변경이면 tool-tests.sh 가 이슈 브랜치와 기준(prod)에서 직접 돌려 만든다. 결과는 TESTLINES.
 #   TOOL_TEST_LINES 가 있으면(qa+prod 가 하위 실행에 넘김 · 시험용) 그대로 쓴다 — 어차피 gh-lib.sh tool_tests_ok 의 형식 · 새 실패 0 판정을 받는다.
@@ -80,23 +113,28 @@ tool_test_lines() {   # tool_test_lines <이슈 브랜치>
 # ---- 이슈 본문 확인 (#381) — 이슈 세션이 읽은 뒤 본문이 바뀌었으면 PR 을 만들지 않는다 (dev · qa · prod · qa+prod · --dry-run 에서도) ----
 # gh 가 없거나 로그인 전이면 body_check 가 「확인하지 못함」 경고 후 진행 (PR 생성 단계가 어차피 막는다)
 ( . "$HERE/gh-lib.sh" >/dev/null 2>&1; type body_check >/dev/null 2>&1 || exit 0; body_check "$N" ) || {
+  R_WHY="이슈 본문이 바뀜 — 다시 읽고 start.sh ack $N"
   echo "이슈 본문이 바뀜 — PR 을 만들지 않고 멈춤. 다시 읽고(gh issue view $N) 맞춘 뒤 기준 갱신(bash scripts/start.sh ack $N) 후 다시 실행 (지침 3.16)" >&2; exit 1; }
 
 # ---- qa+prod (#327) — AI 도구 변경만: qa PR · prod PR 을 차례로 올린다 (각각 이 스크립트를 qa · prod 대상으로 다시 실행) ----
 if [ "$TGT" = qa+prod ]; then
+  R_STAGE="qa+prod 확인"
   [ -z "$T" ] || die "qa+prod 에는 --temp 를 쓰지 않습니다 (충돌 임시 브랜치는 qa 대상으로 따로 — 지침 3.15)"
   # shellcheck disable=SC1091
   . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
   case "$B" in issue/*) ;; *) die "qa+prod 는 이슈 브랜치(issue/…)만 — $B" ;; esac
   git rev-parse --verify --quiet "origin/$B" >/dev/null || die "origin/$B 를 찾을 수 없습니다 (push 먼저)"
   if ! is_tool_only "$B" "${BASE:-origin/prod}"; then
+    R_WHY="qa+prod 를 쓸 수 없음 — $TOOL_WHY"
     echo "qa+prod 를 쓸 수 없음 — $TOOL_WHY (일반 이슈는 qa → QAS → prod 순서: 지침 3.4 · 3.7)" >&2; exit 1
   fi
   echo "AI 도구 변경 — qa · prod PR 을 함께 올림 (QAS · PROD 릴리스 없음 · 승인은 카드 한 장 · 지침 3.4-7)"
-  tool_test_lines "$B"; export TOOL_TEST_LINES="$TESTLINES"
+  R_STAGE="스크립트 시험"; tool_test_lines "$B"; export TOOL_TEST_LINES="$TESTLINES"
   SUBA=(); [ "$DRY" = 0 ] || SUBA+=(--dry-run); [ -z "$BASE" ] || SUBA+=(--base "$BASE"); [ -z "$TITLE" ] || SUBA+=(--title "$TITLE")
-  PR_NO_NEXT=1 bash "$0" "$B" "$N" qa "${SUBA[@]+"${SUBA[@]}"}" || { echo "qa PR 단계 실패 — prod PR 은 올리지 않음" >&2; exit 1; }
-  PR_NO_NEXT=1 bash "$0" "$B" "$N" prod "${SUBA[@]+"${SUBA[@]}"}" || { echo "prod PR 단계 실패 — qa PR 은 이미 올라감 (원인 해결 뒤 같은 명령을 다시 실행하면 열린 PR 은 그대로 씀)" >&2; exit 1; }
+  R_STAGE="qa PR"
+  PR_REPORT_OUT="$TMP/rep.qa" PR_NO_NEXT=1 bash "$0" "$B" "$N" qa "${SUBA[@]+"${SUBA[@]}"}" || { R_WHY="qa PR 단계 실패 — prod PR 은 올리지 않음"; echo "qa PR 단계 실패 — prod PR 은 올리지 않음" >&2; exit 1; }
+  R_STAGE="prod PR"
+  PR_REPORT_OUT="$TMP/rep.prod" PR_NO_NEXT=1 bash "$0" "$B" "$N" prod "${SUBA[@]+"${SUBA[@]}"}" || { R_WHY="prod PR 단계 실패 — qa PR 은 이미 올라감"; echo "prod PR 단계 실패 — qa PR 은 이미 올라감 (원인 해결 뒤 같은 명령을 다시 실행하면 열린 PR 은 그대로 씀)" >&2; exit 1; }
   [ "$DRY" = 1 ] && exit 0
   echo "다음: qa PR · prod PR 을 올림 — 릴리스 담당(maintain)이면 「PR 브리핑」 카드 한 장(qa + prod)에서 사람이 고른 것만 review.sh approve qa+prod (AI 가 고르지 않음 · 지침 3.10) · 개발자면 PR 요청까지"
   echo "QAS · PROD 릴리스는 만들지 않음 — 완료는 prod 머지 뒤 issues.sh tool-done $N (지침 3.14-7)"
@@ -105,27 +143,30 @@ fi
 
 # ---- 0. 충돌 임시 브랜치가 작업 폴더에 체크아웃돼 있으면 멈춤 (#100 — 머지의 브랜치 삭제가 그 폴더를 지움 · --dry-run 에서도) ----
 if [ -n "$T" ]; then
+  R_STAGE="작업 폴더 확인"
   # shellcheck disable=SC1091
   . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
-  gh_wt_guard check "$T" "$B" || exit 1
+  gh_wt_guard check "$T" "$B" || { R_WHY="$T 가 작업 폴더에 체크아웃돼 있음"; exit 1; }
 fi
 
 # ---- 1. 혼입 검사 ----
 CM=("$B" "$N"); [ -z "$BASE" ] || CM+=(--base "$BASE"); [ -z "$T" ] || CM+=(--temp "$T" --target "$TGT")
+R_STAGE="혼입 검사"
 bash "$HERE/check-mix.sh" "${CM[@]}" | tee "$TMP/mix.txt"; rc="${PIPESTATUS[0]}"
-case "$rc" in 0) ;; 1) exit 1 ;; *) die "혼입 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
+case "$rc" in 0) ;; 1) MIXLINE="$(tail -1 "$TMP/mix.txt")"; R_WHY="혼입 검사 실패"; exit 1 ;; *) die "혼입 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
 MIXLINE="$(tail -1 "$TMP/mix.txt")"
 SRC="${T:-$B}"
 SHA="$(git rev-parse "origin/$SRC")" || die "origin/$SRC 를 찾을 수 없습니다"
 
 # ---- 1-2. 보안 검사 (이슈 브랜치의 추가된 줄만 · 임시 브랜치는 dev · qa 내용이 섞여 이슈 브랜치로 본다) ----
+R_STAGE="보안 검사"
 CS="$HERE/check-security.sh"
 if [ ! -f "$CS" ] && git cat-file -e "origin/$B:scripts/check-security.sh" 2>/dev/null; then
   CS="$TMP/check-security.sh"; git show "origin/$B:scripts/check-security.sh" > "$CS"
 fi
 if [ -f "$CS" ]; then
   NO_FETCH=1 bash "$CS" "$B" --base "${BASE:-origin/prod}" | tee "$TMP/sec.txt"; rc="${PIPESTATUS[0]}"
-  case "$rc" in 0) ;; 1) echo "보안 검사 실패 — PR 을 만들지 않고 보고 (docs/secure-coding.md)" >&2; exit 1 ;;
+  case "$rc" in 0) ;; 1) SECLINE="$(tail -1 "$TMP/sec.txt")"; R_WHY="보안 검사 실패"; echo "보안 검사 실패 — PR 을 만들지 않고 보고 (docs/secure-coding.md)" >&2; exit 1 ;;
     *) die "보안 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
   SECLINE="$(tail -1 "$TMP/sec.txt")"
 else
@@ -146,16 +187,19 @@ COMMITS="$(git log --no-merges --format='- %s' "${BASE:-origin/prod}..origin/$B"
 
 # ---- 3-1. dev · qa PR 사전 충돌 확인 (PR 을 만들기 전 · 실제로 머지하지 않음 · 충돌이 없으면 멈추지 않음 — 지침 3.15) ----
 # 이슈 브랜치로 직접 PR 하는 경우만(--temp 는 이미 대상을 머지한 브랜치). git 2.38 이상(merge-tree --write-tree).
+[ -z "$T" ] || R_CONF="사전 확인 생략 (충돌 해결 임시 브랜치)"
 if [ "$TGT" != prod ] && [ -z "$T" ]; then
+  R_STAGE="충돌 사전 확인"
   gv="$(git --version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')"; read -r gmaj gmin <<< "$gv"
   if [ "${gmaj:-0}" -lt 2 ] || { [ "${gmaj:-0}" = 2 ] && [ "${gmin:-0}" -lt 38 ]; }; then
     echo "Git 2.38 이상으로 올려야 함 (지금 $(git --version)) — 충돌 사전 확인을 못 해 PR 을 만들지 않고 멈춤" >&2; exit 2
   fi
   if mt="$(git merge-tree --write-tree --name-only "origin/$TGT" "origin/$SRC" 2>&1)"; then
-    echo "충돌 사전 확인: 없음 (origin/$TGT)"
+    R_CONF="없음 (origin/$TGT)"; echo "충돌 사전 확인: 없음 (origin/$TGT)"
   else
     mrc=$?
     if [ "$mrc" = 1 ]; then
+      R_CONF="origin/$TGT 와 충돌"; R_WHY="origin/$TGT 와 충돌 — 충돌 파일: $(printf '%s\n' "$mt" | sed -n '2,$p' | sed '/^$/,$d' | tr '\n' ' ')"
       echo "충돌 사전 확인: origin/$TGT 와 충돌 — 이슈 브랜치 PR 을 만들지 않음" >&2
       printf '%s\n' "$mt" | sed -n '2,$p' | sed '/^$/,$d' | sed 's/^/  충돌 파일: /' >&2
       if git merge-tree --write-tree origin/prod "origin/$SRC" >/dev/null 2>&1; then
@@ -175,6 +219,7 @@ fi
 # ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않는다 → 지침 3.15-5 「prod 충돌 처리 순서」
 # ③ (GitHub 연결 뒤) 함께 열린 다른 prod PR 이 먼저 머지되면 충돌하는지 — 경고만 (#92)
 if [ "$TGT" = prod ]; then
+  R_STAGE="prod 사전 확인"
   case "$B" in
     issue/*)
       # AI 도구 변경(#327 · 지침 3.4-7)은 릴리스 없이 반영 — 최신 QAS 포함 확인만 건너뛴다 (혼입 · 보안 검사 · 충돌 모의 머지는 그대로)
@@ -183,21 +228,22 @@ if [ "$TGT" = prod ]; then
         echo "prod 사전 확인: AI 도구 변경 — 최신 QAS 포함 확인 생략 (파일이 모두 AGENTS.md · README.md · docs · scripts · 지침 3.4-7)"
       else
       LASTQ="$(git ls-remote --tags --refs origin 'refs/tags/QAS-*' | sed 's#.*refs/tags/##' | grep -E '^QAS-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
-      [ -n "$LASTQ" ] || { echo "원격에 QAS- 태그가 없습니다 — 검수 릴리스 먼저" >&2; exit 1; }
+      [ -n "$LASTQ" ] || { R_WHY="원격에 QAS- 태그가 없음"; echo "원격에 QAS- 태그가 없습니다 — 검수 릴리스 먼저" >&2; exit 1; }
       git fetch --quiet origin "refs/tags/$LASTQ:refs/tags/$LASTQ" 2>/dev/null || git rev-parse --verify --quiet "refs/tags/$LASTQ" >/dev/null \
         || die "태그 $LASTQ 를 가져오지 못했습니다"
       git merge-base --is-ancestor "origin/$B" "$LASTQ" \
-        || { echo "origin/$B 가 최신 검수 $LASTQ 에 들어 있지 않습니다 — qa 반영 · QAS 릴리스 먼저" >&2; exit 1; }
+        || { R_WHY="origin/$B 가 최신 검수 $LASTQ 에 없음"; echo "origin/$B 가 최신 검수 $LASTQ 에 들어 있지 않습니다 — qa 반영 · QAS 릴리스 먼저" >&2; exit 1; }
       echo "prod 사전 확인: 최신 검수 $LASTQ 에 포함"
       fi ;;
     *) echo "prod 사전 확인: 최신 QAS 포함 확인 생략 ($B — 이슈 브랜치 아님)" ;;
   esac
   if mt="$(git merge-tree --write-tree --name-only origin/prod "origin/$SRC" 2>&1)"; then
-    echo "prod 사전 확인: origin/prod 와 충돌 없음 (모의 머지)"
+    R_CONF="없음 (origin/prod 모의 머지)"; echo "prod 사전 확인: origin/prod 와 충돌 없음 (모의 머지)"
   else
     mrc=$?
     if [ "$mrc" = 1 ]; then
       printf '%s\n' "$mt" | sed -n '2,$p' | sed '/^$/,$d' | sed 's/^/  충돌 파일: /' >&2
+      R_CONF="origin/prod 와 충돌"; R_WHY="origin/prod 와 충돌"
       echo "origin/prod 와 충돌 — PR 을 만들지 않고 멈춤. 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod PR (지침 3.15-5)" >&2; exit 1
     fi
     printf '%s\n' "$mt" | head -5 >&2; die "충돌 모의 머지를 실행하지 못했습니다 (git merge-tree · 종료 코드 $mrc)"
@@ -205,6 +251,7 @@ if [ "$TGT" = prod ]; then
 fi
 
 # 스크립트 시험 줄 (#334) — 사전 확인(충돌 · 최신 QAS)을 다 통과한 뒤에 돌린다 (qa+prod 는 위에서 한 번 돌려 TOOL_TEST_LINES 로 넘김)
+R_STAGE="스크립트 시험"
 TESTLINES=""; { [ "$TGT" = prod ] || [ -n "${TOOL_TEST_LINES:-}" ]; } && case "$B" in issue/*) tool_test_lines "$B" ;; esac
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
 DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${TESTLINES:+$'\n'$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
@@ -217,6 +264,7 @@ fi
 
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
+R_STAGE="PR 생성"
 gh_auth_check || exit 2
 gh_need_perm write "PR 생성" || exit 2
 [ -n "$TITLE" ] || TITLE="$(gh_ issue view "$N" --json title --jq .title)" || die "이슈 #$N 제목을 읽지 못했습니다"
@@ -239,17 +287,21 @@ fi
 PRN="$(gh_ pr list --head "$SRC" --base "$TGT" --state open --json number --jq '.[0].number // empty')"
 if [ -n "$PRN" ]; then
   echo "열린 PR 이 이미 있음: #$PRN (새로 만들지 않음)"
+  R_STATE="열림(이미 있던 PR) · 머지 전"
 else
   printf '%s\n' "$DESC" > "$TMP/body.md"
   DRAFT=(); [ "$TGT" = qa ] && DRAFT=(--draft)   # qa 는 머지 결과 빌드가 통과할 때까지 초안
   URL="$(gh_ pr create "${DRAFT[@]}" --head "$SRC" --base "$TGT" --title "#$N $TITLE → $TGT" --body-file "$TMP/body.md")" || die "PR 을 만들지 못했습니다"
   PRN="${URL##*/}"; echo "PR #$PRN 생성: $SRC → $TGT"
+  R_STATE="열림 · 머지 전"; [ "$TGT" != qa ] || R_STATE="초안 · 머지 전"
 fi
+R_PR="$PRN"
 echo "$(gh_ pr view "$PRN" --json url --jq .url)"
 
 # GitHub 판정 확인 (#286) — 사전 확인(merge-tree)은 깨끗한데 GitHub 가 CONFLICTING 이면 바로 알린다(qa · prod 사이 공통 조상이 여럿일 때 어긋남)
 # qa 는 아래 빌드 확인 단계가 같은 판정을 보므로 건너뜀. 맞으면(MERGEABLE) 출력 없음 · 늦으면 잠깐 기다려 다시 묻고 · 끝내 모르면 「판정 못 함」.
 if [ "$TGT" != qa ]; then
+  R_STAGE="GitHub 판정"
   mg=""
   for _ in $(seq 1 "${PR_JUDGE_TRIES:-10}"); do
     mg="$(gh_ pr view "$PRN" --json mergeable --jq .mergeable 2>/dev/null)"
@@ -258,6 +310,7 @@ if [ "$TGT" != qa ]; then
   case "$mg" in
     MERGEABLE) ;;
     CONFLICTING)
+      R_CONF="GitHub 판정 충돌 (사전 확인은 없음)"; R_WHY="PR #$PRN GitHub 판정 충돌"
       note "PR #$PRN ($SRC → $TGT) GitHub 판정: 충돌 — 사전 확인과 다름 · PR 은 그대로 둠"
       echo "GitHub 판정: PR #$PRN 이 $TGT 와 충돌(CONFLICTING) — 사전 확인(git merge-tree)은 충돌 없음이었으나 GitHub 는 충돌로 봄(공통 조상이 여럿일 때 어긋날 수 있음). PR 은 그대로 두고 멈춤" >&2
       if [ "$TGT" = prod ]; then
@@ -271,9 +324,11 @@ if [ "$TGT" != qa ]; then
 fi
 
 if [ "$TGT" = qa ]; then
+  R_STAGE="빌드 확인"
   mg=""
   for _ in $(seq 1 30); do mg="$(gh_ pr view "$PRN" --json mergeable --jq .mergeable)"; [ "$mg" = UNKNOWN ] || [ -z "$mg" ] || break; sleep 2; done
   if [ "$mg" = CONFLICTING ]; then
+    R_CONF="origin/qa 와 충돌"; R_WHY="qa 와 충돌"
     note "PR #$PRN ($SRC → qa) 초안 · qa 와 충돌 — conflict/$N-qa 임시 브랜치로 (지침 3.15)"
     echo "빌드 확인: qa 와 충돌 — PR 은 초안으로 둠 · conflict/$N-qa 임시 브랜치로" >&2; exit 1
   fi
@@ -283,9 +338,10 @@ if [ "$TGT" = qa ]; then
     BUILDLINE="빌드 확인: qa 머지 결과 · $(tail -1 "$TMP/build.log" | sed 's/^검사 결과: //')"; echo "$BUILDLINE"
     printf '%s\n- %s\n' "$DESC" "$BUILDLINE" > "$TMP/body.md"
     gh_ pr edit "$PRN" --body-file "$TMP/body.md" >/dev/null || echo "주의: PR 본문 갱신 실패" >&2
-    gh_ pr ready "$PRN" >/dev/null || echo "주의: 초안 해제 실패" >&2
+    if gh_ pr ready "$PRN" >/dev/null; then R_STATE="열림 · 머지 전"; else echo "주의: 초안 해제 실패" >&2; fi
   else
     tail -30 "$TMP/build.log" >&2
+    BUILDLINE="빌드 확인: qa 머지 결과 실패"; R_WHY="qa 머지 결과 빌드 실패"
     note "PR #$PRN ($SRC → qa) 초안 · qa 머지 결과 빌드 실패 — 보고하고 멈춤"
     echo "빌드 확인: qa 머지 결과 실패 — PR 은 초안으로 두고 보고" >&2; exit 1
   fi
@@ -315,6 +371,7 @@ if [ "$MERGE" != 1 ]; then
 fi
 
 # ---- 4. 머지 ----
+R_STAGE="머지"
 st=""
 for _ in $(seq 1 15); do
   st="$(gh_ pr view "$PRN" --json mergeable --jq .mergeable)"
@@ -322,12 +379,14 @@ for _ in $(seq 1 15); do
 done
 if [ "$st" != MERGEABLE ]; then
   note "PR #$PRN ($SRC → $TGT) 생성 · 머지 못 함 (상태 $st)"
+  R_WHY="머지할 수 없는 상태: $st"
   echo "머지할 수 없는 상태: $st — 보고하고 멈춤 (충돌이면 conflict/ 임시 브랜치로)" >&2; exit 1
 fi
 DEL=(); [ "$REMOVE" = 1 ] && DEL=(--delete-branch)
 # sha 고정 — 확인 뒤 들어온 커밋은 머지하지 않는다
 gh_merge_msg "$PRN" "$TGT" "$N"
-gh_ pr merge "$PRN" --merge --match-head-commit "$SHA" "${GH_MERGE_MSG[@]}" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" || { cat "$TMP/merge.err" >&2; echo "머지 실패 — 보고하고 멈춤" >&2; exit 1; }
+gh_ pr merge "$PRN" --merge --match-head-commit "$SHA" "${GH_MERGE_MSG[@]}" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" || { R_WHY="머지 실패: $(head -1 "$TMP/merge.err")"; cat "$TMP/merge.err" >&2; echo "머지 실패 — 보고하고 멈춤" >&2; exit 1; }
 MC="$(gh_ pr view "$PRN" --json mergeCommit --jq '.mergeCommit.oid // empty')"
+R_STATE="머지 완료 (머지 커밋 ${MC:-확인 못 함})"
 note "PR #$PRN ($SRC → $TGT) 머지 완료 · 머지 커밋 ${MC:0:9}"$'\n'"$MIXLINE · $SECLINE${BUILDLINE:+ · $BUILDLINE}"
 echo "머지 완료: PR #$PRN → $TGT · 머지 커밋 ${MC:0:9}$([ "$REMOVE" = 1 ] && echo " · 소스 브랜치 $SRC 삭제")"

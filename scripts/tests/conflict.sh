@@ -84,6 +84,10 @@ GHEOF
     PRX=(env "PATH=$W/conflict/stub:$PATH" PR_JUDGE_TRIES=2 PR_JUDGE_SLEEP=0)
     check "GitHub 판정 충돌 없음 — 출력은 지금과 같음(판정 문구 없음 · 종료 0)" 0 "충돌 사전 확인: 없음" "GitHub 판정" -- "${PRX[@]}" bash scripts/pr.sh issue/12-z 12 dev
     check "사전 확인은 깨끗한데 GitHub 가 CONFLICTING — 알리고 멈춤 · 다음 할 일" 1 "GitHub 판정: PR #77 이 dev 와 충돌(CONFLICTING)" "" -- "${PRX[@]}" STUB_MG=CONFLICTING bash scripts/pr.sh issue/12-z 12 dev
+    # 보고 틀 (#382) — 성공 · 도중 멈춤 모두 HEAD 전체 SHA · PR · 검사 결과
+    check "pr.sh 보고 틀 — 실제 HEAD 전체 SHA" 0 "- HEAD: $(git rev-parse origin/issue/12-z) (origin/issue/12-z)" "" -- "${PRX[@]}" bash scripts/pr.sh issue/12-z 12 dev
+    printf '%s' "$OUT" | grep -qF -- "- [dev] PR: #77 · " && printf '%s' "$OUT" | grep -qF -- "- [dev] 충돌: 없음" && printf '%s' "$OUT" | grep -qF "사람이 할 일: 원래 세션의 지시 대기" && ok "pr.sh 보고 틀 — PR 번호 · 검사 결과" || bad "보고 틀에 PR · 검사 결과 없음" "$OUT"
+    check "pr.sh 보고 틀 — 도중에 멈추면 멈춘 단계 · 이유" 1 "멈춘 단계: GitHub 판정 — PR #77 GitHub 판정 충돌" "" -- "${PRX[@]}" STUB_MG=CONFLICTING bash scripts/pr.sh issue/12-z 12 dev
     check "GitHub 판정을 못 받으면 「판정 못 함」 · 사전 확인 결과로 계속(종료 0)" 0 "GitHub 판정: 못 함(UNKNOWN)" "" -- "${PRX[@]}" STUB_MG=UNKNOWN bash scripts/pr.sh issue/12-z 12 dev
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/conflict/pass"
   ) || { bad "충돌 해결 임시 브랜치"; return; }

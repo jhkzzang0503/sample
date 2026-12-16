@@ -84,6 +84,15 @@ FAKE
     rm -f "$stub/comments.log"
     check "next — (예외 #306) --note 없으면 댓글 없음" 0 "#5 이슈 세션 지시 — dev 반영" "" -- bash scripts/start.sh next 5 dev
     [ ! -e "$stub/comments.log" ] && ok "--note 없음 — 댓글 호출 없음" || bad "--note 없는데 댓글이 남음" "$(cat "$stub/comments.log")"
+    # 「원래 세션 확인」 첫 줄 (#382)
+    local today line; today="$(date +%F)"
+    msg1() { bash scripts/start.sh next 5 dev "$@" 2>/dev/null | awk 'f { print; exit } /^-{20,}$/ { f = 1 }'; }
+    line="$(msg1 --note "X" --by human)"
+    [ "$line" = "원래 세션 확인($today · 사람 확인 · 질문 창): X" ] && grep -qxF "$line" "$HF5" && ok "next --by human — 메시지 첫 줄 · 4장에 사람 확인 줄 (#382)" || bad "next --by human 첫 줄" "$line"
+    line="$(msg1 --note "X")"
+    [ "$line" = "원래 세션 확인($today): X" ] && grep -qxF "$line" "$HF5" && ok "next --note — --by 없으면 원래 세션 확인 줄 (#382)" || bad "next --note 첫 줄" "$line"
+    line="$(msg1)"
+    [ "$line" = "#5 이슈 세션 지시 — dev 반영 — dev PR · dev 머지 · qa PR" ] && ! grep -qF "원래 세션 확인(" <(sed -n '/^## 4\./,/^## 5\./p' "$HF5") && ok "next — --note 없으면 확인 줄 없음 (#382)" || bad "--note 없는데 첫 줄이 다름" "$line"
     bash scripts/start.sh next 5 close >/dev/null 2>&1   # 아래 #292 시험은 close 문구가 들어 있는 상태에서 시작
     # 예외 — 모르는 단계 · 작업지시서 없음 · 제목 못 찾음은 바꾸지 않고 멈춤
     check "next — (예외 #292) 모르는 단계는 거절" 2 "모르는 단계: zzz" "" -- bash scripts/start.sh next 5 zzz

@@ -10,11 +10,12 @@
 #   bash scripts/start.sh new <요약> --title "제목" --body-file <파일> --assignee <로그인|none> [--from <ID>]
 #                                                                             이슈를 만들고 시작 (본문은 3.1 형식)
 #   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
-#   bash scripts/start.sh next <번호> <단계> [--note "결정"]    작업지시서 3장(현재 상태) · 4장(다음 할 일)을 그 단계 고정 문구로 바꿔 쓰고,
+#   bash scripts/start.sh next <번호> <단계> [--note "범위" [--by human|origin]]    작업지시서 3장(현재 상태) · 4장(다음 할 일)을 그 단계 고정 문구로 바꿔 쓰고,
 #                   이슈 세션에 보낼 메시지를 출력한다 (#292 · 지침 3.16 「단계별 지시」). 보내기 · 세션 열기는 하지 않음 — 원래 세션이 그대로 보낸다
 #                   단계: plan-ok(계획 승인 → 수정 · 커밋 · push) · dev(dev PR · dev 머지 · qa PR) · prod-pr(qa 머지 뒤 prod PR 올리기)
 #                         · rework(재작업) · close(prod 머지 뒤 마무리 · 세션 닫기)
 #                   작업지시서가 없거나 3 · 4장 제목을 못 찾으면 바꾸지 않고 멈춤 · 같은 단계를 두 번 하면 같은 결과
+#                   --note 가 있으면 메시지 첫 줄과 4장 첫 줄에 「원래 세션 확인(오늘): <범위>」를 만들어 넣음 — 사람에게 물었으면 --by human (「· 사람 확인 · 질문 창」) · 기본 origin (#382)
 #   bash scripts/start.sh ack <번호>    이슈 본문을 다시 읽었음을 기록 — 지금 본문을 출력하고 그 해시를 기준으로 삼는다 (#381 · pr.sh 가 본문 바뀜으로 멈췄을 때)
 #                   본문 해시는 start · open --new 때 첫 지시에 넣은 본문으로, next 는 기록이 없을 때만 남긴다(바뀌었으면 기준은 그대로 두고 메시지에 안내).
 #                   기록 위치: <git 공용 폴더>/issue-body/<번호> (git 에 올라가지 않음)
@@ -40,9 +41,9 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; }
 
-N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM=""
+N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -52,6 +53,7 @@ while [ $# -gt 0 ]; do
     --no-open|--auto) die "$1 은 없앤 옵션입니다 — 스크립트는 창 · AI 도구를 열지 않고 첫 지시만 출력합니다 (지침 3.16)" ;;
     --dry-run) DRY=1; shift ;;
     --note) [ $# -ge 2 ] || die "--note 뒤에 결정 내용을 적으세요"; NOTE="$2"; shift 2 ;;
+    --by) [ $# -ge 2 ] || die "--by 뒤에 human · origin 중 하나를 적으세요"; BY="$2"; shift 2 ;;
     --title) [ $# -ge 2 ] || die "--title 뒤에 제목을 적으세요"; TITLE="$2"; shift 2 ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODY="$2"; shift 2 ;;
     --assignee) [ $# -ge 2 ] || die "--assignee 뒤에 담당자 로그인(없으면 none)을 적으세요"; ASSIGNEE="${2#@}"; shift 2 ;;
@@ -61,12 +63,14 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$FROM" ] || [[ "$FROM" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] || die "--from 은 원래 세션 ID(영문 · 숫자 · . _ : - · 4~128자)만: $FROM"
 MODE=start
-[ "$N" = next ] || [ -z "$NOTE" ] || die "--note 는 next 에만 씁니다"
+[ "$N" = next ] || [ -z "$NOTE$BY" ] || die "--note · --by 는 next 에만 씁니다"
+case "$BY" in ""|human|origin) ;; *) die "--by 는 human · origin 중 하나: $BY" ;; esac
 if [ "$N" = next ]; then
   [[ "$SLUG" =~ ^[0-9]+$ ]] || die "next 뒤에 이슈 번호를 적으세요: ${SLUG:-없음}"
   case "$STEP" in plan-ok|dev|prod-pr|rework|close) ;; "") die "next <번호> <단계> — 단계: plan-ok · dev · prod-pr · rework · close" ;; *) die "모르는 단계: $STEP (plan-ok · dev · prod-pr · rework · close)" ;; esac
   NOTE="$(printf '%s' "$NOTE" | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//')"
   [ "${#NOTE}" -le 400 ] || die "--note 는 400자 이하로 (지금 ${#NOTE}자)"
+  [ -z "$BY" ] || [ -n "$NOTE" ] || die "--by 는 --note 와 함께 씁니다"
   MODE=next; N="$SLUG"
 elif [ "$N" = ack ]; then
   [[ "$SLUG" =~ ^[0-9]+$ ]] || die "ack 뒤에 이슈 번호를 적으세요: ${SLUG:-없음}"
@@ -383,6 +387,13 @@ $QA3
 $CLOSE3" ;;
   esac
   if [ "$STEP" != rework ] && [ -n "$NOTE" ]; then S3="$S3"$'\n'"- 결정(원래 세션): $NOTE"; fi
+  # 「원래 세션 확인」 첫 줄 (#382 · 지침 3.16 「원래 세션의 확인」) — 손으로 쓰지 않고 여기서만 만든다
+  CONFIRM=""
+  if [ -n "$NOTE" ]; then
+    CTAG="$(date +%F)"; [ "$BY" != human ] || CTAG="$CTAG · 사람 확인 · 질문 창"
+    CONFIRM="원래 세션 확인($CTAG): $NOTE"
+    S4="$CONFIRM"$'\n'"$S4"
+  fi
   TMPHF="$HF.next.$$"
   S3="$S3" S4="$S4" awk '
     /^## / { skip = 0
@@ -405,6 +416,7 @@ $CLOSE3" ;;
   echo
   echo "이슈 세션에 보낼 메시지 (#$N · $T — 그대로 세션 간 메시지로 · 이 스크립트는 보내지 않음):"
   echo "------------------------------------------------------------"
+  [ -z "$CONFIRM" ] || echo "$CONFIRM"
   echo "#$N 이슈 세션 지시 — $T"
   [ -z "$BODYNOTE" ] || echo "$BODYNOTE"
   echo "아래 3장 · 4장이 이번 단계의 지시다. 4장 밖의 일은 하지 말고, 질문 · 보고는 원래 세션($FROMV)으로."
