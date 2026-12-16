@@ -38,6 +38,10 @@ t_release() {
   grep -q 'refs/tags/QAS-20261204-01$' <<< "$(git ls-remote --tags origin)" && ok "태그 QAS-20261204-01 이 원격에 있음" || bad "태그가 없음"
   grep -q "commit=$(git rev-parse origin/qa)" build/qas/build-info.txt && ok "빌드한 커밋 = 태그 커밋(qa 최신)" || bad "빌드 커밋이 다름"
   grep -q 'ref=QAS-20261204-01' build/qas/build-info.txt && ok "build-info 의 ref = 태그 이름" || bad "build-info ref 가 태그와 다름"
+  # 둘째 QAS — 직전 검수 뒤 새 커밋이 있는 이슈만 「이번 신규」 (#476)
+  echo '// more' >> frontend/src/main.ts; git commit -qam "#11 새 변경"; git push -q origin qa
+  check "QAS 포함 — 이번 신규 · qa 에만 있음(이전부터) 두 갈래" 0 "qa 에만 있음(이전부터): #7 #8 #9" "" -- bash scripts/release.sh QAS 20261205 --dry-run
+  check "QAS 포함 — 직전 검수 뒤 이슈만 신규" 0 "이번 신규: #11 " "이번 신규: #7" -- bash scripts/release.sh QAS 20261205 --dry-run
   # next-tag --commit: 빌드 뒤 qa 가 움직이면 태그하지 않음
   local old; old="$(git rev-parse origin/qa)"; git commit -q --allow-empty -m "#10 더"; git push -q origin qa
   check "빌드 뒤 qa 가 움직이면 태그하지 않음" 1 "움직였습니다" "" -- bash scripts/next-tag.sh QAS 20261205 --create --commit "$old" -m x
@@ -78,6 +82,8 @@ EOF
     echo a72 >> backend/src/main/java/A.java; git commit -qam "#72 앱 변경(범위 밖)"; git push -q origin prod
     printf '5\tissue/71-app\t%s\tMERGED\n' "$s71" > "$STUB_PRS"
     check "PROD — 앱 변경 이슈(#72)가 범위 밖이면 지금처럼 멈춤" 1 "범위 밖 이슈 #72" "" -- bash scripts/release.sh PROD 71 20261215 --dry-run
+    echo a74 >> backend/src/main/java/A.java; git commit -qam "#74 앱 변경(범위 밖)"; git push -q origin prod
+    check "PROD — 범위 밖을 모두 모아 다시 실행 명령 (#476)" 1 "다시 실행: bash scripts/release.sh PROD 71 72 74 20261215 --dry-run" "" -- bash scripts/release.sh PROD 71 20261215 --dry-run
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/rt/pass"
   ) || { bad "release PROD AI 도구 변경 시험"; return; }
   PASS="$(cat "$W/rt/pass")"
