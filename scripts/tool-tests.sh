@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/ 를 바꾼 AI 도구 변경의 스크립트 시험을 도구가 직접 돌려 PR 본문 줄을 만든다 (#334 · 지침 3.4-7 · 3.18).
-# 바꾼 스크립트를 부르는 묶음을 이슈 브랜치와 기준(prod) 각각에서 돌리고(레포 밖 임시 폴더에 내려받아 · 작업 폴더는 건드리지 않음),
+# 바꾼 스크립트를 부르는 묶음을 이슈 브랜치에서 먼저 돌리고, 실패가 있는 묶음만 기준(prod)에서도 돌린다 (#402 · 레포 밖 임시 폴더에 내려받아 · 작업 폴더는 건드리지 않음).
 # 묶음마다 한 줄을 출력한다 — 이 형식 하나만 prod 머지 조건으로 받는다(gh-lib.sh tool_tests_ok):
 #   스크립트 시험: <묶음> 통과 N · 실패 M · 새 실패 K (기준 prod <커밋>)
 # 통과 · 실패는 이슈 브랜치 쪽 · 새 실패 = 이슈 브랜치에서 실패했는데 기준에서는 실패하지 않은 사례(이름으로 비교).
@@ -88,48 +88,52 @@ cache_write() {   # cache_write <side> <묶음> — 실패해도 시험 결과�
   return 0
 }
 
-RUN=""
-for b in $BUNDLES; do
-  for side in branch base; do
+# 묶음 안에서 하위 셸이 센 합계는 실패가 있으면 사라지므로(결과 줄 신뢰 불가) ✅ · ❌ 줄을 직접 센다
+fails_of() { grep -E '^  ❌ ' "$1" | sed 's/^  ❌ //' | sort -u; }
+JOBS="${TOOL_TESTS_JOBS:-$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")}"
+run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>.<묶음>.pass · .fails 를 만든다 (저장해 둔 결과가 없는 것만 돌림)
+  local side="$1" b lg ref="$BASE" run="" what="기준 prod $BSHA · 실패한 묶음만"
+  shift
+  for b in "$@"; do
     if cache_read "$side" "$b"; then
       if [ "$side" = branch ]; then echo "(재사용) 이슈 브랜치 · $b — scripts 트리 ${IKEY:0:9}" >&2
       else echo "(재사용) 기준 · $b — prod $BSHA" >&2; fi
-    else RUN="$RUN $side:$b"; fi
+    else run="$run $b"; fi
   done
-done
-
-# 돌릴 것이 있는 쪽만 기준 · 이슈 브랜치를 레포 밖 폴더에 내려받아 각자의 test-scripts.sh 로 돌린다
-for side in base branch; do
-  case "$RUN" in *" $side:"*) ;; *) continue ;; esac
-  ref="$BASE"; [ "$side" = branch ] && ref="origin/$B"
+  [ -n "$run" ] || return 0
+  if [ "$side" = branch ]; then ref="origin/$B"; what="이슈 브랜치"; fi
+  # 레포 밖 폴더에 내려받아 그쪽의 test-scripts.sh 로 돌린다
   mkdir -p "$TMP/$side"
   git archive "$ref" | tar -x -C "$TMP/$side" || die "$ref 를 내려받지 못했습니다"
   [ -f "$TMP/$side/scripts/test-scripts.sh" ] || die "$ref 에 scripts/test-scripts.sh 가 없습니다"
-done
-[ -z "$RUN" ] || echo "스크립트 시험을 돌립니다 — 묶음:${BUNDLES% } · 기준 prod $BSHA · 이슈 브랜치와 기준 각각 (몇 분 걸릴 수 있음)" >&2
-JOBS="${TOOL_TESTS_JOBS:-$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")}"
-for r in $RUN; do
-  side="${r%%:*}" b="${r#*:}"
-  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done
-  ( cd "$TMP/$side" && bash scripts/test-scripts.sh "$b" > "$TMP/$side.$b.log" 2>&1; echo "$?" > "$TMP/$side.$b.rc" ) &
-done
-wait
+  echo "스크립트 시험을 돌립니다 — $what · 묶음:$run (몇 분 걸릴 수 있음)" >&2
+  for b in $run; do
+    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done
+    ( cd "$TMP/$side" && bash scripts/test-scripts.sh "$b" > "$TMP/$side.$b.log" 2>&1; echo "$?" > "$TMP/$side.$b.rc" ) &
+  done
+  wait
+  for b in $run; do
+    lg="$TMP/$side.$b.log"
+    if ! grep -qE '^  (✅|❌) ' "$lg" 2>/dev/null; then
+      echo "시험 실행 오류 — $side · $b 묶음 결과 줄이 없음:" >&2; tail -5 "$lg" 2>/dev/null | sed 's/^/  /' >&2; exit 2
+    fi
+    grep -cE '^  ✅ ' "$lg" > "$TMP/$side.$b.pass"
+    fails_of "$lg" > "$TMP/$side.$b.fails"
+    # 끝까지 돈 것(마지막 「결과:」 줄 · 종료 0 또는 1)만 저장 — 중간에 끊긴 실행을 통과로 재사용하지 않는다
+    if grep -q '^결과: ' "$lg" && grep -qx '[01]' "$TMP/$side.$b.rc" 2>/dev/null; then cache_write "$side" "$b"; fi
+  done
+}
 
-# 묶음 안에서 하위 셸이 센 합계는 실패가 있으면 사라지므로(결과 줄 신뢰 불가) ✅ · ❌ 줄을 직접 센다
-fails_of() { grep -E '^  ❌ ' "$1" | sed 's/^  ❌ //' | sort -u; }
-for r in $RUN; do
-  side="${r%%:*}" b="${r#*:}" lg="$TMP/${r%%:*}.${r#*:}.log"
-  if ! grep -qE '^  (✅|❌) ' "$lg" 2>/dev/null; then
-    echo "시험 실행 오류 — $side · $b 묶음 결과 줄이 없음:" >&2; tail -5 "$lg" 2>/dev/null | sed 's/^/  /' >&2; exit 2
-  fi
-  grep -cE '^  ✅ ' "$lg" > "$TMP/$side.$b.pass"
-  fails_of "$lg" > "$TMP/$side.$b.fails"
-  # 끝까지 돈 것(마지막 「결과:」 줄 · 종료 0 또는 1)만 저장 — 중간에 끊긴 실행을 통과로 재사용하지 않는다
-  if grep -q '^결과: ' "$lg" && grep -qx '[01]' "$TMP/$side.$b.rc" 2>/dev/null; then cache_write "$side" "$b"; fi
-done
+run_side branch $BUNDLES
+FAILED=""
+for b in $BUNDLES; do [ ! -s "$TMP/branch.$b.fails" ] || FAILED="$FAILED $b"; done
+# 이슈 브랜치에서 모두 통과하면 기준 결과는 판정에 쓰이지 않으므로 기준은 돌리지 않는다
+[ -z "$FAILED" ] || run_side base $FAILED
+
 for b in $BUNDLES; do
   pass="$(cat "$TMP/branch.$b.pass")"
-  cp "$TMP/branch.$b.fails" "$TMP/bf"; cp "$TMP/base.$b.fails" "$TMP/pf"
+  cp "$TMP/branch.$b.fails" "$TMP/bf"; : > "$TMP/pf"
+  [ ! -s "$TMP/bf" ] || cp "$TMP/base.$b.fails" "$TMP/pf"
   nf="$(grep -c . "$TMP/bf")"
   newf="$(grep -vxFf "$TMP/pf" "$TMP/bf" || true)"; nn="$(printf '%s' "$newf" | grep -c . || true)"
   echo "스크립트 시험: $b 통과 $pass · 실패 $nf · 새 실패 $nn (기준 prod $BSHA)"
