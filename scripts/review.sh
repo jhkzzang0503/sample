@@ -559,7 +559,14 @@ if [ "$CMD" = brief ]; then
       if [ "$t" = prod ] && [ -n "$LASTQ" ] && [ "${head#issue/}" != "$head" ]; then
         git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null
         if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then add_chk "❔ 최신 검수 포함 여부 확인 못 함 (커밋을 가져오지 못함)"; warn=1
-        elif ! git merge-base --is-ancestor "$sha" "$LASTQ" 2>/dev/null; then add_chk "❌ 최신 검수 $LASTQ 에 없음 — 검수 먼저"; bad=1; fi
+        elif ! git merge-base --is-ancestor "$sha" "$LASTQ" 2>/dev/null; then
+          # AI 도구 변경이고 qa 를 거쳤으면(임시 PR 을 따로 머지한 뒤 등) QAS 확인 생략 (#496 · 지침 3.4-7) — 시험 줄 조건은 그대로
+          git fetch --quiet origin qa 2>/dev/null || true
+          if [ "$local_ok" = 1 ] && is_tool_only_ref "$sha" origin/prod && git merge-base --is-ancestor "$sha" origin/qa 2>/dev/null; then
+            add_chk "AI 도구 변경 · qa 반영됨 — QAS 포함 확인 생략 (지침 3.4-7)"
+            if [ "$f_scr" = 1 ] && ! tool_tests_ok "- ${tests// ¦ /$'\n'- }"; then add_chk "❌ scripts/ 를 바꿨는데 스크립트 시험이 형식 · 새 실패 0 이 아님${TOOL_TESTS_WHY:+ ($TOOL_TESTS_WHY)} — prod 머지 조건(지침 3.18)"; bad=1; fi
+          else add_chk "❌ 최신 검수 $LASTQ 에 없음 — 검수 먼저"; bad=1; fi
+        fi
       fi
       # AI 도구 변경 짝 (#327) — qa 카드 한 장에 prod PR 도 묶는다 (prod PR 의 충돌 · 검사 · 시험 결과까지 이 카드의 의견에 반영). 일반 이슈는 PP 가 비어 그대로.
       PP=""; tl="$t"; apline="$t · PR #$n · HEAD $sha"

@@ -323,6 +323,16 @@ STUBEOF
     { pr_kv qa 43 conflict/61-qa "$st" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
     check "카드 — (#496) 다른 이슈의 임시 PR 은 짝 아님" 0 "승인 대상 prod · PR #44 · HEAD $sd" "qa+prod" -- bash scripts/review.sh brief --dialog questions
     # approve — 승인용 가짜 gh (PR 43 = 임시 · 44 = 이슈 브랜치)
+    # 임시 PR 을 따로 머지한 뒤 — qa PR 없이 prod PR 만 (최신 QAS 는 이슈 커밋이 없는 태그)
+    git tag QAS-20261201-01 origin/prod && git push -q origin QAS-20261201-01 2>/dev/null
+    pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md > "$STUB_PRS"
+    check "카드 — (#496) qa 에 없는 도구 변경 prod PR 은 지금처럼 「검수 먼저」" 0 "최신 검수 QAS-20261201-01 에 없음" "QAS 포함 확인 생략" -- bash scripts/review.sh brief
+    git push -q origin "$st":qa 2>/dev/null || { bad "qa 반영 준비 실패"; exit 1; }
+    check "카드 — (#496) qa 에 들어간 도구 변경 prod PR 은 QAS 확인 생략" 0 "QAS 포함 확인 생략" "에 없음 — 검수 먼저" -- bash scripts/review.sh brief
+    ss="$(git rev-parse origin/issue/61-scr)"
+    pr_kv prod 44 issue/61-scr "$ss" "" scripts/x.sh > "$STUB_PRS"
+    git checkout -q -B tmp-scr origin/qa && git merge -q --no-ff -m "#61 qa" "$ss" && git push -q origin tmp-scr:qa 2>/dev/null; git checkout -q qa
+    check "카드 — (#496) QAS 확인을 생략해도 scripts/ 는 시험 줄이 없으면 🔴" 0 "스크립트 시험이 형식 · 새 실패 0 이 아님" "에 없음 — 검수 먼저" -- bash scripts/review.sh brief
     cp "$W/tc/gh-approve" "$stub/gh"
     mkdir -p "$stub/t"; cp "$stub/gh" "$stub/t/gh.real"
     cat > "$stub/t/gh" <<'STUBEOF'
