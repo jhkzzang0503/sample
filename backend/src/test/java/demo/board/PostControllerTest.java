@@ -1,5 +1,6 @@
 package demo.board;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -166,8 +167,7 @@ class PostControllerTest {
     void 앞뒤_공백은_지운_뒤_센다() throws Exception {
         mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("  " + "a".repeat(100) + "  ")))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.title").value("a".repeat(100)));
-        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("  " + "a".repeat(101) + "  ")))
+                .andExpect(jsonPath("$.title").value("a".repeat(100)));        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("  " + "a".repeat(101) + "  ")))
                 .andExpect(status().isBadRequest());
     }
 
@@ -177,5 +177,26 @@ class PostControllerTest {
                 .andExpect(status().isCreated());
         mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("😀".repeat(101))))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 없는_글_조회는_404와_안내_문구() throws Exception {
+        mvc.perform(get("/api/posts/999999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("글이 없습니다"));
+    }
+
+    @Test
+    void 없는_글_삭제는_404와_안내_문구() throws Exception {
+        mvc.perform(delete("/api/posts/999999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("글이 없습니다"));
+    }
+
+    @Test
+    void page가_음수면_400과_안내_문구() throws Exception {
+        mvc.perform(get("/api/posts").param("page", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("page 는 0 이상이어야 합니다"));
     }
 }
