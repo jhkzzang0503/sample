@@ -32,7 +32,7 @@ done
 [ -n "$B" ] || die "이슈 브랜치가 필요합니다"
 git rev-parse --verify --quiet "origin/$B" >/dev/null || die "origin/$B 를 찾을 수 없습니다 (push 먼저)"
 git rev-parse --verify --quiet "$BASE" >/dev/null || die "기준 $BASE 를 찾을 수 없습니다"
-ALL="judge check release brief wiki issues conflict handoff thread runner"
+ALL="judge check release brief wiki issues conflict handoff thread runner guide"
 
 # 바꾼 스크립트(scripts/ 아래 경로) → 부르는 묶음 (test-scripts.sh 가 그 스크립트를 부르는 묶음 · 지침 3.18). 새 스크립트는 여기에 더한다.
 bundles_for() {
@@ -50,6 +50,7 @@ bundles_for() {
     thread.sh) echo "thread" ;;
     tool-tests.sh) echo "brief" ;;
     wsl-run.sh) echo "runner" ;;
+    guide-check.sh) echo "guide" ;;
     test-scripts.sh|tests/common.sh) echo "$ALL" ;;
     tests/*.sh) local t="${1#tests/}"; echo "${t%.sh}" ;;   # 묶음 파일 → 그 묶음
     *) echo "judge" ;;   # sh.cmd · use-tools.sh 처럼 시험이 부르지 않는 파일 — 가장 가벼운 묶음으로 시험 도구가 도는지만 본다
