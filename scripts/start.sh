@@ -263,7 +263,7 @@ build_handoff() {
   git rev-parse --verify --quiet "origin/$br" >/dev/null 2>&1 && stg="작업 중 (브랜치 있음)"
   for b in dev qa prod; do
     git rev-parse --verify --quiet "origin/$b" >/dev/null 2>&1 || continue
-    git log --no-merges --format=%s "origin/$b" 2>/dev/null | grep "^#$n " >/dev/null && stg="$b 반영"
+    grep "^#$n " <<< "$(git log --no-merges --format=%s "origin/$b" 2>/dev/null)" >/dev/null && stg="$b 반영"
   done
   changed="$(git rev-list --count "origin/prod..origin/$br" 2>/dev/null || echo 0)"
   if [ -f "$HERE/issues.sh" ]; then
