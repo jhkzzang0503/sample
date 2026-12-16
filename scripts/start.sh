@@ -176,15 +176,43 @@ FROMV="${FROM:-<원래 세션 ID — 이 지시를 주는 세션이 채움>}"
 #   handoff_block <이슈 번호> <이슈 브랜치> → 블록 텍스트 (GitHub 조회 · issues.sh 가 안 되면 해당 항목만 「확인하지 못함」 · 멈추지 않음)
 #   겹치는 열린 이슈: 이슈 브랜치에 이미 변경이 있으면 그 변경 파일로, 아직 없으면(시작 때) 이슈 본문에 적힌 레포 파일 경로로 issues.sh overlap
 ISSUE_BODY=""
-gh_ready() { type gh_ >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1 || return 1; gh_auth_check >/dev/null 2>&1; }
-handoff_block() {
+# 로그인 확인 · 이슈 조회는 실행당 한 번 (#431) — 결과를 전역에 둔다. $( ) 안에서 부르면 남지 않으므로 먼저 부모 셸에서 부른다.
+GH_OK=0
+gh_ready() {
+  [ "$GH_OK" = 1 ] && return 0
+  type gh_ >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1 || return 1
+  gh_auth_check >/dev/null 2>&1 && GH_OK=1
+}
+I_N="" I_STATE="" I_TITLE="" I_AS="" I_MS="" HB="" HB_KEY=""
+# load_issue <번호> — 상태 · 제목 · 담당자 · 마일스톤 · 본문을 gh issue view 한 번으로. 실패하면 1 (값은 비움)
+load_issue() {
+  [ "$I_N" = "$1" ] && return 0
+  local out nl=$'\n'
+  I_STATE="" I_TITLE="" I_AS="" I_MS="" ISSUE_BODY=""
+  # 마지막 "." 은 $( ) 가 끝 빈 줄(마일스톤 없음 · 본문 없음)을 지우지 않게 하는 표시
+  out="$(gh_ issue view "$1" --json state,title,assignees,milestone,body --jq '.state, .title, ([.assignees[].login] | join(",")), (.milestone.title // ""), (.body // ""), "."')" || return 1
+  out="${out%"$nl".}"
+  I_STATE="${out%%"$nl"*}"; out="${out#*"$nl"}"
+  I_TITLE="${out%%"$nl"*}"; out="${out#*"$nl"}"
+  I_AS="${out%%"$nl"*}"; out="${out#*"$nl"}"
+  I_MS="${out%%"$nl"*}"; out="${out#*"$nl"}"
+  while [ "${out%"$nl"}" != "$out" ]; do out="${out%"$nl"}"; done
+  ISSUE_BODY="$out"; I_N="$1"
+}
+# prep_handoff <번호> <브랜치> — 인계 블록을 한 번만 만든다 (작업지시서 · 첫 지시가 같은 결과 · overlap 도 한 번)
+prep_handoff() {
+  [ "$HB_KEY" = "$1 $2" ] && return 0
+  if gh_ready; then load_issue "$1" 2>/dev/null || true; fi
+  HB="$(build_handoff "$1" "$2")"; HB_KEY="$1 $2"
+}
+handoff_block() { prep_handoff "$1" "$2"; printf '%s\n' "$HB"; }
+build_handoff() {
   local n="$1" br="$2" ti as ms purpose stg changed files=() f ov="" nf
-  ti="${ITITLE:-}"; as="확인하지 못함"; ms="확인하지 못함"; ISSUE_BODY=""
-  if gh_ready; then
-    [ -n "$ti" ] || ti="$(gh_ issue view "$n" --json title --jq .title 2>/dev/null)"
-    as="$(gh_ issue view "$n" --json assignees --jq '[.assignees[].login] | join(",")' 2>/dev/null)" && { as="${as:+@${as//,/ @}}"; as="${as:-미지정}"; } || as="확인하지 못함"
-    ms="$(gh_ issue view "$n" --json milestone --jq '.milestone.title // ""' 2>/dev/null)" && ms="${ms:-없음}" || ms="확인하지 못함"
-    ISSUE_BODY="$(gh_ issue view "$n" --json body --jq '.body // ""' 2>/dev/null)"
+  ti="${ITITLE:-}"; as="확인하지 못함"; ms="확인하지 못함"
+  if [ "$I_N" = "$n" ]; then
+    ti="${ti:-$I_TITLE}"
+    as="${I_AS:+@${I_AS//,/ @}}"; as="${as:-미지정}"
+    ms="${I_MS:-없음}"
   fi
   purpose="$(printf '%s\n' "$ISSUE_BODY" | awk '/^## 목적/ { f = 1; next } f && /^## / { exit } f && NF { print; exit }')"
   stg="미착수"
@@ -247,6 +275,7 @@ first_body() {
   echo "먼저 원래 레포 폴더 $inst 의 AGENTS.md 를 읽고 따를 것."
   echo "- 지침 기준: prod $(git -C "$MAIN" rev-parse --short=7 origin/prod 2>/dev/null || echo '확인하지 못함') · 읽을 파일: $(read_files)"
   echo "$3"
+  prep_handoff "$2" "${B:-issue/$2-…}"   # 본문(ISSUE_BODY)이 이 셸에 남게 먼저
   echo; handoff_block "$2" "${B:-issue/$2-…}"; echo; print_issue_body "$2"; echo
   # 첫 지시에 넣은 본문이 이 세션이 읽는 본문 — 해시를 기록한다 (#381 · pr.sh 가 비교)
   if [ "$DRY" = 0 ] && [ -n "$ISSUE_BODY" ]; then body_hash_save "$2" "$ISSUE_BODY" || echo "주의: 이슈 본문 기록 실패" >&2; fi
@@ -282,6 +311,7 @@ print_first() {
 
 # 작업지시서 (레포 밖 · 이 PC 경로). 요구사항 · 지침은 복사하지 않고 정본(GitHub 이슈 · 원래 레포 폴더)을 가리킨다.
 write_handoff() {
+  prep_handoff "$N" "$B"
   cat > "$HF" <<EOF
 # 작업지시서 — 이슈 #$N $ITITLE
 
@@ -493,8 +523,9 @@ if [ "$MODE" = batch ]; then
   TMPB="$(mktemp -d)" || die "임시 폴더를 만들지 못했습니다"; trap 'rm -rf "$TMPB"' EXIT
   [ -z "$FROM" ] || PASS_ARGS+=(--from "$FROM"); [ "$DRY" = 0 ] || PASS_ARGS+=(--dry-run)
   SECONDS=0; PIDS=()
+  GHB=0; [ "$DRY" = 1 ] || { . "$HERE/gh-lib.sh" >/dev/null 2>&1 && gh_need_perm write "이슈 · 브랜치 생성" >/dev/null 2>&1 && GHB=1; }   # 실패하면 건마다 확인 · 안내
   for ((i=0;i<${#ARGS[@]};i+=2)); do
-    START_BATCH=1 NO_FETCH=1 bash "$0" "${ARGS[i]}" "${ARGS[i+1]}" "${PASS_ARGS[@]+"${PASS_ARGS[@]}"}" > "$TMPB/$((i/2)).out" 2>&1 &
+    START_BATCH=1 START_GH_OK="$GHB" NO_FETCH=1 bash "$0" "${ARGS[i]}" "${ARGS[i+1]}" "${PASS_ARGS[@]+"${PASS_ARGS[@]}"}" > "$TMPB/$((i/2)).out" 2>&1 &
     PIDS+=($!)
   done
   SUM=() FAILED=0
@@ -539,8 +570,14 @@ fi
 
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
-gh_auth_check || exit 2
-gh_need_perm write "이슈 · 브랜치 생성" || exit 2
+# 권한을 읽었으면 로그인은 된 것 — auth status 는 실패했을 때만 불러 원인을 가른다 (#431) · 여러 건은 부모가 한 번 확인
+if [ "${START_BATCH:-0}" != 1 ] || [ "${START_GH_OK:-0}" != 1 ]; then
+  if ! PERR="$(gh_need_perm write "이슈 · 브랜치 생성" 2>&1)"; then
+    gh_auth_check || exit 2
+    printf '%s\n' "$PERR" >&2; exit 2
+  fi
+fi
+GH_OK=1
 
 # ---- 1. 이슈 ----
 if [ "$N" = new ]; then
@@ -553,9 +590,9 @@ if [ "$N" = new ]; then
   URL="$(gh_ issue create --title "$TITLE" --body-file "$BODY" "${AS[@]}")" || die "이슈를 만들지 못했습니다"
   N="${URL##*/}"; ITITLE="$TITLE"; echo "이슈 #$N 생성: $TITLE · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE")"
 else
-  ST="$(gh_ issue view "$N" --json state,title --jq '.state + "\t" + .title')" || die "이슈 #$N 을 읽지 못했습니다"
-  [ "${ST%%$'\t'*}" = OPEN ] || die "이슈 #$N 이 열려 있지 않습니다 (${ST%%$'\t'*})" 1
-  ITITLE="${ST#*$'\t'}"; echo "이슈 #$N: $ITITLE"
+  load_issue "$N" || die "이슈 #$N 을 읽지 못했습니다"
+  [ "$I_STATE" = OPEN ] || die "이슈 #$N 이 열려 있지 않습니다 ($I_STATE)" 1
+  ITITLE="$I_TITLE"; echo "이슈 #$N: $ITITLE"
 fi
 B="issue/$N-$SLUG"
 
