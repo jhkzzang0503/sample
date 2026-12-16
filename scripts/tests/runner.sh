@@ -1,0 +1,78 @@
+# 시험 묶음 runner — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh runner 로
+# shellcheck shell=bash
+# ============================================================ runner (#448)
+# WSL 실행기(wsl-run.sh) — 가짜 wsl.exe(WSL_EXE)로 Windows · WSL 두 경로를 같은 PC 에서 돌린다. 진짜 WSL 은 쓰지 않는다.
+t_runner() {
+  echo "[runner] WSL 실행기 — WSL 경로 · Git Bash 경로 · 환경 실패 · 시험 실패 · NO_WSL · 배포 고르기 (가짜 wsl.exe)"
+  local R="$W/runner" stub="$W/runner/stub"
+  mkdir -p "$stub" "$R/app" || { bad "시험 폴더 준비 실패"; return; }
+  # 가짜 wsl.exe — 호출을 기록 · -l -q 는 FAKE_DISTROS · -d <배포> -e <명령…> 은 이 PC 에서 그대로 실행
+  #   FAKE_BAD 에 든 배포는 git 이 없는 것처럼 · FAKE_BROKEN=1 이면 아무것도 실행하지 않고 실패(wsl.exe 오류 흉내)
+  cat > "$stub/wsl.exe" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >> "$FAKE_LOG"
+[ -z "${FAKE_BROKEN:-}" ] || { echo "Wsl/Service/E_FAIL" >&2; exit 1; }
+if [ "$1" = -l ]; then printf '%s\n' ${FAKE_DISTROS:-}; exit 0; fi
+[ "$1" = -d ] && [ "$3" = -e ] || exit 1
+d="$2"; shift 3
+case " ${FAKE_BAD:-} " in *" $d "*) printf 'git\n@@ok\n'; exit 0 ;; esac
+case " ${FAKE_DISTROS:-} " in *" $d "*) ;; *) echo "배포 없음: $d" >&2; exit 1 ;; esac
+exec env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" "$@"   # 진짜 wsl.exe 처럼 바깥 환경 변수를 넘기지 않음
+FAKE
+  chmod +x "$stub/wsl.exe"
+  # Git Bash 에는 wslpath 가 없다 — cygpath 로 대신하는 가짜 (WSL 에서 돌 때는 진짜 wslpath 그대로)
+  command -v wslpath >/dev/null 2>&1 || printf '#!/bin/sh\n[ "$1" = -u ] && shift\ncygpath -u "$1"\n' > "$stub/wslpath"
+  chmod +x "$stub"/* 2>/dev/null
+  # 실행기를 부르는 작은 스크립트 — WSL 로 실행되면 거기서 끝 · 아니면 Git Bash 로 inner.sh
+  cat > "$R/app/driver.sh" <<'EOF'
+#!/usr/bin/env bash
+D="$(cd "$(dirname "$0")" && pwd)"
+. "$1/wsl-run.sh" && wsl_dispatch "$D" inner.sh
+bash "$D/inner.sh"
+EOF
+  cat > "$R/app/inner.sh" <<'EOF'
+echo "inner allow=${ALLOW_WSL:-} runner=${AX_RUNNER:-} fwd=${TOOL_TESTS_X:-} other=${OTHER_X:-} dir=$(basename "$(pwd)")" | tee -a "$TOOL_TESTS_RUNS"
+exit "${TOOL_TESTS_RC:-0}"
+EOF
+  export FAKE_LOG="$R/wsl.log" TOOL_TESTS_RUNS="$R/runs"
+  # 시험 바깥의 실행기 상태(AX_RUNNER · ALLOW_WSL)를 지우고 가짜 wsl.exe · 시험용 저장 파일로
+  drv() { env -u AX_RUNNER -u ALLOW_WSL -u NO_WSL -u WSL_DISTRO WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$R/probe" PATH="$stub:$PATH" "$@" bash "$R/app/driver.sh" "$HERE"; }
+  reset() { rm -f "$R/probe" "$FAKE_LOG" "$TOOL_TESTS_RUNS"; }
+
+  reset
+  check "WSL 있으면 「실행: WSL」 · 안쪽에서만 ALLOW_WSL · 접두어 변수만 넘김 · 같은 폴더" 0 "inner allow=1 runner=wsl fwd=a other= dir=app" "실행: Git Bash" -- drv FAKE_DISTROS=Ubuntu TOOL_TESTS_X=a OTHER_X=b
+  printf '%s' "$OUT" | grep -q '^실행: WSL (Ubuntu)$' && [ "$(grep -c . "$TOOL_TESTS_RUNS")" = 1 ] && [ "$(cat "$R/probe")" = "ok Ubuntu" ] \
+    && ok "WSL 로 한 번만 실행 · 점검 결과 저장(ok Ubuntu)" || bad "WSL 실행 횟수 · 저장 이상" "$OUT"$'\n'"$(cat "$R/probe" 2>/dev/null)"
+  : > "$FAKE_LOG"
+  drv FAKE_DISTROS=Ubuntu >/dev/null 2>&1
+  ! grep -q -- '-l -q' "$FAKE_LOG" && ok "두 번째부터는 저장값을 씀(배포 목록을 다시 묻지 않음)" || bad "매번 점검함" "$(cat "$FAKE_LOG")"
+
+  reset
+  check "시험 실패(종료 1)는 그대로 · Git Bash 로 다시 돌리지 않음" 1 "실행: WSL" "Git Bash 로 다시" -- drv FAKE_DISTROS=Ubuntu TOOL_TESTS_RC=1
+  [ "$(grep -c . "$TOOL_TESTS_RUNS")" = 1 ] && ok "시험 실패 뒤 실행 1번" || bad "시험 실패 뒤 다시 실행함" "$(cat "$TOOL_TESTS_RUNS")"
+
+  reset; echo "ok Ubuntu" > "$R/probe"
+  check "환경 실패(wsl.exe 오류)면 알리고 Git Bash 로 다시" 0 "WSL 실행 실패(환경" "" -- drv FAKE_DISTROS=Ubuntu FAKE_BROKEN=1
+  printf '%s' "$OUT" | grep -q 'inner allow= runner=gitbash' && [ "$(grep -c . "$TOOL_TESTS_RUNS")" = 1 ] && [ ! -e "$R/probe" ] \
+    && ok "환경 실패 — Git Bash 로 1번 · ALLOW_WSL 없음 · 저장값 지움(다음에 다시 점검)" || bad "환경 실패 뒤 처리 이상" "$OUT"
+
+  reset
+  check "NO_WSL=1 이면 Git Bash · wsl.exe 를 부르지 않음" 0 "실행: Git Bash (NO_WSL=1)" "실행: WSL" -- drv FAKE_DISTROS=Ubuntu NO_WSL=1
+  [ ! -s "$FAKE_LOG" ] && printf '%s' "$OUT" | grep -q 'inner allow= runner=gitbash' && ok "NO_WSL=1 — wsl.exe 호출 없음 · Git Bash 실행" || bad "NO_WSL=1 인데 wsl.exe 호출" "$(cat "$FAKE_LOG" 2>/dev/null)"
+
+  reset
+  check "WSL 배포가 없으면 Git Bash 로 지금처럼" 0 "실행: Git Bash (WSL 없음" "실행: WSL" -- drv FAKE_DISTROS=
+  [ "$(cat "$R/probe")" = none ] && ok "배포 없음 — 저장(none)" || bad "배포 없음 저장 이상" "$(cat "$R/probe" 2>/dev/null)"
+
+  reset
+  check "기본 배포에 git 이 없으면 다음 배포(bash · git 있는 것)를 씀" 0 "실행: WSL (Ubuntu)" "" -- drv "FAKE_DISTROS=docker-desktop Ubuntu" FAKE_BAD=docker-desktop
+  grep -q -- '-d Ubuntu -e bash' "$FAKE_LOG" && ok "고른 배포를 -d 로 지정해 실행" || bad "-d 배포 지정 없음" "$(cat "$FAKE_LOG")"
+  reset
+  check "WSL_DISTRO 로 배포 지정" 0 "실행: WSL (Debian)" "" -- drv "FAKE_DISTROS=Ubuntu Debian" WSL_DISTRO=Debian
+  check "점검 명령 — 빠진 것 출력" 0 "없음: git" "" -- env WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$R/probe" FAKE_DISTROS=docker-desktop FAKE_BAD=docker-desktop bash "$HERE/wsl-run.sh" check
+  # Windows 전용 묶음(release · build.sh 가 Windows tools/ 로 산출물) — 항상 Git Bash
+  ( . "$HERE/wsl-run.sh" && wsl_windows_only release && ! wsl_windows_only brief ) && ok "release 는 Windows 전용 묶음(Git Bash) · brief 는 아님" || bad "Windows 전용 묶음 목록 이상"
+  unset FAKE_LOG TOOL_TESTS_RUNS
+}
+
+bundle_runner() { t_runner; }

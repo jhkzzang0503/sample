@@ -14,8 +14,8 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; return 2 2>/dev/null || exit 2
 fi
 
-# gh 찾기 (Git Bash PATH 에 없으면 기본 설치 위치)
-if command -v gh >/dev/null 2>&1; then GH=gh
+# gh 찾기 (Git Bash PATH 에 없으면 기본 설치 위치) · 시험 모드(GH_LIB_TEST=1 · tests/common.sh)는 확인하지 않고 PATH 의 gh(가짜)를 씀 (#448)
+if command -v gh >/dev/null 2>&1 || [ "${GH_LIB_TEST:-0}" = 1 ]; then GH=gh
 elif [ -x "/c/Program Files/GitHub CLI/gh.exe" ]; then GH="/c/Program Files/GitHub CLI/gh.exe"
 else printf 'ERROR: gh(GitHub CLI) 가 없습니다 — 설치 후 사람이 gh auth login\n' >&2; return 2 2>/dev/null || exit 2
 fi
