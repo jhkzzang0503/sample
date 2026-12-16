@@ -15,13 +15,14 @@
 #   같으면 다시 돌리지 않고 「(재사용)」을 stderr 에 표시(PR 본문 줄의 형식은 그대로). 다르거나 저장 파일이 깨졌으면 다시 돌린다.
 # 직전 새 실패 먼저 (#406): 새 실패가 난 묶음을 브랜치별로 기록(tool-tests-cache/newfail-<브랜치>)해 다음 실행에서 먼저 돌린다.
 #   또 새 실패면 나머지를 돌리지 않고 「스크립트 시험:」 줄 없이 종료 1 (pr.sh 는 PR 을 만들지 않음). 기준에서도 실패하는 사례만이면 멈추지 않는다.
+# 실패 로그 보존 (#472): 실패한 사례가 있거나 끝까지 못 돈 묶음의 로그를 git 공용 폴더(tool-tests-logs/)에 남기고 경로를 stderr 에 출력 — 최근 20개만(TOOL_TESTS_LOG_KEEP) · PR 본문에는 넣지 않음.
 # 종료 코드: 0 줄을 만듦(처음 난 새 실패는 있어도 0 — 판정은 tool_tests_ok) · 1 직전 새 실패 묶음이 또 새 실패 · 2 인자 · git · 시험 실행 오류
 set -uo pipefail
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 B="" BASE="origin/prod" BUNDLES="" PRINT=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
     --bundles) [ $# -ge 2 ] || die "--bundles 뒤에 묶음을 적으세요"; BUNDLES="$2"; shift 2 ;;
     --print-bundles) PRINT=1; shift ;;
@@ -32,7 +33,7 @@ done
 [ -n "$B" ] || die "이슈 브랜치가 필요합니다"
 git rev-parse --verify --quiet "origin/$B" >/dev/null || die "origin/$B 를 찾을 수 없습니다 (push 먼저)"
 git rev-parse --verify --quiet "$BASE" >/dev/null || die "기준 $BASE 를 찾을 수 없습니다"
-ALL="judge check release brief wiki issues conflict handoff thread runner"
+ALL="judge check release brief wiki issues conflict handoff thread runner guide"
 
 # 바꾼 스크립트(scripts/ 아래 경로) → 부르는 묶음 (test-scripts.sh 가 그 스크립트를 부르는 묶음 · 지침 3.18). 새 스크립트는 여기에 더한다.
 bundles_for() {
@@ -50,6 +51,7 @@ bundles_for() {
     thread.sh) echo "thread" ;;
     tool-tests.sh) echo "brief" ;;
     wsl-run.sh) echo "runner" ;;
+    guide-check.sh) echo "guide" ;;
     test-scripts.sh|tests/common.sh) echo "$ALL" ;;
     tests/*.sh) local t="${1#tests/}"; echo "${t%.sh}" ;;   # 묶음 파일 → 그 묶음
     *) echo "judge" ;;   # sh.cmd · use-tools.sh 처럼 시험이 부르지 않는 파일 — 가장 가벼운 묶음으로 시험 도구가 도는지만 본다
@@ -71,6 +73,15 @@ BKEY="$(git rev-parse --verify --quiet "$BASE^{commit}")" || die "기준 $BASE �
 IKEY="$(git rev-parse --verify --quiet "origin/$B:scripts")" || die "origin/$B 에 scripts/ 가 없습니다"
 GITCOMMON="$(git rev-parse --git-common-dir)" || die "git 공용 폴더를 찾지 못했습니다"
 CACHE="$GITCOMMON/tool-tests-cache"
+LOGDIR="$(cd "$GITCOMMON" && pwd)/tool-tests-logs"
+LOGKEEP="${TOOL_TESTS_LOG_KEEP:-20}"; [[ "$LOGKEEP" =~ ^[1-9][0-9]*$ ]] || LOGKEEP=20
+save_log() {   # save_log <side> <묶음> — 임시 폴더가 지워지기 전에 복사 · 실패해도 시험 결과에는 영향 없음
+  local f old
+  f="$LOGDIR/$(date +%Y%m%d-%H%M%S)-$1-${B//\//_}-$2.log"
+  mkdir -p "$LOGDIR" 2>/dev/null && cp "$TMP/$1.$2.log" "$f" 2>/dev/null || { echo "주의: $1 · $2 로그를 남기지 못함" >&2; return 0; }
+  echo "실패 로그 ($1 · $2): $f" >&2
+  while IFS= read -r old; do rm -f "$LOGDIR/$old"; done < <(ls -1 "$LOGDIR" | grep '^[0-9]\{8\}-[0-9]\{6\}-.*\.log$' | LC_ALL=C sort -r | tail -n +"$((LOGKEEP + 1))")
+}
 cache_file() { local k="$BKEY"; [ "$1" = branch ] && k="$IKEY"; printf '%s/%s-%s-%s' "$CACHE" "$1" "$k" "$2"; }
 # 저장 형식: 머리 줄 · pass N · fail M · 실패 사례 이름 M 줄 · end. 하나라도 어긋나면 깨진 것으로 보고 쓰지 않는다
 cache_read() {   # cache_read <side> <묶음>  → $TMP/<side>.<묶음>.pass · .fails  (1 = 없음 · 깨짐)
@@ -118,10 +129,11 @@ run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>
   for b in $run; do
     lg="$TMP/$side.$b.log"
     if ! grep -qE '^  (✅|❌) ' "$lg" 2>/dev/null; then
-      echo "시험 실행 오류 — $side · $b 묶음 결과 줄이 없음:" >&2; tail -5 "$lg" 2>/dev/null | sed 's/^/  /' >&2; exit 2
+      echo "시험 실행 오류 — $side · $b 묶음 결과 줄이 없음:" >&2; tail -5 "$lg" 2>/dev/null | sed 's/^/  /' >&2; save_log "$side" "$b"; exit 2
     fi
     grep -cE '^  ✅ ' "$lg" > "$TMP/$side.$b.pass"
     fails_of "$lg" > "$TMP/$side.$b.fails"
+    if [ -s "$TMP/$side.$b.fails" ] || ! grep -q '^결과: ' "$lg" || ! grep -qx 0 "$TMP/$side.$b.rc" 2>/dev/null; then save_log "$side" "$b"; fi
     # 끝까지 돈 것(마지막 「결과:」 줄 · 종료 0 또는 1)만 저장 — 중간에 끊긴 실행을 통과로 재사용하지 않는다
     if grep -q '^결과: ' "$lg" && grep -qx '[01]' "$TMP/$side.$b.rc" 2>/dev/null; then cache_write "$side" "$b"; fi
   done

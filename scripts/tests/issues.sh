@@ -7,6 +7,7 @@ mkissues_stub() {   # mkissues_stub <폴더>
   cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 D="$(dirname "$0")"
+echo "$*" >> "$D/calls"
 page() {   # page <파일> <경로> — per_page · page 로 잘라 줌
   local pp="" pg=""; [[ "$2" =~ per_page=([0-9]+) ]] && pp="${BASH_REMATCH[1]}"; [[ "$2" =~ [?\&]page=([0-9]+) ]] && pg="${BASH_REMATCH[1]}"
   [ -n "$pp" ] && [ -n "$pg" ] || { cat "$1"; return; }
@@ -24,6 +25,7 @@ case "$m $p" in
   "GET repos/test/sample/issues?state=all&milestone="*)
     mnum="${p#*milestone=}"; mnum="${mnum%%&*}"; mt="$(awk -F'\t' -v m="$mnum" '$1 == m { print $2 }' "$D/ms.tsv")"
     awk -F'\t' -v m="$mt" '$11 == m' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
+  "GET repos/test/sample/issues?state=open"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; awk -F'\t' '$2 == "open"' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
   "GET repos/test/sample/issues?state=all"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p" ;;
   "GET repos/test/sample/issues?state=open"*) [ "${STUB_OPEN_FAIL:-0}" != 1 ] || exit 1; echo OPEN >> "$D/openq"
     [ ! -f "$D/open.tsv" ] || page "$D/open.tsv" "$p" ;;   # jq 를 거친 결과(번호 \t 본문 · 줄바꿈 \037)
@@ -114,6 +116,33 @@ t_issues() {
 35	qa	issue/1-run	false	MERGEABLE	false
 ' > "$stub/prs.tsv"
     : > "$stub/log"; cp "$stub/issues.tsv" "$stub/issues.bak"; cp "$stub/ms.tsv" "$stub/ms.bak"
+    # ---- 「마일스톤 없음」 목록 (#472) — 나와야 할 번호와 나오면 안 되는 번호 (닫힌 #10 · 마일스톤 있는 #1 · dev 만 #3) ----
+    awk -F'\t' -v OFS='\t' '$1 == 2 || $1 == 9 || $1 == 10 { $11 = "" } { print }' "$stub/issues.bak" > "$stub/issues.tsv"
+    check "milestone list — 마일스톤 없는 qa 반영 이슈는 #2 만" 0 "qa 반영됐지만 마일스톤 없는 이슈 1건 #2 " "" -- $R $I milestone list 배포-20261215
+    grep -qxF "prod 반영됐지만 마일스톤 없는 열린 이슈 1건 #9 " <<< "$OUT" && ok "milestone list — 마일스톤 없는 prod 반영 열린 이슈는 #9 만" || bad "prod 반영 · 마일스톤 없음 목록 이상" "$OUT"
+    cp "$stub/issues.bak" "$stub/issues.tsv"
+    # ---- 필요한 조회만 (#472) ----
+    called() { grep -q "$1" "$stub/calls"; }
+    PQ='^api repos/test/sample --jq'
+    : > "$stub/calls"
+    check "list — 기본 목록은 열린 이슈만 읽음" 0 "#3 개발 반영된 일" "#5 " -- env STUB_ME=dev2 $I list
+    called 'issues?state=open' && ! called 'issues?state=all' && ! called '/comments' && ok "list — 전체 이슈 · 완료 댓글 조회 없음" || bad "list 조회 이상" "$(cat "$stub/calls")"
+    : > "$stub/calls"
+    check "list --done — 완료 · 닫힘까지" 0 "#8 완료 처리된 일 · 완료(배포-20261208)" "" -- env STUB_ME=dev2 $I list --done
+    : > "$stub/calls"
+    check "can-work — 담당자는 권한 조회 없이" 0 "작업 가능" "" -- env STUB_ME=dev2 $I can-work 1
+    ! called "$PQ" && ok "can-work(담당자) — 권한 조회 없음" || bad "담당자인데 권한 조회" "$(cat "$stub/calls")"
+    : > "$stub/calls"
+    check "show — 담당자 아님 + 개발자 권한은 거절 (지침 3.11)" 3 "조회 범위 밖" "본문-1" -- env STUB_ME=dev3 $I show 1
+    called "$PQ" && ok "show(담당 · 생성 아님) — 권한을 보고 판정" || bad "권한을 안 봄" "$(cat "$stub/calls")"
+    check "show — 담당 · 생성이 아니어도 릴리스 담당은 조회" 0 "본문-6" "" -- $R $I show 6
+    check "can-work — 담당 · 생성 아님 + 릴리스 담당은 확인 요청" 4 "담당자를 @rel 로 바꾸고 진행할까요?" "" -- $R $I can-work 1
+    : > "$stub/calls"
+    check "members — 목록" 0 "dev1" "" -- env STUB_ME=dev1 $I members
+    ! called "$PQ" && called '^api user' && ok "members — 요청자만 확인 · 권한 조회 없음" || bad "members 조회 이상" "$(cat "$stub/calls")"
+    : > "$stub/calls"
+    check "overlap — 요청자 · 권한 조회 없음" 0 "#21 (origin/issue/21-b" "" -- env STUB_ME= $I overlap 20
+    ! called '^api user' && ! called "$PQ" && called '^auth status' && ok "overlap — 로그인 확인만" || bad "overlap 조회 이상" "$(cat "$stub/calls")"
     check "status — 남의 #6 은 조회 범위 밖 · 없는 #999 는 확인 못 함 (종료 0)" 0 "#6 — 조회 범위 밖" "" -- env STUB_ME=dev1 $I status 6 999
     : > "$stub/gql"
     check "status — 번호 없으면 열린 배포 마일스톤 전체 · 열린 이슈 없는 마일스톤은 안내 · 완료 처리 안내" 0 "[배포-20261208 (배포일 2026-12-08)]" "" -- $R $I status
