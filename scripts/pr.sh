@@ -10,6 +10,7 @@
 #   --base <기준>    혼입 검사 기준 (기본 origin/prod · 핫픽스는 분기한 PROD- 태그)
 #   --title <요약>   PR 제목 요약 (기본: 이슈 제목) → 「#<번호> <요약> → <대상>」
 #   --dry-run        GitHub 을 바꾸지 않음 — 혼입 검사 · 빌드 판정 · PR 내용만 출력 (빌드도 안 함)
+#   (본문 확인 #381) 이슈 세션을 연 뒤 이슈 본문(댓글 제외)이 바뀌었으면 PR 을 만들지 않고 멈춤 → 다시 읽고 bash scripts/start.sh ack <번호> 후 다시. 기록이 없거나 조회 실패면 경고만 하고 진행
 #   (스크립트 시험) scripts/ 를 바꾼 AI 도구 변경의 prod · qa+prod 는 tool-tests.sh 를 직접 돌려 PR 본문에 「스크립트 시험: <묶음> 통과 N · 실패 M · 새 실패 K (기준 prod <커밋>)」 줄을 쓴다 — 손으로 쓴 결과는 받지 않음(--tests 없음) · 새 실패 0 이 prod 머지 조건 (#334 · 지침 3.18)
 #   대상 qa+prod     AI 도구 변경(지침 3.4-7 · 파일이 모두 AGENTS.md · README.md · docs · scripts — build.sh 제외)만: qa PR · prod PR 을 차례로 올린다.
 #                    일반 이슈에 주면 이유를 출력하고 거부. 승인은 브리핑 카드 한 장 → review.sh approve qa+prod (지침 3.10)
@@ -35,7 +36,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0
 while [ $# -gt 0 ]; do
@@ -75,6 +76,11 @@ tool_test_lines() {   # tool_test_lines <이슈 브랜치>
   [ -n "$TESTLINES" ] || die "스크립트 시험 결과가 비었습니다 — PR 을 만들지 않음"
   printf '%s\n' "$TESTLINES" | sed 's/^/  /'
 }
+
+# ---- 이슈 본문 확인 (#381) — 이슈 세션이 읽은 뒤 본문이 바뀌었으면 PR 을 만들지 않는다 (dev · qa · prod · qa+prod · --dry-run 에서도) ----
+# gh 가 없거나 로그인 전이면 body_check 가 「확인하지 못함」 경고 후 진행 (PR 생성 단계가 어차피 막는다)
+( . "$HERE/gh-lib.sh" >/dev/null 2>&1; type body_check >/dev/null 2>&1 || exit 0; body_check "$N" ) || {
+  echo "이슈 본문이 바뀜 — PR 을 만들지 않고 멈춤. 다시 읽고(gh issue view $N) 맞춘 뒤 기준 갱신(bash scripts/start.sh ack $N) 후 다시 실행 (지침 3.16)" >&2; exit 1; }
 
 # ---- qa+prod (#327) — AI 도구 변경만: qa PR · prod PR 을 차례로 올린다 (각각 이 스크립트를 qa · prod 대상으로 다시 실행) ----
 if [ "$TGT" = qa+prod ]; then
