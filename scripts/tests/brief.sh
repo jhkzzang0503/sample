@@ -332,6 +332,7 @@ t_toolcache() {
     check "재사용 — (예외) 저장 파일이 깨지면 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
     for f in "$C"/branch-*; do printf 'tool-tests-cache 1\npass 3\nfail 1\n저장된 실패\nend\n' > "$f"; done
     check "재사용 — 저장된 실패 이름으로 새 실패를 판정" 0 "새 실패 1" "(재사용) 기준" -- $TT
+    rm -f "$C"/newfail-*   # 직전 새 실패 기록(#406)이 있으면 같은 실패에서 멈추므로 지우고 재사용만 본다
     check "재사용 — 실패가 있어 돌린 기준 결과도 다음에는 재사용" 0 "(재사용) 기준 · wiki" "돌립니다" -- $TT
     check "재사용 — TOOL_TESTS_NO_CACHE=1 이면 다시 돌림" 0 "새 실패 0" "(재사용)" -- env TOOL_TESTS_NO_CACHE=1 $TT
     git checkout -q issue/70-c && printf 'x' >> scripts/x.sh && git commit -qam "#70 한 글자" && git push -q origin issue/70-c 2>/dev/null
@@ -369,6 +370,13 @@ t_toollazy() {
     printf '%s' "$OUT" | grep -qF "새 실패 [judge]: 새사례" && printf '%s' "$OUT" | grep -qF "기존 실패 [judge](기준에서도 실패): 원래실패" \
       && ok "기준 쪽 — 사례 이름으로 새 · 기존 실패를 구분" || bad "구분이 다름" "$OUT"
     [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "base judge,branch judge,branch wiki," ] && ok "기준 쪽 — 실패한 묶음(judge)만 기준에서 돎" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
+    : > "$STUB_RUNS"
+    check "직전 새 실패 — (#406) 또 새 실패면 멈춤 · 줄 없음" 1 "또 새 실패: judge" "스크립트 시험: " -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
+    [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "base judge,branch judge," ] && ok "직전 새 실패 — 나머지 묶음(wiki)은 돌지 않음" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
+    mk issue/83-fix issue/81-base && git push -q -f origin issue/83-fix:issue/82-new 2>/dev/null || exit 1
+    : > "$STUB_RUNS"
+    check "직전 새 실패 — (#406) 고쳐지면 전부 돌고 줄을 냄" 0 "스크립트 시험: wiki 통과 1 · 실패 0 · 새 실패 0 (기준 prod " "또 새 실패" -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
+    [ ! -e "$work/.git/tool-tests-cache/newfail-issue_82-new" ] && ok "직전 새 실패 — 고쳐지면 기록을 지움" || bad "기록이 남음"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/lazy/pass"
   ) || { bad "tool-tests.sh 기준 쪽 시험"; return; }
   PASS="$(cat "$W/lazy/pass")"

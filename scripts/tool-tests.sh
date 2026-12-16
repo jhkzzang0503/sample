@@ -13,13 +13,15 @@
 #   TOOL_TESTS_NO_CACHE=1  저장해 둔 결과를 쓰지 않고 다시 돌림 (우연한 실패가 저장됐을 때)
 # 결과 재사용 (#385): 묶음 결과를 git 공용 폴더(tool-tests-cache/)에 저장 — 이슈 브랜치 쪽은 scripts/ 트리 해시, 기준 쪽은 기준 커밋별.
 #   같으면 다시 돌리지 않고 「(재사용)」을 stderr 에 표시(PR 본문 줄의 형식은 그대로). 다르거나 저장 파일이 깨졌으면 다시 돌린다.
-# 종료 코드: 0 줄을 만듦(새 실패가 있어도 0 — 판정은 tool_tests_ok) · 2 인자 · git · 시험 실행 오류
+# 직전 새 실패 먼저 (#406): 새 실패가 난 묶음을 브랜치별로 기록(tool-tests-cache/newfail-<브랜치>)해 다음 실행에서 먼저 돌린다.
+#   또 새 실패면 나머지를 돌리지 않고 「스크립트 시험:」 줄 없이 종료 1 (pr.sh 는 PR 을 만들지 않음). 기준에서도 실패하는 사례만이면 멈추지 않는다.
+# 종료 코드: 0 줄을 만듦(처음 난 새 실패는 있어도 0 — 판정은 tool_tests_ok) · 1 직전 새 실패 묶음이 또 새 실패 · 2 인자 · git · 시험 실행 오류
 set -uo pipefail
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 B="" BASE="origin/prod" BUNDLES="" PRINT=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
     --bundles) [ $# -ge 2 ] || die "--bundles 뒤에 묶음을 적으세요"; BUNDLES="$2"; shift 2 ;;
     --print-bundles) PRINT=1; shift ;;
@@ -126,20 +128,48 @@ run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>
   done
 }
 
-run_side branch $BUNDLES
-FAILED=""
-for b in $BUNDLES; do [ ! -s "$TMP/branch.$b.fails" ] || FAILED="$FAILED $b"; done
-# 이슈 브랜치에서 모두 통과하면 기준 결과는 판정에 쓰이지 않으므로 기준은 돌리지 않는다
-[ -z "$FAILED" ] || run_side base $FAILED
+run_bundles() {   # run_bundles <묶음…> — 이슈 브랜치에서 돌리고, 실패가 있는 묶음만 기준에서도 (기준 결과는 판정에 그때만 쓰임)
+  local b failed=""
+  run_side branch "$@"
+  for b in "$@"; do [ ! -s "$TMP/branch.$b.fails" ] || failed="$failed $b"; done
+  [ -z "$failed" ] || run_side base $failed
+}
+new_fails() {   # new_fails <묶음> — 이슈 브랜치에서만 실패한 사례 이름
+  [ -s "$TMP/branch.$1.fails" ] || return 0
+  grep -vxFf "$TMP/base.$1.fails" "$TMP/branch.$1.fails" || true
+}
+report_new() { new_fails "$1" | sed "s/^/  새 실패 [$1]: /" >&2; }
 
+# 직전에 새 실패가 난 묶음 먼저 (#406)
+REC="$CACHE/newfail-${B//\//_}"
+FIRST="" REST=""
+for b in $BUNDLES; do
+  if [ -f "$REC" ] && grep -qx "$b" "$REC"; then FIRST="$FIRST $b"; else REST="$REST $b"; fi
+done
+if [ -n "$FIRST" ]; then
+  echo "직전에 새 실패가 난 묶음 먼저:$FIRST" >&2
+  run_bundles $FIRST
+  AGAIN=""
+  for b in $FIRST; do [ -z "$(new_fails "$b")" ] || { AGAIN="$AGAIN $b"; report_new "$b"; }; done
+  if [ -n "$AGAIN" ]; then
+    echo "또 새 실패:$AGAIN — 나머지 묶음은 돌리지 않고 멈춥니다. 고친 뒤 다시 실행하세요 (우연한 실패가 저장된 것이면 TOOL_TESTS_NO_CACHE=1)" >&2
+    exit 1
+  fi
+fi
+run_bundles $REST
+
+NEWBAD=""
 for b in $BUNDLES; do
   pass="$(cat "$TMP/branch.$b.pass")"
-  cp "$TMP/branch.$b.fails" "$TMP/bf"; : > "$TMP/pf"
-  [ ! -s "$TMP/bf" ] || cp "$TMP/base.$b.fails" "$TMP/pf"
-  nf="$(grep -c . "$TMP/bf")"
-  newf="$(grep -vxFf "$TMP/pf" "$TMP/bf" || true)"; nn="$(printf '%s' "$newf" | grep -c . || true)"
+  nf="$(grep -c . "$TMP/branch.$b.fails")"
+  nn="$(new_fails "$b" | grep -c . || true)"
   echo "스크립트 시험: $b 통과 $pass · 실패 $nf · 새 실패 $nn (기준 prod $BSHA)"
-  if [ "$nn" -gt 0 ]; then printf '%s\n' "$newf" | sed "s/^/  새 실패 [$b]: /" >&2; fi
-  if [ "$nf" -gt "$nn" ]; then grep -xFf "$TMP/pf" "$TMP/bf" | sed "s/^/  기존 실패 [$b](기준에서도 실패): /" >&2; fi
+  if [ "$nn" -gt 0 ]; then NEWBAD="$NEWBAD $b"; report_new "$b"; fi
+  if [ "$nf" -gt "$nn" ]; then grep -xFf "$TMP/base.$b.fails" "$TMP/branch.$b.fails" | sed "s/^/  기존 실패 [$b](기준에서도 실패): /" >&2; fi
 done
+# 기록 갱신 — 이번에 돌리지 않은 묶음(--bundles)의 기록은 남긴다. 실패해도 시험 결과에는 영향 없음
+KEEP=""
+[ ! -f "$REC" ] || while IFS= read -r b; do case " $BUNDLES " in *" $b "*) ;; *) KEEP="$KEEP $b" ;; esac; done < "$REC"
+if [ -z "$KEEP$NEWBAD" ]; then rm -f "$REC"
+elif mkdir -p "$CACHE" 2>/dev/null; then printf '%s\n' $KEEP $NEWBAD > "$REC" 2>/dev/null; fi
 exit 0
