@@ -79,6 +79,18 @@ TMP="$(mktemp -d)"
 # 0.5초 간격으로 다시 지운다. 끝내 못 지우면 주의 한 줄만 낸다. 종료 코드는 바꾸지 않는다.
 rm_tmp() { local i; wait 2>/dev/null; for i in 1 2 3 4 5 6; do rm -rf "$TMP" 2>/dev/null; [ -e "$TMP" ] || return 0; sleep 0.5; done; echo "주의: 임시 폴더를 지우지 못함 $TMP" >&2; }
 trap rm_tmp EXIT
+
+# qa 이슈 PR 의 파일 · +/− · 변경 내용은 이슈가 바꾼 것(origin/prod...HEAD) 기준 (#459 · #473) — qa 와는 공통 조상이 여럿이라 GitHub 값에 다른 이슈 변경이 섞인다.
+# own_summary <PR 번호> <HEAD SHA> <머리 브랜치> — 0: $TMP/own-files · own-stat 에 씀 · 1: GitHub 값 그대로(대상 아님 · 이미 prod 에 있음) · 2: 확인 못 함
+# conflict/ 는 qa 를 받아 온 브랜치라 GitHub 값 그대로. 부르기 전에 origin/prod 를 fetch 하고 그 성공 여부를 local_ok 에 둔다.
+own_summary() {
+  [[ "$3" =~ ^(issue|hotfix)/[0-9]+- ]] || return 1
+  git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true
+  [ "$local_ok" = 1 ] \
+    && git -c core.quotePath=false diff --name-only "origin/prod...$2" > "$TMP/own-files" 2>/dev/null \
+    && git -c core.quotePath=false diff --numstat "origin/prod...$2" > "$TMP/own-stat" 2>/dev/null || return 2
+  [ -s "$TMP/own-files" ] || return 1
+}
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
 gh_auth_check || exit 2
@@ -148,19 +160,34 @@ fi
 if [ "$CMD" = show ]; then
   [ "${#NUMS[@]}" -gt 0 ] || die "볼 PR 번호를 적으세요"
   sfail=0
+  local_ok=1; git fetch --quiet origin prod 2>/dev/null || local_ok=0   # qa PR 의 이슈 변경 기준 (#473)
   for n in "${NUMS[@]}"; do
-    gh_ pr view "$n" --json number,title,author,createdAt,baseRefName,headRefName,url,body,mergeable,reviewDecision,additions,deletions,files --jq '
+    gh_ pr view "$n" --json number,title,author,createdAt,baseRefName,headRefName,url,body,mergeable,reviewDecision,additions,deletions,files,headRefOid --jq '
       "PR #\(.number) · \(.title)",
       "대상: \(.headRefName) → \(.baseRefName) · 작성 \(.author.login) · \(.createdAt[0:10]) · 머지 \(.mergeable) · 리뷰 \(if (.reviewDecision // "") == "" then "아직" else .reviewDecision end) · +\(.additions) -\(.deletions)",
       "PR: \(.url)",
       "검사: \((.body // "") | [scan("(?:혼입 검사|보안 검사|빌드 확인): [^\n]*")] | join(" / "))",
+      "HEAD: \(.headRefOid)",
       "@@files",
       (.files[] | "  \(.path)  +\(.additions) -\(.deletions)")' > "$TMP/pr.txt" || { echo "PR #$n: 읽지 못함" >&2; sfail=1; continue; }
     head="$(sed -n '2s/^대상: \([^ ]*\) .*/\1/p' "$TMP/pr.txt")"; title="$(sed -n '1s/^PR #[0-9]* · //p' "$TMP/pr.txt")"
     iss="$(printf '%s' "$head" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
     [ -n "$iss" ] || iss="$(printf '%s' "$title" | grep -oE '#[0-9]+' | head -1 | tr -d '#')"
+    # qa 이슈 PR — 파일 · +/− · 변경 내용을 brief 와 같은 기준으로 (own_summary)
+    own=1
+    if [ "$(sed -n '2s/^대상: [^ ]* → \([^ ]*\) .*/\1/p' "$TMP/pr.txt")" = qa ]; then
+      sha="$(sed -n '/^@@files$/q; s/^HEAD: //p' "$TMP/pr.txt" | tail -1)"
+      own_summary "$n" "$sha" "$head"; own=$?
+    fi
+    if [ "$own" = 0 ]; then
+      sum="$(awk '{a+=$1; d+=$2} END{printf "+%d -%d", a, d}' "$TMP/own-stat")"
+      { sed '/^@@files$/,$d' "$TMP/pr.txt" | sed "2s/ · +[0-9]* -[0-9]*\$/ · $sum/"
+        echo "@@files"
+        awk -F'\t' '{printf "  %s  +%d -%d\n", $3, $1, $2}' "$TMP/own-stat"; } > "$TMP/pr.own" && mv "$TMP/pr.own" "$TMP/pr.txt"
+    fi
     echo "=================================================================="
     sed '/^@@files$/,$d' "$TMP/pr.txt"
+    [ "$own" != 2 ] || echo "❔ 파일 요약 확인 못 함(GitHub 값) — 파일 · +/− · 변경 내용에 다른 이슈 변경이 섞였을 수 있음"
     if [ -n "$iss" ]; then
       echo; echo "--- 이슈 #$iss"
       gh_ issue view "$iss" --json title,url,body --jq '"제목: \(.title)\n주소: \(.url)\n\n\(.body // "(본문 없음)")"' 2>/dev/null || echo "(이슈를 읽지 못함)"
@@ -168,7 +195,8 @@ if [ "$CMD" = show ]; then
     echo; echo "--- 바뀐 파일"
     sed '1,/^@@files$/d' "$TMP/pr.txt"
     echo; echo "--- 변경 내용 (앞 ${SHOW_LINES:-120}줄)"
-    gh_ pr diff "$n" 2>/dev/null | grep -vE '^(index |diff --git )' | head -n "${SHOW_LINES:-120}"
+    if [ "$own" = 0 ]; then git -c core.quotePath=false diff "origin/prod...$sha" 2>/dev/null; else gh_ pr diff "$n" 2>/dev/null; fi \
+      | grep -vE '^(index |diff --git )' | head -n "${SHOW_LINES:-120}"
     echo
   done
   exit "$sfail"
@@ -203,18 +231,12 @@ if [ "$CMD" = brief ]; then
       (.files.nodes[] | "file=\(.path)")' > "$TMP/prs.txt" || die "PR 목록을 읽지 못했습니다"
   # PR 마다 파일 하나 (pr-<번호>.kv) · 대상별 번호 목록 (nums-<대상>)
   awk -v d="$TMP" '/^@@@@PR /{f=d "/pr-" $3 ".kv"; print $3 >> (d "/nums-" $2); printf "" > f; next} {print >> f}' "$TMP/prs.txt"
-  # qa PR 의 파일 · +/− 는 이슈가 바꾼 것(origin/prod...HEAD) 기준 (#459) — qa 와는 공통 조상이 여럿이라 GitHub 값에 다른 이슈 변경이 섞인다.
-  # conflict/ 는 qa 를 받아 온 브랜치라 GitHub 값 그대로 · 이미 prod 에 있으면(차이 없음) GitHub 값 · git 실패는 SUMFAIL → 카드 「확인」
+  # qa PR 의 파일 · +/− 는 이슈 변경 기준 (own_summary) · 확인 못 하면 SUMFAIL → 카드 「확인」
   declare -A SUMFAIL=()
   for n in $(cat "$TMP/nums-qa" 2>/dev/null); do
     f="$TMP/pr-$n.kv"
     h="$(grep -m1 '^head=' "$f" | cut -d= -f2-)"; s="$(grep -m1 '^sha=' "$f" | cut -d= -f2-)"
-    [[ "$h" =~ ^(issue|hotfix)/[0-9]+- ]] || continue
-    git cat-file -e "$s^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true
-    if [ "$local_ok" = 0 ] \
-      || ! git -c core.quotePath=false diff --name-only "origin/prod...$s" > "$TMP/own-files" 2>/dev/null \
-      || ! git diff --numstat "origin/prod...$s" > "$TMP/own-stat" 2>/dev/null; then SUMFAIL[$n]=1; continue; fi
-    [ -s "$TMP/own-files" ] || continue
+    own_summary "$n" "$s" "$h"; case $? in 1) continue ;; 2) SUMFAIL[$n]=1; continue ;; esac
     { grep -vE '^(add|del|file)=' "$f"
       awk '{a+=$1; d+=$2} END{printf "add=%d\ndel=%d\n", a, d}' "$TMP/own-stat"
       sed 's/^/file=/' "$TMP/own-files"; } > "$f.own" && mv "$f.own" "$f"

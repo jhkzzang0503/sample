@@ -401,7 +401,10 @@ case "\$1 \$2" in
       *pullRequests*)
         printf '@@@@PR qa 91\ntitle=#91 제목\nauthor=dev\ndate=12/16\nhead=issue/91-b\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=148\ndel=52\nurl=https://github.com/test/sample/pull/91\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=frontend/src/styles.css\nfile=docs/other.md\nfile=scripts/x.sh\n' "\${STUB_SHA:-$sha}" ;;
     esac ;;
-  "pr diff") exit 0 ;;
+  "pr view")
+    printf 'PR #91 · #91 제목\n대상: issue/91-b → qa · 작성 dev · 2026-12-16 · 머지 MERGEABLE · 리뷰 아직 · +148 -52\nPR: https://github.com/test/sample/pull/91\n검사: 혼입 검사: 통과\nHEAD: %s\n@@files\n  frontend/src/styles.css  +100 -50\n  docs/other.md  +48 -2\n' "\${STUB_SHA:-$sha}" ;;
+  "issue view") printf '제목: #91 화면\n' ;;
+  "pr diff") printf '+++ b/docs/other.md\n' ;;
   *) exit 1 ;;
 esac
 STUBEOF
@@ -411,10 +414,15 @@ STUBEOF
     git config url."$d/origin.git".insteadOf https://github.com/test/sample.git
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
+    check "show — (정상 #473) 이슈 변경의 파일 · +/− (brief 와 같은 1개 +1 −0) · 다른 이슈 파일 없음" 0 "  frontend/src/styles.css  +1 -0" "docs/other.md" -- bash scripts/review.sh show 91
+    grep -qF "리뷰 아직 · +1 -0" <<< "$OUT" && [ "$(grep -cE '^  .+  \+[0-9]+ -[0-9]+$' <<< "$OUT")" = 1 ] && grep -qF '+++ b/frontend/src/styles.css' <<< "$OUT" \
+      && ok "show — 머리 합계 · 파일 수 · 변경 내용이 이슈 변경" || bad "show 값이 다름" "$OUT"
+    check "show — (예외 #473) 커밋을 못 가져오면 GitHub 값 + 「확인 못 함」" 0 "❔ 파일 요약 확인 못 함(GitHub 값)" "" -- env STUB_SHA=cccccccccccccccccccccccccccccccccccccccc bash scripts/review.sh show 91
     check "qa 카드 — (정상) 섞인 GitHub 값이 아니라 이슈 변경의 분류 · 파일 수 · +/−" 0 "| 🖥 FE · 파일 1개 +1 −0 |" "파일 3개" -- bash scripts/review.sh brief qa
     check "qa 카드 — (예외) 커밋을 못 가져오면 GitHub 값 + 「확인 못 함」 · 승인 권장 아님" 0 "❔ 파일 요약 확인 못 함(GitHub 값)" "승인 권장 |" -- env STUB_SHA=cccccccccccccccccccccccccccccccccccccccc bash scripts/review.sh brief qa
     git push -q origin "$sha:refs/heads/prod" 2>/dev/null
     check "qa 카드 — (경계) 이미 prod 에 있으면 조용히 GitHub 값" 0 "파일 3개 +148 −52" "파일 요약 확인 못 함" -- bash scripts/review.sh brief qa
+    check "show — (경계 #473) 이미 prod 에 있으면 조용히 GitHub 값" 0 "  docs/other.md  +48 -2" "파일 요약 확인 못 함" -- bash scripts/review.sh show 91
     check "list 안내문 — 지금 승인 형식 (#459)" 0 "review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge" "" -- env PATH="$stub:$PATH" bash -c 'grep -F "고를 때:" scripts/review.sh'
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "qa 카드 요약"; return; }
