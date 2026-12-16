@@ -73,9 +73,10 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "api repos/"*) echo maintain ;;
   "issue view") echo "제목-12" ;;
-  "pr list") exit 0 ;;
+  "pr list") case "$*" in *--head*) [ -z "${STUB_PR:-}" ] || echo "$STUB_PR" ;; esac ;;
   "pr create") echo "https://github.com/t/s/pull/77" ;;
-  "pr view") case "$*" in *mergeable*) printf '%s
+  "pr edit") while [ $# -gt 0 ]; do [ "$1" != --body-file ] || [ -z "${STUB_BODY:-}" ] || cp "$2" "$STUB_BODY"; shift; done ;;
+  "pr view") case "$*" in *"--json body"*) [ -z "${STUB_BODYFAIL:-}" ] || exit 1; [ -z "${STUB_BODY:-}" ] || cat "$STUB_BODY" ;; *mergeable*) printf '%s
 ' "${STUB_MG:-MERGEABLE}" ;; *) echo "https://github.com/t/s/pull/77" ;; esac ;;
   *) exit 0 ;;
 esac
@@ -89,6 +90,18 @@ GHEOF
     printf '%s' "$OUT" | grep -qE -- "^- \[dev\] PR: #77 · 열림 · 머지 전$" && printf '%s' "$OUT" | grep -qF -- "- [dev] 충돌: 없음" && printf '%s' "$OUT" | grep -qF "사람이 할 일: 원래 세션의 지시 대기" && ok "pr.sh 보고 틀 — PR 번호 · 검사 결과" || bad "보고 틀에 PR · 검사 결과 없음" "$OUT"
     check "pr.sh 보고 틀 — 도중에 멈추면 멈춘 단계 · 이유" 1 "멈춘 단계: GitHub 판정 — PR #77 GitHub 판정 충돌" "" -- "${PRX[@]}" STUB_MG=CONFLICTING bash scripts/pr.sh issue/12-z 12 dev
     check "GitHub 판정을 못 받으면 「판정 못 함」 · 사전 확인 결과로 계속(종료 0)" 0 "GitHub 판정: 못 함(UNKNOWN)" "" -- "${PRX[@]}" STUB_MG=UNKNOWN bash scripts/pr.sh issue/12-z 12 dev
+    # #403 — 열린 PR 이 있으면 본문의 검사 · 시험 줄만 이번 결과로
+    SB="$W/conflict/stub/body.md"
+    oldbody() { printf '%s\n' "연결 이슈: #12" "" "## 검사 결과" "- 혼입 검사: 옛것" "- 보안 검사: 옛것" "- 빌드 확인: 옛것" "- 스크립트 시험: brief 옛것" "- 확인: 손으로 적은 판단" "" "## 메모" "- 보안 검사: 절 밖 메모" > "$SB"; }
+    PRE=("${PRX[@]}" STUB_PR=77 "STUB_BODY=$SB")
+    oldbody
+    check "(#403) 열린 PR 재실행 — 본문을 바꿨다고 출력" 0 "검사 · 시험 줄을 이번 결과로 바꿔 씀" "PR #77 생성" -- "${PRE[@]}" "TOOL_TEST_LINES=스크립트 시험: brief 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" bash scripts/pr.sh issue/12-z 12 dev
+    grep -q '^- 혼입 검사: 통과' "$SB" && grep -q '^- 보안 검사: 통과' "$SB" && grep -qF -- '- 스크립트 시험: brief 통과 3' "$SB" && [ "$(grep -c '옛것' "$SB")" = 1 ] && grep -qF -- '- 빌드 확인: 옛것' "$SB" && grep -qF -- '- 확인: 손으로 적은 판단' "$SB" && grep -qF -- '- 보안 검사: 절 밖 메모' "$SB" && ok "(#403) 검사 · 시험 줄만 새 결과 · 이번에 안 낸 줄과 나머지 본문은 그대로" || bad "(#403) 본문 갱신 이상" "$(cat "$SB")"
+    oldbody; git push -q origin issue/12-z:refs/pull/77/merge 2>/dev/null
+    check "(#403) qa 재실행 — 빌드 확인까지" 0 "빌드 확인: qa 머지 결과" "" -- "${PRE[@]}" bash scripts/pr.sh issue/12-z 12 qa
+    ! grep -qF -- '- 빌드 확인: 옛것' "$SB" && [ "$(grep -c '^- 빌드 확인:' "$SB")" = 1 ] && ! grep -qF '확인 전' "$SB" && grep -qF -- '- 확인: 손으로 적은 판단' "$SB" && ok "(#403) qa — 빌드 줄 갱신 · 손으로 적은 줄 유지" || bad "(#403) qa 본문 갱신 이상" "$(cat "$SB")"
+    oldbody
+    check "(#403) 본문을 못 읽으면 멈춤 (덮어쓰지 않음)" 2 "본문의 검사 · 시험 줄을 바꾸지 못했습니다" "머지 완료" -- "${PRE[@]}" STUB_BODYFAIL=1 bash scripts/pr.sh issue/12-z 12 dev --merge
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/conflict/pass"
   ) || { bad "충돌 해결 임시 브랜치"; return; }
   PASS="$(cat "$W/conflict/pass")"
