@@ -168,6 +168,43 @@ STUBEOF
   PASS="$(cat "$d/pass")"
 }
 
+# 검사 범위 · 검사 스크립트 출처 (#503) — --base 는 prod 조상만 · 검사 · 판정은 origin/prod 판
+t_prodcheck() {
+  echo "[brief] pr.sh 검사 범위 · 검사 스크립트 출처 (#503)"
+  mkrepo p503 || { bad "#503 시험 레포 준비 실패"; return; }
+  local work="$W/p503/work"
+  (
+    cd "$work" && git push -q origin prod:dev 2>/dev/null || exit 1
+    local secret='String password = "Abcd1234efgh";' mid
+    # ① 앱 코드 + 비밀값 커밋 뒤에 문서 커밋
+    git checkout -q -b issue/70-mid prod && echo "$secret" >> backend/src/main/java/A.java && git commit -qam "#70 앱" && mid="$(git rev-parse HEAD)" \
+      && echo x >> docs/a.md && git commit -qam "#70 문서" && git push -q origin issue/70-mid 2>/dev/null || exit 1
+    check "--base 이슈 브랜치 중간 커밋 → 거부 (#503)" 2 "prod 의 조상 커밋" "혼입 검사: 통과" -- bash scripts/pr.sh issue/70-mid 70 dev --base "$mid" --dry-run
+    # ② qa 를 머지한 브랜치
+    git checkout -q qa && echo y >> docs/a.md && git commit -qam "#99 qa" && git push -q origin qa 2>/dev/null
+    git checkout -q -b issue/71-qa prod && echo z > docs/z.md && git add -A && git commit -qm "#71 z" && git merge -q --no-edit qa && git push -q origin issue/71-qa 2>/dev/null || exit 1
+    check "--base origin/qa → 거부 (#503)" 2 "prod 의 조상 커밋" "혼입 검사: 통과" -- bash scripts/pr.sh issue/71-qa 71 dev --base origin/qa --dry-run
+    # ③ 정상 — 핫픽스: PROD- 태그
+    git checkout -q prod && git tag PROD-20260101-01 && git push -q origin PROD-20260101-01 2>/dev/null
+    git checkout -q -b hotfix/72-fix PROD-20260101-01 && echo h > docs/h.md && git add -A && git commit -qm "#72 h" && git push -q origin hotfix/72-fix 2>/dev/null || exit 1
+    check "(정상) --base PROD- 태그 → 통과 (#503)" 0 "[--dry-run] PR:" "" -- bash scripts/pr.sh hotfix/72-fix 72 prod --base PROD-20260101-01 --dry-run
+    # ④ 브랜치가 보안 검사를 「항상 통과」로 고침 — 그 브랜치를 체크아웃한 채 실행
+    git checkout -q -b issue/73-sec prod && printf '#!/usr/bin/env bash\necho "보안 검사: 통과 (가짜)"\n' > scripts/check-security.sh \
+      && echo "$secret" >> backend/src/main/java/A.java && git commit -qam "#73 느슨" && git push -q origin issue/73-sec 2>/dev/null || exit 1
+    check "브랜치가 고친 보안 검사 → prod 판으로 실패 (#503)" 1 "보안 검사: 실패" "(가짜)" -- bash scripts/pr.sh issue/73-sec 73 dev --dry-run
+    # ⑤ 브랜치가 혼입 검사를 느슨하게 고치고 다른 이슈 커밋
+    git checkout -q -b issue/74-mix prod && printf '#!/usr/bin/env bash\necho "혼입 검사: 통과 (가짜)"\n' > scripts/check-mix.sh \
+      && git commit -qam "#74 느슨" && echo m >> docs/a.md && git commit -qam "#999 남의 것" && git push -q origin issue/74-mix 2>/dev/null || exit 1
+    check "브랜치가 고친 혼입 검사 → prod 판으로 실패 (#503)" 1 "① 다른 이슈 커밋 1건" "(가짜)" -- bash scripts/pr.sh issue/74-mix 74 dev --dry-run
+    # ⑥ 브랜치가 AI 도구 변경 판정을 느슨하게 고치고 앱 파일 변경
+    git checkout -q -b issue/75-judge prod && echo 'tool_only_files() { cat >/dev/null; return 0; }' >> scripts/gh-lib.sh \
+      && echo "// app" >> backend/src/main/java/A.java && git commit -qam "#75 판정" && git push -q origin issue/75-judge 2>/dev/null || exit 1
+    check "브랜치가 고친 AI 도구 변경 판정 → prod 판으로 일반 이슈 (#503)" 1 "qa+prod 를 쓸 수 없음" "PR #" -- bash scripts/pr.sh issue/75-judge 75 qa+prod --dry-run
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/p503/pass"
+  ) || { bad "#503 검사 범위 · 출처 시험"; return; }
+  PASS="$(cat "$W/p503/pass")"
+}
+
 # AI 도구 변경 (#327 · 지침 3.4-7) — 판정 · pr.sh qa+prod · 한 카드 승인 · 카드 · prod 머지 조건 (실제 git · 가짜 gh)
 t_toolchg() {
   echo "[brief] AI 도구 변경 (#327) — 판정 · qa+prod · 한 카드 승인 · 카드 · 일반 이슈는 그대로"
@@ -526,4 +563,4 @@ STUBEOF
   PASS="$(cat "$d/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; }
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; }
