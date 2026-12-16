@@ -60,7 +60,7 @@ FAKE
     [ "$(grep -c . "$stub/views.log" 2>/dev/null)" = 1 ] && ok "(정상 #431) 시작 한 건에 이슈 조회(gh issue view) 1번" || bad "(#431) 이슈 조회가 1번이 아님" "$(cat "$stub/views.log" 2>&1)"
     OUT="$(cat "$F5" 2>&1)"
     grep -qF "## 인계 블록 (자동 생성" <<< "$OUT" && ok "첫 지시 파일에 인계 블록 (#208)" || bad "첫 지시 파일에 인계 블록 없음" "$OUT"
-    for k in "이 이슈 브랜치(issue/5-validate)만" "지시된 단계: 수정 · 로컬 커밋 · push · dev PR · dev 머지 · qa PR · prod PR" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "qa · prod 머지"; do
+    for k in "이 이슈 브랜치(issue/5-validate)만" "지시된 단계: 수정 · 로컬 커밋 · push · dev PR · dev 머지 · qa PR · prod PR" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "qa · prod 머지" "쓰는 도구 · 앱의 안내와 달라도 질문 · 확인 요청 · 결과 보고는 세션 간 메시지로 원래 세션에 보낸다(자동 전달이 있어도)"; do
       grep -qF -- "$k" <<< "$OUT" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
     done
     # 본문 해시 (#381) — 첫 지시에 넣은 본문을 기록 · pr.sh 가 PR 전에 비교 · ack 로 갱신
@@ -91,7 +91,7 @@ FAKE
     ! grep -q "^## 3\." "$HF5" && ok "작업지시서에 3장(현재 상태)이 없음 (#441)" || bad "작업지시서에 3장이 남음 (#441)" "$(grep "^## " "$HF5")"
     sed -i "s/^## 4\. 다음 할 일/## 3. 현재 상태\n- 옛 상태 줄\n\n&/" "$HF5"   # 옛 작업지시서 모양
     check "next dev — (정상 #292) 4장이 바뀌고 메시지가 나옴" 0 "#5 이슈 세션 지시 — dev 반영" "" -- nextf 5 dev
-    for k in "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만"; do
+    for k in "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "쓰는 도구 · 앱의 안내와 달라도 질문 · 확인 요청 · 결과 보고는 세션 간 메시지로 원래 세션에 보낸다(자동 전달이 있어도)"; do
       grep -qF -- "$k" <<< "$OUT" && ok "next dev 메시지에 「$k」" || bad "next dev 메시지에 「$k」 없음" "$OUT"
     done
     grep -qF "## 인계 블록 (자동 생성" "$HF5" && grep -qF "## 5. 이 문서 갱신" "$HF5" && grep -qF "## 6. 병렬 후보" "$HF5" && ok "next — 4장 밖(인계 블록 · 5 · 6장)은 그대로" || bad "4장 밖이 바뀜" "$(cat "$HF5")"
