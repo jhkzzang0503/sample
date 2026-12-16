@@ -1,5 +1,7 @@
 # 시험 묶음 guide — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh guide 로
 # shellcheck shell=bash
+# 묶음순서: 110
+# 설명: guide-check.sh — 지침 · 안내문에 적힌 없는 명령 · 옵션 · 깨진 가리키기 · 지침에 언급 없음 · 크기 전 → 후 (임시 레포의 가짜 지침 · 스크립트 · #379)
 # ============================================================ guide — guide-check.sh (#379)
 t_guide() {
   echo "[guide] 지침 점검 — 오류 후보 · 깨진 가리키기 · 언급 없음 · 크기 전 → 후"
@@ -51,6 +53,11 @@ X
   check "아무도 안 쓰는 옵션 → 언급 없음"        0 "a.sh:9  --idle" "--good" -- run unused
   o="$OUT"
   if grep -qF "  lost" <<< "$o" && ! grep -qE -- '--need|  go$' <<< "$o"; then ok "안 쓰는 하위 명령은 나오고 쓰는 명령 · 스크립트가 요구하는 옵션은 안 나옴"; else bad "안 쓰는 하위 명령은 나오고 쓰는 명령 · 스크립트가 요구하는 옵션은 안 나옴" "$o"; fi
+  # 시험 묶음 이름은 scripts/tests/ 의 파일에서 (#470)
+  mkdir -p "$r/scripts/tests"; : > "$r/scripts/tests/common.sh"; : > "$r/scripts/tests/newone.sh"; echo 'true' > "$r/scripts/test-scripts.sh"
+  printf '`test-scripts.sh newone` · `test-scripts.sh wrongone`\n' > "$r/docs/guide/y.md"
+  check "없는 묶음 이름 → 오류 후보 · 있는 묶음은 안 나옴"  0 "test-scripts.sh 에 없는 하위 명령 wrongone" "명령 newone" -- run cmd
+  rm -rf "$r/scripts/tests" "$r/scripts/test-scripts.sh" "$r/docs/guide/y.md"
   # 크기 전 → 후 — 글자 기준 400자(한글 300자 = 900바이트는 넘지 않음)
   { printf '가%.0s' $(seq 300); echo; printf '가%.0s' $(seq 401); echo; } >> "$r/AGENTS.md"
   git -C "$r" add -A; git -C "$r" commit -qm "뒤"

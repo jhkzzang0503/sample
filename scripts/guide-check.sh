@@ -146,6 +146,8 @@ facts() {   # facts <폴더>
 cmd_data() {   # cmd_data <폴더>
   local fs; mapfile -t fs < <(docs_of "$1"; scripts_of "$1" | grep -v /tests/)
   facts "$1" > "$TMP/facts"
+  # test-scripts.sh 의 하위 명령 = 묶음 파일 이름 (case 문에 없음 · #470). 「언급 없음」(unused)에는 넣지 않는다
+  ( cd "$1" && for f in scripts/tests/*.sh; do b="${f##*/}"; b="${b%.sh}"; [ "$b" = common ] || [ ! -f "$f" ] || printf 'W\ttest-scripts.sh\t%s\t1\t1\n' "$b"; done ) >> "$TMP/facts"
   ( cd "$1" && awk -F'\t' '
     function known(s, o,   i, m, a) { if ((s, o) in opt) return opt[s, o]; m = split(inc[s], a, " "); for (i = 1; i <= m; i++) if ((a[i], o) in opt) return opt[a[i], o]; return "" }
     function hit(why, t) { gsub(/[ \t]+/, " ", t); sub(/^ /, "", t); print FILENAME ":" FNR "\t" why "\t" substr(t, 1, 160) }
