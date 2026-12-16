@@ -65,7 +65,7 @@ bash scripts/start.sh open 3                                                   #
 | 단계 | 시키는 일 |
 |---|---|
 | `plan-ok` | 계획 승인 → 수정 · 시험 · 커밋 · push |
-| `dev` | dev PR · dev 머지 · qa PR 올리기만 |
+| `dev` | dev PR · dev 머지 · qa PR 올리기만(AI 도구 변경이면 qa · prod PR 을 함께 — `prod-pr` 은 쓰지 않음) |
 | `prod-pr` | qa 머지 뒤 prod PR 올리기만 |
 | `rework` | 재작업 |
 | `close` | prod 머지 뒤 마무리 · 최종 보고(세션 닫기는 완료 처리 뒤 — 5) |
