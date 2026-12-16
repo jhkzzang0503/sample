@@ -145,6 +145,13 @@ class PostControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void 깨진_JSON은_400과_안내() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"첫 글\","))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("요청 형식이 올바르지 않습니다"));
+    }
+
     private static String body(String title) {
         return "{\"title\":\"" + title + "\",\"content\":\"내용\",\"author\":\"개발자\"}";
     }
