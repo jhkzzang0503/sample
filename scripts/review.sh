@@ -293,6 +293,33 @@ if [ "$CMD" = brief ]; then
       if [ -z "$__r" ] || [ "${__r:0:1}" = " " ]; then printf -v "$1" '%s' "$__o"; return; fi
     done
     printf -v "$1" '%s' "$__f"; }
+  # 카드 배경 다듬기 (#376) — 표는 머리 · 구분 줄을 빼고 행의 마지막 칸(내용)만 · 번호 · 글머리 표시는 뗀다
+  bgadd_v() {   # bgadd_v <변수> <줄> <표 줄=1>
+    local __c="$2" __bs='\|' __m=$'\001' __mk='^[[:space:]]*([0-9]+[.)]|[-*+])[[:space:]]+(.*)$'
+    if [ "$3" = 1 ]; then
+      __c="${__c//"$__bs"/$__m}"; __c="${__c%"${__c##*[![:space:]]}"}"; __c="${__c%|}"; __c="${__c##*|}"
+      __c="${__c#"${__c%%[![:space:]]*}"}"; __c="${__c%"${__c##*[![:space:]]}"}"; __c="${__c//$__m/|}"
+    fi
+    [[ "$__c" =~ $__mk ]] && __c="${BASH_REMATCH[2]}"
+    [[ "$__c" =~ ^[[:space:]]*$ ]] || printf -v "$1" '%s' "${!1}${!1:+$'\n'}$__c"; }
+  bgl_v() {   # bgl_v <변수> <줄바꿈으로 이은 본문 줄>
+    local __o="" __l __h="" __st=0 __tab='^[[:space:]]*\|' __sep='^[[:space:]]*\|[-:|[:space:]]*-[-:|[:space:]]*$'
+    while IFS= read -r __l; do
+      if [[ "$__l" =~ $__tab ]]; then
+        case "$__st" in
+          0) __h="$__l"; __st=1; continue ;;                                  # 첫 줄 — 다음이 구분 줄이면 머리
+          1) __st=2; if [[ "$__l" =~ $__sep ]]; then __h=""; continue; fi
+             bgadd_v __o "$__h" 1; __h="" ;;
+        esac
+        bgadd_v __o "$__l" 1
+      else
+        [ -z "$__h" ] || bgadd_v __o "$__h" 1
+        __h=""; __st=0
+        bgadd_v __o "$__l" 0
+      fi
+    done <<<"$2"
+    [ -z "$__h" ] || bgadd_v __o "$__h" 1
+    printf -v "$1" '%s' "$__o"; }
   jesc_v() { local __j="$2"; __j="${__j//\\/\\\\}"; __j="${__j//\"/\\\"}"; __j="${__j//$'\t'/ }"; __j="${__j//$'\r'/}"; __j="${__j//$'\n'/\\n}"; printf -v "$1" '%s' "$__j"; }
   : > "$TMP/md"; : > "$TMP/dlg"; : > "$TMP/dlg-schema"; cnt_all=0; cnt_fail=0; cnt_warn=0; cnt_demo=0; summary_t=""
   for t in "${TGTS[@]}"; do
@@ -360,8 +387,8 @@ if [ "$CMD" = brief ]; then
       [ -n "$iss" ] || { [[ "$title" =~ \#([0-9]+) ]] && iss="${BASH_REMATCH[1]}"; }
       ititle="" bg=""
       if [ -n "$iss" ] && [ -e "$TMP/iss-$iss.txt" ]; then
-        # = sed -n 's/^ititle=//p' | head -1 · 본문(@@ 다음)의 「## 배경」 절에서 빈 줄 뺀 것 · 없으면 빈 줄 · # 줄 뺀 앞 2줄
-        inb=0 inbg=0 donebg=0 fb=0 bgf=""
+        # = sed -n 's/^ititle=//p' | head -1 · 본문(@@ 다음)의 「## 배경」 절에서 빈 줄 뺀 것 · 없으면 빈 줄 · # 줄 뺀 본문의 앞 2줄 (다듬은 뒤 · bgl_v)
+        inb=0 inbg=0 donebg=0 bgf=""
         while IFS= read -r l || [ -n "$l" ]; do
           if [ "$inb" = 0 ]; then
             [ -n "$ititle" ] || [[ "$l" != ititle=* ]] || ititle="${l#ititle=}"
@@ -372,9 +399,13 @@ if [ "$CMD" = brief ]; then
             elif [[ "$l" == "## "* ]]; then donebg=1
             elif ! [[ "$l" =~ ^[[:space:]]*$ ]]; then bg="$bg${bg:+$'\n'}$l"; fi
           fi
-          if [ "$fb" -lt 2 ] && ! [[ "$l" =~ ^[[:space:]]*$ ]] && [[ "$l" != "#"* ]]; then bgf="$bgf${bgf:+$'\n'}$l"; fb=$((fb+1)); fi
+          if ! [[ "$l" =~ ^[[:space:]]*$ ]] && [[ "$l" != "#"* ]]; then bgf="$bgf${bgf:+$'\n'}$l"; fi
         done < "$TMP/iss-$iss.txt"
-        [ -n "$bg" ] || bg="$bgf"
+        bgl_v bg "$bg"
+        if [ -z "$bg" ]; then   # 「## 배경」 이 없으면 다듬은 본문의 앞 2줄
+          bgl_v bgf "$bgf"; bg="${bgf%%$'\n'*}"
+          [[ "$bgf" != *$'\n'* ]] || { bgf="${bgf#*$'\n'}"; bg="$bg"$'\n'"${bgf%%$'\n'*}"; }
+        fi
       fi
       # 영향 아이콘
       area=""
