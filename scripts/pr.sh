@@ -70,7 +70,7 @@ TMP="$(mktemp -d)"
 R_STAGE="본문 확인" R_WHY="" R_PR="" R_STATE="" R_CONF="" SHA="" MIXLINE="" SECLINE="" BUILDLINE="" TESTLINES=""
 report_rows() {   # report_rows <종료 코드>
   local t="[$TGT]" l
-  echo "- $t PR: ${R_PR:+#$R_PR · $R_STATE}${R_PR:-없음}"
+  if [ -n "$R_PR" ]; then echo "- $t PR: #$R_PR · $R_STATE"; else echo "- $t PR: 없음"; fi
   echo "- $t ${MIXLINE:-혼입 검사: 실행 전}"
   echo "- $t ${SECLINE:-보안 검사: 실행 전}"
   echo "- $t 충돌: ${R_CONF:-확인 전}"
