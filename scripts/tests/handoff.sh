@@ -112,6 +112,8 @@ FAKE
     sed 's#issue/5-validate#issue/56-tools#g' "$HF5" > "$W/handoff/wt/handoff-56.md"
     check "next dev — (정상 #327) AI 도구 변경이면 qa+prod 로 올리기 · --tests 안 씀 (#334)" 0 "pr.sh issue/56-tools 56 qa+prod" "--tests" -- nextf 56 dev
     check "next dev — (회귀 #327) 일반 이슈는 qa 만(qa+prod · tool-done 문구 없음)" 0 "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "qa+prod" -- nextf 5 dev
+    # open --new — 작업 폴더 · 작업지시서가 이미 있어도 진행 단계 · 기준 커밋을 채움 (#382 회귀)
+    check "open --new — (회귀 #382) 진행 단계 「작업 중」 · 실제 기준 커밋" 0 "진행 단계 작업 중 (브랜치 있음) · 브랜치 issue/5-validate (origin/prod @ $(git merge-base issue/5-validate origin/prod | cut -c1-9))" "" -- first open 5 --new
     # 이미 시작한 이슈 (#254) — 종료 1 그대로 · open --new 안내
     check "이미 있음(원격 브랜치) — (회귀 #254) 멈추고 open 5 --new 안내" 1 "bash scripts/start.sh open 5 --new" "" -- bash scripts/start.sh 5 validate --from abc12345
     mkdir -p "$W/handoff/wt/6"

@@ -191,7 +191,7 @@ handoff_block() {
   git rev-parse --verify --quiet "origin/$br" >/dev/null 2>&1 && stg="작업 중 (브랜치 있음)"
   for b in dev qa prod; do
     git rev-parse --verify --quiet "origin/$b" >/dev/null 2>&1 || continue
-    git log --no-merges --format=%s "origin/$b" 2>/dev/null | grep -q "^#$n " && stg="$b 반영"
+    git log --no-merges --format=%s "origin/$b" 2>/dev/null | grep "^#$n " >/dev/null && stg="$b 반영"
   done
   changed="$(git rev-list --count "origin/prod..origin/$br" 2>/dev/null || echo 0)"
   if [ -f "$HERE/issues.sh" ]; then
@@ -467,9 +467,11 @@ if [ "$MODE" = open ]; then
     else mkdir -p "$WTBASE"; git worktree add --quiet "$DIR" "$B" || die "작업 폴더를 다시 만들지 못했습니다: $DIR"; echo "작업 폴더를 다시 만들었습니다: $(winpath "$DIR") ← $B"; type gh_install_commit_hook >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_install_commit_hook "$DIR" || echo "주의: 서명 줄 거부 훅을 설치하지 못했습니다" >&2; fi
   fi
   HF="$WTBASE/handoff-$N.md"
+  # 인계 블록의 브랜치 · 기준 커밋 — 작업 폴더 · 작업지시서가 이미 있어도 채운다 (#382 · 비면 「미착수 · origin/prod @ ?」로 나옴)
+  B="${B:-$(git for-each-ref --format='%(refname:short)' "refs/heads/issue/$N-*" | head -1)}"
+  B="${B:-$(git -C "$DIR" branch --show-current 2>/dev/null)}"
+  BASE_SHA="$(git merge-base "$B" origin/prod 2>/dev/null | cut -c1-9)"
   if [ ! -f "$HF" ] && [ "$DRY" = 0 ]; then
-    B="${B:-$(git -C "$DIR" branch --show-current)}"
-    BASE_SHA="$(git merge-base "$B" origin/prod 2>/dev/null | cut -c1-9)"
     ITITLE="(제목 · 요구사항은 GitHub 이슈 #$N)"
     write_handoff "작업지시서가 없어 다시 만듦. 브랜치 커밋 $(git rev-list --count "origin/prod..$B" 2>/dev/null || echo '?')개 · 미커밋 변경 $(git -C "$DIR" status --porcelain | wc -l | tr -d ' ')건. 진행 내용은 이슈 #$N 댓글 · git log 로 확인."
   fi
