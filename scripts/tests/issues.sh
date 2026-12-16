@@ -19,6 +19,10 @@ case "$1 $2" in
 esac
 p="$2"; [ "$1" = api ] || { case "$*" in "auth status") exit 0 ;; esac; echo "가짜 gh: 모르는 호출 $*" >&2; exit 1; }
 case "$2" in -X) m="$3"; p="$4" ;; *) m=GET; for a in "$@"; do [ "$a" = -f ] && m=POST; done ;; esac
+# 겹침용 본문 목록(#474) — 이슈 목록과 URL 이 같아 jq(줄바꿈 → u001f)로 구분. open.tsv = jq 를 거친 결과(번호 \t 본문 · 줄바꿈 \037)
+case "$m $p $*" in "GET repos/test/sample/issues?state=open"*u001f*)
+  [ "${STUB_OPEN_FAIL:-0}" != 1 ] || exit 1; echo OPEN >> "$D/openq"; [ ! -f "$D/open.tsv" ] || page "$D/open.tsv" "$p"; exit 0 ;;
+esac
 case "$m $p" in
   "GET user") [ -n "${STUB_ME:-}" ] || exit 1; echo "$STUB_ME" ;;
   "GET repos/test/sample") echo "${STUB_PERM:-write}" ;;
@@ -283,6 +287,22 @@ y
     mkdir -p "$W/issues/nogh"; printf '#!/bin/sh\nexit 1\n' > "$W/issues/nogh/gh"; chmod +x "$W/issues/nogh/gh"
     check "overlap — (정상 #431) start.sh 가 부르면(START_OVERLAP=1) gh 없이 같은 결과" 0 "#21 (origin/issue/21-b" "" -- env START_OVERLAP=1 PATH="$W/issues/nogh:$PATH" $I overlap 20
     check "overlap — (예외 #431) 직접 실행은 로그인 확인 그대로" 2 "gh auth login" "" -- env PATH="$W/issues/nogh:$PATH" $I overlap 20
+    # ---- 본문 「영향 범위」 (#474) — #22 · #23 은 막 착수(커밋 없음) ----
+    git update-ref refs/remotes/origin/issue/22-c origin/prod; git update-ref refs/remotes/origin/issue/23-d origin/prod
+    printf '22\t## 영향 범위\037AI — docs/new.md\n23\t## 배경\037docs/a.md\037## 영향 범위\037docs/new.md\n' > "$stub/open.tsv"
+    : > "$stub/openq"
+    check "overlap — (회귀 #474) 동시에 착수한 두 이슈의 같은 파일이 본문으로 겹침 · 막지 않음(종료 0)" 0 "#23 (origin/issue/23-d · 작업 중) — 겹치는 파일 1개: docs/new.md" "" -- env STUB_ME=dev1 $I overlap 22
+    grep -qF "머지 순서 권장 (안내 · 막지 않음): #22 → #23" <<< "$OUT" && ok "머지 순서 — 같은 단계면 번호 작은 쪽 먼저" || bad "머지 순서 안내 이상" "$OUT"
+    ! grep -qF "#20" <<< "$OUT" && ok "「영향 범위」 밖(배경)에 적은 파일은 비교하지 않음" || bad "배경의 파일이 비교됨" "$OUT"
+    printf '23\t## 영향 범위\037docs/a.md\n' > "$stub/open.tsv"
+    check "overlap — 커밋한 쪽과 본문만 있는 쪽" 0 "머지 순서 권장 (안내 · 막지 않음): #20 → #21 → #23" "" -- env STUB_ME=dev1 $I overlap 20
+    : > "$stub/openq"
+    check "overlap — OVERLAP_LIST_ONLY 는 목록만 파일로" 0 "" "겹치는" -- env START_OVERLAP=1 OVERLAP_LIST_ONLY=1 OVERLAP_ISSUES="$W/issues/list.tsv" $I overlap 0
+    check "overlap — 받은 목록 파일이 있으면 다시 조회하지 않음" 0 "#23 (origin/issue/23-d" "" -- env START_OVERLAP=1 OVERLAP_ISSUES="$W/issues/list.tsv" $I overlap 20
+    [ "$(wc -l < "$stub/openq")" = 1 ] && ok "열린 이슈 목록 조회는 1번" || bad "목록 조회 횟수 이상" "$(cat "$stub/openq")"
+    check "overlap — (예외) 목록 조회 실패 — 경고 후 커밋한 파일만 비교" 0 "#21 (origin/issue/21-b" "#23" -- env STUB_OPEN_FAIL=1 STUB_ME=dev1 $I overlap 20
+    grep -qF "열린 이슈 본문을 읽지 못함" <<< "$OUT" && ok "목록 조회 실패 경고" || bad "경고 없음" "$OUT"
+    rm -f "$stub/open.tsv"; git update-ref -d refs/remotes/origin/issue/22-c; git update-ref -d refs/remotes/origin/issue/23-d
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/issues/pass"
   ) || { bad "이슈 조회 · 담당자 · 마일스톤"; return; }
   PASS="$(cat "$W/issues/pass")"
