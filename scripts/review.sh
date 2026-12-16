@@ -660,7 +660,8 @@ for n in "${PRS[@]}"; do
     [ "$mg" = MERGEABLE ] || { echo "#${iss:-?} → $base (PR #$n): 머지할 수 없는 상태($mg) — 보고하고 멈춤 (충돌이면 conflict/ 임시 브랜치로)" >&2; fail=1; continue; }
     [ "$WTG" = 0 ] || gh_wt_guard check "$hr" "$IB" \
       || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
-    gh_ pr merge "$n" --merge --match-head-commit "$EXPECTED_HEAD" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" \
+    gh_merge_msg "$n" "$base" "$iss"
+    gh_ pr merge "$n" --merge --match-head-commit "$EXPECTED_HEAD" "${GH_MERGE_MSG[@]}" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" \
       || { cat "$TMP/merge.err" >&2; echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤" >&2; fail=1; continue; }
     [ -z "$iss" ] || gh_ issue comment "$iss" --body "#$iss → $base 머지 (PR #$n · $hr) — 릴리스 담당 승인 ($ME · $NOW)$WHY$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
       || echo "주의: #$iss 댓글 실패" >&2

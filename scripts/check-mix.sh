@@ -119,7 +119,9 @@ fi
 # ⑥ 서명 줄 — 이 PR 이 들여오는 커밋(이슈 브랜치 · 임시 브랜치의 머지 포함)의 메시지에
 #    AI 도구 기본 서명 줄(공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄)이 없어야 한다 (지침 1장 13).
 #    기준(prod · 분기 태그)에 이미 있는 커밋은 보지 않는다 — 이 PR 이 새로 들여오는 커밋만.
-SIGRE='^[[:space:]]*(co-authored-by:|(🤖[[:space:]]*)?generated (with|by)[[:space:]]|🤖)'
+# 규칙은 gh-lib.sh 한 곳(GH_SIGRE) — 작업 폴더의 commit-msg 훅과 같다(#343)
+. "$(dirname "$0")/gh-lib.sh" || die "GitHub 준비 실패"
+SIGRE="$GH_SIGRE"
 SIGC="$(git rev-list "$BASE..origin/$B")"
 [ -z "$T" ] || SIGC="$SIGC $(git rev-list "origin/$T" "^origin/$B" "^origin/$TGT")"
 O6=""
