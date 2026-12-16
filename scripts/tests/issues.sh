@@ -19,6 +19,10 @@ case "$1 $2" in
 esac
 p="$2"; [ "$1" = api ] || { case "$*" in "auth status") exit 0 ;; esac; echo "가짜 gh: 모르는 호출 $*" >&2; exit 1; }
 case "$2" in -X) m="$3"; p="$4" ;; *) m=GET; for a in "$@"; do [ "$a" = -f ] && m=POST; done ;; esac
+# 겹침용 본문 목록(#474) — 이슈 목록과 URL 이 같아 jq(줄바꿈 → u001f)로 구분. open.tsv = jq 를 거친 결과(번호 \t 본문 · 줄바꿈 \037)
+case "$m $p $*" in "GET repos/test/sample/issues?state=open"*u001f*)
+  [ "${STUB_OPEN_FAIL:-0}" != 1 ] || exit 1; echo OPEN >> "$D/openq"; [ ! -f "$D/open.tsv" ] || page "$D/open.tsv" "$p"; exit 0 ;;
+esac
 case "$m $p" in
   "GET user") [ -n "${STUB_ME:-}" ] || exit 1; echo "$STUB_ME" ;;
   "GET repos/test/sample") echo "${STUB_PERM:-write}" ;;
@@ -27,8 +31,6 @@ case "$m $p" in
     awk -F'\t' -v m="$mt" '$11 == m' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
   "GET repos/test/sample/issues?state=open"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; awk -F'\t' '$2 == "open"' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
   "GET repos/test/sample/issues?state=all"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p" ;;
-  "GET repos/test/sample/issues?state=open"*) [ "${STUB_OPEN_FAIL:-0}" != 1 ] || exit 1; echo OPEN >> "$D/openq"
-    [ ! -f "$D/open.tsv" ] || page "$D/open.tsv" "$p" ;;   # jq 를 거친 결과(번호 \t 본문 · 줄바꿈 \037)
   "GET repos/test/sample/milestones?"*) page "$D/ms.tsv" "$p" ;;
   "POST graphql")   # 열린 PR 한 번 조회(status · #290) — prs.tsv 가 jq 를 거친 결과(번호 · 대상 · 브랜치 · 초안 · mergeable · 보류) · STUB_PRS_FAIL=1 이면 실패
     [ "${STUB_PRS_FAIL:-0}" != 1 ] || exit 1; echo GRAPHQL >> "$D/gql"; cat "$D/prs.tsv" ;;

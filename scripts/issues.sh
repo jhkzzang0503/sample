@@ -101,7 +101,7 @@ trap 'rm -rf "$TMP"' EXIT
 PP="${ISSUES_PER_PAGE:-100}"; { [[ "$PP" =~ ^[0-9]+$ ]] && [ "$PP" -ge 1 ]; } || PP=100
 
 # ---- 요청자 · 릴리스 담당 (판별 못 하면 조회 · 변경하지 않음 — 요청서 3.7) ----
-# 명령마다 필요한 것만 조회 (#472): overlap 은 git 만 써서 둘 다 안 씀 · members 는 권한을 안 씀 · show · can-work 는 담당자 · 생성자가 아닐 때만 권한
+# 명령마다 필요한 것만 조회 (#472): overlap 은 둘 다 안 씀 · members 는 권한을 안 씀 · show · can-work 는 담당자 · 생성자가 아닐 때만 권한
 OWNER="" PERM="" ROLE=""
 need_perm() {
   [ -z "$OWNER" ] || return 0

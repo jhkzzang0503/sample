@@ -97,6 +97,21 @@ gh_auth_check || exit 2
 case "$CMD" in approve|reject|hold) [ "$DRY" = 1 ] || gh_need_perm maintain "qa · prod PR $CMD(릴리스 담당)" || exit 2 ;; esac
 ME="$(gh_ api user --jq .login)" || die "로그인 계정을 읽지 못했습니다"
 
+# ---- 충돌 임시 PR 짝 (#496 · 지침 3.10 · 3.15) — brief · approve 가 같은 판정을 쓴다
+# temp_pair_ok <임시 HEAD> <이슈 HEAD> — conflict/<번호>-qa 를 qa+prod 짝의 qa 쪽으로 받아도 되면 0 · 아니면 1 + PAIR_WHY
+# 임시 HEAD 는 부모가 「이슈 HEAD + origin/qa 에 있는 커밋」 둘인 머지 커밋 하나이고, qa 에 실제 들어가는 것(qa 부모 → 임시 HEAD)이 모두 AI 도구 파일이어야 한다.
+# GitHub 파일 목록은 쓰지 않는다(공통 조상이 여럿이면 다른 이슈 변경이 섞임 · #459). 부르기 전에 origin/qa · 두 커밋을 가져온다.
+temp_pair_ok() {
+  local c p1 p2 extra files
+  PAIR_WHY=""
+  read -r c p1 p2 extra <<<"$(git rev-list --parents -n 1 "$1" 2>/dev/null)"
+  [ -n "$p2" ] && [ -z "$extra" ] && [ "$p1" = "$2" ] || { PAIR_WHY="임시 브랜치가 「이슈 HEAD + qa 머지 커밋 1개」가 아님"; return 1; }
+  git merge-base --is-ancestor "$p2" origin/qa 2>/dev/null || { PAIR_WHY="임시 브랜치가 머지한 커밋이 origin/qa 에 없음"; return 1; }
+  files="$(git -c core.quotePath=false diff --no-renames --name-only "$p2" "$1" 2>/dev/null)" || { PAIR_WHY="임시 브랜치 변경을 읽지 못함"; return 1; }
+  tool_only_files <<<"$files" || { PAIR_WHY="qa 에 들어가는 변경 — $TOOL_WHY"; return 1; }
+}
+fetch_pr_commit() { git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true; }   # <PR> <SHA>
+
 # ---- approve qa+prod (#327 · 지침 3.10) — AI 도구 변경 한 카드 승인: qa 머지 → prod 머지 (각각 이 스크립트의 approve 를 다시 실행) ----
 # 시작 전에 모두 확인한다: 두 PR 이 같은 이슈 브랜치(issue/…)이고 카드의 SHA 와 같고 · 파일이 모두 AI 도구 파일이고 · scripts/ 를 바꿨으면 시험 통과 줄이 있어야 한다.
 # 하나라도 안 맞으면 아무것도 머지하지 않는다. qa 머지 뒤 prod 가 실패하면 멈추고 「qa 만 들어간 상태」를 보고한다 — 같은 명령을 다시 실행하면 prod 만 진행한다.
@@ -107,8 +122,10 @@ if [ "$PAIR" = 1 ]; then
   IFS=$'\t' read -r pst pbase phr psha pdemo <<<"$(pinfo "$PPR")" || die "PR #$PPR 을 읽지 못했습니다"
   pbad() { echo "qa+prod: $1 — 아무것도 머지하지 않음 (다시 브리핑 · 한 카드로 묶이지 않으면 qa · prod 를 따로 승인)" >&2; exit 1; }
   [ "$qbase" = qa ] && [ "$pbase" = prod ] || pbad "PR #$QPR 은 qa · PR #$PPR 은 prod 대상이어야 함 (지금 $qbase · $pbase)"
-  [ "$qhr" = "$phr" ] && [[ "$qhr" =~ ^issue/([0-9]+)- ]] || pbad "두 PR 이 같은 이슈 브랜치(issue/…)가 아님 ($qhr · $phr)"
-  PIS="${BASH_REMATCH[1]}"
+  TEMPQ=0
+  if [ "$qhr" = "$phr" ] && [[ "$qhr" =~ ^issue/([0-9]+)- ]]; then PIS="${BASH_REMATCH[1]}"
+  elif [[ "$qhr" =~ ^conflict/([0-9]+)-qa$ ]] && PIS="${BASH_REMATCH[1]}" && [[ "$phr" == "issue/$PIS-"* ]]; then TEMPQ=1
+  else pbad "두 PR 이 같은 이슈 브랜치(issue/…)나 같은 이슈의 임시 PR(conflict/<번호>-qa)이 아님 ($qhr · $phr)"; fi
   [ "$pst" = OPEN ] && [ "$psha" = "$PH" ] || pbad "prod PR #$PPR 의 상태 · HEAD 가 브리핑과 다름 (상태 $pst)"
   case "$qst" in
     OPEN) [ "$qsha" = "$QH" ] || pbad "qa PR #$QPR 의 HEAD 가 브리핑과 다름" ;;
@@ -116,8 +133,14 @@ if [ "$PAIR" = 1 ]; then
     *) pbad "qa PR #$QPR 상태가 $qst" ;;
   esac
   [ "$qdemo" != true ] && [ "$pdemo" != true ] || pbad "시연용 라벨 PR 은 승인 · 머지하지 않음"
-  git cat-file -e "$PH^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$PPR/head" 2>/dev/null || true
+  fetch_pr_commit "$PPR" "$PH"
   git fetch --quiet origin prod 2>/dev/null || true
+  if [ "$TEMPQ" = 1 ]; then   # 임시 PR 은 이미 머지됐어도 카드의 SHA 와 같아야 한다
+    [ "$qsha" = "$QH" ] || pbad "qa PR #$QPR 의 HEAD 가 브리핑과 다름"
+    fetch_pr_commit "$QPR" "$QH"
+    git fetch --quiet origin qa 2>/dev/null || pbad "origin/qa 를 가져오지 못함"
+    temp_pair_ok "$QH" "$PH" || pbad "임시 PR #$QPR 은 짝이 아님 — $PAIR_WHY"
+  fi
   is_tool_only_ref "$PH" origin/prod || pbad "AI 도구 변경이 아님 — $TOOL_WHY"
   if tool_scripts_changed_ref "$PH" origin/prod; then
     pbody="$(gh_ pr view "$PPR" --json body --jq '.body // ""' 2>/dev/null)" || pbad "prod PR 본문을 읽지 못함"
@@ -276,25 +299,51 @@ if [ "$CMD" = brief ]; then
     git fetch --quiet origin "refs/tags/$LASTQ:refs/tags/$LASTQ" 2>/dev/null || true
   fi
   wait
+  # 충돌 임시 PR (#496) — 같은 이슈의 conflict/<번호>-qa PR 도 temp_pair_ok 를 통과하면 qa 쪽이 된다 (TEMPP[qa PR]=1)
   # AI 도구 변경 짝 (#327 · 지침 3.10) — 같은 이슈 브랜치의 qa PR · prod PR 이 하나씩 열려 있고 두 PR 의 파일이 모두 AI 도구 파일이면 카드 한 장(qa + prod)으로 묶는다.
   # PAIRQ[qa PR]=prod PR · PAIRP[prod PR]=qa PR. 한쪽 대상만 보는 브리핑 · 일반 이슈는 비어 있어 아래 동작이 그대로다.
-  declare -A PAIRQ=() PAIRP=()
+  declare -A PAIRQ=() PAIRP=() TEMPP=()
   tg=" ${TGTS[*]} "
   if [[ "$tg" == *" qa "* && "$tg" == *" prod "* ]]; then
+    qhead() { grep -m1 '^head=' "$TMP/pr-$1.kv" | cut -d= -f2-; }
+    qsha_() { grep -m1 '^sha=' "$TMP/pr-$1.kv" | cut -d= -f2-; }
     for nq in $(sort -n "$TMP/nums-qa" 2>/dev/null); do
-      hq="$(grep -m1 '^head=' "$TMP/pr-$nq.kv" | cut -d= -f2-)"
-      [[ "$hq" =~ ^issue/[0-9]+- ]] || continue
+      hq="$(qhead "$nq")"; tmpq=0
+      if [[ "$hq" =~ ^conflict/([0-9]+)-qa$ ]]; then pi="${BASH_REMATCH[1]}"; tmpq=1
+      elif [[ "$hq" =~ ^issue/([0-9]+)- ]]; then pi="${BASH_REMATCH[1]}"
+        # 임시 PR 이 열려 있으면 원 PR 로는 짝짓지 않는다 — 원 PR 은 카드에서 빠지므로 prod PR 까지 안 보이게 된다 (#496)
+        c=0; for x in $(cat "$TMP/nums-qa"); do [ "$(qhead "$x")" != "conflict/$pi-qa" ] || c=1; done
+        [ "$c" = 0 ] || continue
+      else continue; fi
       cand="" ncand=0
       for np in $(sort -n "$TMP/nums-prod" 2>/dev/null); do
-        hp="$(grep -m1 '^head=' "$TMP/pr-$np.kv" | cut -d= -f2-)"
-        [ "$hp" != "$hq" ] || { cand="$np"; ncand=$((ncand+1)); }
+        hp="$(qhead "$np")"
+        if [ "$tmpq" = 1 ]; then [[ "$hp" == "issue/$pi-"* ]] || continue; else [ "$hp" = "$hq" ] || continue; fi
+        cand="$np"; ncand=$((ncand+1))
       done
       [ "$ncand" = 1 ] || continue
-      qsame=0; for x in $(cat "$TMP/nums-qa"); do [ "$(grep -m1 '^head=' "$TMP/pr-$x.kv" | cut -d= -f2-)" != "$hq" ] || qsame=$((qsame+1)); done
-      [ "$qsame" = 1 ] || continue   # 같은 이슈 브랜치의 qa PR 이 여럿이면 묶지 않음
-      [ "$(grep -c '^file=' "$TMP/pr-$nq.kv")" -lt 100 ] && [ "$(grep -c '^file=' "$TMP/pr-$cand.kv")" -lt 100 ] || continue   # 파일 목록이 잘렸으면 묶지 않음
-      grep '^file=' "$TMP/pr-$nq.kv" | sed 's/^file=//' | tool_only_files || continue
+      hp="$(qhead "$cand")"
+      # 같은 이슈의 qa PR 은 이 PR 하나 (임시 PR 이면 원 PR 만 더 있을 수 있음 — 임시 PR 머지로 함께 머지)
+      other=0; for x in $(cat "$TMP/nums-qa"); do
+        [ "$x" != "$nq" ] || continue; hx="$(qhead "$x")"
+        if [ "$tmpq" = 1 ]; then [[ "$hx" =~ ^(issue|hotfix|conflict)/$pi- ]] && [ "$hx" != "$hp" ] && other=1
+        else [ "$hx" != "$hq" ] || other=1; fi
+      done
+      [ "$other" = 0 ] || continue
+      [ "$(grep -c '^file=' "$TMP/pr-$cand.kv")" -lt 100 ] || continue   # 파일 목록이 잘렸으면 묶지 않음
       grep '^file=' "$TMP/pr-$cand.kv" | sed 's/^file=//' | tool_only_files || continue
+      if [ "$tmpq" = 1 ]; then
+        ts="$(qsha_ "$nq")"; is="$(qsha_ "$cand")"
+        fetch_pr_commit "$nq" "$ts"; fetch_pr_commit "$cand" "$is"
+        git fetch --quiet origin qa 2>/dev/null || continue
+        temp_pair_ok "$ts" "$is" || continue
+        # 임시 PR 의 GitHub 파일 · +/− 에는 다른 이슈 변경이 섞일 수 있어 이슈 변경(prod PR) 값을 쓴다
+        { grep -vE '^(add|del|file)=' "$TMP/pr-$nq.kv"; grep -E '^(add|del|file)=' "$TMP/pr-$cand.kv"; } > "$TMP/pr.pair" && mv "$TMP/pr.pair" "$TMP/pr-$nq.kv"
+        TEMPP[$nq]=1
+      else
+        [ "$(grep -c '^file=' "$TMP/pr-$nq.kv")" -lt 100 ] || continue
+        grep '^file=' "$TMP/pr-$nq.kv" | sed 's/^file=//' | tool_only_files || continue
+      fi
       PAIRQ[$nq]="$cand"; PAIRP[$cand]="$nq"
     done
   fi
@@ -492,7 +541,8 @@ if [ "$CMD" = brief ]; then
         done
       fi
       # prod 충돌 (#282) — 지금 origin/prod 와 모의 머지. prod PR = 보류 권장 · qa PR = prod 로 갈 때의 예고(qa 승인은 막지 않음)
-      if [ "$demo" != true ]; then
+      # 짝인 임시 PR 은 qa 내용이 들어 있어 건너뜀 — prod 충돌은 아래 prod PR 로 본다 (#496)
+      if [ "$demo" != true ] && [ -z "${TEMPP[$n]:-}" ]; then
         git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true
         git_prod_conflict "$sha"; pc=$?
         if [ "$pc" = 0 ] || { [ "$mg" = CONFLICTING ] && [ "$t" = prod ] && [ "$pc" = 1 ]; }; then
@@ -653,6 +703,9 @@ for n in "${PRS[@]}"; do
       git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true
       git fetch --quiet origin prod 2>/dev/null || true
       is_tool_only_ref "$sha" origin/prod && TOOLCHG=1 ;;
+    conflict/*-qa)   # 도구 변경의 임시 PR — 「QAS 릴리스」 안내를 내지 않는다 (#496)
+      fetch_pr_commit "$n" "$sha"; git fetch --quiet origin prod qa 2>/dev/null || true
+      p1="$(git rev-parse --verify --quiet "$sha^1")" && temp_pair_ok "$sha" "$p1" && is_tool_only_ref "$p1" origin/prod && TOOLCHG=1 ;;
     esac
   fi
   # scripts/ 를 바꾼 AI 도구 변경은 바꾼 묶음 시험 통과가 prod 머지 조건 (지침 3.18) — PR 본문의 「스크립트 시험: …」 줄
