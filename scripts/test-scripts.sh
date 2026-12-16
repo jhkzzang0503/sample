@@ -15,7 +15,7 @@
 #            혼입 검사 ⑥ 서명 줄 — 공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄이면 실패 · 기준에 있던 커밋 · 본문 중간 언급은 통과 · 임시 브랜치 머지 커밋도 봄
 #            작업 폴더 commit-msg 훅(서명 줄 거부 · 없는 커밋은 통과 · 원래 레포 폴더는 그대로) · start.sh 요약 끝 닫는 키워드 거부 (#343)
 #   release  release.sh — 빌드 실패면 태그 없음 + 오류 파일을 바꾼 이슈 번호 · 성공이면 빌드 → 태그 → Release
-#   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만) · 카드의 prod 충돌 표시
+#   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만) · 카드의 prod 충돌 표시 · 배경 다듬기
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
 #            approve --merge 뒤 「다음:」 안내 — qa: QAS 릴리스(요청 시) · next prod-pr / prod: PROD 릴리스(요청 시) · 배포 완료 처리 · next close (#292)
 #            prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
@@ -533,7 +533,8 @@ case "$1 $2" in
   "api graphql")
     case "$*" in
       *pullRequests*) cat "$STUB_PRS" ;;
-      *issueOrPullRequest*) printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다. 둘째.\n@@@@ISS 62\nititle=앱 변경\n@@\n## 배경\n앱을 바꾼다.\n' ;;
+      *issueOrPullRequest*) if [ -n "${STUB_ISS:-}" ]; then cat "$STUB_ISS"; else printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다. 둘째.\n@@@@ISS 62\nititle=앱 변경\n@@\n## 배경\n앱을 바꾼다.\n'
+      fi ;;
     esac ;;
   "pr diff") exit 0 ;;
   *) exit 1 ;;
@@ -561,6 +562,21 @@ STUBEOF
     printf '%s' "$OUT" | grep -qF "새 실패 0 이 아님" && ok "카드 — 시험 결과 없음을 확인 칸에 표시" || bad "시험 결과 경고가 없음" "$OUT"
     { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" scripts/x.sh; } > "$STUB_PRS"
     check "카드 — 시험 통과 줄이 prod PR 본문에 있으면 🟢" 0 "✅ 스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" "새 실패 0 이 아님" -- bash scripts/review.sh brief
+    # 카드 배경 (#376) — 표 기호 · 번호 · 글머리를 떼고 글만 (표의 배경 줄 · 선택 창 카드)
+    export STUB_ISS="$W/tc/iss-bg.txt"
+    { pr_kv qa 43 issue/60-doc "$sd" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
+    bgiss() { { printf '@@@@ISS 60\nititle=배경 시험\n@@\n'; printf '%s\n' "$@"; } > "$STUB_ISS"; }
+    bgiss '## 배경' '' '| # | 내용 |' '|---|---|' '| 1 | 가 · `나` 다\|라 |' '| 2 | - 마 |' '' '## 범위' '- 아님'
+    check "카드 배경 — (정상 #376) 표: 머리 · 구분 줄 · 번호 칸 없이 내용 칸만 · 「 · 」 · 코드 표기 · 칸 안 | 는 그대로" 0 '| ↳ 배경 | 가 · `나` 다\|라 마 | | |' "" -- bash scripts/review.sh brief
+    check "카드 배경 — (정상 #376) 선택 창 카드도 표 기호 없음" 0 "↳ 배경   가 · 나 다|라 마" "| 내용 |" -- bash scripts/review.sh brief --dialog questions
+    bgiss '## 배경' '' '문장 배경이다. 둘째 문장 2.0 - 그대로.' '' '## 범위'
+    check "카드 배경 — (정상 #376) 문장은 지금과 같음" 0 '| ↳ 배경 | 문장 배경이다. 둘째 문장 2.0 - 그대로. | | |' "" -- bash scripts/review.sh brief
+    bgiss '1. 첫 항목 글' '2) 둘째 항목' '3. 셋째 항목'
+    check "카드 배경 — (회귀 #376) 「## 배경」 없는 번호 목록 → 「1.」 이 아니라 첫 항목 글(앞 2줄)" 0 '| ↳ 배경 | 첫 항목 글 둘째 항목 | | |' "" -- bash scripts/review.sh brief
+    check "카드 배경 — (회귀 #376) 선택 창의 첫 문장이 「1.」 만이 아님" 0 "↳ 배경   첫 항목 글 둘째 항목" "" -- bash scripts/review.sh brief --dialog questions
+    bgiss '| # | 내용 |' '|---|---|' '| 1 | 표로 시작 |' '* 글머리'
+    check "카드 배경 — (경계 #376) 「## 배경」 없이 표로 시작 → 머리 줄을 세지 않고 앞 2줄" 0 '| ↳ 배경 | 표로 시작 글머리 | | |' "" -- bash scripts/review.sh brief
+    unset STUB_ISS
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass3"
   ) || { bad "브리핑 카드 시험"; return; }
   PASS="$(cat "$W/tc/pass3")"
