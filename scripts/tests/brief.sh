@@ -320,20 +320,53 @@ t_toolcache() {
     TT="bash scripts/tool-tests.sh issue/70-c --bundles wiki"; C="$work/.git/tool-tests-cache"
     check "재사용 — 첫 실행은 돌림" 0 "스크립트 시험을 돌립니다" "(재사용)" -- $TT
     line1="$(printf '%s\n' "$OUT" | grep '^스크립트 시험:')"
-    check "재사용 — (정상) 다시 실행하면 두 쪽 모두 재사용 · 돌리지 않음" 0 "(재사용) 이슈 브랜치 · wiki" "돌립니다" -- $TT
-    [ "$(printf '%s\n' "$OUT" | grep '^스크립트 시험:')" = "$line1" ] && printf '%s' "$OUT" | grep -qF "(재사용) 기준 · wiki" \
-      && ( . scripts/gh-lib.sh && tool_tests_ok "- $line1" ) && ok "재사용 — 기준도 재사용 · 결과 줄은 첫 실행과 같고 prod 머지 조건 형식" || bad "재사용 결과가 다름" "$OUT"
+    check "재사용 — (정상) 다시 실행하면 재사용 · 돌리지 않음" 0 "(재사용) 이슈 브랜치 · wiki" "돌립니다" -- $TT
+    [ "$(printf '%s\n' "$OUT" | grep '^스크립트 시험:')" = "$line1" ] \
+      && ( . scripts/gh-lib.sh && tool_tests_ok "- $line1" ) && ok "재사용 — 결과 줄은 첫 실행과 같고 prod 머지 조건 형식" || bad "재사용 결과가 다름" "$OUT"
     for f in "$C"/branch-*; do sed '$d' "$f" > "$f.cut" && mv "$f.cut" "$f"; done
     check "재사용 — (예외) 저장 파일이 깨지면 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
     for f in "$C"/branch-*; do printf 'tool-tests-cache 1\npass 3\nfail 1\n저장된 실패\nend\n' > "$f"; done
-    check "재사용 — 저장된 실패 이름으로 새 실패를 판정" 0 "새 실패 1" "돌립니다" -- $TT
+    check "재사용 — 저장된 실패 이름으로 새 실패를 판정" 0 "새 실패 1" "(재사용) 기준" -- $TT
+    check "재사용 — 실패가 있어 돌린 기준 결과도 다음에는 재사용" 0 "(재사용) 기준 · wiki" "돌립니다" -- $TT
     check "재사용 — TOOL_TESTS_NO_CACHE=1 이면 다시 돌림" 0 "새 실패 0" "(재사용)" -- env TOOL_TESTS_NO_CACHE=1 $TT
     git checkout -q issue/70-c && printf 'x' >> scripts/x.sh && git commit -qam "#70 한 글자" && git push -q origin issue/70-c 2>/dev/null
     check "재사용 — (예외) scripts/ 가 한 글자라도 다르면 브랜치 쪽은 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
-    printf '%s' "$OUT" | grep -qF "(재사용) 기준 · wiki" && ok "재사용 — 기준 prod 커밋이 같으면 기준 쪽은 재사용" || bad "기준 쪽을 다시 돌림" "$OUT"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/cache/pass"
   ) || { bad "tool-tests.sh 결과 재사용 시험"; return; }
   PASS="$(cat "$W/cache/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toolpick; }
+# tool-tests.sh 기준 쪽 (#402) — 이슈 브랜치에서 실패한 묶음만. 시험 실행기를 가짜로 바꿔 어느 쪽에서 무엇이 돌았는지 기록한다
+t_toollazy() {
+  echo "[brief] tool-tests.sh 기준 쪽 (#402) — 실패한 묶음만 기준에서"
+  mkrepo lazy || { bad "기준 쪽 시험 레포 준비 실패"; return; }
+  local work="$W/lazy/work"
+  (
+    cd "$work" || exit 1
+    export STUB_RUNS="$W/lazy/runs" TOOL_TESTS_NO_CACHE=1
+    mk() {   # mk <브랜치> <분기점> <judge 실패 사례 이름…> — 가짜 실행기: 모든 묶음 통과 1 · judge 만 지정한 사례가 실패
+      local br="$1" from="$2" n; shift 2
+      git checkout -q -b "$br" "$from" || return 1
+      {
+        echo 'echo "$(basename "$PWD") $1" >> "$STUB_RUNS"'
+        echo 'echo "  ✅ 통과 사례"'
+        for n in "$@"; do echo "[ \"\$1\" != judge ] || echo '  ❌ $n'"; done
+        echo 'echo "결과: 끝"'
+      } > scripts/test-scripts.sh
+      git add -A && git commit -qm "#80 $br" && git push -q origin "$br" 2>/dev/null
+    }
+    mk issue/80-ok prod && mk issue/81-base prod 원래실패 && mk issue/82-new issue/81-base 원래실패 새사례 && git checkout -q prod || exit 1
+    : > "$STUB_RUNS"
+    check "기준 쪽 — (정상 #402) 브랜치 모두 통과 → 새 실패 0" 0 "스크립트 시험: judge 통과 1 · 실패 0 · 새 실패 0 (기준 prod " "실패한 묶음만" -- bash scripts/tool-tests.sh issue/80-ok --base origin/issue/81-base --bundles "judge wiki"
+    [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "branch judge,branch wiki," ] && ok "기준 쪽 — 브랜치가 통과하면 기준은 돌지 않음" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
+    : > "$STUB_RUNS"
+    check "기준 쪽 — (정상 #402) 실패가 있으면 기준과 비교해 새 실패만 셈" 0 "스크립트 시험: judge 통과 1 · 실패 2 · 새 실패 1 (기준 prod " "" -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
+    printf '%s' "$OUT" | grep -qF "새 실패 [judge]: 새사례" && printf '%s' "$OUT" | grep -qF "기존 실패 [judge](기준에서도 실패): 원래실패" \
+      && ok "기준 쪽 — 사례 이름으로 새 · 기존 실패를 구분" || bad "구분이 다름" "$OUT"
+    [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "base judge,branch judge,branch wiki," ] && ok "기준 쪽 — 실패한 묶음(judge)만 기준에서 돎" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/lazy/pass"
+  ) || { bad "tool-tests.sh 기준 쪽 시험"; return; }
+  PASS="$(cat "$W/lazy/pass")"
+}
+
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; }
