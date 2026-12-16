@@ -33,7 +33,7 @@ t_release() {
   printf '#!/bin/sh\nmkdir -p build/libs; echo jar > build/libs/b.jar; exit 0\n' > backend/gradlew
   git commit -qam "#9 고침"; git push -q origin qa
   check "빌드 성공 → 태그 → Release" 0 "완료: QAS-20261204-01" "" -- bash scripts/release.sh QAS 20261204
-  git ls-remote --tags origin | grep -q 'refs/tags/QAS-20261204-01$' && ok "태그 QAS-20261204-01 이 원격에 있음" || bad "태그가 없음"
+  grep -q 'refs/tags/QAS-20261204-01$' <<< "$(git ls-remote --tags origin)" && ok "태그 QAS-20261204-01 이 원격에 있음" || bad "태그가 없음"
   grep -q "commit=$(git rev-parse origin/qa)" build/qas/build-info.txt && ok "빌드한 커밋 = 태그 커밋(qa 최신)" || bad "빌드 커밋이 다름"
   grep -q 'ref=QAS-20261204-01' build/qas/build-info.txt && ok "build-info 의 ref = 태그 이름" || bad "build-info ref 가 태그와 다름"
   # next-tag --commit: 빌드 뒤 qa 가 움직이면 태그하지 않음

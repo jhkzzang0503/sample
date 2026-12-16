@@ -54,9 +54,9 @@ FAKE
     check "시작 — 첫 지시 파일 저장 · 짧은 지시 출력" 0 "이 파일을 읽고 그대로 따를 것: " "## 인계 블록" -- bash scripts/start.sh 5 validate --from abc12345
     [ "$(grep -c . "$stub/views.log" 2>/dev/null)" = 1 ] && ok "(정상 #431) 시작 한 건에 이슈 조회(gh issue view) 1번" || bad "(#431) 이슈 조회가 1번이 아님" "$(cat "$stub/views.log" 2>&1)"
     OUT="$(cat "$F5" 2>&1)"
-    printf '%s' "$OUT" | grep -qF "## 인계 블록 (자동 생성" && ok "첫 지시 파일에 인계 블록 (#208)" || bad "첫 지시 파일에 인계 블록 없음" "$OUT"
+    grep -qF "## 인계 블록 (자동 생성" <<< "$OUT" && ok "첫 지시 파일에 인계 블록 (#208)" || bad "첫 지시 파일에 인계 블록 없음" "$OUT"
     for k in "이 이슈 브랜치(issue/5-validate)만" "지시된 단계: 수정 · 로컬 커밋 · push · dev PR · dev 머지 · qa PR · prod PR" "다른 이슈의 파일 · 브랜치를 건드리지 않음" "qa · prod 머지"; do
-      printf '%s' "$OUT" | grep -qF -- "$k" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
+      grep -qF -- "$k" <<< "$OUT" && ok "첫 지시에 「$k」" || bad "첫 지시에 「$k」 없음" "$OUT"
     done
     # 본문 해시 (#381) — 첫 지시에 넣은 본문을 기록 · pr.sh 가 PR 전에 비교 · ack 로 갱신
     local BH PR381="bash scripts/pr.sh issue/5-validate 5 qa"
@@ -85,7 +85,7 @@ FAKE
     local HF5="$W/handoff/wt/handoff-5.md" NA
     check "next dev — (정상 #292) 3 · 4장이 바뀌고 메시지가 나옴" 0 "#5 이슈 세션 지시 — dev 반영" "" -- nextf 5 dev
     for k in "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만"; do
-      printf '%s' "$OUT" | grep -qF -- "$k" && ok "next dev 메시지에 「$k」" || bad "next dev 메시지에 「$k」 없음" "$OUT"
+      grep -qF -- "$k" <<< "$OUT" && ok "next dev 메시지에 「$k」" || bad "next dev 메시지에 「$k」 없음" "$OUT"
     done
     grep -qF "## 인계 블록 (자동 생성" "$HF5" && grep -qF "## 5. 이 문서 갱신" "$HF5" && grep -qF "## 6. 병렬 후보" "$HF5" && ok "next — 3 · 4장 밖(인계 블록 · 5 · 6장)은 그대로" || bad "3 · 4장 밖이 바뀜" "$(cat "$HF5")"
     # 결정 댓글 (#306) — --note 가 있으면 이슈 댓글 · 없으면 없음 · 실패는 경고만 · 같은 note 두 번이면 댓글 두 번
@@ -139,20 +139,20 @@ ISSUE_SESSION_OPEN=app
 ISSUE_SESSION_MODEL=model-x
 ' > "$LE"
     o1="$(first open 5 --new 2>&1)"
-    printf '%s' "$o1" | grep -qE '^세션을 옮길 작업 폴더 \(이 표기 그대로\): .*\\' && ! printf '%s' "$o1" | grep -E '^세션을 옮길 작업 폴더' | grep -q '/' && printf '%s' "$o1" | grep -qE '^세션 열 폴더: ' && ok "(정상 #310 · #367) app 이면 「세션 열 폴더」 · 역슬래시 「세션을 옮길 작업 폴더」 줄(open --new)" || bad "(정상 #310 · #367) app 폴더 줄 없음 · 슬래시 섞임" "$(printf '%s\n' "$o1" | grep '폴더')"
-    printf '%s' "$o1" | grep -qF "[첫 단계 — 작업 폴더로 이동 (지침 3.16-1)]" && printf '%s' "$baseline" | grep -qF "[첫 단계 — 작업 폴더로 이동 (지침 3.16-1)]" && ok "(정상 #367) 첫 지시 맨 앞에 이동 단계 — app · local.env 없음 둘 다(open --new)" || bad "(정상 #367) 첫 지시에 이동 단계 없음" "$o1"
+    grep -qE '^세션을 옮길 작업 폴더 \(이 표기 그대로\): .*\\' <<< "$o1" && ! grep -q '/' <<< "$(grep -E '^세션을 옮길 작업 폴더' <<< "$o1")" && grep -qE '^세션 열 폴더: ' <<< "$o1" && ok "(정상 #310 · #367) app 이면 「세션 열 폴더」 · 역슬래시 「세션을 옮길 작업 폴더」 줄(open --new)" || bad "(정상 #310 · #367) app 폴더 줄 없음 · 슬래시 섞임" "$(grep '폴더' <<< "$o1")"
+    grep -qF "[첫 단계 — 작업 폴더로 이동 (지침 3.16-1)]" <<< "$o1" && grep -qF "[첫 단계 — 작업 폴더로 이동 (지침 3.16-1)]" <<< "$baseline" && ok "(정상 #367) 첫 지시 맨 앞에 이동 단계 — app · local.env 없음 둘 다(open --new)" || bad "(정상 #367) 첫 지시에 이동 단계 없음" "$o1"
     [ "$(cat "$F5" | grep -n -e '첫 단계 — 작업 폴더로 이동' -e '^작업 폴더: ' | head -1 | grep -c '첫 단계')" = 1 ] && ok "(경계 #367) 이동 단계가 「작업 폴더:」 줄보다 앞" || bad "(경계 #367) 이동 단계가 맨 앞이 아님" "$(printf '%s\n' "$o1" | head -4)"
-    printf '%s' "$o1" | grep -qF "AI 도구의 기억(메모)은 읽지 않는다" && ok "(정상 #367) 첫 지시에 기억(메모) 안 읽음 한 줄" || bad "(정상 #367) 메모 안내 없음" "$o1"
+    grep -qF "AI 도구의 기억(메모)은 읽지 않는다" <<< "$o1" && ok "(정상 #367) 첫 지시에 기억(메모) 안 읽음 한 줄" || bad "(정상 #367) 메모 안내 없음" "$o1"
     rm -f "$LE"
     # 원래 세션 ID 우선순위 · 작업지시서 갱신 (#434) — --from > 작업지시서 2장 > local.env
     local H5="$W/handoff/wt/handoff-5.md" o
     printf 'ORIGIN_SESSION=sess-local1\n' > "$LE"
     o="$(first open 5 --new 2>&1)"
-    grep -qx -- '- 원래 세션 ID: abc12345' "$H5" && printf '%s' "$o" | grep -qx '원래 세션 ID: abc12345' && ok "(정상 #434) --from 없으면 작업지시서 ID 가 local.env 보다 먼저" || bad "(#434) 작업지시서 ID 우선 아님" "$o"
+    grep -qx -- '- 원래 세션 ID: abc12345' "$H5" && grep -qx '원래 세션 ID: abc12345' <<< "$o" && ok "(정상 #434) --from 없으면 작업지시서 ID 가 local.env 보다 먼저" || bad "(#434) 작업지시서 ID 우선 아님" "$o"
     o="$(nextf 5 dev 2>&1)"
-    printf '%s' "$o" | grep -qF "원래 세션(abc12345)" && ok "(정상 #434) next 도 작업지시서 ID 가 먼저" || bad "(#434) next 의 ID" "$o"
+    grep -qF "원래 세션(abc12345)" <<< "$o" && ok "(정상 #434) next 도 작업지시서 ID 가 먼저" || bad "(#434) next 의 ID" "$o"
     o="$(first open 5 --new --from sess-new99 2>&1)"
-    grep -qx -- '- 원래 세션 ID: sess-new99' "$H5" && ! printf '%s' "$o" | grep -q '원래 세션 ID: abc12345' && ok "(회귀 #434) --from 이 다르면 작업지시서 2장 · 첫 지시가 같은 새 ID" || bad "(#434) --from 이 작업지시서에 반영 안 됨" "$o"
+    grep -qx -- '- 원래 세션 ID: sess-new99' "$H5" && ! grep -q '원래 세션 ID: abc12345' <<< "$o" && ok "(회귀 #434) --from 이 다르면 작업지시서 2장 · 첫 지시가 같은 새 ID" || bad "(#434) --from 이 작업지시서에 반영 안 됨" "$o"
     rm -f "$LE"
     # open --new — 작업지시서의 옛 제목 · 목적 줄을 이슈에서 다시 읽어 바꿈 (#434)
     sed -i 's/^# 작업지시서 — .*/# 작업지시서 — 이슈 #5 옛 제목/; s/^- 목적: .*/- 목적: #5 옛 제목/' "$H5"
@@ -165,7 +165,7 @@ ISSUE_SESSION_MODEL=model-x
     check "다른 레포 폴더를 치우면 진행 (#434)" 0 "이어서 할 지시" "다른 레포" -- bash scripts/start.sh open 5
     # 여러 건 동시 시작 (#382) — 하나(이미 있는 #5)가 실패해도 나머지는 결과 · 파일
     check "여러 건 — 하나가 실패해도 나머지 진행 · 결과 표시 (종료 1)" 1 "#5 실패" "" -- bash scripts/start.sh 5 validate 8 eight 9 nine --from abc12345
-    printf '%s' "$OUT" | grep -qF "#8 성공 · 첫 지시 파일" && printf '%s' "$OUT" | grep -qF "#9 성공 · 첫 지시 파일" && [ -s "$W/handoff/wt/first-8.txt" ] && [ -s "$W/handoff/wt/first-9.txt" ] \
+    grep -qF "#8 성공 · 첫 지시 파일" <<< "$OUT" && grep -qF "#9 성공 · 첫 지시 파일" <<< "$OUT" && [ -s "$W/handoff/wt/first-8.txt" ] && [ -s "$W/handoff/wt/first-9.txt" ] \
       && [ "$(git -C "$W/handoff/wt/8" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" = origin/issue/8-eight ] && [ "$(git -C "$W/handoff/wt/9" branch --show-current)" = issue/9-nine ] \
       && ok "여러 건 — 성공한 건은 작업 폴더 · 업스트림 · 첫 지시 파일" || bad "여러 건 결과 이상" "$OUT"
     mv scripts/issues.sh "$W/handoff/issues.sh.bak"
