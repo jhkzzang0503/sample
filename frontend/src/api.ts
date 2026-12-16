@@ -19,11 +19,18 @@ export const PAGE_SIZE = 10;
 
 export type NewPost = Pick<Post, 'title' | 'content' | 'author'>;
 
+const OFFLINE = '서버에 연결할 수 없습니다';
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init });
+  // 응답을 못 받으면 브라우저 원문 오류 대신 안내한다 (#554)
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init }).catch(() => {
+    throw new Error(OFFLINE);
+  });
   if (!res.ok) {
     // 서버 안내 문구가 있으면 보여 준다 (#133 · 예: 「제목은 100자 이하로 입력하세요」)
     const body = await res.json().catch(() => null);
+    // JSON 이 아닌 5xx 는 서버 앞단(프록시 등)이 서버에 못 닿은 응답으로 본다 (#554)
+    if (res.status >= 500 && body === null) throw new Error(OFFLINE);
     throw new Error(body?.message ?? `요청 실패 (${res.status})`);
   }
   return res.status === 204 ? (undefined as T) : res.json();
