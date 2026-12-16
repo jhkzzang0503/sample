@@ -49,6 +49,16 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 
 JDK 21 · Node 22 를 설치하지 않은 PC 는 공유 폴더의 `tools.zip` 을 레포 최상위 `tools/` 에 풀어 두면 빌드 스크립트가 먼저 쓴다(`scripts/use-tools.sh` · git 에 올리지 않음).
 
+### WSL 로 시험 빠르게 (선택)
+
+스크립트 시험(`scripts/test-scripts.sh` · `pr.sh … qa+prod` 의 `tool-tests.sh`)은 Git Bash 에서 git 을 많이 띄워 느리다(예: `brief` 묶음 Git Bash 167초 · WSL 11초 — 같은 PC · #448). WSL 이 있으면 **같은 폴더를 그대로** WSL 에서 실행한다(복사본 · 동기화 없음 · 커밋 안 한 변경도 그대로). 없으면 지금처럼 Git Bash — WSL 은 필수가 아니다.
+
+1. 설치(PowerShell · 처음 한 번 · 재부팅이 필요할 수 있음): `wsl --install -d Ubuntu` → Ubuntu 에서 `sudo apt install git`(gh 는 필요 없음)
+2. 점검(Git Bash): `bash scripts/wsl-run.sh check` — 빠진 것을 출력하고 결과를 저장한다(설치는 하지 않음). 시험은 「실행: WSL (Ubuntu)」 또는 「실행: Git Bash」 한 줄로 어디서 도는지 알린다.
+3. 끄기: `NO_WSL=1 bash scripts/test-scripts.sh …` · 배포 지정: `WSL_DISTRO=<배포>`
+
+`release` 묶음은 Windows `tools/` 로 빌드를 시험하므로 항상 Git Bash 다. WSL 로 옮기는 것은 시험뿐이다(GitHub 로그인이 필요 없고 파일을 바꾸지 않는 일). 이슈 · PR · 머지 · 릴리스 · 작업 폴더 · 빌드 스크립트는 지금처럼 Git Bash 에서 실행하고, WSL 에서 직접 실행하면 멈춘다.
+
 ## 브랜치
 
 `prod`(운영 · `PROD-` 태그) · `qa`(검수 · `QAS-` 태그) · `dev`(개발). 이슈 브랜치 `issue/<번호>-<요약>` 은 `prod` 에서 만들고 같은 브랜치로 dev → qa → prod 에 PR 한다. 규칙은 위키 「정책 가이드」 · `docs/ai-work-guide.md`.
