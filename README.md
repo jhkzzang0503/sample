@@ -57,7 +57,7 @@ JDK 21 · Node 22 를 설치하지 않은 PC 는 공유 폴더의 `tools.zip` �
 2. 점검(Git Bash): `bash scripts/wsl-run.sh check` — 빠진 것을 출력하고 결과를 저장한다(설치는 하지 않음). 시험은 「실행: WSL (Ubuntu)」 또는 「실행: Git Bash」 한 줄로 어디서 도는지 알린다.
 3. 끄기: `NO_WSL=1 bash scripts/test-scripts.sh …` · 배포 지정: `WSL_DISTRO=<배포>`
 
-WSL 로 옮기는 것은 시험뿐이다(GitHub 로그인이 필요 없고 파일을 바꾸지 않는 일). 이슈 · PR · 머지 · 릴리스 · 작업 폴더 · 빌드 스크립트는 지금처럼 Git Bash 에서 실행하고, WSL 에서 직접 실행하면 멈춘다.
+`release` 묶음은 Windows `tools/` 로 빌드를 시험하므로 항상 Git Bash 다. WSL 로 옮기는 것은 시험뿐이다(GitHub 로그인이 필요 없고 파일을 바꾸지 않는 일). 이슈 · PR · 머지 · 릴리스 · 작업 폴더 · 빌드 스크립트는 지금처럼 Git Bash 에서 실행하고, WSL 에서 직접 실행하면 멈춘다.
 
 ## 브랜치
 
