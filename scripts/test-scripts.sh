@@ -17,7 +17,6 @@
 #   release  release.sh — 빌드 실패면 태그 없음 + 오류 파일을 바꾼 이슈 번호 · 성공이면 빌드 → 태그 → Release
 #   brief    review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만) · 카드의 prod 충돌 표시
 #            브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
-#            모바일 선택 창(--dialog mobile) — 카드를 질문 본문에 · 선택지 4개 · 약 40자 줄바꿈 · 기존 형식 그대로
 #            approve --merge 뒤 「다음:」 안내 — qa: QAS 릴리스(요청 시) · next prod-pr / prod: PROD 릴리스(요청 시) · 배포 완료 처리 · next close (#292)
 #            prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
 #   wiki     gh_wiki_url — origin(https · ssh · .git 없음)에서 <주소>.wiki.git 만들기 · origin 없으면 실패
@@ -389,93 +388,6 @@ EOF
   PASS="$(cat "$W/pm/pass")"
 }
 
-t_mobile() {
-  echo "[brief] 모바일 선택 창 (--dialog mobile) — 카드를 질문 본문에 · 기존 형식은 그대로"
-  mkrepo mobile || { bad "모바일 시험 레포 준비 실패"; return; }
-  local work="$W/mobile/work" stub="$W/mobile/stub" sha
-  sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  mkdir -p "$stub"
-  cat > "$stub/gh" <<'STUB'
-#!/usr/bin/env bash
-case "$1 $2" in
-  "auth status") exit 0 ;;
-  "api user") echo reviewer ;;
-  "api graphql")
-    case "$*" in
-      *pullRequests*)
-        [ "${STUB_EMPTY:-0}" = 1 ] && exit 0
-        cat <<'K'
-@@@@PR qa 43
-title=#41 모바일 브리핑 선택 창 형식 추가와 아주 긴 제목이 줄바꿈되는지 보기 위한 문장
-author=dev1
-date=12/07
-head=issue/41-mobile-brief
-sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-mg=MERGEABLE
-draft=false
-add=120
-del=8
-url=https://github.com/test/sample/pull/43
-demo=false
-mix=혼입 검사: 통과
-sec=보안 검사: 통과 · 실패 0건 · 확인 0건
-build=빌드 확인: 성공
-hold=
-commits=review.sh brief 에 --dialog mobile 형식 추가 (카드를 질문 본문에) ¦ 시험 사례 추가 ¦ 문서 갱신 ¦ 다섯째 ¦ 여섯째
-file=scripts/review.sh
-file=docs/ai-work-guide.md
-@@@@PR qa 44
-title=#42 시연용 변경
-author=dev2
-date=12/06
-head=issue/42-demo
-sha=cccccccccccccccccccccccccccccccccccccccc
-mg=MERGEABLE
-draft=false
-add=1
-del=0
-url=https://github.com/test/sample/pull/44
-demo=true
-mix=혼입 검사: 통과
-sec=보안 검사: 통과 · 실패 0건 · 확인 0건
-build=
-hold=
-commits=시연 문구 `코드` 바꿈
-file=frontend/src/main.ts
-K
-        ;;
-      *issueOrPullRequest*)
-        printf '@@@@ISS 41\nititle=PR 브리핑 모바일용 선택 창 형식 추가\n@@\n## 배경\n모바일(원격 화면)에서는 브리핑 선택 창의 미리보기 칸이 보이지 않아, 카드를 보고 승인할 수 없다. 둘째 문장.\n## 할 일\n- x\n@@@@ISS 42\nititle=시연용 변경\n@@\n시연 "따옴표" 준비.\n' ;;
-    esac ;;
-  "pr diff") exit 0 ;;
-  *) exit 1 ;;
-esac
-STUB
-  chmod +x "$stub/gh"
-  (
-    cd "$work" || exit 1
-    git remote set-url origin https://github.com/test/sample.git || exit 1
-    export PATH="$stub:$PATH"
-    check "mobile — 승인 대상 줄에 대상 · PR · 전체 SHA" 0 "승인 대상 qa · PR #43 · HEAD $sha" "" -- bash scripts/review.sh brief qa --dialog mobile
-    m="$OUT"
-    [ "$(printf '%s\n' "$m" | grep -c '^{"questions":\[{"question":')" = 2 ] && ok "mobile — PR 하나 = 질문 하나 (창 2개)" || bad "mobile 창 수가 다름" "$m"
-    printf '%s' "$m" | grep -q '"preview"' && bad "mobile 에 preview 칸이 있음" || ok "mobile — preview 칸 없음"
-    printf '%s' "$m" | grep -qF '"label":"✅ 승인 · 머지"' && printf '%s' "$m" | grep -qF '"label":"⏸ 보류"' \
-      && printf '%s' "$m" | grep -qF '"label":"❌ 취소"' && printf '%s' "$m" | grep -qF '"label":"⏭ 건너뜀"' \
-      && ok "mobile — 선택지 승인 · 보류 · 취소 · 건너뜀" || bad "mobile 선택지가 다름" "$m"
-    long="$(printf '%s\n' "$m" | sed 's/","header".*//; s/^{"questions":\[{"question":"//; s/\\n/\n/g' | grep -vE '승인 대상|https://' \
-      | LC_ALL=C.UTF-8 bash -c 'while IFS= read -r l; do [ "${#l}" -le 42 ] || printf "%s (%s자)\n" "$l" "${#l}"; done')"
-    [ -z "$long" ] && ok "mobile — 카드 줄은 약 40자에서 줄바꿈 (승인 대상 · 링크 줄 제외)" || bad "mobile 카드에 긴 줄" "$long"
-    fcheck "mobile — 시연용 PR 은 보류 의견" 0 "🔴 보류 (시연용)" "" -- bash scripts/review.sh brief qa 42 --dialog mobile
-    fcheck "mobile — 번호를 적으면 그 PR 만" 0 "qa · #42" "qa · #41" -- bash scripts/review.sh brief qa 42 --dialog mobile
-    fcheck "mobile — 열린 PR 없음 → 출력 없음" 0 "" "questions" -- env STUB_EMPTY=1 bash scripts/review.sh brief --dialog mobile
-    fcheck "mobile — 잘못된 형식 이름은 인자 오류" 2 "알 수 없는 인자" "" -- bash scripts/review.sh brief --dialog mobil
-    fcheck "questions — 기존대로 preview 칸 · 선택지 3개" 0 '"preview":' "건너뜀" -- bash scripts/review.sh brief qa --dialog questions
-    fcheck "schema — 기존대로 requestedSchema" 0 '"requestedSchema"' '"questions"' -- bash scripts/review.sh brief qa --dialog schema
-    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/mobile/pass"
-  ) || { bad "모바일 선택 창"; return; }
-  PASS="$(cat "$W/mobile/pass")"
-}
 
 # prod 충돌 표시 (#282) — 실제 레포에서 prod 를 앞서 나가게 만든 뒤 카드 확인 · 가짜 gh
 t_prodconf() {
@@ -515,11 +427,13 @@ STUBEOF
     git config url."$d/origin.git".insteadOf https://github.com/test/sample.git
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
-    check "정상 — 충돌 없는 prod PR 은 prod 충돌 줄이 없고 승인 권장" 0 "🟢 승인 권장" "prod 충돌" -- bash scripts/review.sh brief prod pr:51 --dialog mobile
-    check "예외 — 충돌하는 prod PR: ⚠ prod 충돌 · 승인 권장 아님" 0 "⚠ prod 충돌" "승인 권장" -- bash scripts/review.sh brief prod pr:50 --dialog mobile
+    check "정상 — 충돌 없는 prod PR 은 prod 충돌 줄이 없고 승인 권장" 0 "🟢 승인 권장" "prod 충돌" -- bash scripts/review.sh brief prod pr:51 --dialog questions
+    check "예외 — 충돌하는 prod PR: ⚠ prod 충돌 · 승인 권장 아님" 0 "⚠ prod 충돌" "승인 권장" -- bash scripts/review.sh brief prod pr:50 --dialog questions
     printf '%s' "$OUT" | grep -qF "3.15-5" && printf '%s' "$OUT" | grep -qF "🔴 보류" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
-    check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog mobile
-    check "qa PR — 충돌 예고만(🟡) · 보류 아님" 0 "⚠ prod 충돌 예상" "🔴" -- bash scripts/review.sh brief qa pr:53 --dialog mobile
+    check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog questions
+    check "qa PR — 충돌 예고만(🟡) · 보류 아님" 0 "⚠ prod 충돌 예상" "🔴" -- bash scripts/review.sh brief qa pr:53 --dialog questions
+    check "예외 — 없어진 mobile 형식은 인자 오류(종료 2)" 2 "알 수 없는 인자" "" -- bash scripts/review.sh brief --dialog mob"ile"
+    check "경계 — --dialog 만 주면 기본 questions 형식" 0 "\"questions\"" "requestedSchema" -- bash scripts/review.sh brief qa pr:53 --dialog
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "prod 충돌 표시"; return; }
   PASS="$(cat "$d/pass")"
@@ -636,12 +550,12 @@ STUBEOF
     export PATH="$stub:$PATH" STUB_PRS="$W/tc/prs.txt"
     sd="$(git rev-parse origin/issue/60-doc)"; sa="$(git rev-parse origin/issue/62-app)"
     { pr_kv qa 43 issue/60-doc "$sd" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
-    check "카드 — qa PR + prod PR(AI 도구 변경)이 카드 한 장 · 승인 대상에 PR · SHA 둘" 0 "승인 대상 qa+prod · qa PR #43 · HEAD $sd · prod PR #44 · HEAD $sd" "" -- bash scripts/review.sh brief --dialog mobile
+    check "카드 — qa PR + prod PR(AI 도구 변경)이 카드 한 장 · 승인 대상에 PR · SHA 둘" 0 "승인 대상 qa+prod · qa PR #43 · HEAD $sd · prod PR #44 · HEAD $sd" "" -- bash scripts/review.sh brief --dialog questions
     [ "$(printf '%s\n' "$OUT" | grep -c '^{"questions"')" = 1 ] && ok "카드 — 선택 창 하나(prod 카드는 합쳐짐)" || bad "카드 수가 다름" "$OUT"
     check "카드 — 표에도 qa + prod 안내 · prod 카드 없음" 0 "qa + prod 한 카드" "prod · 운영 범위 지정 (1건" -- bash scripts/review.sh brief
     { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; pr_kv prod 44 issue/62-app "$sa" "" backend/src/main/java/A.java; } > "$STUB_PRS"
-    check "카드 — 일반 이슈는 qa 카드 · prod 카드 따로(지금과 같음)" 0 "승인 대상 prod · PR #44 · HEAD $sa" "qa+prod" -- bash scripts/review.sh brief --dialog mobile
-    [ "$(printf '%s\n' "$OUT" | grep -c '^{"questions"')" = 2 ] && ok "일반 이슈 — 선택 창 둘" || bad "일반 이슈 카드 수가 다름" "$OUT"
+    check "카드 — 일반 이슈는 qa 카드 · prod 카드 따로(지금과 같음)" 0 "승인 대상 prod · PR #44 · HEAD $sa" "qa+prod" -- bash scripts/review.sh brief --dialog questions
+    [ "$(printf '%s\n' "$OUT" | grep -o '"question":' | wc -l | tr -d " ")" = 2 ] && ok "일반 이슈 — 선택 창 둘" || bad "일반 이슈 카드 수가 다름" "$OUT"
     { pr_kv qa 43 issue/61-scr "$sd" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$sd" "" scripts/x.sh; } > "$STUB_PRS"
     check "카드 — scripts/ 변경 + 시험 줄 없음 → 🔴 보류 · 이유" 0 "🔴 보류" "" -- bash scripts/review.sh brief
     printf '%s' "$OUT" | grep -qF "새 실패 0 이 아님" && ok "카드 — 시험 결과 없음을 확인 칸에 표시" || bad "시험 결과 경고가 없음" "$OUT"
@@ -1303,8 +1217,7 @@ ISSUE_SESSION_MODEL=model-x
     [ "$(printf '%s
 ' "$o1" | tail -1)" = "이 PC 에서 여는 방법: 앱의 세션 만들기 기능으로 연다 (터미널 창 열기는 쓰지 않음) · 이슈 세션 모델 model-x" ] && ok "(정상 #291) 출력 끝에 「이 PC 에서 여는 방법」 한 줄(app · 모델)" || bad "(정상 #291) 여는 방법 줄 이상" "$(printf '%s
 ' "$o1" | tail -3)"
-    printf '%s' "$o1" | grep -qE '^세션 열 때 작업 폴더 \(이 표기 그대로\): .*\\' && ! printf '%s' "$o1" | grep -E '^세션 열 때 작업 폴더' | grep -q '/' && ok "(정상 #310) app 이면 역슬래시 작업 폴더 줄(open --new)" || bad "(정상 #310) app 작업 폴더 줄 없음 · 슬래시 섞임" "$(printf '%s
-' "$o1" | grep '작업 폴더')"
+    printf '%s' "$o1" | grep -qE '^세션을 옮길 작업 폴더 \(이 표기 그대로\): .*\\' && ! printf '%s' "$o1" | grep -E '^세션을 옮길 작업 폴더' | grep -q '/' && printf '%s' "$o1" | grep -qE '^세션 열 폴더: ' && ok "(정상 #310 · #367) app 이면 「세션 열 폴더」 · 역슬래시 「세션을 옮길 작업 폴더」 줄(open --new)" || bad "(정상 #310 · #367) app 폴더 줄 없음 · 슬래시 섞임" "$(printf '%s\n' "$o1" | grep '폴더')"
     o2="$(bash scripts/start.sh open 5 --new --from arg-sess9 2>&1)"
     printf '%s' "$o2" | grep -qF "원래 세션 ID: arg-sess9" && ! printf '%s' "$o2" | grep -qF "sess-local1" && ok "(예외 #291) --from 인자가 local.env 보다 우선" || bad "(예외 #291) --from 우선 아님" "$o2"
     printf 'ORIGIN_SESSION=a b!
@@ -1324,8 +1237,12 @@ ISSUE_SESSION_MODEL=m1
     [ "$(printf '%s
 ' "$o4" | tail -1)" = "이 PC 에서 여는 방법: 새 터미널 창에서 자동 진행으로 연다" ] && ok "(정상 #291) open(이어서) 끝에도 여는 방법 한 줄(wt · 모델 없음)" || bad "(정상 #291) open 끝 줄 이상" "$(printf '%s
 ' "$o4" | tail -3)"
-    printf '%s' "$o4" | grep -qF "세션 열 때 작업 폴더" && bad "(예외 #310) wt 인데 작업 폴더 줄이 나옴" "$o4" || ok "(예외 #310) wt 이면 작업 폴더 줄 없음 · 없음(baseline)도 같음"
-    printf '%s' "$baseline" | grep -qF "세션 열 때 작업 폴더" && bad "(예외 #310) local.env 없는데 작업 폴더 줄" "$baseline" || true
+    printf '%s' "$o4" | grep -qF "세션을 옮길 작업 폴더" && bad "(예외 #310) wt 인데 작업 폴더 줄이 나옴" "$o4" || ok "(예외 #310) wt 이면 작업 폴더 줄 없음 · 없음(baseline)도 같음"
+    printf '%s' "$baseline" | grep -qF "세션을 옮길 작업 폴더" && bad "(예외 #310) local.env 없는데 작업 폴더 줄" "$baseline" || true
+    printf '%s' "$o1" | grep -qF "[첫 단계 — 작업 폴더로 이동 (지침 3.16-1)]" && printf '%s' "$baseline" | grep -qF "[첫 단계 — 작업 폴더로 이동 (지침 3.16-1)]" && ok "(정상 #367) 첫 지시 맨 앞에 이동 단계 — app · local.env 없음 둘 다(open --new)" || bad "(정상 #367) 첫 지시에 이동 단계 없음" "$o1"
+    [ "$(printf '%s\n' "$o1" | grep -n -e '첫 단계 — 작업 폴더로 이동' -e '^작업 폴더: ' | head -1 | grep -c '첫 단계')" = 1 ] && ok "(경계 #367) 이동 단계가 「작업 폴더:」 줄보다 앞" || bad "(경계 #367) 이동 단계가 맨 앞이 아님" "$(printf '%s\n' "$o1" | head -4)"
+    printf '%s' "$o1" | grep -qF "AI 도구의 기억(메모)은 읽지 않는다" && ok "(정상 #367) 첫 지시에 기억(메모) 안 읽음 한 줄" || bad "(정상 #367) 메모 안내 없음" "$o1"
+    printf '%s' "$o4" | grep -qF "첫 단계 — 작업 폴더로 이동" && bad "(경계 #367) 이어서 할 지시(open)에 이동 단계가 들어감" "$o4" || ok "(경계 #367) 이어서 할 지시(open)에는 이동 단계 없음"
     rm -f "$LE"
     mv scripts/issues.sh "$W/handoff/issues.sh.bak"
     check "issues.sh 가 없으면 — (회귀 #208) 겹침만 「확인하지 못함」 · 멈추지 않음" 0 "scripts/issues.sh 가 이 브랜치에 없음" "" -- bash scripts/start.sh open 5 --new
@@ -1611,7 +1528,7 @@ fi
 case "$WHAT" in all|judge) t_judge ;; esac
 case "$WHAT" in all|check) t_check; t_mix ;; esac
 case "$WHAT" in all|release) t_release; before=$FAIL; t_releasetool ;; esac
-case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_mobile; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg ;; esac
+case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg ;; esac
 case "$WHAT" in all|wiki) t_wiki ;; esac
 case "$WHAT" in all|issues) before=$FAIL; t_issues; before=$FAIL; t_tooldone ;; esac
 case "$WHAT" in all|conflict) before=$FAIL; t_conflict ;; esac
