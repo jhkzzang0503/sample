@@ -1,5 +1,8 @@
 # 시험 묶음 runner — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh runner 로
 # shellcheck shell=bash
+# 묶음순서: 100
+# 설명: wsl-run.sh WSL 실행기 — WSL 경로 · Git Bash 경로 · 환경 실패면 Git Bash 로 다시 · 시험 실패는 다시 안 돌림 · NO_WSL · 배포 고르기 · 점검 (가짜 wsl.exe · #448)
+# 설명: WSL 이 있으면 묶음을 WSL 에서 돌린다(「실행: WSL」 한 줄 · 없거나 NO_WSL=1 이면 Git Bash · release 는 항상 Git Bash) — 시험은 실제 네트워크에 접속하지 않음
 # ============================================================ runner (#448)
 # WSL 실행기(wsl-run.sh) — 가짜 wsl.exe(WSL_EXE)로 Windows · WSL 두 경로를 같은 PC 에서 돌린다. 진짜 WSL 은 쓰지 않는다.
 t_runner() {

@@ -1,5 +1,7 @@
 # 시험 묶음 release — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh release 로
 # shellcheck shell=bash
+# 묶음순서: 30
+# 설명: release.sh — 빌드 실패면 태그 없음 + 오류 파일을 바꾼 이슈 번호 · 성공이면 빌드 → 태그 → Release
 # ============================================================ release
 mkgh() {   # 가짜 gh — 로그인 · 권한 · Release 모두 성공으로 답한다
   mkdir -p "$W/stub"

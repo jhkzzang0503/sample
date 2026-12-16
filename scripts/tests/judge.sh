@@ -1,5 +1,7 @@
 # 시험 묶음 judge — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh judge 로
 # shellcheck shell=bash
+# 묶음순서: 10
+# 설명: qa 검사 「바뀐 쪽 판단」 — 문서만 · BE 만 · FE 만 · 둘 다
 # ============================================================ judge
 t_judge() {
   echo "[judge] qa 검사 — 바뀐 쪽 판단"
