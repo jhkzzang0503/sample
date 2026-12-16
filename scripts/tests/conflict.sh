@@ -15,7 +15,7 @@ t_conflict() {
     git checkout -q qa && git merge -q prod && git push -q origin qa 2>/dev/null; git checkout -q -b dev qa && git push -q origin dev 2>/dev/null
     # #2 는 c.md 를 mine 으로, dev · qa 에 들어간 #1 은 같은 줄을 theirs 로
     git checkout -q -b issue/2-a prod && echo "line=mine" > docs/c.md && git commit -qam "#2 mine" && git push -q origin issue/2-a 2>/dev/null
-    git checkout -q dev && echo "line=theirs" > docs/c.md && git commit -qam "#1 theirs" && git push -q origin dev 2>/dev/null
+    git checkout -q dev && echo "line=theirs" > docs/c.md && printf 'Title\n=======\n' > docs/s.md && git add -A && git commit -qm "#1 theirs" && git push -q origin dev 2>/dev/null
     git checkout -q qa && echo "line=theirs" > docs/c.md && git commit -qam "#1 theirs" && git push -q origin qa 2>/dev/null
     git checkout -q issue/2-a && git fetch -q origin
     CM="bash scripts/conflict-merge.sh"
@@ -25,11 +25,27 @@ t_conflict() {
     check "같은 임시 브랜치가 이미 있으면 멈춤 · 지우지 않음 (종료 1)" 1 "이미 있습니다" "" -- $CM 2 dev
     [ -d "$CONFLICT_DIR/2-dev" ] && ok "기존 작업 폴더가 그대로 남음" || bad "기존 작업 폴더가 지워짐"
     check "충돌 표시가 남은 채 --finish — 거부 (종료 3)" 3 "충돌 표시" "" -- $CM 2 dev --finish --no-pr
-    echo "line=resolved" > "$CONFLICT_DIR/2-dev/docs/c.md"
+    # #504 — 먼저 git add · commit 해도 충돌 표시가 남으면 멈추고 push 하지 않음
+    local d="$CONFLICT_DIR/2-dev"
+    git -C "$d" add docs/c.md
+    check "(#504) 표시가 남은 채 먼저 git add — 거부" 3 "충돌 표시" "push: " -- $CM 2 dev --finish --no-pr
+    echo "line=resolved" > "$d/docs/c.md"
+    check "(#504) add 뒤 파일만 고침(스테이징에 표시) — 거부" 3 "충돌 표시" "push: " -- $CM 2 dev --finish --no-pr
+    printf 'a\n=======\nb\n' > "$d/docs/c.md"; git -C "$d" add docs/c.md
+    check "(#504) 충돌한 파일에 ======= 만 남기고 git add — 거부" 3 "충돌 표시" "push: " -- $CM 2 dev --finish --no-pr
+    [ -z "$(git ls-remote --heads origin conflict/2-dev)" ] && ok "(#504) 거부한 뒤 push 없음" || bad "(#504) push 됨"
+    echo "line=resolved" > "$d/docs/c.md"; git -C "$d" add docs/c.md
     check "해결 후 --finish — 머지 커밋 · push · 작업 폴더 정리" 0 "push: conflict/2-dev" "" -- $CM 2 dev --finish --no-pr
     [ -n "$(git ls-remote --heads origin conflict/2-dev)" ] && ok "임시 브랜치가 push 됨" || bad "push 안 됨"
     [ "$(git log --merges --format=%s origin/conflict/2-dev -1 2>/dev/null | grep -c .)" = 1 ] && ok "머지 커밋이 하나" || bad "머지 커밋 이상"
     grep -qx "line=resolved" <<< "$(git show origin/conflict/2-dev:docs/c.md)" && ok "해결 내용이 머지 커밋에 있음" || bad "해결 내용 없음"
+    # (위 --finish 통과 = 충돌하지 않은 docs/s.md 의 밑줄 제목 ======= 은 정상)
+    git checkout -q -b issue/7-h prod && echo "line=mine7" > docs/c.md && git commit -qam "#7 mine" && git push -q origin issue/7-h 2>/dev/null
+    $CM 7 dev >/dev/null 2>&1
+    git -C "$CONFLICT_DIR/7-dev" commit -qam "표시 남긴 머지" >/dev/null 2>&1
+    check "(#504) 표시가 남은 채 손으로 커밋 뒤 --finish — 거부" 3 "이미 커밋에" "push: " -- $CM 7 dev --finish --no-pr
+    [ -z "$(git ls-remote --heads origin conflict/7-dev)" ] && ok "(#504) 손 커밋 — push 없음" || bad "(#504) 손 커밋 push 됨"
+    $CM 7 dev --abort >/dev/null 2>&1; git checkout -q issue/2-a
     # rerere — qa 의 같은 충돌은 기억한 대로 풀림(확인만)
     check "conflict-merge qa — rerere 로 풀린 파일로 나옴 (종료 3)" 3 "rerere 로 풀린 파일" "" -- $CM 2 qa
     grep -qx "line=resolved" "$CONFLICT_DIR/2-qa/docs/c.md" && ok "rerere 가 기억한 해결로 파일이 풀려 있음" || bad "rerere 해결 아님" "$(cat "$CONFLICT_DIR/2-qa/docs/c.md")"
