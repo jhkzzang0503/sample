@@ -13,6 +13,7 @@ t_handoff() {
 D="$(dirname "$0")"
 case "$*" in
   "auth status") exit 0 ;;
+  "api repos/"*"/issues?state=open"*) echo LIST >> "$D/list.log" ;;
   "api repos/"*" --jq"*) echo write ;;
   "api user "*) echo dev1 ;;
   "issue view "*"--json state,title,assignees,milestone,body"*) [ -e "$D/failbody" ] && exit 1; echo "$3" >> "$D/views.log"
@@ -38,7 +39,9 @@ STUB
 #!/usr/bin/env bash
 [ "$1" = overlap ] || exit 1
 n="$2"; shift 2; files=("$@")
+[ "${OVERLAP_LIST_ONLY:-0}" != 1 ] || exit 0
 if [ "${#files[@]}" = 0 ]; then mapfile -t files < <(git diff --name-only "origin/prod...origin/issue/$n-validate"); fi
+if [ "${#files[@]}" = 0 ]; then mapfile -t files < <(grep -oE '[A-Za-z0-9_./-]+[.](java|md)' "$(dirname "$0")/../../stub/body.md" | sort -u); fi
 for b in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/issue/); do
   on="$(printf '%s' "$b" | sed -E 's#^origin/issue/([0-9]+)-.*#\1#')"; [ "$on" != "$n" ] || continue
   c="$(comm -12 <(printf '%s\n' "${files[@]}" | sort -u) <(git diff --name-only "origin/prod...$b" | sort -u))"
@@ -164,10 +167,12 @@ ISSUE_SESSION_MODEL=model-x
     rm -rf "$W/handoff/wt/99"
     check "다른 레포 폴더를 치우면 진행 (#434)" 0 "이어서 할 지시" "다른 레포" -- bash scripts/start.sh open 5
     # 여러 건 동시 시작 (#382) — 하나(이미 있는 #5)가 실패해도 나머지는 결과 · 파일
+    : > "$stub/list.log"
     check "여러 건 — 하나가 실패해도 나머지 진행 · 결과 표시 (종료 1)" 1 "#5 실패" "" -- bash scripts/start.sh 5 validate 8 eight 9 nine --from abc12345
     grep -qF "#8 성공 · 첫 지시 파일" <<< "$OUT" && grep -qF "#9 성공 · 첫 지시 파일" <<< "$OUT" && [ -s "$W/handoff/wt/first-8.txt" ] && [ -s "$W/handoff/wt/first-9.txt" ] \
       && [ "$(git -C "$W/handoff/wt/8" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" = origin/issue/8-eight ] && [ "$(git -C "$W/handoff/wt/9" branch --show-current)" = issue/9-nine ] \
       && ok "여러 건 — 성공한 건은 작업 폴더 · 업스트림 · 첫 지시 파일" || bad "여러 건 결과 이상" "$OUT"
+    [ "$(grep -c . "$stub/list.log")" = 1 ] && ok "(정상 #474) 여러 건 — 겹침용 열린 이슈 목록은 한 번만 받음" || bad "(#474) 목록 조회 횟수 이상" "$(cat "$stub/list.log")"
     mv scripts/issues.sh "$W/handoff/issues.sh.bak"
     check "issues.sh 가 없으면 — (회귀 #208) 겹침만 「확인하지 못함」 · 멈추지 않음" 0 "scripts/issues.sh 가 이 브랜치에 없음" "" -- first open 5 --new
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/handoff/pass"
