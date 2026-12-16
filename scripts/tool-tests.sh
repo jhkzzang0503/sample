@@ -8,14 +8,17 @@
 #   bash scripts/tool-tests.sh <이슈 브랜치> [--base <기준>] [--bundles "<묶음…>"]
 #   --base      기준 (기본 origin/prod)
 #   --bundles   묶음을 직접 지정(시험 · 시간 줄이기용) — 기본은 바꾼 스크립트로 고름
-#   TOOL_TESTS_JOBS  동시에 돌릴 시험 수 (기본 4)
+#   TOOL_TESTS_JOBS  동시에 돌릴 시험 수 (기본 PC 코어 수)
+#   TOOL_TESTS_NO_CACHE=1  저장해 둔 결과를 쓰지 않고 다시 돌림 (우연한 실패가 저장됐을 때)
+# 결과 재사용 (#385): 묶음 결과를 git 공용 폴더(tool-tests-cache/)에 저장 — 이슈 브랜치 쪽은 scripts/ 트리 해시, 기준 쪽은 기준 커밋별.
+#   같으면 다시 돌리지 않고 「(재사용)」을 stderr 에 표시(PR 본문 줄의 형식은 그대로). 다르거나 저장 파일이 깨졌으면 다시 돌린다.
 # 종료 코드: 0 줄을 만듦(새 실패가 있어도 0 — 판정은 tool_tests_ok) · 2 인자 · git · 시험 실행 오류
 set -uo pipefail
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 B="" BASE="origin/prod" BUNDLES=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
     --bundles) [ $# -ge 2 ] || die "--bundles 뒤에 묶음을 적으세요"; BUNDLES="$2"; shift 2 ;;
     -*) die "알 수 없는 옵션: $1" ;;
@@ -57,34 +60,72 @@ for b in $BUNDLES; do case " $ALL " in *" $b "*) ;; *) die "알 수 없는 묶�
 
 BSHA="$(git rev-parse --short=9 "$BASE")"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-# 기준 · 이슈 브랜치를 레포 밖 폴더에 내려받아 각자의 test-scripts.sh 로 돌린다
+BKEY="$(git rev-parse --verify --quiet "$BASE^{commit}")" || die "기준 $BASE 의 커밋을 읽지 못했습니다"
+IKEY="$(git rev-parse --verify --quiet "origin/$B:scripts")" || die "origin/$B 에 scripts/ 가 없습니다"
+GITCOMMON="$(git rev-parse --git-common-dir)" || die "git 공용 폴더를 찾지 못했습니다"
+CACHE="$GITCOMMON/tool-tests-cache"
+cache_file() { local k="$BKEY"; [ "$1" = branch ] && k="$IKEY"; printf '%s/%s-%s-%s' "$CACHE" "$1" "$k" "$2"; }
+# 저장 형식: 머리 줄 · pass N · fail M · 실패 사례 이름 M 줄 · end. 하나라도 어긋나면 깨진 것으로 보고 쓰지 않는다
+cache_read() {   # cache_read <side> <묶음>  → $TMP/<side>.<묶음>.pass · .fails  (1 = 없음 · 깨짐)
+  local f p m
+  f="$(cache_file "$1" "$2")"
+  [ "${TOOL_TESTS_NO_CACHE:-0}" != 1 ] && [ -f "$f" ] || return 1
+  [ "$(sed -n 1p "$f")" = "tool-tests-cache 1" ] && [ "$(tail -n 1 "$f")" = end ] || return 1
+  p="$(sed -n '2s/^pass \([0-9][0-9]*\)$/\1/p' "$f")"; m="$(sed -n '3s/^fail \([0-9][0-9]*\)$/\1/p' "$f")"
+  [ -n "$p" ] && [ -n "$m" ] && [ $((p + m)) -gt 0 ] || return 1
+  [ "$(wc -l < "$f" | tr -d ' ')" = "$((m + 4))" ] || return 1
+  printf '%s\n' "$p" > "$TMP/$1.$2.pass"; awk -v last=$((m + 3)) 'NR >= 4 && NR <= last' "$f" > "$TMP/$1.$2.fails"
+}
+cache_write() {   # cache_write <side> <묶음> — 실패해도 시험 결과에는 영향 없음
+  local f t
+  f="$(cache_file "$1" "$2")"; t="$f.$$"
+  mkdir -p "$CACHE" 2>/dev/null || return 0
+  { echo "tool-tests-cache 1"; echo "pass $(cat "$TMP/$1.$2.pass")"; echo "fail $(grep -c . "$TMP/$1.$2.fails")"; cat "$TMP/$1.$2.fails"; echo end; } > "$t" 2>/dev/null && mv -f "$t" "$f" 2>/dev/null
+  return 0
+}
+
+RUN=""
+for b in $BUNDLES; do
+  for side in branch base; do
+    if cache_read "$side" "$b"; then
+      if [ "$side" = branch ]; then echo "(재사용) 이슈 브랜치 · $b — scripts 트리 ${IKEY:0:9}" >&2
+      else echo "(재사용) 기준 · $b — prod $BSHA" >&2; fi
+    else RUN="$RUN $side:$b"; fi
+  done
+done
+
+# 돌릴 것이 있는 쪽만 기준 · 이슈 브랜치를 레포 밖 폴더에 내려받아 각자의 test-scripts.sh 로 돌린다
 for side in base branch; do
+  case "$RUN" in *" $side:"*) ;; *) continue ;; esac
   ref="$BASE"; [ "$side" = branch ] && ref="origin/$B"
   mkdir -p "$TMP/$side"
   git archive "$ref" | tar -x -C "$TMP/$side" || die "$ref 를 내려받지 못했습니다"
   [ -f "$TMP/$side/scripts/test-scripts.sh" ] || die "$ref 에 scripts/test-scripts.sh 가 없습니다"
 done
-echo "스크립트 시험을 돌립니다 — 묶음:${BUNDLES% } · 기준 prod $BSHA · 이슈 브랜치와 기준 각각 (몇 분 걸릴 수 있음)" >&2
-JOBS="${TOOL_TESTS_JOBS:-4}"
-for b in $BUNDLES; do
-  for side in branch base; do
-    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done
-    ( cd "$TMP/$side" && bash scripts/test-scripts.sh "$b" > "$TMP/$side.$b.log" 2>&1; echo "$?" > "$TMP/$side.$b.rc" ) &
-  done
+[ -z "$RUN" ] || echo "스크립트 시험을 돌립니다 — 묶음:${BUNDLES% } · 기준 prod $BSHA · 이슈 브랜치와 기준 각각 (몇 분 걸릴 수 있음)" >&2
+JOBS="${TOOL_TESTS_JOBS:-$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")}"
+for r in $RUN; do
+  side="${r%%:*}" b="${r#*:}"
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done
+  ( cd "$TMP/$side" && bash scripts/test-scripts.sh "$b" > "$TMP/$side.$b.log" 2>&1; echo "$?" > "$TMP/$side.$b.rc" ) &
 done
 wait
 
 # 묶음 안에서 하위 셸이 센 합계는 실패가 있으면 사라지므로(결과 줄 신뢰 불가) ✅ · ❌ 줄을 직접 센다
 fails_of() { grep -E '^  ❌ ' "$1" | sed 's/^  ❌ //' | sort -u; }
+for r in $RUN; do
+  side="${r%%:*}" b="${r#*:}" lg="$TMP/${r%%:*}.${r#*:}.log"
+  if ! grep -qE '^  (✅|❌) ' "$lg" 2>/dev/null; then
+    echo "시험 실행 오류 — $side · $b 묶음 결과 줄이 없음:" >&2; tail -5 "$lg" 2>/dev/null | sed 's/^/  /' >&2; exit 2
+  fi
+  grep -cE '^  ✅ ' "$lg" > "$TMP/$side.$b.pass"
+  fails_of "$lg" > "$TMP/$side.$b.fails"
+  # 끝까지 돈 것(마지막 「결과:」 줄 · 종료 0 또는 1)만 저장 — 중간에 끊긴 실행을 통과로 재사용하지 않는다
+  if grep -q '^결과: ' "$lg" && grep -qx '[01]' "$TMP/$side.$b.rc" 2>/dev/null; then cache_write "$side" "$b"; fi
+done
 for b in $BUNDLES; do
-  for side in branch base; do
-    lg="$TMP/$side.$b.log"
-    if ! grep -qE '^  (✅|❌) ' "$lg" 2>/dev/null; then
-      echo "시험 실행 오류 — $side · $b 묶음 결과 줄이 없음:" >&2; tail -5 "$lg" 2>/dev/null | sed 's/^/  /' >&2; exit 2
-    fi
-  done
-  pass="$(grep -cE '^  ✅ ' "$TMP/branch.$b.log")"
-  fails_of "$TMP/branch.$b.log" > "$TMP/bf"; fails_of "$TMP/base.$b.log" > "$TMP/pf"
+  pass="$(cat "$TMP/branch.$b.pass")"
+  cp "$TMP/branch.$b.fails" "$TMP/bf"; cp "$TMP/base.$b.fails" "$TMP/pf"
   nf="$(grep -c . "$TMP/bf")"
   newf="$(grep -vxFf "$TMP/pf" "$TMP/bf" || true)"; nn="$(printf '%s' "$newf" | grep -c . || true)"
   echo "스크립트 시험: $b 통과 $pass · 실패 $nf · 새 실패 $nn (기준 prod $BSHA)"

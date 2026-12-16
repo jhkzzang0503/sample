@@ -582,6 +582,33 @@ STUBEOF
   PASS="$(cat "$W/tc/pass3")"
 }
 
+# tool-tests.sh 결과 재사용 (#385) — 실제 git · 가장 빠른 wiki 묶음으로
+t_toolcache() {
+  echo "[brief] tool-tests.sh 결과 재사용 (#385) — 같은 scripts 트리 · 같은 기준만"
+  mkrepo cache || { bad "결과 재사용 시험 레포 준비 실패"; return; }
+  local work="$W/cache/work"
+  branch "$work" issue/70-c prod scripts/x.sh "#70 스크립트" || { bad "시험 브랜치 준비 실패"; return; }
+  (
+    cd "$work" || exit 1
+    TT="bash scripts/tool-tests.sh issue/70-c --bundles wiki"; C="$work/.git/tool-tests-cache"
+    check "재사용 — 첫 실행은 돌림" 0 "스크립트 시험을 돌립니다" "(재사용)" -- $TT
+    line1="$(printf '%s\n' "$OUT" | grep '^스크립트 시험:')"
+    check "재사용 — (정상) 다시 실행하면 두 쪽 모두 재사용 · 돌리지 않음" 0 "(재사용) 이슈 브랜치 · wiki" "돌립니다" -- $TT
+    [ "$(printf '%s\n' "$OUT" | grep '^스크립트 시험:')" = "$line1" ] && printf '%s' "$OUT" | grep -qF "(재사용) 기준 · wiki" \
+      && ( . scripts/gh-lib.sh && tool_tests_ok "- $line1" ) && ok "재사용 — 기준도 재사용 · 결과 줄은 첫 실행과 같고 prod 머지 조건 형식" || bad "재사용 결과가 다름" "$OUT"
+    for f in "$C"/branch-*; do sed '$d' "$f" > "$f.cut" && mv "$f.cut" "$f"; done
+    check "재사용 — (예외) 저장 파일이 깨지면 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
+    for f in "$C"/branch-*; do printf 'tool-tests-cache 1\npass 3\nfail 1\n저장된 실패\nend\n' > "$f"; done
+    check "재사용 — 저장된 실패 이름으로 새 실패를 판정" 0 "새 실패 1" "돌립니다" -- $TT
+    check "재사용 — TOOL_TESTS_NO_CACHE=1 이면 다시 돌림" 0 "새 실패 0" "(재사용)" -- env TOOL_TESTS_NO_CACHE=1 $TT
+    git checkout -q issue/70-c && printf 'x' >> scripts/x.sh && git commit -qam "#70 한 글자" && git push -q origin issue/70-c 2>/dev/null
+    check "재사용 — (예외) scripts/ 가 한 글자라도 다르면 브랜치 쪽은 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
+    printf '%s' "$OUT" | grep -qF "(재사용) 기준 · wiki" && ok "재사용 — 기준 prod 커밋이 같으면 기준 쪽은 재사용" || bad "기준 쪽을 다시 돌림" "$OUT"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/cache/pass"
+  ) || { bad "tool-tests.sh 결과 재사용 시험"; return; }
+  PASS="$(cat "$W/cache/pass")"
+}
+
 # ============================================================ wiki
 t_wiki() {
   echo "[wiki] 위키 주소 — origin 에서 읽기 (폴더 이름과 무관)"
@@ -1544,7 +1571,7 @@ fi
 case "$WHAT" in all|judge) t_judge ;; esac
 case "$WHAT" in all|check) t_check; t_mix ;; esac
 case "$WHAT" in all|release) t_release; before=$FAIL; t_releasetool ;; esac
-case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg ;; esac
+case "$WHAT" in all|brief) t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache ;; esac
 case "$WHAT" in all|wiki) t_wiki ;; esac
 case "$WHAT" in all|issues) before=$FAIL; t_issues; before=$FAIL; t_tooldone ;; esac
 case "$WHAT" in all|conflict) before=$FAIL; t_conflict ;; esac
