@@ -1,0 +1,43 @@
+# 시험 공통 — 임시 폴더 · check 함수 · 시험용 레포 (test-scripts.sh 가 source 한다 · HERE = scripts/ · FULL 은 실행기가 정함)
+# shellcheck shell=bash
+W="$(mktemp -d)" || exit 2
+trap 'rm -rf "$W"' EXIT
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+PASS=0 FAIL=0
+SKIPF="$W/skip"   # 기본에서 뺀 사례 하나당 한 줄 (하위 셸 · thread 의 W 재지정에도 안전하게 절대 경로를 따로 둠)
+F() { [ "$FULL" = 1 ]; }
+skip() { local i; for ((i=0;i<${1:-1};i++)); do echo x >> "$SKIPF"; done; }
+ok()  { PASS=$((PASS+1)); echo "  ✅ $1"; }
+bad() { FAIL=$((FAIL+1)); echo "  ❌ $1"; [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/       /' | head -12; }
+# check <이름> <기대 종료 코드> <출력에 있어야 할 글자(없으면 "")> <출력에 없어야 할 글자(없으면 "")> -- 명령…  (명령 출력은 $OUT)
+check() {
+  local name="$1" want="$2" has="$3" not="$4"; shift 5
+  OUT="$("$@" 2>&1)"; local rc=$?
+  if [ "$rc" != "$want" ]; then bad "$name — 종료 코드 $rc (기대 $want)" "$OUT"; return; fi
+  if [ -n "$has" ] && ! printf '%s' "$OUT" | grep -qF -- "$has"; then bad "$name — 출력에 「$has」 없음" "$OUT"; return; fi
+  if [ -n "$not" ] && printf '%s' "$OUT" | grep -qF -- "$not"; then bad "$name — 출력에 「$not」 있음" "$OUT"; return; fi
+  ok "$name"
+}
+fcheck() { if F; then check "$@"; else skip 1; fi; }   # 기본에서 뺀 사례 — --full 에서만 실행 (#266)
+
+# ---- 시험용 레포: origin(bare) + 작업 레포 · 스크립트 사본 · 가짜 backend · frontend ----
+mkrepo() {   # mkrepo <폴더이름>  → $W/<이름>/origin.git · $W/<이름>/work (prod · qa 브랜치 push 됨)
+  local d="$W/$1"; mkdir -p "$d"; git init -q --bare "$d/origin.git"; git clone -q "$d/origin.git" "$d/work" 2>/dev/null
+  ( cd "$d/work" || exit 1
+    git config core.autocrlf false
+    git checkout -q -b prod
+    mkdir -p scripts backend/src/main/java frontend/src docs
+    cp "$HERE"/*.sh scripts/; cp -r "$HERE/tests" scripts/
+    printf '#!/bin/sh\necho gradle "$@"\nexit 0\n' > backend/gradlew; chmod +x backend/gradlew
+    echo 'class A {}' > backend/src/main/java/A.java
+    echo '{"name":"x","version":"1","scripts":{"build":"node -e \"require(`fs`).mkdirSync(`dist`,{recursive:true});require(`fs`).writeFileSync(`dist/index.html`,`x`)\""}}' > frontend/package.json
+    echo '{"name":"x","version":"1","lockfileVersion":3,"requires":true,"packages":{"":{"name":"x","version":"1"}}}' > frontend/package-lock.json
+    echo 'export {}' > frontend/src/main.ts
+    echo '# doc' > docs/a.md
+    printf 'dist\nnode_modules\nbackend/build\n' > .gitignore
+    git add -A; git commit -qm "초기"; git push -q origin prod
+    git checkout -q -b qa; git push -q origin qa ) || return 1
+}
+branch() {   # branch <작업 레포> <새 브랜치> <기준> <파일> <커밋 제목>  (파일 끝에 한 줄 추가 → 커밋 → origin push)
+  ( cd "$1" && git checkout -q -b "$2" "$3" && echo "// $2" >> "$4" && git add -A && git commit -qm "$5" && git push -q origin "$2" 2>/dev/null ) || return 1
+}

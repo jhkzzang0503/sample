@@ -1,0 +1,72 @@
+# 시험 묶음 check — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh check 로
+# shellcheck shell=bash
+# ============================================================ check
+t_check() {
+  echo "[check] qa 검사 실행 (가짜 컴파일 · 타입 검사)"
+  mkrepo ck || { bad "시험 레포 준비 실패"; return; }
+  local R="$W/ck/work" CKD="$W/ck/.checkdir"
+  branch "$R" docs prod docs/a.md "#1 문서" && branch "$R" be prod backend/src/main/java/A.java "#2 BE" \
+    && branch "$R" fe prod frontend/src/main.ts "#3 FE" && branch "$R" both be frontend/src/main.ts "#4 둘 다" || { bad "시험 브랜치 준비 실패"; return; }
+  export CHECK_DIR="$CKD" CHECK_BE_CMD='echo BE-RAN > "'"$W"'/be.ran"' CHECK_FE_CMD='echo FE-RAN > "'"$W"'/fe.ran"'
+  cd "$R" || return
+  rm -f "$W"/*.ran
+  rm -f "$W"/*.ran
+  check "BE 만 → BE 만 실행" 0 "바뀐 쪽(be)" "" -- bash scripts/check-build.sh origin/be origin/qa
+  rm -f "$W"/*.ran
+  rm -f "$W"/*.ran
+  check "둘 다 → 둘 다 실행" 0 "바뀐 쪽(be fe)" "" -- bash scripts/check-build.sh origin/both origin/qa
+  [ -e "$W/be.ran" ] && [ -e "$W/fe.ran" ] && ok "둘 다 → BE · FE 모두 실행" || bad "둘 다 → 한쪽이 실행되지 않음"
+  CHECK_BE_CMD='echo "A.java:1: error: 컴파일 오류"; exit 1' check "BE 컴파일 실패 → 종료 코드 1" 1 "BE compileJava: 실패" "" -- bash scripts/check-build.sh origin/be origin/qa
+  CHECK_FE_CMD='echo "src/main.ts(1,1): error TS2322"; exit 1' check "FE 타입 오류 → 종료 코드 1" 1 "FE tsc: 실패" "" -- bash scripts/check-build.sh origin/fe origin/qa
+  mv "$CKD/.git" "$CKD/.git.bak"
+  check "검사 폴더 깨짐 → 멈춤(종료 코드 1)" 1 "검사 폴더가 깨졌습니다" "" -- bash scripts/check-build.sh origin/be origin/qa
+  mv "$CKD/.git.bak" "$CKD/.git"
+  check "없는 ref → 오류" 2 "" "" -- bash scripts/check-build.sh origin/없음 origin/qa
+  unset CHECK_DIR CHECK_BE_CMD CHECK_FE_CMD
+  cd "$HERE" || true
+}
+
+# ============================================================ check — 혼입 검사 ⑥ 서명 줄
+t_mix() {
+  echo "[check] 혼입 검사 ⑥ 서명 줄 (실제 git)"
+  mkrepo mx || { bad "시험 레포 준비 실패"; return; }
+  local R="$W/mx/work"
+  cd "$R" || return
+  export NO_FETCH=1
+  # mk <브랜치> <기준> <커밋 메시지 파일 내용> — 파일 한 줄 추가 → 커밋 → push
+  mk() { git checkout -q -b "$1" "$2" && echo "// $1" >> docs/a.md && git add -A && printf '%b' "$3" | git commit -q -F - && git push -q origin "$1" 2>/dev/null; }
+  mk issue/5-clean prod '#5 정상 커밋\n\n본문 설명' || { bad "시험 브랜치 준비 실패"; cd "$HERE"; return; }
+  check "서명 줄 없음 → 통과" 0 "⑥ 서명 줄 0건" "" -- bash scripts/check-mix.sh issue/5-clean 5
+  mk issue/6-co prod '#6 수정\n\nCo-Authored-By: 도구 <noreply@example.com>'
+  check "공동 작성자 트레일러 → 실패(종료 코드 1)" 1 "⑥ 서명 줄" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/6-co 6
+  mk issue/7-gen prod '#7 수정\n\nGenerated with [도구](https://example.com)'
+  check "생성 도구 표시 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/7-gen 7
+  mk issue/8-bot prod '#8 수정\n\n🤖 도구로 만듦'
+  check "🤖 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/8-bot 8
+  mk issue/9-mid prod '#9 서명 줄 검사 설명 — 본문 중간의 co-authored-by: 언급은 줄 머리가 아님'
+  check "줄 머리가 아닌 언급 → 통과" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/9-mid 9
+  # 기준(prod)에 이미 있는 서명 커밋은 보지 않는다
+  git checkout -q prod && echo "// old" >> docs/a.md && git add -A && printf '옛 커밋\n\nCo-authored-by: x <x@x>\n' | git commit -q -F - && git push -q origin prod 2>/dev/null
+  mk issue/10-after prod '#10 정상'
+  check "기준에 이미 있는 서명 커밋 → 보지 않음(통과)" 0 "서명 0건" "" -- bash scripts/check-mix.sh issue/10-after 10
+  # 임시 브랜치 — 머지 커밋 메시지에 서명 줄
+  git checkout -q qa && echo "// qa" > docs/q.md && git add -A && git commit -qm "qa 쪽" && git push -q origin qa 2>/dev/null
+  git checkout -q -b conflict/10-qa origin/issue/10-after && git merge -q --no-ff origin/qa -m "#10 qa 머지
+
+Co-authored-by: x <x@x>" && git push -q origin conflict/10-qa 2>/dev/null
+  check "임시 브랜치 머지 커밋의 서명 줄 → 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/10-after 10 --temp conflict/10-qa --target qa
+  unset NO_FETCH
+  # 커밋 전 막기 (#343) — 작업 폴더 전용 commit-msg 훅 · start.sh 요약 끝 닫는 키워드 거부
+  git checkout -q prod; git worktree add -q --no-track -b issue/11-hook "$W/mx/wt11" prod && ( . "$R/scripts/gh-lib.sh" && gh_install_commit_hook "$W/mx/wt11" ) \
+    || { bad "훅 시험 준비 실패"; cd "$HERE"; return; }
+  echo x >> "$W/mx/wt11/docs/a.md"; git -C "$W/mx/wt11" add -A
+  check "훅 — 공동 작성자 줄이 든 커밋은 거부(사유 출력)" 1 "서명 줄" "" -- git -C "$W/mx/wt11" commit -q -m "$(printf '#11 수정\n\nCo-Authored-By: x <x@x>')"
+  check "훅 — 서명 줄 없는 커밋은 그대로" 0 "" "서명 줄" -- git -C "$W/mx/wt11" commit -q -m "#11 정상 커밋"
+  echo y >> "$R/docs/a.md"; git -C "$R" add -A
+  check "훅 — 원래 레포 폴더는 건드리지 않음(서명 줄도 통과)" 0 "" "서명 줄" -- git -C "$R" commit -q -m "$(printf '#0 시험\n\nCo-Authored-By: x <x@x>')"
+  git -C "$R" reset -q --hard HEAD~1
+  check "start.sh — 요약이 …-fix 로 끝나면 거부" 1 "닫는 키워드(fix)" "" -- bash scripts/start.sh 12 test-judge-fix
+  cd "$HERE" || true
+}
+
+bundle_check() { t_check; t_mix; }
