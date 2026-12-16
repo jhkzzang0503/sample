@@ -214,6 +214,7 @@ case "$1 $2" in
 esac
 STUBEOF
   chmod +x "$stub/gh"
+  cp "$stub/gh" "$W/tc/gh-approve"
   (
     cd "$work" || exit 1
     export PATH="$stub:$PATH" STUB_LOG="$W/tc/log"
@@ -294,6 +295,64 @@ STUBEOF
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass3"
   ) || { bad "브리핑 카드 시험"; return; }
   PASS="$(cat "$W/tc/pass3")"
+  # 충돌 임시 PR 짝 (#496) — qa 를 앞으로 보낸 뒤 conflict/60-qa = 이슈 HEAD + origin/qa 머지
+  (
+    cd "$work" || exit 1
+    export PATH="$stub:$PATH" STUB_PRS="$W/tc/prs.txt" STUB_LOG="$W/tc/log"
+    branch "$work" issue/63-other qa docs/b.md "#63 다른 이슈" && git push -q origin issue/63-other:qa 2>/dev/null || exit 1
+    sd="$(git rev-parse origin/issue/60-doc)"
+    mktemp_() {   # mktemp_ <새 브랜치> [해결 중 고칠 파일] — 임시 브랜치를 만들고 SHA 출력
+      git checkout -q -B "$1" "$sd" && git merge -q --no-ff --no-commit origin/qa >/dev/null 2>&1 || return 1
+      [ -z "${2:-}" ] || { echo "// 해결" >> "$2"; git add -A; }
+      git commit -qm "#60 qa 충돌 해결" && git push -qf origin "$1" 2>/dev/null && git rev-parse HEAD
+    }
+    st="$(mktemp_ conflict/60-qa)" || { bad "임시 브랜치 준비 실패"; exit 1; }
+    se="$(mktemp_ tmp-evil backend/src/main/java/A.java)" || { bad "앱 섞인 임시 브랜치 준비 실패"; exit 1; }
+    git checkout -q -B tmp-extra "$st" && echo x >> docs/a.md && git commit -qam "#60 더" && git push -q origin tmp-extra 2>/dev/null; sx="$(git rev-parse HEAD)"
+    git checkout -q qa
+    temp_prs() {   # temp_prs <임시 HEAD> — 원 PR(42) + 임시 PR(43) + prod PR(44)
+      { pr_kv qa 42 issue/60-doc "$sd" "" docs/a.md; pr_kv qa 43 conflict/60-qa "$1" "" docs/a.md backend/src/main/java/Noise.java
+        pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
+    }
+    temp_prs "$st"
+    check "카드 — (#496) 임시 PR + prod PR 이 카드 한 장 · 다른 이슈 파일 목록은 무시" 0 "승인 대상 qa+prod · qa PR #43 · HEAD $st · prod PR #44 · HEAD $sd" "승인 대상 prod · PR #44" -- bash scripts/review.sh brief --dialog questions
+    temp_prs "$se"
+    check "카드 — (#496) 해결 중 앱 파일을 건드린 임시 PR 은 짝 아님 · prod 카드 따로" 0 "승인 대상 prod · PR #44 · HEAD $sd" "qa+prod" -- bash scripts/review.sh brief --dialog questions
+    temp_prs "$sx"
+    check "카드 — (#496) 임시 브랜치에 커밋이 하나 더 있으면 짝 아님" 0 "승인 대상 prod · PR #44 · HEAD $sd" "qa+prod" -- bash scripts/review.sh brief --dialog questions
+    { pr_kv qa 43 conflict/61-qa "$st" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
+    check "카드 — (#496) 다른 이슈의 임시 PR 은 짝 아님" 0 "승인 대상 prod · PR #44 · HEAD $sd" "qa+prod" -- bash scripts/review.sh brief --dialog questions
+    # approve — 승인용 가짜 gh (PR 43 = 임시 · 44 = 이슈 브랜치)
+    # 임시 PR 을 따로 머지한 뒤 — qa PR 없이 prod PR 만 (최신 QAS 는 이슈 커밋이 없는 태그)
+    git tag QAS-20261201-01 origin/prod && git push -q origin QAS-20261201-01 2>/dev/null
+    pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md > "$STUB_PRS"
+    check "카드 — (#496) qa 에 없는 도구 변경 prod PR 은 지금처럼 「검수 먼저」" 0 "최신 검수 QAS-20261201-01 에 없음" "QAS 포함 확인 생략" -- bash scripts/review.sh brief
+    git push -q origin "$st":qa 2>/dev/null || { bad "qa 반영 준비 실패"; exit 1; }
+    check "카드 — (#496) qa 에 들어간 도구 변경 prod PR 은 QAS 확인 생략" 0 "QAS 포함 확인 생략" "에 없음 — 검수 먼저" -- bash scripts/review.sh brief
+    ss="$(git rev-parse origin/issue/61-scr)"
+    pr_kv prod 44 issue/61-scr "$ss" "" scripts/x.sh > "$STUB_PRS"
+    git checkout -q -B tmp-scr origin/qa && git merge -q --no-ff -m "#61 qa" "$ss" && git push -q origin tmp-scr:qa 2>/dev/null; git checkout -q qa
+    check "카드 — (#496) QAS 확인을 생략해도 scripts/ 는 시험 줄이 없으면 🔴" 0 "스크립트 시험이 형식 · 새 실패 0 이 아님" "에 없음 — 검수 먼저" -- bash scripts/review.sh brief
+    cp "$W/tc/gh-approve" "$stub/gh"
+    mkdir -p "$stub/t"; cp "$stub/gh" "$stub/t/gh.real"
+    cat > "$stub/t/gh" <<'STUBEOF'
+#!/usr/bin/env bash
+if [ "$1 $2" = "pr view" ] && [ "$3" = 43 ]; then STUB_HR="$STUB_QHR" STUB_SHA="$STUB_QSHA"; export STUB_HR STUB_SHA; fi
+exec "$(dirname "$0")/gh.real" "$@"
+STUBEOF
+    chmod +x "$stub/t/gh" "$stub/t/gh.real"
+    export PATH="$stub/t:$PATH" STUB_HR=issue/60-doc STUB_SHA="$sd" STUB_QHR=conflict/60-qa
+    : > "$STUB_LOG"
+    check "qa+prod 승인 — (#496) 앱 파일이 섞인 임시 PR 은 머지하지 않음" 1 "qa 에 들어가는 변경" "" -- env STUB_QSHA="$se" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$se" --head "$sd" --merge
+    check "qa+prod 승인 — (#496) 커밋이 더 있는 임시 PR 은 머지하지 않음" 1 "머지 커밋 1개" "" -- env STUB_QSHA="$sx" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$sx" --head "$sd" --merge
+    check "qa+prod 승인 — (#496) 다른 이슈의 임시 PR 은 머지하지 않음" 1 "아님" "" -- env STUB_QHR=conflict/61-qa STUB_QSHA="$st" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$st" --head "$sd" --merge
+    check "qa+prod 승인 — (#496) 머지된 임시 PR 도 카드의 SHA 가 다르면 멈춤" 1 "HEAD 가 브리핑과 다름" "" -- env STUB_QST=MERGED STUB_QSHA="$st" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$sx" --head "$sd" --merge
+    [ ! -s "$STUB_LOG" ] && ok "거부 사례 — 머지 호출 없음" || bad "거부해야 하는데 머지됨" "$(cat "$STUB_LOG")"
+    check "qa+prod 승인 — (#496) 임시 PR → prod 차례로 머지 · QAS 안내 없음" 0 "qa + prod 머지 완료" "QAS 릴리스는 「검수" -- env STUB_QSHA="$st" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$st" --head "$sd" --merge
+    [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 MERGE 44 " ] && ok "머지 순서 임시(43) → prod(44)" || bad "머지 순서가 다름" "$(cat "$STUB_LOG")"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass4"
+  ) || { bad "충돌 임시 PR 짝 시험"; return; }
+  PASS="$(cat "$W/tc/pass4")"
 }
 
 # tool-tests.sh 묶음 고르기 (#385) — 돌리지 않고 고른 묶음만 확인
