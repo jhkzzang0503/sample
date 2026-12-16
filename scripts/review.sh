@@ -24,6 +24,7 @@
 #               이슈 → prod 머지는 이슈 브랜치 · 작업 폴더를 건드리지 않음(#243) — 그 폴더에 미커밋 변경이 있으면 경고만 하고 머지.
 #               이슈 작업 폴더 · 브랜치 정리는 배포 완료 처리(issues.sh milestone close --yes · 지침 3.14)
 #   --dry-run   GitHub 을 바꾸지 않음 — 할 일만 출력
+#   approve 는 승인 직전에 다시 확인(#502) — head 브랜치 모양 · 혼입 · 보안 검사(origin/prod 판) · prod 는 최신 QAS 포함 · 하나라도 실패하거나 확인하지 못하면 승인하지 않음
 #   예) bash scripts/review.sh list
 #       bash scripts/review.sh approve qa pr:43 --head <브리핑의 전체 SHA> --merge --reason "검수 확인"
 #
@@ -39,7 +40,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 TGTS=() NUMS=() MERGE=0 DRY=0 REASON="" DIALOG=0 DFMT=questions EXPECTED_HEAD="" PAIR=0 HEADS=()
@@ -110,6 +111,65 @@ temp_pair_ok() {
   files="$(git -c core.quotePath=false diff --no-renames --name-only "$p2" "$1" 2>/dev/null)" || { PAIR_WHY="임시 브랜치 변경을 읽지 못함"; return 1; }
   tool_only_files <<<"$files" || { PAIR_WHY="qa 에 들어가는 변경 — $TOOL_WHY"; return 1; }
 }
+# ---- 승인 직전 재확인 (#502) — pr.sh 가 PR 을 올릴 때 한 검사는 그 뒤의 push · 손으로 만든 PR 에는 없으므로 승인할 SHA 로 다시 한다 ----
+# recheck <PR 번호> <대상> <머리 브랜치> <SHA> — 0 통과 · 1 거부(사유 RECHECK_WHY). 조회 · 검사 실행 실패도 거부(fail-closed)
+# PAIRDRY=1 — qa+prod 의 사전 점검(--dry-run)에서만: 같은 실행이 qa 를 먼저 머지하므로 「qa 에 있음」을 아직 보지 않는다
+PAIRDRY=0; [ "$DRY" != 1 ] || PAIRDRY="${REVIEW_PAIR_DRY:-0}"
+# 검사 스크립트는 origin/prod 판을 꺼내 쓴다 (check-mix 는 같은 폴더의 gh-lib.sh 를 불러 씀)
+prod_tools() {
+  local f d="$TMP/prod-tools"
+  mkdir -p "$d" || return 1
+  for f in check-mix.sh check-security.sh gh-lib.sh; do git show "origin/prod:scripts/$f" > "$d/$f" 2>/dev/null || return 1; done
+}
+recheck() {
+  local n="$1" base="$2" hr="$3" sha="$4" iss="" ib="" bsha m mbase=origin/prod refs lastq rc out tmpa=()
+  RECHECK_WHY=""
+  if [[ "$hr" =~ ^(issue|hotfix)/([0-9]+)- ]]; then iss="${BASH_REMATCH[2]}"; ib="$hr"
+  elif [ "$base" = qa ] && [[ "$hr" =~ ^conflict/([0-9]+)-qa$ ]]; then iss="${BASH_REMATCH[1]}"
+  else RECHECK_WHY="$hr → $base 는 승인할 수 없는 브랜치 — qa 는 issue/ · hotfix/ · conflict/<번호>-qa · prod 는 issue/ · hotfix/ 만"; return 1; fi
+  git fetch --quiet --prune origin 2>/dev/null || { RECHECK_WHY="git fetch 실패 — 확인하지 못함"; return 1; }
+  [ "$(git rev-parse --verify --quiet "origin/$hr")" = "$sha" ] || { RECHECK_WHY="origin/$hr 가 승인하려는 커밋이 아니거나 없음"; return 1; }
+  if [ -z "$ib" ]; then   # 충돌 임시 PR — 그 이슈의 브랜치가 하나여야 한다
+    ib="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$iss-*" "refs/remotes/origin/hotfix/$iss-*")" || ib=""
+    ib="${ib#origin/}"
+    [ -n "$ib" ] && [[ "$ib" != *$'\n'* ]] || { RECHECK_WHY="#$iss 의 이슈 브랜치(issue/ · hotfix/)가 없거나 여럿"; return 1; }
+    tmpa=(--temp "$hr" --target qa)
+  fi
+  # 이미 prod 에 머지된 브랜치의 qa PR(핫픽스 역반영 등) — 기준을 prod 에 들인 머지 커밋의 첫 부모로 (origin/prod 로 보면 「커밋 없음」)
+  bsha="$(git rev-parse --verify --quiet "origin/$ib")" || { RECHECK_WHY="origin/$ib 를 찾을 수 없음"; return 1; }
+  if [ "$base" = qa ] && git merge-base --is-ancestor "$bsha" origin/prod 2>/dev/null; then
+    m="$(git rev-list --topo-order --reverse --ancestry-path --merges "$bsha..origin/prod")" || m=""
+    m="${m%%$'\n'*}"
+    [ -n "$m" ] || { RECHECK_WHY="prod 에 들어간 머지 커밋을 찾지 못함"; return 1; }
+    mbase="$m^1"
+  fi
+  prod_tools || { RECHECK_WHY="origin/prod 의 검사 스크립트를 꺼내지 못함"; return 1; }
+  out="$(NO_FETCH=1 bash "$TMP/prod-tools/check-mix.sh" "$ib" "$iss" --base "$mbase" "${tmpa[@]+"${tmpa[@]}"}" 2>&1)"; rc=$?
+  [ "$rc" = 0 ] || { printf '%s\n' "$out" >&2; RECHECK_WHY="혼입 검사 실패 (종료 코드 $rc)"; return 1; }
+  out="$(NO_FETCH=1 bash "$TMP/prod-tools/check-security.sh" "$ib" --base "$mbase" 2>&1)"; rc=$?
+  [ "$rc" = 0 ] || { printf '%s\n' "$out" >&2; RECHECK_WHY="보안 검사 실패 (종료 코드 $rc)"; return 1; }
+  # 「확인」 항목은 거부하지 않고 보여 주기만
+  grep -F '[확인]' <<< "$out" || true
+  echo "#$iss 재확인 (PR #$n): 혼입 검사 통과 · ${out##*$'\n'}"
+  # prod — 최신 QAS 에 들어 있어야 함 (hotfix 는 해당 없음 · pr.sh 와 같음)
+  [ "$base" = prod ] && [[ "$hr" == issue/* ]] || return 0
+  refs="$(git ls-remote --tags --refs origin 'refs/tags/QAS-*' 2>/dev/null)" || { RECHECK_WHY="QAS- 태그를 조회하지 못함"; return 1; }
+  lastq="$(printf '%s\n' "$refs" | sed 's#.*refs/tags/##' | grep -E '^QAS-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
+  if [ -n "$lastq" ]; then
+    git rev-parse --verify --quiet "refs/tags/$lastq" >/dev/null || git fetch --quiet origin "refs/tags/$lastq:refs/tags/$lastq" 2>/dev/null \
+      || { RECHECK_WHY="태그 $lastq 를 가져오지 못함"; return 1; }
+    git merge-base --is-ancestor "$sha" "$lastq" 2>/dev/null; rc=$?
+    [ "$rc" != 0 ] || return 0
+    [ "$rc" = 1 ] || { RECHECK_WHY="최신 검수 $lastq 포함 여부를 확인하지 못함"; return 1; }
+  fi
+  # 예외는 카드와 같음 — AI 도구 변경이고 qa 에 들어감 (#496 · 지침 3.4-7)
+  if [ "$TOOLCHG" = 1 ]; then
+    [ "$PAIRDRY" != 1 ] || return 0
+    git merge-base --is-ancestor "$sha" origin/qa 2>/dev/null && return 0
+  fi
+  RECHECK_WHY="$([ -n "$lastq" ] && echo "최신 검수 $lastq 에 없음" || echo "원격에 QAS- 태그가 없음") — 검수 먼저"
+  return 1
+}
 fetch_pr_commit() { git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true; }   # <PR> <SHA>
 
 # ---- approve qa+prod (#327 · 지침 3.10) — AI 도구 변경 한 카드 승인: qa 머지 → prod 머지 (각각 이 스크립트의 approve 를 다시 실행) ----
@@ -134,7 +194,7 @@ if [ "$PAIR" = 1 ]; then
   esac
   [ "$qdemo" != true ] && [ "$pdemo" != true ] || pbad "시연용 라벨 PR 은 승인 · 머지하지 않음"
   fetch_pr_commit "$PPR" "$PH"
-  git fetch --quiet origin prod 2>/dev/null || true
+  git fetch --quiet origin prod 2>/dev/null || pbad "origin/prod 를 가져오지 못함"
   if [ "$TEMPQ" = 1 ]; then   # 임시 PR 은 이미 머지됐어도 카드의 SHA 와 같아야 한다
     [ "$qsha" = "$QH" ] || pbad "qa PR #$QPR 의 HEAD 가 브리핑과 다름"
     fetch_pr_commit "$QPR" "$QH"
@@ -142,16 +202,30 @@ if [ "$PAIR" = 1 ]; then
     temp_pair_ok "$QH" "$PH" || pbad "임시 PR #$QPR 은 짝이 아님 — $PAIR_WHY"
   fi
   is_tool_only_ref "$PH" origin/prod || pbad "AI 도구 변경이 아님 — $TOOL_WHY"
-  if tool_scripts_changed_ref "$PH" origin/prod; then
+  tool_scripts_changed_ref "$PH" origin/prod; src=$?
+  [ "$src" != 2 ] || pbad "scripts/ 를 바꿨는지 확인하지 못함"
+  if [ "$src" = 0 ]; then
     pbody="$(gh_ pr view "$PPR" --json body --jq '.body // ""' 2>/dev/null)" || pbad "prod PR 본문을 읽지 못함"
     tool_tests_ok "$pbody" || pbad "scripts/ 를 바꿨는데 PR 본문에 스크립트 시험 통과 결과가 없거나 실패 ($TOOL_TESTS_WHY) — prod 머지 조건(지침 3.18) · pr.sh 가 시험을 돌려 쓴 「스크립트 시험:」 줄(새 실패 0)이어야 함"
   fi
   echo "qa+prod 한 카드 승인 — 이슈 #$PIS · qa PR #$QPR → prod PR #$PPR (AI 도구 변경 · QAS · PROD 릴리스 없음)"
   SUBA=(--merge); [ "$DRY" = 0 ] || SUBA+=(--dry-run); [ -z "$REASON" ] || SUBA+=(--reason "$REASON")
+  # 재확인(#502)을 두 PR 모두 먼저 --dry-run 으로 — 하나라도 실패하면 아무것도 머지하지 않는다
+  if [ "$DRY" = 0 ]; then
+    PRE=(--merge --dry-run)
+    if [ "$qst" = OPEN ]; then
+      pre="$(bash "$0" approve qa "pr:$QPR" --head "$QH" "${PRE[@]}" 2>&1)" || { printf '%s\n' "$pre" >&2; pbad "qa PR #$QPR 재확인 실패"; }
+      pre="$(REVIEW_PAIR_DRY=1 bash "$0" approve prod "pr:$PPR" --head "$PH" "${PRE[@]}" 2>&1)"
+    else
+      pre="$(bash "$0" approve prod "pr:$PPR" --head "$PH" "${PRE[@]}" 2>&1)"
+    fi || { printf '%s\n' "$pre" >&2; pbad "prod PR #$PPR 재확인 실패"; }
+  fi
   if [ "$qst" = OPEN ]; then
     bash "$0" approve qa "pr:$QPR" --head "$QH" "${SUBA[@]}" || { echo "qa 단계 실패 — prod 는 하지 않음 (qa · prod 둘 다 머지 전)" >&2; exit 1; }
   fi
-  bash "$0" approve prod "pr:$PPR" --head "$PH" "${SUBA[@]}" || { echo "⚠ prod 단계 실패 — qa 만 들어간 상태입니다(qa PR #$QPR 머지됨 · prod PR #$PPR 머지 전). 원인을 해결한 뒤 같은 명령을 다시 실행하면 prod 만 진행합니다" >&2; exit 1; }
+  # --dry-run 은 qa 를 실제로 머지하지 않으므로 「qa 에 있음」을 아직 보지 않는다
+  PD=0; [ "$DRY" = 0 ] || [ "$qst" != OPEN ] || PD=1
+  REVIEW_PAIR_DRY="$PD" bash "$0" approve prod "pr:$PPR" --head "$PH" "${SUBA[@]}" || { echo "⚠ prod 단계 실패 — qa 만 들어간 상태입니다(qa PR #$QPR 머지됨 · prod PR #$PPR 머지 전). 원인을 해결한 뒤 같은 명령을 다시 실행하면 prod 만 진행합니다" >&2; exit 1; }
   [ "$DRY" = 1 ] || echo "qa + prod 머지 완료 — 릴리스 없음. 다음(이 이슈의 마지막 PR 이면 · 지침 3.14-9): 이슈 세션 마무리 지시 bash scripts/start.sh next $PIS close → 완료 처리 bash scripts/issues.sh tool-done $PIS → 이슈 세션 닫기"
   exit 0
 fi
@@ -708,16 +782,20 @@ for n in "${PRS[@]}"; do
   if [ "$CMD" = approve ]; then
     case "$hr" in issue/*)
       git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true
-      git fetch --quiet origin prod 2>/dev/null || true
-      is_tool_only_ref "$sha" origin/prod && TOOLCHG=1 ;;
+      git fetch --quiet origin prod 2>/dev/null || { echo "#${iss:-?} → $base (PR #$n): origin/prod 를 가져오지 못해 확인할 수 없음 — 승인하지 않음" >&2; fail=1; continue; }
+      is_tool_only_ref "$sha" origin/prod; trc=$?
+      [ "$trc" != 2 ] || { echo "#${iss:-?} → $base (PR #$n): $TOOL_WHY — 승인하지 않음" >&2; fail=1; continue; }
+      [ "$trc" != 0 ] || TOOLCHG=1 ;;
     conflict/*-qa)   # 도구 변경의 임시 PR — 「QAS 릴리스」 안내를 내지 않는다 (#496)
       fetch_pr_commit "$n" "$sha"; git fetch --quiet origin prod qa 2>/dev/null || true
       p1="$(git rev-parse --verify --quiet "$sha^1")" && temp_pair_ok "$sha" "$p1" && is_tool_only_ref "$p1" origin/prod && TOOLCHG=1 ;;
     esac
   fi
   # scripts/ 를 바꾼 AI 도구 변경은 바꾼 묶음 시험 통과가 prod 머지 조건 (지침 3.18) — PR 본문의 「스크립트 시험: …」 줄
-  if [ "$TOOLCHG" = 1 ] && [ "$base" = prod ] && tool_scripts_changed_ref "$sha" origin/prod; then
-    pbody="$(gh_ pr view "$n" --json body --jq '.body // ""' 2>/dev/null)"
+  src=1; if [ "$TOOLCHG" = 1 ] && [ "$base" = prod ]; then tool_scripts_changed_ref "$sha" origin/prod; src=$?; fi
+  [ "$src" != 2 ] || { echo "#${iss:-?} → prod (PR #$n): scripts/ 를 바꿨는지 확인하지 못함 — 승인하지 않음" >&2; fail=1; continue; }
+  if [ "$src" = 0 ]; then
+    pbody="$(gh_ pr view "$n" --json body --jq '.body // ""' 2>/dev/null)" || { echo "#${iss:-?} → prod (PR #$n): PR 본문을 읽지 못함 — 승인하지 않음" >&2; fail=1; continue; }
     if ! tool_tests_ok "$pbody"; then
       echo "#${iss:-?} → prod (PR #$n): scripts/ 를 바꾼 AI 도구 변경인데 PR 본문에 스크립트 시험 통과 결과가 없거나 실패($TOOL_TESTS_WHY) — 승인 · 머지하지 않음 (지침 3.18 · pr.sh 가 시험을 돌려 쓴 「스크립트 시험:」 줄 · 새 실패 0)" >&2; fail=1; continue
     fi
@@ -736,6 +814,9 @@ for n in "${PRS[@]}"; do
     [ "$(printf '%s' "$IB" | grep -c .)" = 1 ] || IB=""
     gh_wt_guard "$([ "$DRY" = 1 ] && echo plan || echo check)" "$hr" "$IB" \
       || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
+  fi
+  if [ "$CMD" = approve ] && ! recheck "$n" "$base" "$hr" "$sha"; then
+    echo "#${iss:-?} → $base (PR #$n): $RECHECK_WHY — 승인 · 머지하지 않음" >&2; fail=1; continue
   fi
   if [ "$DRY" = 1 ]; then echo "[--dry-run] #${iss:-?} → $base (PR #$n) · $title · $(case "$CMD" in approve) echo "승인$([ "$MERGE" = 1 ] && echo ' · 머지')" ;; reject) echo 취소 ;; hold) echo 보류 ;; esac)$WHY"; continue; fi
   if [ "$CMD" = reject ]; then
