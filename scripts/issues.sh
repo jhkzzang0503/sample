@@ -657,8 +657,10 @@ tool-done)
     echo "  #$NUM 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod $PSHA)"
   fi
   echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
-  cleanup_one "$NUM" || echo "정리 건너뜀 — 완료 처리는 끝남. 위 안내대로 정리한 뒤 bash scripts/issues.sh cleanup 으로 다시 정리 (기록해 둠)"
+  skipped=0
+  cleanup_one "$NUM" || { skipped=1; echo "정리 건너뜀 — 완료 처리는 끝남. 위 안내대로 정리한 뒤 bash scripts/issues.sh cleanup 으로 다시 정리 (기록해 둠)"; }
   echo "다음: 닫은 이슈와 파일이 겹치는 열린 이슈는 prod 반영 권장 — bash scripts/issues.sh overlap $NUM (지침 3.14)"
+  [ "$skipped" = 0 ] || echo "다음: 이슈 세션 닫기 → bash scripts/issues.sh cleanup"
   ;;
 
 cleanup)
