@@ -317,6 +317,7 @@ t_toolcache() {
   branch "$work" issue/70-c prod scripts/x.sh "#70 스크립트" || { bad "시험 브랜치 준비 실패"; return; }
   (
     cd "$work" || exit 1
+    unset TOOL_TESTS_NO_CACHE   # 바깥 실행의 값이 재사용 사례에 새지 않게
     TT="bash scripts/tool-tests.sh issue/70-c --bundles wiki"; C="$work/.git/tool-tests-cache"
     check "재사용 — 첫 실행은 돌림" 0 "스크립트 시험을 돌립니다" "(재사용)" -- $TT
     line1="$(printf '%s\n' "$OUT" | grep '^스크립트 시험:')"
