@@ -1,5 +1,10 @@
 # 시험 묶음 brief — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh brief 로
 # shellcheck shell=bash
+# 묶음순서: 40
+# 설명: review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만) · 카드의 prod 충돌 표시 · 배경 다듬기
+# 설명: 브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
+# 설명: approve --merge 뒤 「다음:」 안내 — qa: QAS 릴리스(요청 시) · next prod-pr / prod: PROD 릴리스(요청 시) · 배포 완료 처리 · next close (#292)
+# 설명: prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
 # ============================================================ brief
 t_brief() {
   echo "[brief] 브리핑 참고 줄 — prod 머지 · PROD 태그 없음"
@@ -372,6 +377,30 @@ t_toolpick() {
   PASS="$(cat "$W/pick/pass")"
 }
 
+# 묶음 파일 자동 등록 (#470) — 파일 하나만 더하면 실행 · 전체 · tool-tests.sh 에 나온다
+t_bundleauto() {
+  echo "[brief] 시험 묶음 자동 등록 (#470) — 새 묶음 파일 하나"
+  mkrepo auto || { bad "자동 등록 시험 레포 준비 실패"; return; }
+  local work="$W/auto/work"
+  (
+    cd "$work" || exit 1
+    export NO_WSL=1
+    git checkout -q -b issue/74-new prod || exit 1
+    printf '# 새 묶음\n# 묶음순서: 5\n# 설명: 새 묶음 설명\nbundle_zz-new() { ok "새 사례"; }\n' > scripts/tests/zz-new.sh
+    git add -A && git commit -qm "#74 새 묶음" && git push -q origin issue/74-new 2>/dev/null || exit 1
+    check "자동 등록 — (정상) tool-tests.sh 가 새 묶음 파일만 고름" 0 "zz-new" "wiki" -- bash scripts/tool-tests.sh issue/74-new --print-bundles
+    check "자동 등록 — (정상) 기준에 없는 새 묶음은 기준 실패 없이 한 줄" 0 "스크립트 시험: zz-new 통과 1 · 실패 0 · 새 실패 0 " "" -- env TOOL_TESTS_NO_CACHE=1 bash scripts/tool-tests.sh issue/74-new
+    check "자동 등록 — (정상) 이름으로 실행" 0 "결과: 통과 1 · 실패 0" "" -- bash scripts/test-scripts.sh zz-new
+    check "자동 등록 — (정상) -h 에 이름 · 설명" 0 "새 묶음 설명" "" -- bash scripts/test-scripts.sh -h
+    find scripts/tests -name '*.sh' ! -name common.sh ! -name zz-new.sh ! -name wiki.sh -delete   # 전체 실행은 작은 묶음 둘로
+    check "자동 등록 — (정상) 전체 실행에 포함" 0 "  zz-new    통과 1 " "" -- bash scripts/test-scripts.sh
+    check "자동 등록 — (예외) 모르는 이름 거절" 2 "알 수 없는 묶음: zzz" "" -- bash scripts/test-scripts.sh zzz
+    check "자동 등록 — (예외) common 은 묶음이 아님" 2 "알 수 없는 묶음: common" "" -- bash scripts/test-scripts.sh common
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/auto/pass"
+  ) || { bad "시험 묶음 자동 등록 시험"; return; }
+  PASS="$(cat "$W/auto/pass")"
+}
+
 # tool-tests.sh 결과 재사용 (#385) — 실제 git · 가장 빠른 wiki 묶음으로
 t_toolcache() {
   echo "[brief] tool-tests.sh 결과 재사용 (#385) — 같은 scripts 트리 · 같은 기준만"
@@ -497,4 +526,4 @@ STUBEOF
   PASS="$(cat "$d/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; before=$FAIL; t_qasum; }
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; }

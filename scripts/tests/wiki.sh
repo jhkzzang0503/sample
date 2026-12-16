@@ -1,5 +1,7 @@
 # 시험 묶음 wiki — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh wiki 로
 # shellcheck shell=bash
+# 묶음순서: 50
+# 설명: gh_wiki_url — origin(https · ssh · .git 없음)에서 <주소>.wiki.git 만들기 · origin 없으면 실패
 # ============================================================ wiki
 t_wiki() {
   echo "[wiki] 위키 주소 — origin 에서 읽기 (폴더 이름과 무관)"
