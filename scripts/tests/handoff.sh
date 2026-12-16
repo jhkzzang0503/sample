@@ -6,6 +6,8 @@ t_handoff() {
   mkrepo handoff || { bad "시험 레포 준비 실패"; return; }
   local work="$W/handoff/work" stub="$W/handoff/stub" bare="$W/handoff/origin.git"
   mkdir -p "$stub"; : "$bare"
+  # WSL(리눅스)에는 cygpath 가 없다 — Git Bash 처럼 「cygpath -w」 가 역슬래시 경로를 주도록 가짜를 둔다 (#448 · start.sh winpath 사례가 두 곳에서 같게)
+  command -v cygpath >/dev/null 2>&1 || printf '#!/bin/sh\n[ "$1" = -w ] && shift\nprintf "%%s\\n" "$1" | tr / "\\\\\\\\"\n' > "$stub/cygpath" && chmod +x "$stub/cygpath" 2>/dev/null
   cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 D="$(dirname "$0")"

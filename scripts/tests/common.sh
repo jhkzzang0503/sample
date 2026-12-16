@@ -3,6 +3,10 @@
 W="$(mktemp -d)" || exit 2
 trap 'rm -rf "$W"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+# 실제 네트워크 접속 막기 (#448) — 시험 레포는 모두 로컬. git 은 file 전송만 · 아이디를 묻지 않음 (origin 주소 글자는 그대로라 gh_repo 는 그대로 읽음)
+export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file
+# 시험 모드 — gh-lib.sh 가 진짜 gh 설치를 확인하지 않음(시험은 PATH 의 가짜 gh · WSL 에 gh 불필요)
+export GH_LIB_TEST=1
 PASS=0 FAIL=0
 SKIPF="$W/skip"   # 기본에서 뺀 사례 하나당 한 줄 (하위 셸 · thread 의 W 재지정에도 안전하게 절대 경로를 따로 둠)
 F() { [ "$FULL" = 1 ]; }
