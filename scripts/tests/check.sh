@@ -69,4 +69,31 @@ Co-authored-by: x <x@x>" && git push -q origin conflict/10-qa 2>/dev/null
   cd "$HERE" || true
 }
 
-bundle_check() { t_check; t_mix; }
+# ============================================================ check — SIGPIPE (#469): 뒤 명령이 먼저 닫아도 판정이 같음
+t_pipe() {
+  echo "[check] 큰 출력에도 같은 판정 — SIGPIPE (#469)"
+  mkrepo sp || { bad "시험 레포 준비 실패"; return; }
+  local R="$W/sp/work" SHIM="$W/sp/shim" i long
+  cd "$R" || return
+  export NO_FETCH=1
+  # ⑥ 서명 줄이 앞에 있고 뒤가 64KB 를 넘는 커밋 메시지 — 반드시 걸려야 함
+  git checkout -q -b issue/13-big prod && echo "// big" >> docs/a.md && git add -A \
+    && { printf '#13 수정\n\nCo-Authored-By: x <x@x>\n\n'; seq 1 40000; } | git commit -q -F - && git push -q origin issue/13-big 2>/dev/null \
+    || { bad "시험 브랜치 준비 실패"; cd "$HERE" || true; return; }
+  check "큰 커밋 메시지의 서명 줄 → 놓치지 않고 실패" 1 "서명 1건" "" -- bash scripts/check-mix.sh issue/13-big 13
+  # ③ 시작점 — rev-list 출력이 큰 선형 이력(가짜 git 이 뒤에 줄을 더 붙임) → 141 없이 통과
+  branch "$R" issue/14-line prod docs/a.md "#14 정상" || { bad "시험 브랜치 준비 실패"; cd "$HERE" || true; return; }
+  mkdir -p "$SHIM"
+  printf '#!/usr/bin/env bash\n"%s" "$@" || exit $?\ncase "$*" in "rev-list --reverse "*) seq 1 200000 || exit 141 ;; esac\n' "$(command -v git)" > "$SHIM/git"; chmod +x "$SHIM/git"
+  PATH="$SHIM:$PATH" check "큰 rev-list 출력의 선형 이력 → 통과" 0 "③ 시작점 OK" "" -- bash scripts/check-mix.sh issue/14-line 14
+  # prod 머지의 스크립트 시험 검사 조건 — scripts/ 변경 뒤로 목록이 64KB 를 넘어도 「바뀜」
+  long="$(printf 'x%.0s' {1..100})"
+  git checkout -q -b issue/15-many prod && echo "# 바뀜" >> scripts/check-build.sh && mkdir -p zzz \
+    && for ((i=0;i<900;i++)); do : > "zzz/$long$i"; done && git add -A && git commit -qm "#15 많은 파일" \
+    || { bad "시험 브랜치 준비 실패"; cd "$HERE" || true; return; }
+  check "scripts/ 변경 + 큰 파일 목록 → 반드시 「스크립트 바뀜」" 0 "" "" -- bash -c 'set -o pipefail; . scripts/gh-lib.sh && tool_scripts_changed_ref HEAD prod'
+  unset NO_FETCH
+  cd "$HERE" || true
+}
+
+bundle_check() { t_check; t_mix; t_pipe; }

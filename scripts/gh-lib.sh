@@ -148,7 +148,7 @@ gh_issue_cleanup() {
   done < <(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{w=substr($0,10)} /^branch /{print w "\t" substr($0,8)}')
   for wt in "${wts[@]}"; do
     git worktree remove "$wt" >/dev/null 2>&1
-    if [ -d "$wt" ] || git worktree list --porcelain 2>/dev/null | grep -qxF "worktree $wt"; then
+    if [ -d "$wt" ] || grep -qxF "worktree $wt" <<< "$(git worktree list --porcelain 2>/dev/null)"; then
       printf '  #%s 정리 건너뜀 — 작업 폴더를 지우지 못함(잠김 · 열린 창)%s. 그 폴더를 연 창(이슈 세션 · 셸)을 닫고 같은 명령을 다시 실행하세요 — 그래도 안 되면 이 폴더는 직접 지우세요: %s\n' "$n" \
         "$([ "${#done_[@]}" = 0 ] || printf ' · 지운 것: %s' "${done_[*]}")" "$wt"; return 1
     fi
@@ -248,7 +248,8 @@ is_tool_only() {
   git rev-parse --verify --quiet "origin/$b" >/dev/null || { TOOL_WHY="origin/$b 를 찾을 수 없음 — 일반 이슈"; return 1; }
   is_tool_only_ref "origin/$b" "$base"
 }
-tool_scripts_changed_ref() { git diff --name-only "${2:-origin/prod}...$1" 2>/dev/null | grep -q '^scripts/'; }
+# 목록을 다 받은 뒤 찾는다 — 「| grep -q」 는 큰 목록에서 SIGPIPE 로 「바뀌지 않음」이 됨 (#469)
+tool_scripts_changed_ref() { local l; l="$(git diff --name-only "${2:-origin/prod}...$1" 2>/dev/null)" || return 1; grep -q '^scripts/' <<< "$l"; }
 tool_scripts_changed() { tool_scripts_changed_ref "origin/${1#origin/}" "${2:-origin/prod}"; }
 # 스크립트 시험 결과 줄 확인 (#334) — PR 본문의 「스크립트 시험:」 줄은 한 형식만 받는다 (pr.sh 가 tool-tests.sh 결과로 직접 쓴다):
 #   - 스크립트 시험: <묶음> 통과 N · 실패 M · 새 실패 K (기준 prod <커밋>)

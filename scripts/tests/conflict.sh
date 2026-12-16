@@ -27,7 +27,7 @@ t_conflict() {
     check "해결 후 --finish — 머지 커밋 · push · 작업 폴더 정리" 0 "push: conflict/2-dev" "" -- $CM 2 dev --finish --no-pr
     [ -n "$(git ls-remote --heads origin conflict/2-dev)" ] && ok "임시 브랜치가 push 됨" || bad "push 안 됨"
     [ "$(git log --merges --format=%s origin/conflict/2-dev -1 2>/dev/null | grep -c .)" = 1 ] && ok "머지 커밋이 하나" || bad "머지 커밋 이상"
-    git show origin/conflict/2-dev:docs/c.md | grep -qx "line=resolved" && ok "해결 내용이 머지 커밋에 있음" || bad "해결 내용 없음"
+    grep -qx "line=resolved" <<< "$(git show origin/conflict/2-dev:docs/c.md)" && ok "해결 내용이 머지 커밋에 있음" || bad "해결 내용 없음"
     # rerere — qa 의 같은 충돌은 기억한 대로 풀림(확인만)
     check "conflict-merge qa — rerere 로 풀린 파일로 나옴 (종료 3)" 3 "rerere 로 풀린 파일" "" -- $CM 2 qa
     grep -qx "line=resolved" "$CONFLICT_DIR/2-qa/docs/c.md" && ok "rerere 가 기억한 해결로 파일이 풀려 있음" || bad "rerere 해결 아님" "$(cat "$CONFLICT_DIR/2-qa/docs/c.md")"
@@ -41,7 +41,7 @@ t_conflict() {
     check "충돌 아닌 머지 실패(사용자 정보 없음) — 충돌 아님 · 종료 2 · 직접 풀 파일 목록 없음" 2 "충돌 아님" "직접 풀 파일" -- env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$W/no-gitconfig" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.useConfigOnly GIT_CONFIG_VALUE_0=true $CM 5 dev --no-pr
     $CM 5 dev --abort >/dev/null 2>&1   # 머지 실패 작업 폴더 정리 (다음 사례의 준비)
     check "pr.sh 사전 확인 — 충돌 없으면 한 줄만 · 멈추지 않음" 0 "충돌 사전 확인: 없음" "" -- bash scripts/pr.sh issue/3-b 3 dev --dry-run
-    printf '%s' "$OUT" | grep -qiE 'closes|fixes|resolves' && bad "PR 본문에 닫는 키워드" "$OUT" || ok "PR 본문에 닫는 키워드 없음 (#<번호>만)"
+    grep -qiE 'closes|fixes|resolves' <<< "$OUT" && bad "PR 본문에 닫는 키워드" "$OUT" || ok "PR 본문에 닫는 키워드 없음 (#<번호>만)"
     # #260 A안 — 기본 해결 폴더 = 이슈 작업 폴더 안 .conflict/<대상> (CONFLICT_DIR 없이)
     unset CONFLICT_DIR
     IW6="$W/conflict/iw6"
@@ -50,7 +50,7 @@ t_conflict() {
     check "A안 — 이슈 작업 폴더가 없으면 멈춤 · 아무것도 만들지 않음" 2 "작업 폴더" "" -- $CM 3 dev
     check "A안 — dev 충돌 시작: 해결 폴더가 이슈 작업 폴더 안 .conflict/dev (종료 3)" 3 "iw6/.conflict/dev" "" -- $CM 6 dev
     git -C "$IW6" add -A >/dev/null 2>&1
-    git -C "$IW6" diff --cached --name-only | grep -q '^\.conflict' && bad ".conflict/ 가 바깥 git add -A 에 스테이징됨" || ok "바깥 git add -A 에 .conflict/ 가 섞이지 않음 (info/exclude)"
+    grep -q '^\.conflict' <<< "$(git -C "$IW6" diff --cached --name-only)" && bad ".conflict/ 가 바깥 git add -A 에 스테이징됨" || ok "바깥 git add -A 에 .conflict/ 가 섞이지 않음 (info/exclude)"
     [ "$(git -C "$IW6" branch --show-current)" = issue/6-f ] && ok "이슈 브랜치 폴더는 그대로 issue/6-f" || bad "이슈 브랜치 폴더 변함"
     # 3.14 정리: 해결 폴더가 남은 작업 폴더는 지우지 않음 (gh_issue_cleanup 의 판단 부분)
     echo "line=resolved6" > "$IW6/.conflict/dev/docs/c.md"
@@ -59,7 +59,7 @@ t_conflict() {
     # 3.14 정리 — 해결 폴더(.conflict/)가 남은 작업 폴더는 지우지 않고 건너뜀 (#260 · 5절 6번)
     IW8="$W/conflict/iw8"; git worktree add -q "$IW8" -b issue/8-g prod && git worktree add -q --no-track -b conflict/8-dev "$IW8/.conflict/dev" prod || exit 1
     out="$(bash -c ". scripts/gh-lib.sh; gh_repo() { echo t/s; }; gh_() { return 0; }; gh_issue_cleanup 8" 2>&1)"; rc=$?
-    [ "$rc" = 1 ] && printf '%s' "$out" | grep -qF "해결 폴더(worktree)가 남아 있음" && [ -d "$IW8/.conflict/dev" ] && [ -d "$IW8" ] && ok "정리 — 해결 폴더가 남은 작업 폴더는 건너뜀 · 아무것도 지우지 않음" || bad "정리가 해결 폴더를 건너뛰지 않음 (종료 $rc)" "$out"
+    [ "$rc" = 1 ] && grep -qF "해결 폴더(worktree)가 남아 있음" <<< "$out" && [ -d "$IW8/.conflict/dev" ] && [ -d "$IW8" ] && ok "정리 — 해결 폴더가 남은 작업 폴더는 건너뜀 · 아무것도 지우지 않음" || bad "정리가 해결 폴더를 건너뛰지 않음 (종료 $rc)" "$out"
     git worktree remove -f "$IW8/.conflict/dev" && git branch -q -D conflict/8-dev
     out="$(bash -c ". scripts/gh-lib.sh; gh_repo() { echo t/s; }; gh_() { return 0; }; gh_issue_cleanup 8" 2>&1)"; rc=$?
     [ "$rc" = 0 ] && [ ! -d "$IW8" ] && ok "해결 폴더를 치운 뒤에는 정리가 작업 폴더를 지움" || bad "해결 폴더 없는 정리 이상 (종료 $rc)" "$out"
@@ -87,7 +87,7 @@ GHEOF
     check "사전 확인은 깨끗한데 GitHub 가 CONFLICTING — 알리고 멈춤 · 다음 할 일" 1 "GitHub 판정: PR #77 이 dev 와 충돌(CONFLICTING)" "" -- "${PRX[@]}" STUB_MG=CONFLICTING bash scripts/pr.sh issue/12-z 12 dev
     # 보고 틀 (#382) — 성공 · 도중 멈춤 모두 HEAD 전체 SHA · PR · 검사 결과
     check "pr.sh 보고 틀 — 실제 HEAD 전체 SHA" 0 "- HEAD: $(git rev-parse origin/issue/12-z) (origin/issue/12-z)" "" -- "${PRX[@]}" bash scripts/pr.sh issue/12-z 12 dev
-    printf '%s' "$OUT" | grep -qE -- "^- \[dev\] PR: #77 · 열림 · 머지 전$" && printf '%s' "$OUT" | grep -qF -- "- [dev] 충돌: 없음" && printf '%s' "$OUT" | grep -qF "사람이 할 일: 원래 세션의 지시 대기" && ok "pr.sh 보고 틀 — PR 번호 · 검사 결과" || bad "보고 틀에 PR · 검사 결과 없음" "$OUT"
+    grep -qE -- "^- \[dev\] PR: #77 · 열림 · 머지 전$" <<< "$OUT" && grep -qF -- "- [dev] 충돌: 없음" <<< "$OUT" && grep -qF "사람이 할 일: 원래 세션의 지시 대기" <<< "$OUT" && ok "pr.sh 보고 틀 — PR 번호 · 검사 결과" || bad "보고 틀에 PR · 검사 결과 없음" "$OUT"
     check "pr.sh 보고 틀 — 도중에 멈추면 멈춘 단계 · 이유" 1 "멈춘 단계: GitHub 판정 — PR #77 GitHub 판정 충돌" "" -- "${PRX[@]}" STUB_MG=CONFLICTING bash scripts/pr.sh issue/12-z 12 dev
     check "GitHub 판정을 못 받으면 「판정 못 함」 · 사전 확인 결과로 계속(종료 0)" 0 "GitHub 판정: 못 함(UNKNOWN)" "" -- "${PRX[@]}" STUB_MG=UNKNOWN bash scripts/pr.sh issue/12-z 12 dev
     # #403 — 열린 PR 이 있으면 본문의 검사 · 시험 줄만 이번 결과로

@@ -153,7 +153,8 @@ fetch_ms() {
 MARK='운영 반영 완료 · 배포-'
 MARK_TOOL='운영 반영 완료 · AI 도구 변경'   # AI 도구 변경 완료 처리(tool-done · #327) 댓글의 머리말
 has_done_comment() {  # has_done_comment <번호> → 0 있음 (배포 완료 처리 또는 AI 도구 변경 완료 처리)
-  gh_pages "repos/$REPO/issues/$1/comments" "if ((.body | startswith(\"$MARK\")) or (.body | startswith(\"$MARK_TOOL\"))) then \"Y\" else \"N\" end" 2>/dev/null | grep -q '^Y$'
+  local r; r="$(gh_pages "repos/$REPO/issues/$1/comments" "if ((.body | startswith(\"$MARK\")) or (.body | startswith(\"$MARK_TOOL\"))) then \"Y\" else \"N\" end" 2>/dev/null)" || return 1
+  grep -q '^Y$' <<< "$r"
 }
 fetch_done() {
   : > "$TMP/done"
@@ -312,7 +313,7 @@ ms_find() {   # ms_find <참조> → 마일스톤 줄(번호 · 이름 · 상태
   today="$(kst +%Y-%m-%d)"
   case "$ref" in
     배포-*) awk -F'\t' -v n="$ref" '$2 == n' "$TMP/ms.tsv" ;;
-    next) awk -F'\t' -v t="$today" '$2 ~ /^배포-/ && $3 == "open" && $4 >= t' "$TMP/ms.tsv" | sort -t$'\t' -k4,4 | head -1 ;;
+    next) awk -F'\t' -v t="$today" '$2 ~ /^배포-/ && $3 == "open" && $4 >= t' "$TMP/ms.tsv" | sort -t$'\t' -k4,4 | sed -n 1p ;;
     this-week|next-week)
       ws="$(week_start "$today")"; if [ "$ref" = next-week ]; then ws="$(date -d "$ws +7 days" +%Y-%m-%d)"; fi; we="$(date -d "$ws +6 days" +%Y-%m-%d)"
       awk -F'\t' -v a="$ws" -v b="$we" '$2 ~ /^배포-/ && $4 >= a && $4 <= b' "$TMP/ms.tsv" | sort -t$'\t' -k4,4 ;;
