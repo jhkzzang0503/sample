@@ -251,6 +251,9 @@ y
     check "list — 「시험」 라벨 이슈는 기본에서 뺌" 0 "[전체 이슈]" "#6 " -- $R $I list all
     check "list --with-test — 포함" 0 "#6 남의 일" "" -- $R $I list all --with-test
     check "overlap — #20 과 같은 파일(docs/a.md)을 고친 #21" 0 "#21 (origin/issue/21-b" "" -- env STUB_ME=dev1 $I overlap 20
+    mkdir -p "$W/issues/nogh"; printf '#!/bin/sh\nexit 1\n' > "$W/issues/nogh/gh"; chmod +x "$W/issues/nogh/gh"
+    check "overlap — (정상 #431) start.sh 가 부르면(START_OVERLAP=1) gh 없이 같은 결과" 0 "#21 (origin/issue/21-b" "" -- env START_OVERLAP=1 PATH="$W/issues/nogh:$PATH" $I overlap 20
+    check "overlap — (예외 #431) 직접 실행은 로그인 확인 그대로" 2 "gh auth login" "" -- env PATH="$W/issues/nogh:$PATH" $I overlap 20
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/issues/pass"
   ) || { bad "이슈 조회 · 담당자 · 마일스톤"; return; }
   PASS="$(cat "$W/issues/pass")"

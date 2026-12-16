@@ -224,11 +224,11 @@ build_handoff() {
   changed="$(git rev-list --count "origin/prod..origin/$br" 2>/dev/null || echo 0)"
   if [ -f "$HERE/issues.sh" ]; then
     if [ "${changed:-0}" -gt 0 ]; then
-      ov="$(bash "$HERE/issues.sh" overlap "$n" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
+      ov="$(START_OVERLAP="$GH_OK" bash "$HERE/issues.sh" overlap "$n" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
     else
       while read -r f; do [ -n "$f" ] && git cat-file -e "origin/prod:$f" 2>/dev/null && files+=("$f"); done \
         < <(printf '%s\n' "$ISSUE_BODY" | grep -oE '[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,5}' | sort -u | head -40)
-      if [ "${#files[@]}" -gt 0 ]; then ov="$(bash "$HERE/issues.sh" overlap "$n" "${files[@]}" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
+      if [ "${#files[@]}" -gt 0 ]; then ov="$(START_OVERLAP="$GH_OK" bash "$HERE/issues.sh" overlap "$n" "${files[@]}" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
       else ov="본문에 적힌 레포 파일 경로가 없어 아직 모름 — 작업하며 \`bash scripts/issues.sh overlap $n\` 로 확인"; fi
     fi
   else ov="확인하지 못함 (scripts/issues.sh 가 이 브랜치에 없음 — 담당자 · 겹침 조회는 #204 가 prod 에 들어간 뒤)"; fi
