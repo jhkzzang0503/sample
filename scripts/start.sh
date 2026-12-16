@@ -9,6 +9,8 @@
 #   bash scripts/start.sh <이슈 번호> <요약> [--from <원래 세션 ID>]                       있는 이슈로 시작
 #   bash scripts/start.sh new <요약> --title "제목" --body-file <파일> --assignee <로그인|none> [--from <ID>]
 #                                                                             이슈를 만들고 시작 (본문은 3.1 형식)
+#   bash scripts/start.sh <번호> <요약> <번호> <요약> […] [--from <ID>]        있는 이슈 여러 건을 동시에 시작 (건마다 결과 · 첫 지시 파일 · 하나가 실패해도 나머지 진행 · 종료 1)
+#   첫 지시 · next 메시지는 파일이 정본(<작업 폴더 상위>/first-<번호>.txt · prompt-<번호>.txt) — 출력의 짧은 지시(「이 파일을 읽고 그대로 따를 것」)만 세션에 보낸다 (#382)
 #   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
 #   bash scripts/start.sh next <번호> <단계> [--note "범위" [--by human|origin]]    작업지시서 3장(현재 상태) · 4장(다음 할 일)을 그 단계 고정 문구로 바꿔 쓰고,
 #                   이슈 세션에 보낼 메시지를 출력한다 (#292 · 지침 3.16 「단계별 지시」). 보내기 · 세션 열기는 하지 않음 — 원래 세션이 그대로 보낸다
@@ -41,9 +43,10 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
 
 N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY=""
+ARGS=() PASS_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -58,9 +61,18 @@ while [ $# -gt 0 ]; do
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODY="$2"; shift 2 ;;
     --assignee) [ $# -ge 2 ] || die "--assignee 뒤에 담당자 로그인(없으면 none)을 적으세요"; ASSIGNEE="${2#@}"; shift 2 ;;
     -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
-    *) if [ -z "$N" ]; then N="$1"; elif [ -z "$SLUG" ]; then SLUG="$1"; elif [ "$N" = next ] && [ -z "$STEP" ]; then STEP="$1"; else die "인자가 너무 많습니다: $1"; fi; shift ;;
+    *) ARGS+=("$1"); shift ;;
   esac
 done
+N="${ARGS[0]:-}"; SLUG="${ARGS[1]:-}"; BATCH=0
+case "$N" in
+  next) STEP="${ARGS[2]:-}"; [ "${#ARGS[@]}" -le 3 ] || die "인자가 너무 많습니다: ${ARGS[3]}" ;;
+  new|open|ack) [ "${#ARGS[@]}" -le 2 ] || die "인자가 너무 많습니다: ${ARGS[2]}" ;;
+  *) if [ "${#ARGS[@]}" -gt 2 ]; then   # 여러 건 (#382) — <번호> <요약> 쌍
+       [ $(( ${#ARGS[@]} % 2 )) = 0 ] || die "여러 건은 <번호> <요약> 쌍으로 적으세요"
+       BATCH=1
+     fi ;;
+esac
 [ -z "$FROM" ] || [[ "$FROM" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] || die "--from 은 원래 세션 ID(영문 · 숫자 · . _ : - · 4~128자)만: $FROM"
 MODE=start
 [ "$N" = next ] || [ -z "$NOTE$BY" ] || die "--note · --by 는 next 에만 씁니다"
@@ -72,6 +84,11 @@ if [ "$N" = next ]; then
   [ "${#NOTE}" -le 400 ] || die "--note 는 400자 이하로 (지금 ${#NOTE}자)"
   [ -z "$BY" ] || [ -n "$NOTE" ] || die "--by 는 --note 와 함께 씁니다"
   MODE=next; N="$SLUG"
+elif [ "$BATCH" = 1 ]; then
+  [ "$WT" = 1 ] || die "여러 건에는 --no-worktree 를 쓰지 않습니다"
+  [ -z "$TITLE$BODY$ASSIGNEE" ] || die "--title · --body-file · --assignee 는 new 에만 씁니다"
+  [ "$(for ((i=0;i<${#ARGS[@]};i+=2)); do echo "${ARGS[i]}"; done | sort | uniq -d)" = "" ] || die "같은 이슈 번호를 두 번 적었습니다"
+  MODE=batch
 elif [ "$N" = ack ]; then
   [[ "$SLUG" =~ ^[0-9]+$ ]] || die "ack 뒤에 이슈 번호를 적으세요: ${SLUG:-없음}"
   MODE=ack; N="$SLUG"
@@ -242,26 +259,25 @@ first_body() {
 # 새 이슈 세션에 줄 첫 지시 + 메시지용 재전송 지시문을 출력한다. 스크립트는 AI 도구를 열지 않는다(지침 3.16-1 「새 세션」).
 # print_first <폴더> <이슈 번호> <제목> <할 일>
 print_first() {
-  local dirw inst body; dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"
-  body="$(first_body "$1" "$2" "$4")"
+  local dirw inst ff ffw; dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"
+  ff="$WTBASE/first-$2.txt"
   echo "$3"
+  if [ "$DRY" = 1 ]; then echo "[--dry-run] 첫 지시 파일을 만들지 않고 내용만 출력"; first_body "$1" "$2" "$4"; return 0; fi
+  # 첫 지시 원문은 파일이 정본 — 세션에는 짧은 지시만 보낸다 (#382 · 원래 세션이 원문을 다시 쓰지 않음)
+  mkdir -p "$WTBASE" && first_body "$1" "$2" "$4" > "$ff" && [ -s "$ff" ] || die "첫 지시 파일을 저장하지 못했습니다: $ff"
+  ffw="$(winpath "$ff")"
+  echo "첫 지시 파일 (원문 · 정본 — 줄이거나 고쳐 쓰지 않음): $ffw"
+  echo "세션에 보낼 짧은 지시:"
   echo "------------------------------------------------------------"
-  printf '%s\n' "$body"
+  echo "#$2 이슈 세션 첫 지시 — 이 파일을 읽고 그대로 따를 것: $ffw (이미 읽고 진행 중이면 이 지시는 무시)"
   echo "------------------------------------------------------------"
-  echo "원래 세션: 자기 AI 도구를 새 터미널 창에서 자동 진행으로 실행해 이슈 세션을 연다 — 시작 폴더 $dirw · 세션 이름 issue-$2 · 추가 접근 경로는 원래 레포 폴더($inst)만 · 위 지시를 프롬프트로."
-  echo "  시작 폴더가 그 이슈의 작업 폴더인지 확인한다. 상위 폴더(ax-wt) · 다른 이슈 작업 폴더는 추가하지 않는다 — 작업지시서 원문은 위 지시에 들어 있다."
+  echo "원래 세션: 자기 AI 도구를 새 터미널 창에서 자동 진행으로 실행해 이슈 세션을 연다 — 시작 폴더 $dirw · 세션 이름 issue-$2 · 추가 접근 경로는 원래 레포 폴더($inst)만 · 위 짧은 지시를 프롬프트로."
+  echo "  시작 폴더가 그 이슈의 작업 폴더인지 확인한다. 상위 폴더(ax-wt) · 다른 이슈 작업 폴더는 추가하지 않는다 — 작업지시서 원문은 첫 지시 파일에 들어 있다(세션은 그 파일만 읽음)."
   echo "  세션을 띄운 셸 창이 작업 폴더를 현재 폴더로 잡고 남지 않게 한다 — 띄우는 셸의 현재 폴더는 작업 폴더 밖에 두고 시작 폴더만 작업 폴더로 지정한다(창 잠금 · 지침 3.16-1)."
-  echo "  안 되면 도구의 세션 만들기 기능으로, 그것도 없거나(원격 접속 중 포함) 작업 폴더가 그 도구의 신뢰 폴더가 아니면 위 지시를 사람에게 보여 주고 사람이 그 폴더에서 직접 연다(지침 3.16-1 「사람이 직접 열기」)."
-  echo "  첫 지시 전달 확인: 연 뒤 이슈 세션의 첫 응답이 「#$2 첫 지시 받음」인지 본다. 아니면(빈 입력 · 엉뚱한 응답) 아래 「메시지용 재전송 지시문」을 **줄이지 않고 그대로**(작업지시서 원문까지) 세션 간 메시지로 보낸다 — 요약 · 발췌는 보내지 않는다."
+  echo "  안 되면 도구의 세션 만들기 기능으로, 그것도 없거나(원격 접속 중 포함) 작업 폴더가 그 도구의 신뢰 폴더가 아니면 위 짧은 지시를 사람에게 보여 주고 사람이 그 폴더에서 직접 연다(지침 3.16-1 「사람이 직접 열기」)."
+  echo "  첫 지시 전달 확인: 연 뒤 이슈 세션의 첫 응답이 「#$2 첫 지시 받음」인지 본다. 아니면(빈 입력 · 엉뚱한 응답) 위 짧은 지시를 그대로 세션 간 메시지로 보낸다 — 파일 내용을 옮겨 적거나 요약해 보내지 않는다."
   echo "  5분 안에 첫 응답이 없으면 사람에게 알린다(그 창 상태 확인 · 필요하면 사람이 직접 열기)."
   echo "  새 창 세션은 원래 세션이 닫지 못할 수 있다 — 일이 끝나면 사람에게 창 닫기를 안내한다."
-  echo
-  echo "메시지용 재전송 지시문 (#$2 — 첫 지시가 안 들어갔을 때만 세션 간 메시지로 · 위 첫 지시와 같은 내용):"
-  echo "------------------------------------------------------------"
-  echo "#$2 이슈 세션 첫 지시 — 실행 인자로 넘긴 첫 지시가 이미 들어와 진행 중이면 이 메시지는 무시하고 계속. 아니면 아래 전체를 첫 지시로 따를 것."
-  echo
-  printf '%s\n' "$body"
-  echo "------------------------------------------------------------"
 }
 
 # 작업지시서 (레포 밖 · 이 PC 경로). 요구사항 · 지침은 복사하지 않고 정본(GitHub 이슈 · 원래 레포 폴더)을 가리킨다.
@@ -414,8 +430,8 @@ $CLOSE3" ;;
     else echo "주의: 이슈 #$N 댓글을 남기지 못했습니다 — 3 · 4장 갱신 · 메시지는 그대로 진행합니다. 결정은 직접 이슈 댓글로 남기세요" >&2; fi
   fi
   echo
-  echo "이슈 세션에 보낼 메시지 (#$N · $T — 그대로 세션 간 메시지로 · 이 스크립트는 보내지 않음):"
-  echo "------------------------------------------------------------"
+  PF="$WTBASE/prompt-$N.txt"
+  {
   [ -z "$CONFIRM" ] || echo "$CONFIRM"
   echo "#$N 이슈 세션 지시 — $T"
   [ -z "$BODYNOTE" ] || echo "$BODYNOTE"
@@ -424,6 +440,13 @@ $CLOSE3" ;;
   echo "## 3. 현재 상태"; printf '%s\n' "$S3"; echo
   echo "## 4. 다음 할 일"; printf '%s\n' "$S4"; echo
   echo "공통: 커밋 · PR 에 서명 줄(공동 작성자 · 생성 도구 표시) · AI 제품명 · 개인 이름을 넣지 않는다(AGENTS 8). 보고는 한 일 · 확인한 것(명령과 결과) · 못 한 것 · 사람이 할 일(「원래 세션의 지시 대기」)로 나눠 쓰고, 확인하지 않은 것을 확인했다고 쓰지 않는다(AGENTS 9). 가짜 저장소 시험만 돌리고 「완료」라고 보고하지 않는다 — 실제 레포에서 돌릴 수 있는 확인이면 그 명령의 출력을 보고에 붙인다(지침 3.18). qa · prod 승인 · 머지와 QAS · PROD 릴리스는 하지 않는다."
+  } > "$PF" && [ -s "$PF" ] || die "지시 파일을 저장하지 못했습니다: $(winpath "$PF")"
+  echo "이슈 세션 지시 파일 (원문 · 정본): $(winpath "$PF")"
+  echo "이슈 세션에 보낼 메시지 (#$N · $T — 아래 짧은 지시를 그대로 세션 간 메시지로 · 이 스크립트는 보내지 않음):"
+  echo "------------------------------------------------------------"
+  [ -z "$CONFIRM" ] || echo "$CONFIRM"
+  echo "#$N 이슈 세션 지시 — $T · 이 파일을 읽고 그대로 따를 것: $(winpath "$PF")"
+  [ -z "$BODYNOTE" ] || echo "$BODYNOTE"
   echo "------------------------------------------------------------"
   exit 0
 fi
@@ -461,10 +484,44 @@ if [ "$MODE" = open ]; then
   exit 0
 fi
 
-git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
+# ---- 여러 건 동시 시작 (#382) — fetch · prod 맞춤은 여기서 한 번, 건마다는 이 스크립트를 다시 실행 ----
+if [ "$MODE" = batch ]; then
+  git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
+  sync_main
+  TMPB="$(mktemp -d)" || die "임시 폴더를 만들지 못했습니다"; trap 'rm -rf "$TMPB"' EXIT
+  [ -z "$FROM" ] || PASS_ARGS+=(--from "$FROM"); [ "$DRY" = 0 ] || PASS_ARGS+=(--dry-run)
+  SECONDS=0; PIDS=()
+  for ((i=0;i<${#ARGS[@]};i+=2)); do
+    START_BATCH=1 NO_FETCH=1 bash "$0" "${ARGS[i]}" "${ARGS[i+1]}" "${PASS_ARGS[@]+"${PASS_ARGS[@]}"}" > "$TMPB/$((i/2)).out" 2>&1 &
+    PIDS+=($!)
+  done
+  SUM=() FAILED=0
+  for ((k=0;k<${#PIDS[@]};k++)); do
+    wait "${PIDS[k]}"; rc=$?
+    n="${ARGS[k*2]}"
+    echo "===================== #$n ${ARGS[k*2+1]} ====================="
+    cat "$TMPB/$k.out"; echo
+    if [ "$rc" = 0 ]; then SUM+=("#$n 성공$([ "$DRY" = 1 ] || printf ' · 첫 지시 파일 %s' "$(winpath "$WTBASE/first-$n.txt")")")
+    else FAILED=1; SUM+=("#$n 실패 (종료 코드 $rc) — 위 #$n 출력 참고"); fi
+  done
+  echo "===================== 결과 (${#PIDS[@]}건 동시 · ${SECONDS}초) ====================="
+  printf '%s\n' "${SUM[@]}"
+  exit "$FAILED"
+fi
+
+# 여러 건 실행 중에는 git 설정 · 작업 폴더를 고치는 구간만 차례로 (config.lock 충돌 방지)
+LOCK="$COMMON/start-batch.lock" LOCKED=0
+lock() {
+  [ "${START_BATCH:-0}" = 1 ] || return 0
+  local i; for ((i=0;i<600;i++)); do mkdir "$LOCK" 2>/dev/null && { LOCKED=1; trap unlock EXIT; return 0; }; sleep 0.2; done
+  die "다른 start.sh 실행을 기다리다 시간 초과 — 실행 중인 것이 없으면 이 폴더를 지우세요: $(winpath "$LOCK")"
+}
+unlock() { [ "$LOCKED" = 0 ] || { rmdir "$LOCK" 2>/dev/null; LOCKED=0; }; }
+
+[ "${START_BATCH:-0}" = 1 ] || git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
 git rev-parse --verify --quiet origin/prod >/dev/null || die "origin/prod 를 찾을 수 없습니다"
 BASE_SHA="$(git rev-parse --short=9 origin/prod)"
-sync_main
+[ "${START_BATCH:-0}" = 1 ] || sync_main
 if [ "$WT" = 0 ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   die "이 폴더에 커밋하지 않은 변경이 있습니다 — 작업 폴더(worktree)로 시작하거나 정리 후 다시" 1
 fi
@@ -512,13 +569,16 @@ if [ "$WT" = 1 ]; then
   [ ! -e "$DIR" ] || die "작업 폴더가 이미 있습니다: $DIR
 $AGAIN" 1
   mkdir -p "$WTBASE" || die "작업 폴더 위치를 만들 수 없습니다: $WTBASE"
+  lock
   git worktree add --quiet --no-track -b "$B" "$DIR" origin/prod || die "작업 폴더 생성 실패"
   gh_install_commit_hook "$DIR" && echo "서명 줄 거부 훅 설치(이 작업 폴더만)" || echo "주의: 서명 줄 거부 훅을 설치하지 못했습니다 — 커밋에 서명 줄을 넣지 마세요(pr.sh ⑥ 이 막음)" >&2
+  unlock
 else
   DIR="$(git rev-parse --show-toplevel)"
   git switch --quiet --no-track -c "$B" origin/prod || die "브랜치 생성 실패"
 fi
-git -C "$DIR" push --quiet -u origin "$B" 2>/dev/null || die "push 실패: $B"
+git -C "$DIR" push --quiet origin "$B" 2>/dev/null || die "push 실패: $B"
+lock; git -C "$DIR" branch --quiet --set-upstream-to="origin/$B" "$B" >/dev/null 2>&1 || echo "주의: 업스트림 설정 실패: $B" >&2; unlock
 echo "브랜치 $B ← origin/prod @ $BASE_SHA · push 완료"
 
 # ---- 3. 이슈 댓글 ----
