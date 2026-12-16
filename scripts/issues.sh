@@ -555,7 +555,7 @@ scope)
   [ "$(col "$row" 2)" = open ] || echo "주의: #$NUM 은 닫힌 이슈입니다" >&2
   old="$(body_fetch "$NUM")" || conn "이슈 #$NUM 본문을 읽지 못했습니다"
   new="$(cat "$BODYF")"
-  [ "$(body_hash "$old")" != "$(body_hash "$new")" ] || { echo "변경 없음 — #$NUM 본문이 파일과 같음"; exit 0; }
+  [ "$(printf '%s' "$old" | tr -d '\r')" != "$(printf '%s' "$new" | tr -d '\r')" ] || { echo "변경 없음 — #$NUM 본문이 파일과 같음"; exit 0; }
   # 「## 」 절 단위 비교 — 바뀐 절 목록($TMP/changed) · 이전 내용($TMP/prev)
   printf '%s\n' "$old" | tr -d '\r' > "$TMP/old.md"; printf '%s\n' "$new" | tr -d '\r' > "$TMP/new.md"
   awk -v ch="$TMP/changed" -v pv="$TMP/prev" '

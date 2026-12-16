@@ -1150,6 +1150,9 @@ FAKE
     echo "// five" >> "$W/handoff/wt/5/backend/src/main/java/A.java"; git -C "$W/handoff/wt/5" commit -qam "#5 five" && git -C "$W/handoff/wt/5" push -q origin issue/5-validate 2>/dev/null
     git fetch -q origin 2>/dev/null
     check "(정상 #381) 본문 그대로 — pr.sh 는 지금과 같음" 0 "[--dry-run] PR:" "이슈 본문" -- $PR381 --dry-run
+    printf -- '- [ ] 완료 조건\n' >> "$stub/body.md"; bash scripts/start.sh ack 5 >/dev/null 2>&1
+    sed -i 's/^- \[ \] 완료 조건/- [x] 완료 조건/' "$stub/body.md"
+    check "(정상 #381) 완료 조건 체크만 바뀜 — 멈추지 않음" 0 "[--dry-run] PR:" "이슈 본문" -- $PR381 --dry-run
     echo "- 범위 추가" >> "$stub/body.md"
     check "(정상 #381) 본문이 바뀜 — PR 을 만들기 전에 멈춤" 1 "이슈 본문이 바뀜" "가짜 gh: 모르는 호출" -- $PR381
     check "(정상 #381) next — 바뀐 본문의 기준은 덮지 않고 메시지에 안내" 0 "start.sh ack 5" "" -- bash scripts/start.sh next 5 dev
