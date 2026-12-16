@@ -3,10 +3,11 @@
 #   요청자 = 지금 gh 로그인 계정(GET /user) · 릴리스 담당 = 레포 권한 maintain · admin · 멤버 = 레포 담당 가능자(assignees).
 #   AI가 보여 주고 바꾸는 범위를 줄이는 규칙이다 — GitHub 화면에서는 레포 멤버가 여전히 모든 이슈를 본다(접근 통제 아님).
 #
-#   bash scripts/issues.sh list [mine|created|unassigned|all] [--done] [--period <기간>]
+#   bash scripts/issues.sh list [mine|created|unassigned|all] [--done] [--period <기간>] [--with-test]
 #        (구분 없음) 「이슈 목록」 — [내 담당 이슈] · [내가 만든 이슈] (+ 릴리스 담당은 [담당자 미지정])
 #        mine · created · unassigned · all   「내 이슈」 · 「내가 만든 이슈」 · 「미지정 이슈」(릴리스 담당만) · 「전체 이슈」(릴리스 담당만)
 #        --done      「완료 포함」 — 완료 · 닫힌 이슈도 보여 줌 (기본은 뺌 · 완료 = 배포 완료 처리로 닫힘)
+#        --with-test 「시험」 라벨 이슈도 보여 줌 (기본은 뺌)
 #        --period    기간 조회(완료 포함) — this-week · last-week · this-month · last-month · YYYY-MM-DD~YYYY-MM-DD (한국 시간 · 주는 월~일)
 #   bash scripts/issues.sh show <번호>                     「#<번호> 보여줘」 — 조회 범위 안일 때만 본문 · 댓글
 #   bash scripts/issues.sh assign <번호> <로그인|none> [--yes]          담당자 변경 (--yes 없으면 미리보기만 · 종료 4)
@@ -28,6 +29,8 @@
 #        prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더면 그 이슈만 건너뛰고 「이 폴더는 직접 지우세요: <경로>」 (완료 처리는 막지 않음)
 #   bash scripts/issues.sh tool-done <번호> [--yes]          AI 도구 변경(지침 3.4-7)의 완료 처리 — prod 머지 직후 · 릴리스 · 마일스톤 없이 (릴리스 담당만 · 지침 3.14-7)
 #        파일이 모두 AGENTS.md · README.md · docs · scripts(build.sh 제외)인 이슈만. --yes 없으면 미리보기(종료 4) → 댓글 「운영 반영 완료 · AI 도구 변경 · 릴리스 없음 · prod <SHA>」 · 닫기(completed) · 3.14 와 같은 정리
+#   bash scripts/issues.sh cleanup [--yes]                  정리를 건너뛴 이슈를 한 번에 다시 정리 (릴리스 담당만 · --yes 없으면 미리보기 · 종료 4)
+#        milestone close · tool-done 이 건너뛴 번호는 git 공용 폴더 cleanup-pending 에 남는다 · 다시 건너뛰면 그대로 남김 · 다시 열린 이슈는 정리하지 않음
 # 환경: ISSUES_PER_PAGE(기본 100 · 시험용으로 줄임)
 #
 # 상태 칸: 완료(배포-YYYYMMDD) — 배포 완료 처리로 닫힘 · 닫힘(그 밖의 이유) · prod 반영 · qa 반영 · dev 반영 · 작업 중(이슈 브랜치 있음) · 미착수
@@ -40,16 +43,17 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 deny() { printf '%s\n' "$1" >&2; exit 3; }
-usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
-case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|milestone|tool-done) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
-SUB="" ARGS=() DONE=0 PERIOD="" YES=0 TAG="" WEEKDAY="" BODYF="" REASON=""
+case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|milestone|tool-done|cleanup) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
+SUB="" ARGS=() DONE=0 PERIOD="" YES=0 WITHTEST=0 TAG="" WEEKDAY="" BODYF="" REASON=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --done) DONE=1; shift ;;
     --period) [ $# -ge 2 ] || die "--period 뒤에 기간을 적으세요"; PERIOD="$2"; shift 2 ;;
     --yes) YES=1; shift ;;
+    --with-test) WITHTEST=1; shift ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODYF="$2"; shift 2 ;;
     --reason) [ $# -ge 2 ] || die "--reason 뒤에 사유를 적으세요"; REASON="$2"; shift 2 ;;
     --tag) [ $# -ge 2 ] || die "--tag 뒤에 PROD 태그를 적으세요"; TAG="$2"; shift 2 ;;
@@ -64,12 +68,14 @@ if [ "$CMD" = milestone ]; then
   case "$SUB" in create|add|move|remove|list|close) ;; *) die "milestone 하위 명령은 create · add · move · remove · list · close: $SUB" ;; esac
 fi
 if [ "$CMD" != list ] && { [ "$DONE" = 1 ] || [ -n "$PERIOD" ]; }; then die "--done · --period 는 list 에만 씁니다"; fi
-if [ "$YES" = 1 ] && [ "$CMD" != assign ] && [ "$CMD" != milestone ] && [ "$CMD" != tool-done ] && [ "$CMD" != scope ]; then die "--yes 는 assign · milestone · tool-done · scope 에만 씁니다"; fi
+if [ "$WITHTEST" = 1 ] && [ "$CMD" != list ]; then die "--with-test 는 list 에만 씁니다"; fi
+if [ "$YES" = 1 ] && [ "$CMD" != assign ] && [ "$CMD" != milestone ] && [ "$CMD" != tool-done ] && [ "$CMD" != scope ] && [ "$CMD" != cleanup ]; then die "--yes 는 assign · milestone · tool-done · scope · cleanup 에만 씁니다"; fi
 if [ "$CMD" != scope ] && [ -n "$BODYF$REASON" ]; then die "--body-file · --reason 은 scope 에만 씁니다"; fi
 if [ -n "$TAG" ] && [ "$SUB" != close ]; then die "--tag 는 milestone close 에만 씁니다"; fi
 if [ -n "$WEEKDAY" ] && [ "$SUB" != create ] && [ "$SUB" != add ]; then die "--weekday 는 milestone create · add 에만 씁니다"; fi
 SCOPE=""
 case "$CMD" in
+  cleanup) [ "${#ARGS[@]}" = 0 ] || die "cleanup 은 번호를 받지 않습니다 (기록된 이슈 전부): ${ARGS[*]}" ;;
   list) [ "${#ARGS[@]}" -le 1 ] || die "인자가 너무 많습니다: ${ARGS[*]}"
         SCOPE="${ARGS[0]:-}"; case "$SCOPE" in ""|mine|created|unassigned|all) ;; *) die "list 구분은 mine · created · unassigned · all 중 하나: $SCOPE" ;; esac ;;
   show|can-work) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "이슈 번호를 하나 적으세요: ${ARGS[*]:-없음}" ;;
@@ -152,6 +158,19 @@ fetch_done() {
     < <(awk -F'\t' '$2 == "closed" && $11 ~ /^배포-/ { print $1 }' "$TMP/issues.tsv")
 }
 
+# ---- 정리를 건너뛴 이슈 기록 (#398) — git 공용 폴더(어느 작업 폴더에서 실행해도 같은 파일) · 한 줄에 번호 하나 ----
+pending_file() { printf '%s/cleanup-pending' "$(git rev-parse --path-format=absolute --git-common-dir)"; }
+pending_list() { local f; f="$(pending_file)"; [ ! -f "$f" ] || tr -d '\r' < "$f" | grep -xE '[0-9]+' | sort -un; }
+pending_set() {   # pending_set <번호> <1 남김 · 0 지움>
+  local f rest; f="$(pending_file)"
+  rest="$(pending_list | grep -vx "$1")"
+  [ "$2" = 0 ] || rest="$rest${rest:+$'\n'}$1"
+  if [ -n "$rest" ]; then printf '%s\n' "$rest" > "$f"; else rm -f "$f"; fi || echo "주의: 정리 기록을 쓰지 못함: $f" >&2
+}
+cleanup_one() {   # cleanup_one <번호> — 정리하고 결과를 기록 · 건너뛰면 1
+  if gh_issue_cleanup "$1"; then pending_set "$1" 0; else pending_set "$1" 1; return 1; fi
+}
+
 # ---- 진행 단계 (git) ----
 stages() {
   git fetch --quiet --prune origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 브랜치 기준" >&2
@@ -191,7 +210,7 @@ period_bounds() {
 #   정렬: 미착수 · 작업 중 0 → dev 1 → qa 2 → prod 3 → 완료 · 닫힘 4
 #   MSF 가 있으면 그 마일스톤 이슈만 (완료 포함) — 릴리스 담당은 마일스톤 전체를 한 구역(4)으로
 render() {
-  awk -F'\t' -v me="$ME" -v owner="$OWNER" -v scope="$SCOPE" -v done_="$DONE" -v pfrom="${P_FROM:-}" -v pto="${P_TO:-}" -v msf="${MSF:-}" \
+  awk -F'\t' -v me="$ME" -v owner="$OWNER" -v scope="$SCOPE" -v done_="$DONE" -v pfrom="${P_FROM:-}" -v pto="${P_TO:-}" -v msf="${MSF:-}" -v hidetest="${HIDETEST:-0}" \
       -v fprod="$TMP/in-prod" -v fqa="$TMP/in-qa" -v fdev="$TMP/in-dev" -v fbr="$TMP/branch" -v fdone="$TMP/done" '
     BEGIN {
       while ((getline l < fprod) > 0) prod[l] = 1
@@ -210,6 +229,7 @@ render() {
       else { fin = 0
         if (n in prod) { s = "prod 반영"; o = 3 } else if (n in qa) { s = "qa 반영"; o = 2 } else if (n in dev) { s = "dev 반영"; o = 1 }
         else if (n in br) { s = "작업 중"; o = 0 } else { s = "미착수"; o = 0 } }
+      if (hidetest + 0 && index("," lb ",", ",시험,")) next
       if (msf != "") { if (ms != msf) next }
       else if (pfrom != "") { if (!(inp(up) || inp(cr) || inp(cl))) next }
       else if (fin && !done_) next
@@ -486,9 +506,11 @@ list)
   fi
   if [ -n "$PERIOD" ]; then period_bounds "$PERIOD"; fi
   fetch_issues; stages; fetch_done
+  if [ "$WITHTEST" = 0 ]; then HIDETEST=1; fi
   render | sort -t$'\t' -k1,1 -k2,2n -k3,3 > "$TMP/out"
   head="요청자 $ME($ROLE)"
   if [ -n "$PERIOD" ]; then head="$head · 기간 $P_LABEL (한국 시간 · 완료 포함)"; elif [ "$DONE" = 1 ]; then head="$head · 완료 포함"; else head="$head · 완료 · 닫힘 제외"; fi
+  [ "$WITHTEST" = 1 ] || head="$head · 「시험」 라벨 제외(--with-test 로 포함)"
   echo "$head"
   sect() {   # sect <구역 번호> <제목>
     local c; c="$(awk -F'\t' -v s="$1" '$1 == s' "$TMP/out" | grep -c . || true)"
@@ -635,8 +657,26 @@ tool-done)
     echo "  #$NUM 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod $PSHA)"
   fi
   echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
-  gh_issue_cleanup "$NUM" || echo "정리 건너뜀 — 완료 처리는 끝남. 위 안내대로 정리한 뒤 같은 명령을 다시 실행하면 남은 것만 정리됨"
+  cleanup_one "$NUM" || echo "정리 건너뜀 — 완료 처리는 끝남. 위 안내대로 정리한 뒤 bash scripts/issues.sh cleanup 으로 다시 정리 (기록해 둠)"
   echo "다음: 닫은 이슈와 파일이 겹치는 열린 이슈는 prod 반영 권장 — bash scripts/issues.sh overlap $NUM (지침 3.14)"
+  ;;
+
+cleanup)
+  # 정리를 건너뛴 이슈를 한 번에 다시 정리 (#398) — 판단은 gh_issue_cleanup 그대로
+  [ "$OWNER" = 1 ] || deny "릴리스 담당만 할 수 있음 — 이슈 정리 (지금 계정 $ME · $PERM)"
+  mapfile -t PEND < <(pending_list)
+  [ "${#PEND[@]}" -gt 0 ] || { echo "정리할 것 없음 — 건너뛴 이슈 기록이 없음"; exit 0; }
+  echo "[다시 정리 미리보기] ${#PEND[@]}건: $(printf '#%s ' "${PEND[@]}")"
+  echo "  이슈마다 작업 폴더 · 로컬 브랜치 · 원격 브랜치 · 작업지시서 · 첫 지시 파일 (prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더 · 다시 열린 이슈는 건너뜀)"
+  [ "$YES" = 1 ] || { echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; }
+  git fetch --quiet origin prod 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 origin/prod 기준" >&2
+  cskip=0
+  for n in "${PEND[@]}"; do
+    row="$(gh_ api "repos/$REPO/issues/$n" --jq "$ROW" 2>/dev/null)" || row=""
+    if [ "$(col "$row" 2)" != closed ]; then echo "  #$n 정리 건너뜀 — 이슈가 닫혀 있지 않음(다시 열림 · 확인 못 함)"; cskip=$((cskip+1)); continue; fi
+    cleanup_one "$n" || cskip=$((cskip+1))
+  done
+  [ "$cskip" = 0 ] || echo "정리 건너뜀 ${cskip}건 — 기록에 남김. 안내대로 정리한 뒤 다시 실행"
   ;;
 
 milestone)
@@ -799,9 +839,9 @@ milestone)
     echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
     cskip=0
     for n in $( { cut -d' ' -f1 "$TMP/c-todo"; sed -nE 's/^#([0-9]+) .*/\1/p' "$TMP/c-skip"; } | grep . | sort -un); do
-      gh_issue_cleanup "$n" || cskip=$((cskip+1))
+      cleanup_one "$n" || cskip=$((cskip+1))
     done
-    [ "$cskip" = 0 ] || echo "정리 건너뜀 ${cskip}건 — 완료 처리는 끝남. 위 「이 폴더는 직접 지우세요」 폴더를 정리한 뒤 같은 명령을 다시 실행하면 남은 것만 정리됨"
+    [ "$cskip" = 0 ] || echo "정리 건너뜀 ${cskip}건 — 완료 처리는 끝남. 위 「이 폴더는 직접 지우세요」 폴더를 정리한 뒤 bash scripts/issues.sh cleanup 으로 남은 것만 다시 정리 (기록해 둠)"
     echo "다음: 닫힌 이슈와 파일이 겹치는 열린 이슈는 prod 반영 권장 — bash scripts/issues.sh overlap <닫은 번호> (지침 3.14)"
     ;;
   esac

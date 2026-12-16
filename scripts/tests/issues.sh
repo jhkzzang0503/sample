@@ -212,10 +212,22 @@ y
     check "12/15 완료 처리 (--yes) — (회귀 #243) 잠긴 #1 폴더는 건너뜀 · 완료 처리는 끝남" 0 "#1 정리 건너뜀 — 작업 폴더를 지우지 못함(잠김 · 열린 창). 그 폴더를 연 창(이슈 세션 · 셸)을 닫고 같은 명령을 다시 실행하세요 — 그래도 안 되면 이 폴더는 직접 지우세요:" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
     printf '%s' "$OUT" | grep -qF "배포 완료 처리: 배포-20261215" && grep -qF "PATCH-MS 2 " "$stub/log" && [ -d "$AX/1" ] && git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null \
       && ! grep -q "DELETE-REF issue/1-" "$stub/log" && [ -e "$AX/handoff-1.md" ] && ok "잠김 — 이슈 · 마일스톤은 닫힘 · #1 폴더 · 브랜치 · 원격 · 작업지시서 그대로" || bad "잠김 처리 이상" "$OUT"
+    # ---- cleanup (#398) — 건너뛴 이슈 기록 · 한 번에 다시 정리 ----
+    PF="$work/.git/cleanup-pending"
+    grep -qx 1 "$PF" && ! grep -qx 9 "$PF" && ok "건너뛴 이슈만 기록" || bad "정리 기록 이상" "$(cat "$PF" 2>/dev/null)"
+    check "cleanup — --yes 없으면 미리보기만 (종료 4)" 4 "[다시 정리 미리보기]" "" -- $R $I cleanup
+    check "cleanup — 릴리스 담당이 아니면 거부 (종료 3)" 3 "릴리스 담당만" "" -- env STUB_ME=dev1 $I cleanup --yes
+    check "cleanup --yes — 잠긴 #1 은 다시 건너뜀" 0 "#1 정리 건너뜀 — 작업 폴더를 지우지 못함" "" -- $R $I cleanup --yes
+    [ -d "$AX/1" ] && grep -qx 1 "$PF" && grep -qx 8 "$PF" && git rev-parse --verify --quiet refs/heads/issue/8-done >/dev/null && ok "cleanup — 잠긴 #1 · 미머지 #8 은 남고 기록 유지" || bad "cleanup 건너뜀 이상" "$OUT"
     git worktree unlock "$AX/1" || exit 1
-    check "잠금 푼 뒤 다시 실행 — 남은 #1 만 정리" 0 "#1 정리: 작업 폴더" "정리 건너뜀" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    cp "$stub/issues.tsv" "$stub/issues.bak"; awk -F'\t' -v OFS='\t' '$1 == 1 { $2 = "open" } { print }' "$stub/issues.bak" > "$stub/issues.tsv"
+    check "cleanup --yes — 다시 열린 이슈는 정리하지 않음" 0 "#1 정리 건너뜀 — 이슈가 닫혀 있지 않음" "" -- $R $I cleanup --yes
+    [ -d "$AX/1" ] && ok "다시 열린 #1 폴더 그대로" || bad "다시 열린 이슈를 지움" "$OUT"
+    cp "$stub/issues.bak" "$stub/issues.tsv"
+    check "cleanup --yes — 잠금 푼 #1 정리" 0 "#1 정리: 작업 폴더" "" -- $R $I cleanup --yes
     [ ! -d "$AX/1" ] && ! git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null && grep -qx "DELETE-REF issue/1-run" "$stub/log" && [ ! -e "$AX/handoff-1.md" ] && [ ! -e "$AX/first-1.txt" ] \
-      && ok "다시 실행 — #1 작업 폴더 · 브랜치 · 원격 · 작업지시서 지움" || bad "다시 실행 정리 이상" "$OUT"
+      && ok "cleanup — #1 작업 폴더 · 브랜치 · 원격 · 작업지시서 지움" || bad "cleanup 정리 이상" "$OUT"
+    ! grep -qx 1 "$PF" && grep -qx 8 "$PF" && ok "정리된 번호만 기록에서 빠짐" || bad "cleanup 기록 이상" "$(cat "$PF" 2>/dev/null)"
     check "원격 브랜치를 읽지 못하면 — 정리하지 않고 건너뜀 (종료 0)" 0 "원격 브랜치를 읽지 못함" "" -- env STUB_REFS_FAIL=1 $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
     [ -d "$AX/10" ] && ok "원격 조회 실패 — 아무것도 지우지 않음" || bad "조회 실패인데 지움"
     # ---- 범위 변경 한 번에 (#381) ----
@@ -234,6 +246,10 @@ y
     check "per_page=2 — (회귀 #204) 이슈가 여러 페이지여도 모두 읽음 (전체 이슈)" 0 "[전체 이슈]" "" -- env ISSUES_PER_PAGE=2 STUB_PERM=maintain STUB_ME=rel $I list all --done
     [ "$(printf '%s' "$OUT" | grep -c '^#')" = 9 ] && ok "per_page=2 — 9건 모두 나옴" || bad "페이지 처리로 건수가 틀림" "$OUT"
     # ---- 겹침 ----
+    # ---- 「시험」 라벨 (#398) ----
+    awk -F'\t' -v OFS='\t' '$1 == 6 { $5 = "기능,시험" } { print }' "$stub/issues.tsv" > "$stub/.t" && mv "$stub/.t" "$stub/issues.tsv"
+    check "list — 「시험」 라벨 이슈는 기본에서 뺌" 0 "[전체 이슈]" "#6 " -- $R $I list all
+    check "list --with-test — 포함" 0 "#6 남의 일" "" -- $R $I list all --with-test
     check "overlap — #20 과 같은 파일(docs/a.md)을 고친 #21" 0 "#21 (origin/issue/21-b" "" -- env STUB_ME=dev1 $I overlap 20
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/issues/pass"
   ) || { bad "이슈 조회 · 담당자 · 마일스톤"; return; }
