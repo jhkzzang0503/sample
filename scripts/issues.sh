@@ -10,6 +10,8 @@
 #        --period    기간 조회(완료 포함) — this-week · last-week · this-month · last-month · YYYY-MM-DD~YYYY-MM-DD (한국 시간 · 주는 월~일)
 #   bash scripts/issues.sh show <번호>                     「#<번호> 보여줘」 — 조회 범위 안일 때만 본문 · 댓글
 #   bash scripts/issues.sh assign <번호> <로그인|none> [--yes]          담당자 변경 (--yes 없으면 미리보기만 · 종료 4)
+#   bash scripts/issues.sh scope <번호> --body-file <파일> [--reason "사유"] [--yes]   범위 변경 한 번에 (#381 · 담당자 · 생성자 · 릴리스 담당)
+#        --yes 없으면 미리보기(종료 4) → 본문 수정 + 「범위 변경」 댓글(사유 · 바뀐 절 · 이전 내용) + 이슈 세션에 보낼 메시지 한 건 출력(보내기는 원래 세션)
 #   bash scripts/issues.sh can-work <번호>                 그 이슈의 작업(시작 · dev · qa · 핫픽스)을 요청자가 해도 되는지 — 담당자만 통과
 #   bash scripts/issues.sh status [<번호>…]               원래 세션 상황판(읽기 전용 · #290) — 이슈별 dev · qa · QAS · prod · PROD · 다음 할 일 + 열린 PR · 사람 결정 대기 · 닫을 세션
 #        번호 없으면 열린 배포 마일스톤 전체(닫힌 이슈 포함 · 릴리스 담당 아니면 조회 범위 안만) · 번호를 주면 그 이슈만 · 읽지 못한 것은 「확인 못 함」으로 적고 0 으로 끝남
@@ -38,16 +40,18 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 deny() { printf '%s\n' "$1" >&2; exit 3; }
-usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
-case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; list|show|assign|members|can-work|overlap|status|milestone|tool-done) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
-SUB="" ARGS=() DONE=0 PERIOD="" YES=0 TAG="" WEEKDAY=""
+case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|milestone|tool-done) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
+SUB="" ARGS=() DONE=0 PERIOD="" YES=0 TAG="" WEEKDAY="" BODYF="" REASON=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --done) DONE=1; shift ;;
     --period) [ $# -ge 2 ] || die "--period 뒤에 기간을 적으세요"; PERIOD="$2"; shift 2 ;;
     --yes) YES=1; shift ;;
+    --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODYF="$2"; shift 2 ;;
+    --reason) [ $# -ge 2 ] || die "--reason 뒤에 사유를 적으세요"; REASON="$2"; shift 2 ;;
     --tag) [ $# -ge 2 ] || die "--tag 뒤에 PROD 태그를 적으세요"; TAG="$2"; shift 2 ;;
     --weekday) [ $# -ge 2 ] || die "--weekday 뒤에 요일(월~일)을 적으세요"; WEEKDAY="$2"; shift 2 ;;
     -*) die "알 수 없는 옵션: $1" ;;
@@ -60,7 +64,8 @@ if [ "$CMD" = milestone ]; then
   case "$SUB" in create|add|move|remove|list|close) ;; *) die "milestone 하위 명령은 create · add · move · remove · list · close: $SUB" ;; esac
 fi
 if [ "$CMD" != list ] && { [ "$DONE" = 1 ] || [ -n "$PERIOD" ]; }; then die "--done · --period 는 list 에만 씁니다"; fi
-if [ "$YES" = 1 ] && [ "$CMD" != assign ] && [ "$CMD" != milestone ] && [ "$CMD" != tool-done ]; then die "--yes 는 assign · milestone · tool-done 에만 씁니다"; fi
+if [ "$YES" = 1 ] && [ "$CMD" != assign ] && [ "$CMD" != milestone ] && [ "$CMD" != tool-done ] && [ "$CMD" != scope ]; then die "--yes 는 assign · milestone · tool-done · scope 에만 씁니다"; fi
+if [ "$CMD" != scope ] && [ -n "$BODYF$REASON" ]; then die "--body-file · --reason 은 scope 에만 씁니다"; fi
 if [ -n "$TAG" ] && [ "$SUB" != close ]; then die "--tag 는 milestone close 에만 씁니다"; fi
 if [ -n "$WEEKDAY" ] && [ "$SUB" != create ] && [ "$SUB" != add ]; then die "--weekday 는 milestone create · add 에만 씁니다"; fi
 SCOPE=""
@@ -72,6 +77,8 @@ case "$CMD" in
   members) [ "${#ARGS[@]}" -le 1 ] || die "인자가 너무 많습니다" ;;
   status) for n in "${ARGS[@]}"; do [[ "${n#\#}" =~ ^[0-9]+$ ]] || die "status 인자는 이슈 번호: $n"; done ;;
   tool-done) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "tool-done <번호> [--yes] 형식으로 적으세요" ;;
+  scope) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] && [ -n "$BODYF" ] || die "scope <번호> --body-file <파일> [--reason \"사유\"] [--yes] 형식으로 적으세요"
+         [ -s "$BODYF" ] || die "본문 파일이 없거나 비어 있습니다: $BODYF" ;;
   overlap) [ "${#ARGS[@]}" -ge 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "overlap <번호> [파일…] 형식으로 적으세요" ;;
 esac
 
@@ -538,6 +545,45 @@ assign)
   msg="담당자 변경: $oldv → $newv"
   gh_ api "repos/$REPO/issues/$NUM/comments" -f "body=$msg" >/dev/null || echo "주의: 이슈 댓글 실패 — 직접 남길 것: $msg" >&2
   echo "#$NUM $msg"
+  ;;
+
+scope)
+  # 범위 변경 (#381 · 지침 9장 · 3.16) — 본문 수정 · 댓글 · 이슈 세션에 보낼 메시지 한 건
+  NUM="${ARGS[0]#\#}"
+  row="$(fetch_one "$NUM")" || exit 2
+  can_change "$row" || deny "담당자 · 생성자 · 릴리스 담당만 변경할 수 있음 — #$NUM · 요청자 $ME($ROLE)"
+  [ "$(col "$row" 2)" = open ] || echo "주의: #$NUM 은 닫힌 이슈입니다" >&2
+  old="$(body_fetch "$NUM")" || conn "이슈 #$NUM 본문을 읽지 못했습니다"
+  new="$(cat "$BODYF")"
+  [ "$(body_hash "$old")" != "$(body_hash "$new")" ] || { echo "변경 없음 — #$NUM 본문이 파일과 같음"; exit 0; }
+  # 「## 」 절 단위 비교 — 바뀐 절 목록($TMP/changed) · 이전 내용($TMP/prev)
+  printf '%s\n' "$old" | tr -d '\r' > "$TMP/old.md"; printf '%s\n' "$new" | tr -d '\r' > "$TMP/new.md"
+  awk -v ch="$TMP/changed" -v pv="$TMP/prev" '
+    FNR == 1 { file++; h = "(머리말)" }
+    /^## / { h = substr($0, 4) }
+    { if (!(h in seen)) { seen[h] = 1; order[++n] = h } if ($0 !~ /^[[:space:]]*$/) { if (file == 1) { a[h] = a[h] $0 "\n"; ina[h] = 1 } else { b[h] = b[h] $0 "\n"; inb[h] = 1 } } }
+    END { for (i = 1; i <= n; i++) { h = order[i]; if (a[h] == b[h]) continue
+        kind = !ina[h] ? "추가" : (!inb[h] ? "삭제" : "수정"); print h " (" kind ")" > ch
+        if (ina[h]) { c = split(a[h], l, "\n"); for (j = 1; j < c && j <= 40; j++) print l[j] > pv; if (c - 1 > 40) print "(…이하 생략)" > pv; print "" > pv } } }' "$TMP/old.md" "$TMP/new.md"
+  : >> "$TMP/changed"; : >> "$TMP/prev"
+  sects="$(tr '\n' ',' < "$TMP/changed" | sed 's/,$//; s/,/ · /g')"; sects="${sects:-빈 줄 · 순서만}"
+  why="${REASON:-(사유를 적지 않음)}"
+  echo "[범위 변경 미리보기] #$NUM $(col "$row" 12)"
+  echo "  사유: $why"
+  echo "  바뀐 절: $sects"
+  if [ "$YES" = 0 ]; then echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; fi
+  gh_ issue edit "$NUM" --body-file "$BODYF" >/dev/null || conn "이슈 #$NUM 본문을 바꾸지 못했습니다"
+  { printf '%s 범위 변경\n\n- 사유: %s\n- 바뀐 절: %s\n' "$(kst +%F)" "$why" "$sects"
+    if grep -q . "$TMP/prev"; then printf '\n이전 내용:\n\n~~~~\n'; cat "$TMP/prev"; printf '~~~~\n'; fi; } > "$TMP/comment.md"
+  gh_ api "repos/$REPO/issues/$NUM/comments" -f "body=$(cat "$TMP/comment.md")" >/dev/null || echo "주의: 이슈 댓글 실패 — 본문은 바뀜 · 「범위 변경」 댓글을 직접 남길 것" >&2
+  echo "#$NUM 본문 수정 · 「범위 변경」 댓글"
+  echo
+  echo "이슈 세션에 보낼 메시지 (#$NUM — 이 한 건만 그대로 세션 간 메시지로 · 이 스크립트는 보내지 않음):"
+  echo "------------------------------------------------------------"
+  echo "#$NUM 범위 변경 — 이슈 본문이 바뀜 (바뀐 절: $sects)"
+  echo "사유: $why"
+  echo "하던 일을 멈추고 gh issue view $NUM 으로 본문을 다시 읽어 맞춘 뒤 bash scripts/start.sh ack $NUM 를 실행하고 이어서 한다. 앞서 받은 범위 지시와 다르면 지금 본문이 우선이다(지시된 단계는 그대로). ack 전에는 pr.sh 가 멈춘다."
+  echo "------------------------------------------------------------"
   ;;
 
 overlap)

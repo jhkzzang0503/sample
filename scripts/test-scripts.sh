@@ -20,9 +20,9 @@
 #            approve --merge 뒤 「다음:」 안내 — qa: QAS 릴리스(요청 시) · next prod-pr / prod: PROD 릴리스(요청 시) · 배포 완료 처리 · next close (#292)
 #            prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
 #   wiki     gh_wiki_url — origin(https · ssh · .git 없음)에서 <주소>.wiki.git 만들기 · origin 없으면 실패
-#   issues   issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap · status 상황판(#290) (가짜 gh)
+#   issues   issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap · scope 범위 변경(#381) · status 상황판(#290) (가짜 gh)
 #   conflict conflict-merge.sh · pr.sh 사전 충돌 확인 · rerere (실제 git)
-#   handoff  start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208) · 작업지시서 원문 · 인계 블록 하나만 (#229) · 메시지용 재전송 지시문 · 첫 응답 확인 · 창 잠금 · 이미 있음 → open --new 안내 · 묶음 시험 안내 (#254) · start.sh next 단계별 지시 — 3 · 4장 갱신 · 메시지 · 같은 단계 두 번 · 모르는 단계 · 작업지시서 없음 · 제목 못 찾음 (#292)
+#   handoff  이슈 본문 해시 · pr.sh 본문 바뀜 멈춤 · start.sh ack (#381) · start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208) · 작업지시서 원문 · 인계 블록 하나만 (#229) · 메시지용 재전송 지시문 · 첫 응답 확인 · 창 잠금 · 이미 있음 → open --new 안내 · 묶음 시험 안내 (#254) · start.sh next 단계별 지시 — 3 · 4장 갱신 · 메시지 · 같은 단계 두 번 · 모르는 단계 · 작업지시서 없음 · 제목 못 찾음 (#292)
 #   thread   thread.sh — plan-check(겹침 · 공유 파일 · 3개 초과 · 모듈 빌드 · 머지 순서표 · 마이그레이션 번호 · --others) · start · verify · commit · status · clean · 충돌 모드 (실제 git · 임시 레포) (#218)
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
 set -uo pipefail
@@ -597,6 +597,10 @@ page() {   # page <파일> <경로> — per_page · page 로 잘라 줌
   [ -n "$pp" ] && [ -n "$pg" ] || { cat "$1"; return; }
   sed -n "$(( (pg-1)*pp+1 )),$(( pg*pp ))p" "$1"
 }
+case "$1 $2" in
+  "issue view") cat "$D/body-$3.md"; exit ;;
+  "issue edit") cp "$5" "$D/body-$3.md"; echo "EDIT $3" >> "$D/log"; exit 0 ;;
+esac
 p="$2"; [ "$1" = api ] || { case "$*" in "auth status") exit 0 ;; esac; echo "가짜 gh: 모르는 호출 $*" >&2; exit 1; }
 case "$2" in -X) m="$3"; p="$4" ;; *) m=GET; for a in "$@"; do [ "$a" = -f ] && m=POST; done ;; esac
 case "$m $p" in
@@ -874,6 +878,18 @@ y
     check "원격 브랜치를 읽지 못하면 — 정리하지 않고 건너뜀 (종료 0)" 0 "원격 브랜치를 읽지 못함" "" -- env STUB_REFS_FAIL=1 $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
     [ -d "$AX/10" ] && ok "원격 조회 실패 — 아무것도 지우지 않음" || bad "조회 실패인데 지움"
     else skip 4; fi
+    # ---- 범위 변경 한 번에 (#381) ----
+    printf '## 목적\n가\n\n## 범위\n- 옛 범위\n' > "$stub/body-2.md"
+    printf '## 목적\n가\n\n## 범위\n- 새 범위\n\n## 하지 않는 것\n- 다\n' > "$W/issues/new.md"
+    : > "$stub/log"
+    check "scope — 미리보기(종료 4) · 바뀐 절" 4 "바뀐 절: 범위 (수정) · 하지 않는 것 (추가)" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --reason "범위 정정"
+    [ ! -s "$stub/log" ] && ok "scope 미리보기 — GitHub 을 바꾸지 않음" || bad "scope 미리보기인데 기록" "$(cat "$stub/log")"
+    check "scope — 조회 범위 밖 계정은 거부" 3 "담당자 · 생성자 · 릴리스 담당만" "" -- env STUB_ME=dev3 $I scope 2 --body-file "$W/issues/new.md" --yes
+    check "scope --yes — 본문 수정 · 댓글 · 보낼 메시지" 0 "이슈 세션에 보낼 메시지 (#2" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --reason "범위 정정" --yes
+    printf '%s' "$OUT" | grep -qF "bash scripts/start.sh ack 2" && ok "scope 메시지에 ack 안내" || bad "ack 안내 없음" "$OUT"
+    cmp -s "$W/issues/new.md" "$stub/body-2.md" && grep -q '^COMMENT 2 .* 범위 변경' "$stub/log" && grep -qF -- "- 사유: 범위 정정" "$stub/log" && grep -qF -- "- 옛 범위" "$stub/log" && ok "본문 교체 · 「범위 변경」 댓글(사유 · 이전 내용)" || bad "본문 · 댓글 이상" "$(cat "$stub/log")"
+    check "scope — 같은 본문이면 변경 없음" 0 "변경 없음" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --yes
+    : > "$stub/log"
     # ---- 페이지 처리 (per_page 를 작게) ----
     : > "$stub/pages"
     check "per_page=2 — (회귀 #204) 이슈가 여러 페이지여도 모두 읽음 (전체 이슈)" 0 "[전체 이슈]" "" -- env ISSUES_PER_PAGE=2 STUB_PERM=maintain STUB_ME=rel $I list all --done
@@ -1110,6 +1126,26 @@ FAKE
     grep -qF "## 인계 블록 (자동 생성" "$W/handoff/wt/handoff-5.md" && ok "작업지시서에도 같은 인계 블록" || bad "작업지시서에 인계 블록 없음"
     grep -qF "## 이슈 본문 (원문" "$W/handoff/wt/handoff-5.md" && bad "작업지시서에 본문 원문이 중복됨" || ok "작업지시서에는 본문 원문을 넣지 않음(정본은 이슈)"
     grep -qF "## 6. 병렬 후보 · 이슈 머지 순서" "$W/handoff/wt/handoff-5.md" && grep -qF "<!-- thread-state:begin -->" "$W/handoff/wt/handoff-5.md" && ok "작업지시서에 6장(병렬 후보 · 머지 순서표) · 7장(스레드 상태) 틀 (#218)" || bad "작업지시서에 6 · 7장 틀 없음"
+    # 본문 해시 (#381) — 첫 지시에 넣은 본문을 기록 · pr.sh 가 PR 전에 비교 · ack 로 갱신
+    local BH PR381="bash scripts/pr.sh issue/5-validate 5 qa"
+    BH="$(git rev-parse --path-format=absolute --git-common-dir)/issue-body/5"
+    cp "$stub/body.md" "$W/handoff/body.orig"
+    [ -s "$BH" ] && ok "(정상 #381) start — 본문 해시를 git 공용 폴더에 기록" || bad "(#381) 해시 기록 없음"
+    echo "// five" >> "$W/handoff/wt/5/backend/src/main/java/A.java"; git -C "$W/handoff/wt/5" commit -qam "#5 five" && git -C "$W/handoff/wt/5" push -q origin issue/5-validate 2>/dev/null
+    git fetch -q origin 2>/dev/null
+    check "(정상 #381) 본문 그대로 — pr.sh 는 지금과 같음" 0 "[--dry-run] PR:" "이슈 본문" -- $PR381 --dry-run
+    echo "- 범위 추가" >> "$stub/body.md"
+    check "(정상 #381) 본문이 바뀜 — PR 을 만들기 전에 멈춤" 1 "이슈 본문이 바뀜" "가짜 gh: 모르는 호출" -- $PR381
+    check "(정상 #381) next — 바뀐 본문의 기준은 덮지 않고 메시지에 안내" 0 "start.sh ack 5" "" -- bash scripts/start.sh next 5 dev
+    check "(#381) next 뒤에도 pr.sh 는 멈춤" 1 "이슈 본문이 바뀜" "" -- $PR381 --dry-run
+    check "(정상 #381) ack — 지금 본문을 보여 주고 기준 갱신" 0 "- 범위 추가" "" -- bash scripts/start.sh ack 5
+    check "(정상 #381) 기준 갱신 뒤 pr.sh 진행" 0 "[--dry-run] PR:" "이슈 본문" -- $PR381 --dry-run
+    touch "$stub/failbody"
+    check "(예외 #381) 본문 조회 실패 — 확인하지 못함 경고 후 진행" 0 "본문을 확인하지 못함" "" -- $PR381 --dry-run
+    check "(예외 #381) ack — 조회 실패면 기준을 바꾸지 않음" 2 "기준을 바꾸지 않음" "" -- bash scripts/start.sh ack 5
+    rm -f "$stub/failbody" "$BH"
+    check "(예외 #381) 해시 기록이 없는 작업 폴더 — 경고만 하고 진행" 0 "본문 기록이 없어" "" -- $PR381 --dry-run
+    cp "$W/handoff/body.orig" "$stub/body.md"
     # next — 단계별 지시 (#292) · 작업지시서 3 · 4장 고정 문구 + 이슈 세션에 보낼 메시지
     local HF5="$W/handoff/wt/handoff-5.md" NA
     check "next dev — (정상 #292) 3 · 4장이 바뀌고 메시지가 나옴" 0 "#5 이슈 세션 지시 — dev 반영" "" -- bash scripts/start.sh next 5 dev

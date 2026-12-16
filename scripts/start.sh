@@ -15,6 +15,9 @@
 #                   단계: plan-ok(계획 승인 → 수정 · 커밋 · push) · dev(dev PR · dev 머지 · qa PR) · prod-pr(qa 머지 뒤 prod PR 올리기)
 #                         · rework(재작업) · close(prod 머지 뒤 마무리 · 세션 닫기)
 #                   작업지시서가 없거나 3 · 4장 제목을 못 찾으면 바꾸지 않고 멈춤 · 같은 단계를 두 번 하면 같은 결과
+#   bash scripts/start.sh ack <번호>    이슈 본문을 다시 읽었음을 기록 — 지금 본문을 출력하고 그 해시를 기준으로 삼는다 (#381 · pr.sh 가 본문 바뀜으로 멈췄을 때)
+#                   본문 해시는 start · open --new 때 첫 지시에 넣은 본문으로, next 는 기록이 없을 때만 남긴다(바뀌었으면 기준은 그대로 두고 메시지에 안내).
+#                   기록 위치: <git 공용 폴더>/issue-body/<번호> (git 에 올라가지 않음)
 #   --note "결정"   next 에 사람 · 원래 세션의 결정을 한 줄로 덧붙임 (없어도 동작) — 있으면 이슈 댓글로도 남김 「원래 세션 결정 (날짜 · 단계): …」
 #                   (#306 · 같은 note 를 두 번 주면 댓글도 두 번 · 댓글 실패는 경고만 하고 3 · 4장 갱신 · 메시지 출력은 계속 · --note 없으면 댓글 없음)
 #   --assignee <로그인|none>  new 의 담당자(필수 · 지침 3.1) — 레포 멤버(담당 가능자)만 · 담당 없이는 none(「미지정」)
@@ -37,7 +40,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; }
 
 N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM=""
 while [ $# -gt 0 ]; do
@@ -65,6 +68,9 @@ if [ "$N" = next ]; then
   NOTE="$(printf '%s' "$NOTE" | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//')"
   [ "${#NOTE}" -le 400 ] || die "--note 는 400자 이하로 (지금 ${#NOTE}자)"
   MODE=next; N="$SLUG"
+elif [ "$N" = ack ]; then
+  [[ "$SLUG" =~ ^[0-9]+$ ]] || die "ack 뒤에 이슈 번호를 적으세요: ${SLUG:-없음}"
+  MODE=ack; N="$SLUG"
 elif [ "$N" = open ]; then
   [[ "$SLUG" =~ ^[0-9]+$ ]] || die "open 뒤에 이슈 번호를 적으세요: ${SLUG:-없음}"
   MODE=open; N="$SLUG"
@@ -221,6 +227,8 @@ first_body() {
   echo "- 지침 기준: prod $(git -C "$MAIN" rev-parse --short=7 origin/prod 2>/dev/null || echo '확인하지 못함') · 읽을 파일: $(read_files)"
   echo "$3"
   echo; handoff_block "$2" "${B:-issue/$2-…}"; echo; print_issue_body "$2"; echo
+  # 첫 지시에 넣은 본문이 이 세션이 읽는 본문 — 해시를 기록한다 (#381 · pr.sh 가 비교)
+  if [ "$DRY" = 0 ] && [ -n "$ISSUE_BODY" ]; then body_hash_save "$2" "$ISSUE_BODY" || echo "주의: 이슈 본문 기록 실패" >&2; fi
   print_handoff ""
   echo "원래 세션 ID: $FROMV"
   echo "질문 · 확인 요청 · 결과 보고는 사람에게 묻지 말고 원래 세션으로 보낼 것 · 결정 단계 확인도 원래 세션에게서 받는다 — 보고의 「사람이 할 일」 자리는 「원래 세션의 지시 대기」 (AGENTS 12 · 지침 3.16-4 「소통 규칙」 · 「원래 세션의 확인」)."
@@ -304,6 +312,17 @@ EOF
   echo "작업지시서: $(winpath "$HF")"
 }
 
+# ---- ack — 이슈 본문을 다시 읽었음을 기록 (#381) ----
+if [ "$MODE" = ack ]; then
+  gh_ready || die "GitHub 를 쓸 수 없어 본문을 읽지 못했습니다 — 기준을 바꾸지 않음"
+  cur="$(body_fetch "$N")" || die "이슈 #$N 본문을 읽지 못했습니다 — 기준을 바꾸지 않음"
+  echo "## 이슈 본문 (지금 · 이슈 #$N)"; printf '%s\n' "$cur"; echo
+  if [ "$DRY" = 1 ]; then echo "[--dry-run] 기준을 바꾸지 않음"; exit 0; fi
+  body_hash_save "$N" "$cur" || die "기준을 기록하지 못했습니다"
+  echo "#$N 본문 기준 갱신 — 위 본문에 맞춘 뒤 pr.sh 를 다시 실행하세요"
+  exit 0
+fi
+
 # ---- next — 단계별 지시 (#292) : 작업지시서 3 · 4장을 고정 문구로 바꿔 쓰고 이슈 세션에 보낼 메시지를 출력 ----
 # 고정 문구는 지침 3.16-3 「지시된 단계」와 맞춘다. 파일 · 제목이 이상하면 아무것도 바꾸지 않는다. 시각 · 난수 없음 → 같은 단계 두 번이면 같은 결과.
 if [ "$MODE" = next ]; then
@@ -371,6 +390,14 @@ $CLOSE3" ;;
       if ($0 ~ /^## 4\. 다음 할 일/) { print; print ENVIRON["S4"]; print ""; skip = 1; next } }
     !skip { print }' "$HF" > "$TMPHF" && [ -s "$TMPHF" ] && mv -f "$TMPHF" "$HF" || { rm -f "$TMPHF"; die "작업지시서를 바꾸지 못했습니다: $(winpath "$HF")"; }
   echo "작업지시서 3 · 4장 갱신: $(winpath "$HF") (단계 $STEP)"
+  # 본문 기록 (#381) — 기록이 없으면 남기고, 바뀌었으면 기준을 덮지 않는다(이슈 세션이 읽었다는 확인은 ack 로만)
+  BODYNOTE=""
+  if gh_ready && cur="$(body_fetch "$N")" && [ -n "$cur" ]; then
+    if [ ! -f "$(body_hash_file "$N")" ]; then body_hash_save "$N" "$cur" || echo "주의: 이슈 본문 기록 실패" >&2
+    elif [ "$(body_hash "$cur")" != "$(cat "$(body_hash_file "$N")")" ]; then
+      BODYNOTE="주의: 이슈 #$N 본문이 바뀜 — 먼저 gh issue view $N 으로 다시 읽고 맞춘 뒤 bash scripts/start.sh ack $N (안 하면 pr.sh 가 멈춤)."
+    fi
+  fi
   if [ -n "$NOTE" ]; then
     if gh_ready && gh_ issue comment "$N" --body "원래 세션 결정 ($(date +%F) · $STEP): $NOTE" >/dev/null 2>&1; then echo "이슈 #$N 댓글 남김 (원래 세션 결정 · $STEP)"
     else echo "주의: 이슈 #$N 댓글을 남기지 못했습니다 — 3 · 4장 갱신 · 메시지는 그대로 진행합니다. 결정은 직접 이슈 댓글로 남기세요" >&2; fi
@@ -379,6 +406,7 @@ $CLOSE3" ;;
   echo "이슈 세션에 보낼 메시지 (#$N · $T — 그대로 세션 간 메시지로 · 이 스크립트는 보내지 않음):"
   echo "------------------------------------------------------------"
   echo "#$N 이슈 세션 지시 — $T"
+  [ -z "$BODYNOTE" ] || echo "$BODYNOTE"
   echo "아래 3장 · 4장이 이번 단계의 지시다. 4장 밖의 일은 하지 말고, 질문 · 보고는 원래 세션($FROMV)으로."
   echo
   echo "## 3. 현재 상태"; printf '%s\n' "$S3"; echo

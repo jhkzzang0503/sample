@@ -307,3 +307,22 @@ HOOK
   git -C "$dir" config extensions.worktreeConfig true 2>/dev/null || return 1
   git -C "$dir" config --worktree core.hooksPath "$hd" 2>/dev/null || return 1
 }
+
+# ---------------------------------------------------------------- 이슈 본문 해시 (#381)
+# 이슈 세션이 읽은 본문(댓글 제외)의 해시를 레포의 git 공용 폴더에 둔다 — git 에 올라가지 않고, 작업 폴더 · 원래 레포 폴더 어디서 pr.sh 를 돌려도 같은 값.
+#   body_hash_file <번호>            기록 파일 경로
+#   body_hash <본문>                 해시 (줄 끝 CR · 끝 빈 줄은 무시)
+#   body_hash_save <번호> <본문>     기록
+#   body_fetch <번호>                지금 본문 (조회 실패 1)
+#   body_check <번호>                0 그대로 · 기록 없음 · 조회 실패(둘 다 경고만) · 1 바뀜
+body_hash_file() { printf '%s/issue-body/%s' "$(git rev-parse --path-format=absolute --git-common-dir)" "$1"; }
+body_hash() { printf '%s' "$(printf '%s' "$1" | tr -d '\r')" | git hash-object --stdin; }
+body_hash_save() { local f; f="$(body_hash_file "$1")"; mkdir -p "$(dirname "$f")" && body_hash "$2" > "$f"; }
+body_fetch() { gh_ issue view "$1" --json body --jq '.body // ""' 2>/dev/null; }
+body_check() {
+  local n="$1" f cur
+  f="$(body_hash_file "$n")"
+  if [ ! -f "$f" ]; then echo "주의: #$n 이슈 본문 기록이 없어 본문이 바뀌었는지 보지 않고 진행 (이 기능 전에 연 작업 폴더 등 — bash scripts/start.sh ack $n 으로 기록)" >&2; return 0; fi
+  if ! cur="$(body_fetch "$n")"; then echo "주의: #$n 이슈 본문을 확인하지 못함 — 바뀌었는지 모른 채 진행" >&2; return 0; fi
+  [ "$(body_hash "$cur")" = "$(cat "$f")" ]
+}
