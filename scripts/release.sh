@@ -58,7 +58,7 @@ case "$KIND" in QAS) BR=qa; ENV=qas; PREVWORD="직전 검수" ;; PROD) BR=prod; 
 git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
 lasttag() { git ls-remote --tags --refs origin "refs/tags/$1-*" | sed 's#.*refs/tags/##' | grep -E "^$1-[0-9]{8}-[0-9]{2}$" | sort | tail -1; }
 fetchtag() { [ -z "$1" ] || git fetch --quiet origin "refs/tags/$1:refs/tags/$1" 2>/dev/null || git rev-parse --verify --quiet "refs/tags/$1" >/dev/null || die "태그 $1 를 가져오지 못했습니다"; }
-issues() { git log --no-merges --format=%s "$1" | grep -oE '^#[0-9]+' | tr -d '#' | sort -nu | tr '\n' ' ' | sed 's/ $//'; }
+issues() { git log --no-merges --format=%s "$@" | grep -oE '^#[0-9]+' | tr -d '#' | sort -nu | tr '\n' ' ' | sed 's/ $//'; }
 PREV="$(lasttag "$KIND")"; fetchtag "$PREV"
 
 # 빌드 로그에서 오류가 난 소스 파일을 찾아, 그 파일을 바꾼 이슈 번호(커밋 제목의 #번호)를 보여 준다 (범위: 직전 태그 이후)
@@ -85,6 +85,10 @@ if [ "$KIND" = QAS ]; then
   fi
   INC="$(issues origin/prod..origin/qa)"
   [ -n "$INC" ] || die "qa 에 prod 에 없는 이슈가 없습니다" 1
+  # 표시용 (#476) — 직전 QAS 에 없는 커밋이 있는 이슈 = 이번 신규(재작업 포함) · 나머지 = 이전부터 qa 에만 있음. 포함 · 판정은 그대로 INC
+  FRESH="$(issues origin/prod..origin/qa ${PREV:+"^$PREV"})"
+  NEW="" OLD=""
+  for x in $INC; do case " $FRESH " in *" $x "*) NEW="$NEW${NEW:+ }$x" ;; *) OLD="$OLD${OLD:+ }$x" ;; esac; done
 else
   LASTQ="$(lasttag QAS)"; [ -n "$LASTQ" ] || die "원격에 QAS- 태그가 없습니다 — 검수 릴리스 먼저" 1
   fetchtag "$LASTQ"
@@ -111,14 +115,26 @@ else
   # 직전 운영 이후 prod 에 들어온 이슈 = 범위와 같아야 한다
   INPROD="$(issues "${PREV:+$PREV..}origin/prod")"
   # AI 도구 변경(#327 · 지침 3.4-7)은 릴리스 없이 prod 에 들어가므로 범위 밖으로 보지 않는다 — Release 기록에 따로 적는다
-  TOOLRL=""
+  TOOLRL="" OUTSIDE=""
   for x in $INPROD; do case " ${NUMS[*]} " in *" $x "*) ;; *)
-    if issue_tool_only_in_prod "$x" "${PREV:-}"; then TOOLRL="$TOOLRL${TOOLRL:+ }#$x"; else die "prod 에 범위 밖 이슈 #$x 가 머지돼 있습니다 (직전 운영 ${PREV:-없음} 이후) — 범위를 다시 지정하거나 보고" 1; fi ;; esac; done
+    if issue_tool_only_in_prod "$x" "${PREV:-}"; then TOOLRL="$TOOLRL${TOOLRL:+ }#$x"; else OUTSIDE="$OUTSIDE${OUTSIDE:+ }$x"; fi ;; esac; done
   [ -z "$TOOLRL" ] || echo "AI 도구 변경 · 릴리스 없이 반영: $TOOLRL (범위 밖으로 보지 않음)"
   for n in "${NUMS[@]}"; do case " $INPROD " in *" $n "*) ;; *) die "#$n 은 직전 운영 $PREV 에 이미 들어 있습니다 — 범위 확인" 1 ;; esac; done
+  if [ -n "$OUTSIDE" ]; then   # 범위 밖을 모두 모아 다시 실행할 명령과 함께 멈춤 (#476)
+    printf '다시 실행: bash scripts/release.sh PROD %s %s %s%s\n' "${NUMS[*]}" "$OUTSIDE" "$DAY" "$([ "$DRY" = 1 ] && echo ' --dry-run')" >&2
+    echo "  (범위에 넣은 이슈도 같은 확인을 거침 — prod PR 머지 · 최신 검수 포함)" >&2
+    die "prod 에 범위 밖 이슈 $(printf '#%s ' $OUTSIDE)가 머지돼 있습니다 (직전 운영 ${PREV:-없음} 이후) — 범위를 다시 지정하거나 보고" 1
+  fi
   INC="${NUMS[*]}"
 fi
-echo "[$KIND] 기준 origin/$BR · $PREVWORD ${PREV:-없음} · 포함: $(printf '#%s ' $INC)"
+nums() { [ -n "$*" ] && printf '#%s ' "$@" || echo 없음; }
+if [ "$KIND" = QAS ]; then
+  echo "[$KIND] 기준 origin/$BR · $PREVWORD ${PREV:-없음}"
+  echo "  이번 신규: $(nums $NEW)"
+  echo "  qa 에만 있음(이전부터): $(nums $OLD)"
+else
+  echo "[$KIND] 기준 origin/$BR · $PREVWORD ${PREV:-없음} · 포함: $(nums $INC)"
+fi
 
 if [ "$DRY" = 1 ]; then
   if [ "$KIND" = PROD ]; then
@@ -156,11 +172,14 @@ if ! BUILD_ENV="$ENV" BUILD_LABEL="$PLAN" bash "$HERE/build.sh" "$COMMIT" > "$TM
 fi
 
 # ---- 4. 태그 (빌드한 커밋 그대로 · 그사이 qa · prod 가 움직였으면 태그하지 않음) ----
+declare -A ITEM=()
 INCLINE=""
 for n in $INC; do
   t="$(gh_ issue view "$n" --json title --jq .title 2>/dev/null)" || t=""
-  INCLINE="$INCLINE${INCLINE:+, }#$n${t:+ $t}${PRNO[$n]:+ (PR #${PRNO[$n]})}"
+  ITEM[$n]="#$n${t:+ $t}${PRNO[$n]:+ (PR #${PRNO[$n]})}"
+  INCLINE="$INCLINE${INCLINE:+, }${ITEM[$n]}"
 done
+items() { local n out=""; for n in "$@"; do out="$out${out:+, }${ITEM[$n]}"; done; echo "${out:-없음}"; }
 printf '%s\n\n포함: %s\n' "$KIND 릴리스 ($DAY)" "$INCLINE" > "$TMP/tagmsg.txt"
 bash "$HERE/next-tag.sh" "$KIND" "$DAY" --create --commit "$COMMIT" -F "$TMP/tagmsg.txt" --push | tee "$TMP/tag.txt"; rc="${PIPESTATUS[0]}"
 [ "$rc" = 0 ] || die "태그 생성 · push 실패 (종료 코드 $rc) — 빌드는 끝남" 1
@@ -181,7 +200,10 @@ else CHG="  - (원격 첫 $KIND 태그)"; fi
 {
   echo "## $TAG"
   echo "- 기준: $BR @ $SHA8 · $PREVWORD ${PREV:-없음}"
-  echo "- 포함: $INCLINE"
+  if [ "$KIND" = QAS ]; then
+    echo "- 이번 신규: $(items $NEW)"
+    echo "- qa 에만 있음(이전부터): $(items $OLD)"
+  else echo "- 포함: $INCLINE"; fi
   [ "$KIND" = PROD ] && echo "- 빠짐:${LEFT:- 없음}"
   [ "$KIND" = PROD ] && [ -n "${TOOLRL:-}" ] && echo "- AI 도구 변경 · 릴리스 없이 반영: $TOOLRL"
   echo "- 혼입 검사: 통과 · 보안 검사: 통과 · 빌드: 성공"
