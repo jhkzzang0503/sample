@@ -28,10 +28,11 @@ bundles() {   # tests/ 의 묶음 이름 — 「묶음순서」 작은 것부터
 }
 BUNDLES="$(bundles | tr '\n' ' ')"
 case "$WHAT" in
-  -h|--help)
-    awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0"
-    echo; echo "묶음:"
-    for b in $BUNDLES; do printf '  %s\n' "$b"; sed -n 's/^# 설명: /      /p' "$HERE/tests/$b.sh"; done
+  -h|--help)   # awk 한 번으로 출력 — 여러 번 나눠 쓰면 파이프가 먼저 닫힐 때(| head) Git Bash 에서 멈춤
+    FILES=("$0"); for b in $BUNDLES; do FILES+=("$HERE/tests/$b.sh"); done
+    awk 'FNR == 1 { n++; if (n == 2) print "\n묶음:"; if (n > 1) { b = FILENAME; sub(/.*\//, "", b); sub(/\.sh$/, "", b); print "  " b }; head = 1; next }
+      n == 1 { if (!/^#/) head = 0; if (head) { sub(/^# ?/, ""); print }; next }
+      sub(/^# 설명: /, "      ")' "${FILES[@]}"
     exit 0 ;;
   all) ;;
   *[[:space:]]*) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;;
