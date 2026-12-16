@@ -470,7 +470,7 @@ verify)
   echo "[스레드 검사 · $MODE] 이슈 #$N · $(g branch --show-current) — 스레드가 모두 보고한 뒤에 실행 (진행 중이면 쓰는 중인 파일이 보임)"
   do_verify; print_verify; record_state
   echo
-  if [ "$VF" = 0 ]; then echo "스레드 검사: 통과 — $([ "$MODE" = conflict ] && echo '다음: 그 세션이 git add · 머지 커밋 · 빌드 · 테스트를 한 번에' || echo '다음: 이슈 세션이 스레드별로 commit · 전체 빌드 · 관련 테스트')"; exit 0
+  if [ "$VF" = 0 ]; then echo "스레드 검사: 통과 — $([ "$MODE" = conflict ] && echo '다음: 그 세션이 git add · 머지 커밋 · 빌드 · 테스트를 한 번에' || echo '다음: 이슈 세션이 스레드별로 commit · 컴파일 · 고친 부분 관련 테스트(전체 빌드는 하지 않음)')"; exit 0
   else echo "스레드 검사: 실패 (${VF}건) — 되돌리지 말고 원래 세션에 위 목록을 보고 · 병렬 중단 판단은 원래 세션과"; exit 1; fi ;;
 
 commit)
