@@ -66,7 +66,7 @@ note_scc() { case " $SCC_LIST " in *" $1 "*) ;; *) SCC_LIST="$SCC_LIST $1" ;; es
 #   ci   : 대소문자 무시 (정규식은 소문자로 적는다)
 #   hide : 줄 내용을 출력하지 않는다 (비밀값)
 scan() {
-  local level="$1" scc="$2" title="$3" fre="$4" xre="$5" lre="$6" nre="${7:-}" ci="${8:-}" hide="${9:-}" hits n
+  local level="$1" scc="$2" title="$3" fre="$4" xre="$5" lre="$6" nre="${7:-}" ci="${8:-}" hide="${9:-}" hits
   # 정규식은 환경 변수로 넘긴다 (awk -v 는 \. \$ 같은 역슬래시를 풀어 버림)
   hits="$(FRE="$fre" XRE="$xre" LRE="$lre" NRE="$nre" CI="$ci" SELFRE="$SELF" awk -F'\t' '
     BEGIN { fre = ENVIRON["FRE"]; xre = ENVIRON["XRE"]; lre = ENVIRON["LRE"]; nre = ENVIRON["NRE"]; ci = ENVIRON["CI"]; self = ENVIRON["SELFRE"] }
@@ -76,6 +76,12 @@ scan() {
     xre != "" && f ~ xre { next }
     s ~ lre && (nre == "" || s !~ nre) { print f "\t" $2 "\t" t }
   ' "$ADDED")"
+  report "$level" "$scc" "$title" "$hits" "$hide"
+}
+
+# report <실패|확인> <SCC> <제목> <걸린 줄(파일<TAB>줄<TAB>내용)> [hide]
+report() {
+  local level="$1" scc="$2" title="$3" hits="$4" hide="${5:-}" n
   [ -n "$hits" ] || return 0
   n="$(printf '%s\n' "$hits" | wc -l | tr -d ' ')"
   if [ "$level" = 실패 ]; then NFAIL=$((NFAIL + n)); printf '  ✗ [실패] %s %s — %s건\n' "$scc" "$title" "$n"
@@ -90,11 +96,35 @@ scan() {
 echo "[보안 검사] $REF · 기준 $BASE · 추가된 줄 $(wc -l < "$ADDED" | tr -d ' ')줄"
 
 # ---- 실패 ----
-# SEC-010 비밀값: 따옴표 안 값 · 설정 기본값 · 키 · 토큰 형식
+# SEC-010 비밀값 — 한 줄이 아래 중 하나라도 맞으면 1건
+#   ① 따옴표 안 값 · 설정 기본값 · 키 · 토큰 형식 (같은 줄에 sample 등 자리표시 낱말이 있으면 제외)
+#   ② GitHub 토큰 형식 — 모든 파일. 형식이 정해져 있어 줄의 낱말로 제외하지 않는다 (x 만 채운 자리표시는 제외)
+#   ③ yml · properties 의 따옴표 없는 값 · ${이름:기본값} 의 기본값 — 키가 password 등으로 끝날 때. 값 전체가 자리표시면 제외
+QUOTED='(password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)["'"'"']?[ \t]*[:=][ \t]*["'"'"'][^"'"'"' \t$<{]{6,}["'"'"']|(password|passwd|secret|token)[a-z_.-]*[ \t]*:[ \t]*\$\{[a-z0-9_.]+:[^}]{4,}\}|-----begin [a-z ]*private key-----|akia[0-9a-z]{16}|glpat-[0-9a-z_-]{20}|_authtoken=[^$ \t]'
+QUOTED_SKIP='(example|sample|dummy|changeme|placeholder|<[^>]*>|\$\{[a-z0-9_.]+\}|\*\*\*)'
+GHTOKEN='gh[pousr]_[a-z0-9]{36,}|github_pat_[a-z0-9_]{22,}'
+CONFKEY='^[ \t]*(-[ \t]+)?(export[ \t]+)?[a-z0-9_.-]*(password|passwd|pwd|secret|token|api[_.-]?key|access[_.-]?key|private[_.-]?key)[ \t]*[:=][ \t]*'
+PLACEHOLDER='^(changeme|change-me|example|sample|dummy|placeholder|null|none|true|false|x+|\*+)$|^your[-_]|^<.*>$|^\{.*\}$|^enc\(|^!vault'
 secret_scan() {   # secret_scan <실패|확인> <제목> <파일 정규식> <제외 파일 정규식>
-  scan "$1" SEC-010 "$2" "$3" "$4" \
-  '(password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)["'"'"']?[ \t]*[:=][ \t]*["'"'"'][^"'"'"' \t$<{]{6,}["'"'"']|(password|passwd|secret|token)[a-z_.-]*[ \t]*:[ \t]*\$\{[a-z0-9_.]+:[^}]{4,}\}|-----begin [a-z ]*private key-----|akia[0-9a-z]{16}|glpat-[0-9a-z_-]{20}|_authtoken=[^$ \t]' \
-  '(example|sample|dummy|changeme|placeholder|<[^>]*>|\$\{[a-z0-9_.]+\}|\*\*\*)' ci hide
+  local hits
+  hits="$(FRE="$3" XRE="$4" SELFRE="$SELF" QUOTED="$QUOTED" QSKIP="$QUOTED_SKIP" GHTOKEN="$GHTOKEN" CONFKEY="$CONFKEY" PH="$PLACEHOLDER" awk -F'\t' '
+    BEGIN { fre = ENVIRON["FRE"]; xre = ENVIRON["XRE"]; self = ENVIRON["SELFRE"]; quoted = ENVIRON["QUOTED"]; qskip = ENVIRON["QSKIP"]
+            ghtoken = ENVIRON["GHTOKEN"]; confkey = ENVIRON["CONFKEY"]; ph = ENVIRON["PH"] }
+    function github_token(s) { gsub(/(gh[pousr]|github_pat)_x+/, "", s); return s ~ ghtoken }
+    function plain_value(f, s,   v) {
+      if (f !~ /\.(yml|yaml|properties)$/ || !match(s, confkey)) return 0
+      v = substr(s, RLENGTH + 1); sub(/[ \t]+#.*$/, "", v); sub(/[ \t\r]+$/, "", v)
+      if (v ~ /^\$\{[a-z0-9_.-]+:.*\}$/) { v = substr(v, index(v, ":") + 1); v = substr(v, 1, length(v) - 1); sub(/^-/, "", v) }
+      if (v ~ /^["\047]/ || v ~ /^\$\{.*\}$/ || v ~ /^\$[a-z_][a-z0-9_]*$/) return 0
+      return v ~ /^[!-~]{6,}$/ && v !~ ph
+    }
+    { f = $1; t = $0; sub(/^[^\t]*\t[^\t]*\t/, "", t); s = tolower(t) }
+    f ~ self { next }
+    fre != "" && f !~ fre { next }
+    xre != "" && f ~ xre { next }
+    (s ~ quoted && s !~ qskip) || github_token(s) || plain_value(tolower(f), s) { print f "\t" $2 "\t" t }
+  ' "$ADDED")"
+  report "$1" SEC-010 "$2" "$hits" hide
 }
 secret_scan 실패 "비밀값으로 보이는 문자열" "" "$TEST"
 # 시험 코드의 가짜 값은 흔하다 → 확인 (진짜 값이면 지운다)
