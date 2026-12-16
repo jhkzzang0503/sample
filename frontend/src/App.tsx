@@ -51,8 +51,7 @@ export default function App() {
     }
   };
 
-  const remove = async (id: number, title: string) => {
-    if (!window.confirm(`'${title}' 글을 삭제할까요?`)) return;
+  const remove = async (id: number) => {
     await deletePost(id).catch((e) => setError(e.message));
     load();
   };
@@ -84,7 +83,7 @@ export default function App() {
             {open === p.id && (
               <div className="body">
                 <p>{p.content}</p>
-                <button className="ghost" onClick={() => remove(p.id, p.title)}>삭제</button>
+                <button className="ghost" onClick={() => remove(p.id)}>삭제</button>
               </div>
             )}
           </li>
