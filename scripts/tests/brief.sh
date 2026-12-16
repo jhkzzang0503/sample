@@ -1,5 +1,10 @@
 # 시험 묶음 brief — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh brief 로
 # shellcheck shell=bash
+# 묶음순서: 40
+# 설명: review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만) · 카드의 prod 충돌 표시 · 배경 다듬기
+# 설명: 브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
+# 설명: approve --merge 뒤 「다음:」 안내 — qa: QAS 릴리스(요청 시) · next prod-pr / prod: PROD 릴리스(요청 시) · 배포 완료 처리 · next close (#292)
+# 설명: prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
 # ============================================================ brief
 t_brief() {
   echo "[brief] 브리핑 참고 줄 — prod 머지 · PROD 태그 없음"
@@ -89,13 +94,13 @@ EOF
     : > "$STUB_LOG"
     check "prod 머지 — 작업 폴더가 열려 있어도 머지 · 남김 안내" 0 "이슈 브랜치 · 작업 폴더는 남김" "소스 브랜치" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     grep -q '^MERGE ' "$STUB_LOG" && ! grep -q -- '--delete-branch' "$STUB_LOG" && ok "머지 호출에 --delete-branch 없음" || bad "머지 인자 이상" "$(cat "$STUB_LOG")"
-    grep '^MERGE ' "$STUB_LOG" | grep -q -- '--subject Merge PR #43 → prod' && ! grep '^MERGE ' "$STUB_LOG" | grep -q 'issue/41' \
+    grep -q -- '--subject Merge PR #43 → prod' <<< "$(grep '^MERGE ' "$STUB_LOG")" && ! grep -q 'issue/41' <<< "$(grep '^MERGE ' "$STUB_LOG")" \
       && ok "머지 메시지 — 브랜치 이름 없이 「Merge PR #43 → prod」 (#343)" || bad "머지 메시지에 브랜치 이름이 있거나 --subject 없음" "$(cat "$STUB_LOG")"
-    [ -d "$W/pm/ax-wt/41" ] && git rev-parse --verify --quiet refs/heads/issue/41-demo >/dev/null && git worktree list | grep -q 'ax-wt/41' \
+    [ -d "$W/pm/ax-wt/41" ] && git rev-parse --verify --quiet refs/heads/issue/41-demo >/dev/null && grep -q 'ax-wt/41' <<< "$(git worktree list)" \
       && ok "머지 뒤 작업 폴더 · 로컬 브랜치 · worktree 등록이 그대로" || bad "작업 폴더 · 브랜치가 사라짐" "$(git worktree list)"
     echo wip > "$W/pm/ax-wt/41/wip.txt"; : > "$STUB_LOG"
     check "미커밋 변경 — 경고만 하고 머지 (종료 0)" 0 "주의: issue/41-demo 의 작업 폴더에 미커밋 변경이 있음" "" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
-    printf '%s' "$OUT" | grep -qF "머지 완료 → prod" && grep -q '^MERGE ' "$STUB_LOG" && [ -f "$W/pm/ax-wt/41/wip.txt" ] \
+    grep -qF "머지 완료 → prod" <<< "$OUT" && grep -q '^MERGE ' "$STUB_LOG" && [ -f "$W/pm/ax-wt/41/wip.txt" ] \
       && ok "미커밋 변경 — 머지됨 · 파일 그대로" || bad "미커밋 경고 뒤 머지 안 됨" "$OUT"
     # conflict/ 는 #100 그대로 — 체크아웃돼 있으면 멈춤 · 없으면 브랜치 삭제 켬
     git worktree add -q -b conflict/41-qa "$W/pm/ax-wt/c41" prod || exit 1
@@ -155,7 +160,7 @@ STUBEOF
     export PATH="$stub:$PATH"
     check "정상 — 충돌 없는 prod PR 은 prod 충돌 줄이 없고 승인 권장" 0 "🟢 승인 권장" "prod 충돌" -- bash scripts/review.sh brief prod pr:51 --dialog questions
     check "예외 — 충돌하는 prod PR: ⚠ prod 충돌 · 승인 권장 아님" 0 "⚠ prod 충돌" "승인 권장" -- bash scripts/review.sh brief prod pr:50 --dialog questions
-    printf '%s' "$OUT" | grep -qF "3.15-5" && printf '%s' "$OUT" | grep -qF "🔴 보류" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
+    grep -qF "3.15-5" <<< "$OUT" && grep -qF "🔴 보류" <<< "$OUT" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
     check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog questions
     check "qa PR — 충돌 예고만(🟡) · 보류 아님" 0 "⚠ prod 충돌 예상" "🔴" -- bash scripts/review.sh brief qa pr:53 --dialog questions
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
@@ -187,7 +192,7 @@ t_toolchg() {
     check "pr.sh prod — AI 도구 변경은 QAS 없이 통과(--dry-run)" 0 "AI 도구 변경 — 최신 QAS 포함 확인 생략" "QAS- 태그가 없습니다" -- bash scripts/pr.sh issue/60-doc 60 prod --dry-run
     check "scripts/ 를 바꾼 AI 도구 변경 — (정상 #334) 도구가 만든 줄이 본문에 들어감" 0 "- 스크립트 시험: brief 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" "" -- env TOOL_TEST_LINES="스크립트 시험: brief 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" bash scripts/pr.sh issue/61-scr 61 prod --dry-run
     check "tool-tests.sh — (정상 #334) 이슈 브랜치와 기준에서 돌려 형식대로 한 줄 · 새 실패 0" 0 " 새 실패 0 (기준 prod " "" -- bash scripts/tool-tests.sh issue/61-scr --bundles wiki
-    printf '%s' "$OUT" | grep -qE '^스크립트 시험: wiki 통과 [1-9][0-9]* · 실패 0 · 새 실패 0 \(기준 prod [0-9a-f]{7,40}\)$' && ok "tool-tests.sh 출력이 tool_tests_ok 형식과 같음" || bad "tool-tests.sh 출력 형식 이상" "$OUT"
+    grep -qE '^스크립트 시험: wiki 통과 [1-9][0-9]* · 실패 0 · 새 실패 0 \(기준 prod [0-9a-f]{7,40}\)$' <<< "$OUT" && ok "tool-tests.sh 출력이 tool_tests_ok 형식과 같음" || bad "tool-tests.sh 출력 형식 이상" "$OUT"
     check "tool-tests.sh — (예외 #334) 알 수 없는 묶음은 거절" 2 "알 수 없는 묶음" "" -- bash scripts/tool-tests.sh issue/61-scr --bundles zzz
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass1"
   ) || { bad "pr.sh qa+prod 시험"; return; }
@@ -214,6 +219,7 @@ case "$1 $2" in
 esac
 STUBEOF
   chmod +x "$stub/gh"
+  cp "$stub/gh" "$W/tc/gh-approve"
   (
     cd "$work" || exit 1
     export PATH="$stub:$PATH" STUB_LOG="$W/tc/log"
@@ -268,7 +274,7 @@ STUBEOF
     sd="$(git rev-parse origin/issue/60-doc)"; sa="$(git rev-parse origin/issue/62-app)"; ss="$(git rev-parse origin/issue/61-scr)"
     { pr_kv qa 43 issue/60-doc "$sd" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
     check "카드 — qa PR + prod PR(AI 도구 변경)이 카드 한 장 · 승인 대상에 PR · SHA 둘" 0 "승인 대상 qa+prod · qa PR #43 · HEAD $sd · prod PR #44 · HEAD $sd" "" -- bash scripts/review.sh brief --dialog questions
-    [ "$(printf '%s\n' "$OUT" | grep -c '^{"questions"')" = 1 ] && ok "카드 — 선택 창 하나(prod 카드는 합쳐짐)" || bad "카드 수가 다름" "$OUT"
+    [ "$(grep -c '^{"questions"' <<< "$OUT")" = 1 ] && ok "카드 — 선택 창 하나(prod 카드는 합쳐짐)" || bad "카드 수가 다름" "$OUT"
     { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; pr_kv prod 44 issue/62-app "$sa" "" backend/src/main/java/A.java; } > "$STUB_PRS"
     check "카드 — 일반 이슈는 qa 카드 · prod 카드 따로(지금과 같음)" 0 "승인 대상 prod · PR #44 · HEAD $sa" "qa+prod" -- bash scripts/review.sh brief --dialog questions
     { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "" scripts/x.sh; } > "$STUB_PRS"
@@ -282,7 +288,7 @@ STUBEOF
     { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "${two/wiki 통과 5 · 실패 0 · 새 실패 0/wiki 통과 4 · 실패 1 · 새 실패 1}" scripts/x.sh; } > "$STUB_PRS"
     check "카드 시험 줄 — (#387) 새 실패가 있는 묶음만 따로 · 🔴 보류" 0 "새 실패 묶음: wiki 1" "새 실패 묶음: brief" -- bash scripts/review.sh brief
     check "선택 창 — (#387) 취소 · 보류는 미리보기 없이 설명만" 0 '"description":"PR 닫기 · 사유는 메모"},{"label":"⏸ 보류","description":"열어 둠 · 사유는 메모"}]' "" -- bash scripts/review.sh brief --dialog questions
-    [ "$(printf '%s\n' "$OUT" | grep -o '"preview":' | grep -c .)" = 1 ] && ok "선택 창 — 미리보기는 승인 선택지 하나" || bad "미리보기 수가 다름" "$OUT"
+    [ "$(grep -o '"preview":' <<< "$OUT" | grep -c .)" = 1 ] && ok "선택 창 — 미리보기는 승인 선택지 하나" || bad "미리보기 수가 다름" "$OUT"
     # 카드 배경 (#376) — 표 기호 · 번호 · 글머리를 떼고 글만 (표의 배경 줄 · 선택 창 카드)
     export STUB_ISS="$W/tc/iss-bg.txt"
     { pr_kv qa 43 issue/60-doc "$sd" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
@@ -294,6 +300,64 @@ STUBEOF
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass3"
   ) || { bad "브리핑 카드 시험"; return; }
   PASS="$(cat "$W/tc/pass3")"
+  # 충돌 임시 PR 짝 (#496) — qa 를 앞으로 보낸 뒤 conflict/60-qa = 이슈 HEAD + origin/qa 머지
+  (
+    cd "$work" || exit 1
+    export PATH="$stub:$PATH" STUB_PRS="$W/tc/prs.txt" STUB_LOG="$W/tc/log"
+    branch "$work" issue/63-other qa docs/b.md "#63 다른 이슈" && git push -q origin issue/63-other:qa 2>/dev/null || exit 1
+    sd="$(git rev-parse origin/issue/60-doc)"
+    mktemp_() {   # mktemp_ <새 브랜치> [해결 중 고칠 파일] — 임시 브랜치를 만들고 SHA 출력
+      git checkout -q -B "$1" "$sd" && git merge -q --no-ff --no-commit origin/qa >/dev/null 2>&1 || return 1
+      [ -z "${2:-}" ] || { echo "// 해결" >> "$2"; git add -A; }
+      git commit -qm "#60 qa 충돌 해결" && git push -qf origin "$1" 2>/dev/null && git rev-parse HEAD
+    }
+    st="$(mktemp_ conflict/60-qa)" || { bad "임시 브랜치 준비 실패"; exit 1; }
+    se="$(mktemp_ tmp-evil backend/src/main/java/A.java)" || { bad "앱 섞인 임시 브랜치 준비 실패"; exit 1; }
+    git checkout -q -B tmp-extra "$st" && echo x >> docs/a.md && git commit -qam "#60 더" && git push -q origin tmp-extra 2>/dev/null; sx="$(git rev-parse HEAD)"
+    git checkout -q qa
+    temp_prs() {   # temp_prs <임시 HEAD> — 원 PR(42) + 임시 PR(43) + prod PR(44)
+      { pr_kv qa 42 issue/60-doc "$sd" "" docs/a.md; pr_kv qa 43 conflict/60-qa "$1" "" docs/a.md backend/src/main/java/Noise.java
+        pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
+    }
+    temp_prs "$st"
+    check "카드 — (#496) 임시 PR + prod PR 이 카드 한 장 · 다른 이슈 파일 목록은 무시" 0 "승인 대상 qa+prod · qa PR #43 · HEAD $st · prod PR #44 · HEAD $sd" "승인 대상 prod · PR #44" -- bash scripts/review.sh brief --dialog questions
+    temp_prs "$se"
+    check "카드 — (#496) 해결 중 앱 파일을 건드린 임시 PR 은 짝 아님 · prod 카드 따로" 0 "승인 대상 prod · PR #44 · HEAD $sd" "qa+prod" -- bash scripts/review.sh brief --dialog questions
+    temp_prs "$sx"
+    check "카드 — (#496) 임시 브랜치에 커밋이 하나 더 있으면 짝 아님" 0 "승인 대상 prod · PR #44 · HEAD $sd" "qa+prod" -- bash scripts/review.sh brief --dialog questions
+    { pr_kv qa 43 conflict/61-qa "$st" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
+    check "카드 — (#496) 다른 이슈의 임시 PR 은 짝 아님" 0 "승인 대상 prod · PR #44 · HEAD $sd" "qa+prod" -- bash scripts/review.sh brief --dialog questions
+    # approve — 승인용 가짜 gh (PR 43 = 임시 · 44 = 이슈 브랜치)
+    # 임시 PR 을 따로 머지한 뒤 — qa PR 없이 prod PR 만 (최신 QAS 는 이슈 커밋이 없는 태그)
+    git tag QAS-20261201-01 origin/prod && git push -q origin QAS-20261201-01 2>/dev/null
+    pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md > "$STUB_PRS"
+    check "카드 — (#496) qa 에 없는 도구 변경 prod PR 은 지금처럼 「검수 먼저」" 0 "최신 검수 QAS-20261201-01 에 없음" "QAS 포함 확인 생략" -- bash scripts/review.sh brief
+    git push -q origin "$st":qa 2>/dev/null || { bad "qa 반영 준비 실패"; exit 1; }
+    check "카드 — (#496) qa 에 들어간 도구 변경 prod PR 은 QAS 확인 생략" 0 "QAS 포함 확인 생략" "에 없음 — 검수 먼저" -- bash scripts/review.sh brief
+    ss="$(git rev-parse origin/issue/61-scr)"
+    pr_kv prod 44 issue/61-scr "$ss" "" scripts/x.sh > "$STUB_PRS"
+    git checkout -q -B tmp-scr origin/qa && git merge -q --no-ff -m "#61 qa" "$ss" && git push -q origin tmp-scr:qa 2>/dev/null; git checkout -q qa
+    check "카드 — (#496) QAS 확인을 생략해도 scripts/ 는 시험 줄이 없으면 🔴" 0 "스크립트 시험이 형식 · 새 실패 0 이 아님" "에 없음 — 검수 먼저" -- bash scripts/review.sh brief
+    cp "$W/tc/gh-approve" "$stub/gh"
+    mkdir -p "$stub/t"; cp "$stub/gh" "$stub/t/gh.real"
+    cat > "$stub/t/gh" <<'STUBEOF'
+#!/usr/bin/env bash
+if [ "$1 $2" = "pr view" ] && [ "$3" = 43 ]; then STUB_HR="$STUB_QHR" STUB_SHA="$STUB_QSHA"; export STUB_HR STUB_SHA; fi
+exec "$(dirname "$0")/gh.real" "$@"
+STUBEOF
+    chmod +x "$stub/t/gh" "$stub/t/gh.real"
+    export PATH="$stub/t:$PATH" STUB_HR=issue/60-doc STUB_SHA="$sd" STUB_QHR=conflict/60-qa
+    : > "$STUB_LOG"
+    check "qa+prod 승인 — (#496) 앱 파일이 섞인 임시 PR 은 머지하지 않음" 1 "qa 에 들어가는 변경" "" -- env STUB_QSHA="$se" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$se" --head "$sd" --merge
+    check "qa+prod 승인 — (#496) 커밋이 더 있는 임시 PR 은 머지하지 않음" 1 "머지 커밋 1개" "" -- env STUB_QSHA="$sx" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$sx" --head "$sd" --merge
+    check "qa+prod 승인 — (#496) 다른 이슈의 임시 PR 은 머지하지 않음" 1 "아님" "" -- env STUB_QHR=conflict/61-qa STUB_QSHA="$st" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$st" --head "$sd" --merge
+    check "qa+prod 승인 — (#496) 머지된 임시 PR 도 카드의 SHA 가 다르면 멈춤" 1 "HEAD 가 브리핑과 다름" "" -- env STUB_QST=MERGED STUB_QSHA="$st" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$sx" --head "$sd" --merge
+    [ ! -s "$STUB_LOG" ] && ok "거부 사례 — 머지 호출 없음" || bad "거부해야 하는데 머지됨" "$(cat "$STUB_LOG")"
+    check "qa+prod 승인 — (#496) 임시 PR → prod 차례로 머지 · QAS 안내 없음" 0 "qa + prod 머지 완료" "QAS 릴리스는 「검수" -- env STUB_QSHA="$st" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$st" --head "$sd" --merge
+    [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 MERGE 44 " ] && ok "머지 순서 임시(43) → prod(44)" || bad "머지 순서가 다름" "$(cat "$STUB_LOG")"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass4"
+  ) || { bad "충돌 임시 PR 짝 시험"; return; }
+  PASS="$(cat "$W/tc/pass4")"
 }
 
 # tool-tests.sh 묶음 고르기 (#385) — 돌리지 않고 고른 묶음만 확인
@@ -313,6 +377,30 @@ t_toolpick() {
   PASS="$(cat "$W/pick/pass")"
 }
 
+# 묶음 파일 자동 등록 (#470) — 파일 하나만 더하면 실행 · 전체 · tool-tests.sh 에 나온다
+t_bundleauto() {
+  echo "[brief] 시험 묶음 자동 등록 (#470) — 새 묶음 파일 하나"
+  mkrepo auto || { bad "자동 등록 시험 레포 준비 실패"; return; }
+  local work="$W/auto/work"
+  (
+    cd "$work" || exit 1
+    export NO_WSL=1
+    git checkout -q -b issue/74-new prod || exit 1
+    printf '# 새 묶음\n# 묶음순서: 5\n# 설명: 새 묶음 설명\nbundle_zz-new() { ok "새 사례"; }\n' > scripts/tests/zz-new.sh
+    git add -A && git commit -qm "#74 새 묶음" && git push -q origin issue/74-new 2>/dev/null || exit 1
+    check "자동 등록 — (정상) tool-tests.sh 가 새 묶음 파일만 고름" 0 "zz-new" "wiki" -- bash scripts/tool-tests.sh issue/74-new --print-bundles
+    check "자동 등록 — (정상) 기준에 없는 새 묶음은 기준 실패 없이 한 줄" 0 "스크립트 시험: zz-new 통과 1 · 실패 0 · 새 실패 0 " "" -- env TOOL_TESTS_NO_CACHE=1 bash scripts/tool-tests.sh issue/74-new
+    check "자동 등록 — (정상) 이름으로 실행" 0 "결과: 통과 1 · 실패 0" "" -- bash scripts/test-scripts.sh zz-new
+    check "자동 등록 — (정상) -h 에 이름 · 설명" 0 "새 묶음 설명" "" -- bash scripts/test-scripts.sh -h
+    find scripts/tests -name '*.sh' ! -name common.sh ! -name zz-new.sh ! -name wiki.sh -delete   # 전체 실행은 작은 묶음 둘로
+    check "자동 등록 — (정상) 전체 실행에 포함" 0 "  zz-new    통과 1 " "" -- bash scripts/test-scripts.sh
+    check "자동 등록 — (예외) 모르는 이름 거절" 2 "알 수 없는 묶음: zzz" "" -- bash scripts/test-scripts.sh zzz
+    check "자동 등록 — (예외) common 은 묶음이 아님" 2 "알 수 없는 묶음: common" "" -- bash scripts/test-scripts.sh common
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/auto/pass"
+  ) || { bad "시험 묶음 자동 등록 시험"; return; }
+  PASS="$(cat "$W/auto/pass")"
+}
+
 # tool-tests.sh 결과 재사용 (#385) — 실제 git · 가장 빠른 wiki 묶음으로
 t_toolcache() {
   echo "[brief] tool-tests.sh 결과 재사용 (#385) — 같은 scripts 트리 · 같은 기준만"
@@ -324,14 +412,15 @@ t_toolcache() {
     unset TOOL_TESTS_NO_CACHE   # 바깥 실행의 값이 재사용 사례에 새지 않게
     TT="bash scripts/tool-tests.sh issue/70-c --bundles wiki"; C="$work/.git/tool-tests-cache"
     check "재사용 — 첫 실행은 돌림" 0 "스크립트 시험을 돌립니다" "(재사용)" -- $TT
-    line1="$(printf '%s\n' "$OUT" | grep '^스크립트 시험:')"
+    line1="$(grep '^스크립트 시험:' <<< "$OUT")"
     check "재사용 — (정상) 다시 실행하면 재사용 · 돌리지 않음" 0 "(재사용) 이슈 브랜치 · wiki" "돌립니다" -- $TT
-    [ "$(printf '%s\n' "$OUT" | grep '^스크립트 시험:')" = "$line1" ] \
+    [ "$(grep '^스크립트 시험:' <<< "$OUT")" = "$line1" ] \
       && ( . scripts/gh-lib.sh && tool_tests_ok "- $line1" ) && ok "재사용 — 결과 줄은 첫 실행과 같고 prod 머지 조건 형식" || bad "재사용 결과가 다름" "$OUT"
     for f in "$C"/branch-*; do sed '$d' "$f" > "$f.cut" && mv "$f.cut" "$f"; done
     check "재사용 — (예외) 저장 파일이 깨지면 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
     for f in "$C"/branch-*; do printf 'tool-tests-cache 1\npass 3\nfail 1\n저장된 실패\nend\n' > "$f"; done
     check "재사용 — 저장된 실패 이름으로 새 실패를 판정" 0 "새 실패 1" "(재사용) 기준" -- $TT
+    rm -f "$C"/newfail-*   # 직전 새 실패 기록(#406)이 있으면 같은 실패에서 멈추므로 지우고 재사용만 본다
     check "재사용 — 실패가 있어 돌린 기준 결과도 다음에는 재사용" 0 "(재사용) 기준 · wiki" "돌립니다" -- $TT
     check "재사용 — TOOL_TESTS_NO_CACHE=1 이면 다시 돌림" 0 "새 실패 0" "(재사용)" -- env TOOL_TESTS_NO_CACHE=1 $TT
     git checkout -q issue/70-c && printf 'x' >> scripts/x.sh && git commit -qam "#70 한 글자" && git push -q origin issue/70-c 2>/dev/null
@@ -365,10 +454,26 @@ t_toollazy() {
     check "기준 쪽 — (정상 #402) 브랜치 모두 통과 → 새 실패 0" 0 "스크립트 시험: judge 통과 1 · 실패 0 · 새 실패 0 (기준 prod " "실패한 묶음만" -- bash scripts/tool-tests.sh issue/80-ok --base origin/issue/81-base --bundles "judge wiki"
     [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "branch judge,branch wiki," ] && ok "기준 쪽 — 브랜치가 통과하면 기준은 돌지 않음" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
     : > "$STUB_RUNS"
+    [ ! -e "$work/.git/tool-tests-logs" ] && ok "로그 — (#472) 모두 통과하면 남기지 않음" || bad "통과인데 로그가 남음" "$(ls "$work/.git/tool-tests-logs")"
     check "기준 쪽 — (정상 #402) 실패가 있으면 기준과 비교해 새 실패만 셈" 0 "스크립트 시험: judge 통과 1 · 실패 2 · 새 실패 1 (기준 prod " "" -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
-    printf '%s' "$OUT" | grep -qF "새 실패 [judge]: 새사례" && printf '%s' "$OUT" | grep -qF "기존 실패 [judge](기준에서도 실패): 원래실패" \
+    grep -qF "새 실패 [judge]: 새사례" <<< "$OUT" && grep -qF "기존 실패 [judge](기준에서도 실패): 원래실패" <<< "$OUT" \
       && ok "기준 쪽 — 사례 이름으로 새 · 기존 실패를 구분" || bad "구분이 다름" "$OUT"
     [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "base judge,branch judge,branch wiki," ] && ok "기준 쪽 — 실패한 묶음(judge)만 기준에서 돎" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
+    local lg; lg="$(sed -n 's/^실패 로그 (branch · judge): //p' <<< "$OUT")"
+    [ -f "$lg" ] && grep -qF "❌ 새사례" "$lg" && grep -q '^실패 로그 (base · judge): ' <<< "$OUT" && ! grep -q '^실패 로그 (.* · wiki)' <<< "$OUT" \
+      && ok "로그 — (#472) 실패한 묶음만 남기고 경로를 출력 · 임시 폴더가 지워져도 남음" || bad "실패 로그 이상" "$OUT"
+    for n in 1 2 3; do : > "$work/.git/tool-tests-logs/2000010$n-000000-branch-x-judge.log"; done
+    TOOL_TESTS_LOG_KEEP=3 bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles wiki >/dev/null 2>&1
+    TOOL_TESTS_LOG_KEEP=3 bash scripts/tool-tests.sh issue/81-base --base origin/issue/81-base --bundles judge >/dev/null 2>&1
+    [ "$(ls "$work/.git/tool-tests-logs" | wc -l | tr -d ' ')" = 3 ] && [ ! -e "$work/.git/tool-tests-logs/20000101-000000-branch-x-judge.log" ] \
+      && ok "로그 — (#472) 최근 것만 남김(오래된 것부터 지움)" || bad "로그 개수 이상" "$(ls "$work/.git/tool-tests-logs")"
+    : > "$STUB_RUNS"
+    check "직전 새 실패 — (#406) 또 새 실패면 멈춤 · 줄 없음" 1 "또 새 실패: judge" "스크립트 시험: " -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
+    [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "base judge,branch judge," ] && ok "직전 새 실패 — 나머지 묶음(wiki)은 돌지 않음" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
+    mk issue/83-fix issue/81-base && git push -q -f origin issue/83-fix:issue/82-new 2>/dev/null || exit 1
+    : > "$STUB_RUNS"
+    check "직전 새 실패 — (#406) 고쳐지면 전부 돌고 줄을 냄" 0 "스크립트 시험: wiki 통과 1 · 실패 0 · 새 실패 0 (기준 prod " "또 새 실패" -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
+    [ ! -e "$work/.git/tool-tests-cache/newfail-issue_82-new" ] && ok "직전 새 실패 — 고쳐지면 기록을 지움" || bad "기록이 남음"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/lazy/pass"
   ) || { bad "tool-tests.sh 기준 쪽 시험"; return; }
   PASS="$(cat "$W/lazy/pass")"
@@ -421,4 +526,4 @@ STUBEOF
   PASS="$(cat "$d/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; before=$FAIL; t_qasum; }
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; }
