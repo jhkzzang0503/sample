@@ -240,8 +240,12 @@ tool_only_files() {
   [ "$n" -gt 0 ] || { TOOL_WHY="바뀐 파일 없음 — 일반 이슈"; return 1; }
   return 0
 }
+# 판정의 종료 코드는 0 맞음 · 1 아님 · 2 확인 못 함(git 조회 실패) — 승인은 2 를 「아님」으로 넘기지 않고 멈춘다 (#502)
+# --no-renames: 앱 파일을 docs/ 등으로 옮긴 변경은 원래 경로(삭제)도 본다
 is_tool_only_ref() {   # 임의의 커밋 · ref (PR HEAD SHA 등)
-  tool_only_files < <(git diff --name-only "${2:-origin/prod}...$1" 2>/dev/null)   # 파이프가 아니라 대입 — TOOL_WHY 가 부른 쪽에 남는다
+  local l
+  l="$(git diff --no-renames --name-only "${2:-origin/prod}...$1" 2>/dev/null)" || { TOOL_WHY="바뀐 파일 목록을 읽지 못함 (${2:-origin/prod}...$1)"; return 2; }
+  tool_only_files <<< "$l"   # 파이프가 아니라 here-string — TOOL_WHY 가 부른 쪽에 남는다
 }
 is_tool_only() {
   local b="${1#origin/}" base="${2:-origin/prod}"
@@ -249,7 +253,7 @@ is_tool_only() {
   is_tool_only_ref "origin/$b" "$base"
 }
 # 목록을 다 받은 뒤 찾는다 — 「| grep -q」 는 큰 목록에서 SIGPIPE 로 「바뀌지 않음」이 됨 (#469)
-tool_scripts_changed_ref() { local l; l="$(git diff --name-only "${2:-origin/prod}...$1" 2>/dev/null)" || return 1; grep -q '^scripts/' <<< "$l"; }
+tool_scripts_changed_ref() { local l; l="$(git diff --no-renames --name-only "${2:-origin/prod}...$1" 2>/dev/null)" || return 2; grep -q '^scripts/' <<< "$l"; }
 tool_scripts_changed() { tool_scripts_changed_ref "origin/${1#origin/}" "${2:-origin/prod}"; }
 # 스크립트 시험 결과 줄 확인 (#334) — PR 본문의 「스크립트 시험:」 줄은 한 형식만 받는다 (pr.sh 가 tool-tests.sh 결과로 직접 쓴다):
 #   - 스크립트 시험: <묶음> 통과 N · 실패 M · 새 실패 K (기준 prod <커밋>)
