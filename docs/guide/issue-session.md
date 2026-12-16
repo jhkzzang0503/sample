@@ -1,6 +1,6 @@
 # AI 작업 지침 — 이슈 세션 운영 · 이슈 세션 쪽 (3.16 — 2 · 3 · 4 · 5 · 7 · 8)
 
-> AI 작업 지침(`docs/ai-work-guide.md`)에서 나눈 파일이다 · 절 번호는 그대로 · 이 파일에 없는 절은 `docs/ai-work-guide.md` 의 목차표에서 파일을 찾는다.
+> 절 번호는 나누기 전 그대로다 · 이 파일에 없는 절은 `docs/ai-work-guide.md` 의 목차표에서 찾는다.
 
 ### 3.16 이슈 세션 운영 — 이슈 세션이 지킬 것 (원래 세션이 할 일은 `docs/guide/origin-session.md`)
 
