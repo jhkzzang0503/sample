@@ -100,14 +100,20 @@ TMP="$(mktemp -d)" || conn "임시 폴더를 만들 수 없습니다"
 trap 'rm -rf "$TMP"' EXIT
 PP="${ISSUES_PER_PAGE:-100}"; { [[ "$PP" =~ ^[0-9]+$ ]] && [ "$PP" -ge 1 ]; } || PP=100
 
-if [ "$NOGH" = 0 ]; then
 # ---- 요청자 · 릴리스 담당 (판별 못 하면 조회 · 변경하지 않음 — 요청서 3.7) ----
-ME="$(gh_ api user --jq .login 2>/dev/null)"; ME="${ME//[$'\r\n']/}"
-[ -n "$ME" ] || conn "요청자를 판별하지 못했습니다(gh api user 실패) — 조회 · 변경하지 않고 멈춤"
-PERM="$(gh_perm 2>/dev/null)"; PERM="${PERM//[$'\r\n']/}"
-[ -n "$PERM" ] || conn "레포 권한을 읽지 못했습니다 — 릴리스 담당 여부를 몰라 멈춤"
-OWNER=0; case "$PERM" in maintain|admin) OWNER=1 ;; esac
-ROLE="$([ "$OWNER" = 1 ] && echo 릴리스 담당 || echo 개발자)"
+# 명령마다 필요한 것만 조회 (#472): overlap 은 git 만 써서 둘 다 안 씀 · members 는 권한을 안 씀 · show · can-work 는 담당자 · 생성자가 아닐 때만 권한
+OWNER="" PERM="" ROLE=""
+need_perm() {
+  [ -z "$OWNER" ] || return 0
+  PERM="$(gh_perm 2>/dev/null)"; PERM="${PERM//[$'\r\n']/}"
+  [ -n "$PERM" ] || conn "레포 권한을 읽지 못했습니다 — 릴리스 담당 여부를 몰라 멈춤"
+  OWNER=0; case "$PERM" in maintain|admin) OWNER=1 ;; esac
+  ROLE="$([ "$OWNER" = 1 ] && echo 릴리스 담당 || echo 개발자)"
+}
+if [ "$CMD" != overlap ]; then
+  ME="$(gh_ api user --jq .login 2>/dev/null)"; ME="${ME//[$'\r\n']/}"
+  [ -n "$ME" ] || conn "요청자를 판별하지 못했습니다(gh api user 실패) — 조회 · 변경하지 않고 멈춤"
+  case "$CMD" in members|show|can-work) ;; *) need_perm ;; esac
 fi
 
 # 모든 페이지를 끝까지 읽는다 — gh_pages <경로> <jq(항목마다 정확히 한 줄)> · 다 못 읽으면 일부 결과로 보여 주지 않고 실패
@@ -130,9 +136,9 @@ ROW='[.number, .state, .user.login, ((.assignees // []) | map(.login) | join(","
   (.updated_at | fromdateiso8601), (.created_at | fromdateiso8601), (if .closed_at then (.closed_at | fromdateiso8601) else "" end),
   (.updated_at | fromdateiso8601 + 32400 | strftime("%Y-%m-%d")), (.milestone.title // ""), (.title | gsub("[\t\r\n]"; " "))] | map(tostring) | join("\t")'
 
-fetch_issues() {   # 모든 이슈(PR 제외) → $TMP/issues.tsv
-  local out
-  out="$(gh_pages "repos/$REPO/issues?state=all" "if .pull_request then \"PR\" else ($ROW) end")" || conn "이슈 목록을 끝까지 읽지 못했습니다 (gh api repos/$REPO/issues)"
+fetch_issues() {   # fetch_issues [all|open] — 이슈(PR 제외) → $TMP/issues.tsv
+  local out st="${1:-all}"
+  out="$(gh_pages "repos/$REPO/issues?state=$st" "if .pull_request then \"PR\" else ($ROW) end")" || conn "이슈 목록을 끝까지 읽지 못했습니다 (gh api repos/$REPO/issues)"
   printf '%s\n' "$out" | grep -v '^PR$' | grep . > "$TMP/issues.tsv" || : > "$TMP/issues.tsv"
 }
 fetch_one() {      # fetch_one <번호> → 한 줄 (PR 이면 실패)
@@ -255,7 +261,8 @@ render() {
 can_change() {   # can_change <이슈 줄> — 담당자 · 생성자 · 릴리스 담당이면 0
   local au as
   au="$(col "$1" 3)"; as="$(col "$1" 4)"
-  [ "$OWNER" = 1 ] || [ "$au" = "$ME" ] || [[ ",$as," == *",$ME,"* ]]
+  [ "$au" != "$ME" ] && [[ ",$as," != *",$ME,"* ]] || return 0
+  need_perm; [ "$OWNER" = 1 ]
 }
 
 # ---- 멤버(담당 가능자) ----
@@ -510,7 +517,9 @@ list)
     [ "$OWNER" = 1 ] || deny "릴리스 담당만 조회할 수 있음 — 「$([ "$SCOPE" = all ] && echo 전체 || echo 미지정) 이슈」 (지금 계정 $ME · $PERM)"
   fi
   if [ -n "$PERIOD" ]; then period_bounds "$PERIOD"; fi
-  fetch_issues; stages; fetch_done
+  # 완료 · 닫힘을 보여 주지 않는 기본 목록은 열린 이슈만 읽고 완료 댓글도 보지 않는다 (#472)
+  if [ "$DONE" = 0 ] && [ -z "$PERIOD" ]; then fetch_issues open; : > "$TMP/done"; else fetch_issues; fetch_done; fi
+  stages
   if [ "$WITHTEST" = 0 ]; then HIDETEST=1; fi
   render | sort -t$'\t' -k1,1 -k2,2n -k3,3 > "$TMP/out"
   head="요청자 $ME($ROLE)"
@@ -546,7 +555,7 @@ can-work)
   asv="${as:+@$as}"; asv="${asv:-미지정}"
   [ "$st" = open ] || echo "주의: #$NUM 은 닫힌 이슈입니다" >&2
   if [[ ",$as," == *",$ME,"* ]]; then echo "작업 가능 — #$NUM 담당자는 요청자($ME)"; exit 0; fi
-  if [ "$au" = "$ME" ] || [ "$OWNER" = 1 ]; then
+  if [ "$au" = "$ME" ] || { need_perm; [ "$OWNER" = 1 ]; }; then
     echo "[확인 필요] #$NUM 담당자는 $asv — 담당자를 @$ME 로 바꾸고 진행할까요? (확인하면 bash scripts/issues.sh assign $NUM $ME --yes 후 작업 진행)" >&2
     exit 4
   fi

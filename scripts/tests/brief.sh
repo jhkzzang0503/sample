@@ -366,10 +366,19 @@ t_toollazy() {
     check "기준 쪽 — (정상 #402) 브랜치 모두 통과 → 새 실패 0" 0 "스크립트 시험: judge 통과 1 · 실패 0 · 새 실패 0 (기준 prod " "실패한 묶음만" -- bash scripts/tool-tests.sh issue/80-ok --base origin/issue/81-base --bundles "judge wiki"
     [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "branch judge,branch wiki," ] && ok "기준 쪽 — 브랜치가 통과하면 기준은 돌지 않음" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
     : > "$STUB_RUNS"
+    [ ! -e "$work/.git/tool-tests-logs" ] && ok "로그 — (#472) 모두 통과하면 남기지 않음" || bad "통과인데 로그가 남음" "$(ls "$work/.git/tool-tests-logs")"
     check "기준 쪽 — (정상 #402) 실패가 있으면 기준과 비교해 새 실패만 셈" 0 "스크립트 시험: judge 통과 1 · 실패 2 · 새 실패 1 (기준 prod " "" -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
     grep -qF "새 실패 [judge]: 새사례" <<< "$OUT" && grep -qF "기존 실패 [judge](기준에서도 실패): 원래실패" <<< "$OUT" \
       && ok "기준 쪽 — 사례 이름으로 새 · 기존 실패를 구분" || bad "구분이 다름" "$OUT"
     [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "base judge,branch judge,branch wiki," ] && ok "기준 쪽 — 실패한 묶음(judge)만 기준에서 돎" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
+    local lg; lg="$(sed -n 's/^실패 로그 (branch · judge): //p' <<< "$OUT")"
+    [ -f "$lg" ] && grep -qF "❌ 새사례" "$lg" && grep -q '^실패 로그 (base · judge): ' <<< "$OUT" && ! grep -q '^실패 로그 (.* · wiki)' <<< "$OUT" \
+      && ok "로그 — (#472) 실패한 묶음만 남기고 경로를 출력 · 임시 폴더가 지워져도 남음" || bad "실패 로그 이상" "$OUT"
+    for n in 1 2 3; do : > "$work/.git/tool-tests-logs/2000010$n-000000-branch-x-judge.log"; done
+    TOOL_TESTS_LOG_KEEP=3 bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles wiki >/dev/null 2>&1
+    TOOL_TESTS_LOG_KEEP=3 bash scripts/tool-tests.sh issue/81-base --base origin/issue/81-base --bundles judge >/dev/null 2>&1
+    [ "$(ls "$work/.git/tool-tests-logs" | wc -l | tr -d ' ')" = 3 ] && [ ! -e "$work/.git/tool-tests-logs/20000101-000000-branch-x-judge.log" ] \
+      && ok "로그 — (#472) 최근 것만 남김(오래된 것부터 지움)" || bad "로그 개수 이상" "$(ls "$work/.git/tool-tests-logs")"
     : > "$STUB_RUNS"
     check "직전 새 실패 — (#406) 또 새 실패면 멈춤 · 줄 없음" 1 "또 새 실패: judge" "스크립트 시험: " -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
     [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "base judge,branch judge," ] && ok "직전 새 실패 — 나머지 묶음(wiki)은 돌지 않음" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
