@@ -26,7 +26,7 @@
 #   handoff  이슈 본문 해시 · pr.sh 본문 바뀜 멈춤 · start.sh ack (#381) · start.sh 인계 블록 — 첫 지시 · 작업지시서에 목적 · 상태 · 범위 · 겹침 · 승인 지점 + 이슈 본문 원문, 조회 실패 · issues.sh 없음에도 멈추지 않음 (#208) · 작업지시서 원문 · 인계 블록 하나만 (#229) · 메시지용 재전송 지시문 · 첫 응답 확인 · 창 잠금 · 이미 있음 → open --new 안내 · 묶음 시험 안내 (#254) · start.sh next 단계별 지시 — 3 · 4장 갱신 · 메시지 · 같은 단계 두 번 · 모르는 단계 · 작업지시서 없음 · 제목 못 찾음 (#292)
 #   thread   thread.sh — plan-check(겹침 · 공유 파일 · 3개 초과 · 모듈 빌드 · 머지 순서표 · 마이그레이션 번호 · --others) · start · verify · commit · status · clean · 충돌 모드 (실제 git · 임시 레포) (#218)
 #   runner   wsl-run.sh WSL 실행기 — WSL 경로 · Git Bash 경로 · 환경 실패면 Git Bash 로 다시 · 시험 실패는 다시 안 돌림 · NO_WSL · 배포 고르기 · 점검 (가짜 wsl.exe · #448)
-#            WSL 이 있으면 test-scripts.sh 자체가 WSL 에서 돈다(「실행: WSL」 한 줄 · 없거나 NO_WSL=1 이면 Git Bash) — 시험은 실제 네트워크에 접속하지 않음
+#            WSL 이 있으면 묶음을 WSL 에서 돌린다(「실행: WSL」 한 줄 · 없거나 NO_WSL=1 이면 Git Bash · release 는 항상 Git Bash) — 시험은 실제 네트워크에 접속하지 않음
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -35,8 +35,16 @@ for a in "$@"; do case "$a" in --full) FULL=1 ;; *) WHAT="$a" ;; esac; done
 case "$WHAT" in all|judge|check|release|brief|wiki|issues|conflict|handoff|thread|runner) ;; -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; *) echo "ERROR: 알 수 없는 묶음: $WHAT" >&2; exit 2 ;; esac
 
 # WSL 이 있으면 같은 폴더를 WSL 에서 실행 (#448 · 「실행: …」 한 줄 · 없거나 NO_WSL=1 이면 Git Bash 그대로 · 환경 실패면 Git Bash 로 다시)
+# 묶음 하나씩 정한다 — 전체(all)는 여기서 정하지 않고 아래 묶음마다(나머지는 WSL · Windows 전용 묶음 release 는 Git Bash · 동시)
 # shellcheck disable=SC1091
-. "$HERE/wsl-run.sh" && wsl_dispatch "$HERE/.." scripts/test-scripts.sh "$@"
+. "$HERE/wsl-run.sh" || exit 2
+if [ "$WHAT" != all ]; then
+  if wsl_windows_only "$WHAT"; then
+    [ -n "${AX_RUNNER:-}" ] || { export AX_RUNNER=gitbash; ! _wsl_platform || echo "실행: Git Bash (Windows 전용 묶음: $WHAT)" >&2; }
+  else
+    wsl_dispatch "$HERE/.." scripts/test-scripts.sh "$@"
+  fi
+fi
 
 # shellcheck disable=SC1091
 . "$HERE/tests/common.sh" || exit 2

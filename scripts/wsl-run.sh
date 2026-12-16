@@ -18,6 +18,10 @@
 #   그 밖에 AX_RUNNER=wsl(다시 넘기지 않음 · Git Bash 로 정하면 바깥에 AX_RUNNER=gitbash) · GIT_OPTIONAL_LOCKS=0 · safe.directory=*(/mnt/c 레포 소유자 확인 · 이 실행에만) · PATH 에서 Windows 경로(/mnt/…) 뺌
 
 WSL_RUN_FWD_RE='^(TOOL_TESTS_|CHECK_)[A-Za-z0-9_]*='
+# Windows 전용 묶음 — 항상 Git Bash 로 (#448 원래 세션 결정 2026-12-16)
+#   release: build.sh 가 Windows 쪽 tools/(JDK · Node)로 산출물을 만드는 것을 시험 — WSL 의 리눅스 npm 으로 돌리면 시험 대상이 달라짐
+WSL_RUN_WINDOWS_ONLY="release"
+wsl_windows_only() { case " $WSL_RUN_WINDOWS_ONLY " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 _wsl_exe() { printf '%s' "${WSL_EXE:-wsl.exe}"; }
 _wsl_probe_file() { printf '%s' "${WSL_PROBE_FILE:-$HOME/.cache/ax-tools/wsl-probe}"; }

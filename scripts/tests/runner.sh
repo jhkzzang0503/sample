@@ -70,6 +70,8 @@ EOF
   reset
   check "WSL_DISTRO 로 배포 지정" 0 "실행: WSL (Debian)" "" -- drv "FAKE_DISTROS=Ubuntu Debian" WSL_DISTRO=Debian
   check "점검 명령 — 빠진 것 출력" 0 "없음: git" "" -- env WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$R/probe" FAKE_DISTROS=docker-desktop FAKE_BAD=docker-desktop bash "$HERE/wsl-run.sh" check
+  # Windows 전용 묶음(release · build.sh 가 Windows tools/ 로 산출물) — 항상 Git Bash
+  ( . "$HERE/wsl-run.sh" && wsl_windows_only release && ! wsl_windows_only brief ) && ok "release 는 Windows 전용 묶음(Git Bash) · brief 는 아님" || bad "Windows 전용 묶음 목록 이상"
   unset FAKE_LOG TOOL_TESTS_RUNS
 }
 
