@@ -141,7 +141,7 @@ if [ "$CMD" = list ]; then
       printf '      검사: %s\n' "${checks:-(본문에 검사 결과 없음 — scripts/pr.sh 로 올린 PR 이 아님)}"
     done
   done
-  echo; echo "고를 때: 대상(qa · prod)별로 승인할 PR 번호를 고른다 → bash scripts/review.sh approve <번호…> [--merge]"
+  echo; echo "고를 때: 대상(qa · prod)별로 승인할 PR 번호를 고른다 → bash scripts/review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge (값은 review.sh brief 카드)"
   exit 0
 fi
 
@@ -180,7 +180,7 @@ if [ "$CMD" = brief ]; then
   # 속도(#62): GitHub 조회를 PR 마다 하지 않고 모아서 한 번에 — 열린 PR 전부(GraphQL 1번) · 연결 이슈 전부(1번) ·
   # 새 API 확인용 diff 는 동시에. 최신 QAS 태그는 로컬에 있으면 fetch 생략. 출력(표 · 선택 창)은 그대로.
   REPO="$(gh_repo)" || die "origin 주소를 읽지 못했습니다"
-  git fetch --quiet origin prod 2>/dev/null || true   # prod 충돌 확인용 (#282) — 실패하면 카드에 「확인 못 함」
+  local_ok=1; git fetch --quiet origin prod 2>/dev/null || local_ok=0   # prod 충돌 확인용 (#282) · qa 요약 기준 (#459) — 실패하면 카드에 「확인 못 함」
   git ls-remote --tags --refs origin 'refs/tags/QAS-*' > "$TMP/qtags" 2>/dev/null &
   qpid=$!
   gq='query($o:String!,$r:String!){repository(owner:$o,name:$r){'
@@ -203,6 +203,23 @@ if [ "$CMD" = brief ]; then
       (.files.nodes[] | "file=\(.path)")' > "$TMP/prs.txt" || die "PR 목록을 읽지 못했습니다"
   # PR 마다 파일 하나 (pr-<번호>.kv) · 대상별 번호 목록 (nums-<대상>)
   awk -v d="$TMP" '/^@@@@PR /{f=d "/pr-" $3 ".kv"; print $3 >> (d "/nums-" $2); printf "" > f; next} {print >> f}' "$TMP/prs.txt"
+  # qa PR 의 파일 · +/− 는 이슈가 바꾼 것(origin/prod...HEAD) 기준 (#459) — qa 와는 공통 조상이 여럿이라 GitHub 값에 다른 이슈 변경이 섞인다.
+  # conflict/ 는 qa 를 받아 온 브랜치라 GitHub 값 그대로 · 이미 prod 에 있으면(차이 없음) GitHub 값 · git 실패는 SUMFAIL → 카드 「확인」
+  declare -A SUMFAIL=()
+  for n in $(cat "$TMP/nums-qa" 2>/dev/null); do
+    f="$TMP/pr-$n.kv"
+    h="$(grep -m1 '^head=' "$f" | cut -d= -f2-)"; s="$(grep -m1 '^sha=' "$f" | cut -d= -f2-)"
+    [[ "$h" =~ ^(issue|hotfix)/[0-9]+- ]] || continue
+    git cat-file -e "$s^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true
+    if [ "$local_ok" = 0 ] \
+      || ! git -c core.quotePath=false diff --name-only "origin/prod...$s" > "$TMP/own-files" 2>/dev/null \
+      || ! git diff --numstat "origin/prod...$s" > "$TMP/own-stat" 2>/dev/null; then SUMFAIL[$n]=1; continue; fi
+    [ -s "$TMP/own-files" ] || continue
+    { grep -vE '^(add|del|file)=' "$f"
+      awk '{a+=$1; d+=$2} END{printf "add=%d\ndel=%d\n", a, d}' "$TMP/own-stat"
+      sed 's/^/file=/' "$TMP/own-files"; } > "$f.own" && mv "$f.own" "$f"
+    git diff "origin/prod...$s" > "$TMP/diff-$n" 2>/dev/null || true   # 새 API 확인도 같은 기준
+  done
   # 연결 이슈 번호 · 새 API 확인이 필요한 PR (BE 운영 코드) — 한 번 훑기
   ISSN=(); BEPR=()
   for f in "$TMP"/pr-*.kv; do
@@ -217,7 +234,7 @@ if [ "$CMD" = brief ]; then
     [ "$be" = 0 ] || BEPR+=("$n")
   done
   # 새 API 확인용 diff — 동시에
-  for n in "${BEPR[@]+"${BEPR[@]}"}"; do gh_ pr diff "$n" > "$TMP/diff-$n" 2>/dev/null & done
+  for n in "${BEPR[@]+"${BEPR[@]}"}"; do [ -e "$TMP/diff-$n" ] || gh_ pr diff "$n" > "$TMP/diff-$n" 2>/dev/null & done
   # 연결 이슈 — 한 번에 (실패하면 그 이슈만 하나씩)
   if [ "${#ISSN[@]}" -gt 0 ]; then
     iq='query($o:String!,$r:String!){repository(owner:$o,name:$r){'
@@ -439,6 +456,7 @@ if [ "$CMD" = brief ]; then
       # 확인할 점 (규칙으로만)
       chk=""
       add_chk() { chk="$chk${chk:+ / }$1"; }
+      [ -z "${SUMFAIL[$n]:-}" ] || { add_chk "❔ 파일 요약 확인 못 함(GitHub 값)"; warn=1; }
       [ "$demo" = true ] && add_chk "시연용 PR — 승인 · 머지하지 않음"
       [ -n "$hold" ] && { add_chk "⏸ 보류 중: $(printf '%s' "$hold" | sed 's/^릴리스 담당 보류 ([^)]*)//; s/^ — 사유: //; s/ — 자기 PR.*$//')"; warn=1; }
       [ "$draft" = true ] && { add_chk "❌ draft"; bad=1; }
