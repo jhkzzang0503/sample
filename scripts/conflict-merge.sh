@@ -5,7 +5,7 @@
 #   bash scripts/conflict-merge.sh <번호> <dev|qa>            해결 폴더(이슈 작업 폴더 안)를 만들고 origin/<대상> 을 머지한다.
 #                                                            충돌이 남으면 「직접 풀 파일」과 「rerere 로 풀린 파일」을 나눠 보여 주고 멈춘다(종료 3).
 #                                                            충돌이 없으면 바로 --finish 단계로 간다
-#   bash scripts/conflict-merge.sh <번호> <dev|qa> --finish  충돌 표시가 남았는지 확인 → 머지 커밋(충돌은 머지 커밋 안에서만) → push → 작업 폴더 정리
+#   bash scripts/conflict-merge.sh <번호> <dev|qa> --finish  바뀐 파일 전체에 충돌 표시가 남았는지 확인 → 머지 커밋(충돌은 머지 커밋 안에서만) → push → 작업 폴더 정리
 #                                                            → pr.sh --temp 로 임시 브랜치 PR (혼입 검사 4.2 · 보안 검사 포함 · 머지는 하지 않음)
 #        --no-pr  (시작 · --finish 둘 다)                      PR 을 만들지 않고 push 까지만 (실행할 pr.sh 명령을 출력)
 #   bash scripts/conflict-merge.sh <번호> <dev|qa> --abort   진행 중인 머지만 취소하고 작업 폴더를 지운다. 브랜치는 지우지 않는다
@@ -122,15 +122,39 @@ fi
 }
 git -C "$DIR" rev-parse --verify --quiet "refs/heads/$CB" >/dev/null || die "작업 폴더가 $CB 가 아닙니다: $DIR"
 [ "$(git -C "$DIR" symbolic-ref --short HEAD 2>/dev/null)" = "$CB" ] || die "작업 폴더의 브랜치가 $CB 가 아닙니다: $DIR"
+# 충돌 표시 검사 (#504) — 먼저 git add · commit 해도 빠지지 않게, 이슈 브랜치에서 갈라진 뒤 바뀐 파일 전체를 작업 폴더 · 스테이징 내용 둘 다 본다
+#   <<<<<<< · >>>>>>> 는 모든 파일에서 · ======= 단독은 충돌했던 파일에서만 (다른 파일의 밑줄 제목 같은 정상 줄은 통과)
+has_mark() {  # <파일> <패턴>
+  grep -qIE -e "$2" -- "$DIR/$1" 2>/dev/null || git -C "$DIR" grep --cached -qIE -e "$2" -- ":(literal)$1"
+}
+[ -n "$IB" ] || die "origin/issue/$N-… 이슈 브랜치가 없습니다 — 충돌 표시를 검사할 기준이 없어 멈춤" 2
+base="$(git -C "$DIR" merge-base HEAD "$IB")" || die "이슈 브랜치와의 공통 지점을 찾지 못했습니다: $DIR" 2
+declare -A conflicted=() seen=()
+pairs=()
+! git -C "$DIR" rev-parse --verify --quiet MERGE_HEAD >/dev/null || pairs+=("HEAD MERGE_HEAD")
+for m in $(git -C "$DIR" rev-list --merges "$base..HEAD"); do pairs+=("$m^1 $m^2"); done
+for pr in ${pairs[@]+"${pairs[@]}"}; do
+  # 머지를 다시 계산해 충돌했던 파일을 얻는다 (git add · commit 뒤에도 알 수 있음 · 첫 항목은 tree 번호)
+  while IFS= read -r -d '' f; do conflicted["$f"]=1; done < <(git -C "$DIR" merge-tree --write-tree --name-only --no-messages -z ${pr})
+done
+changed="$(mktemp)" || die "임시 파일을 만들지 못했습니다" 2
+{ git -C "$DIR" diff --no-renames --name-only -z "$base" && git -C "$DIR" diff --no-renames --cached --name-only -z "$base"; } > "$changed" || { rm -f "$changed"; die "바뀐 파일 목록을 읽지 못했습니다: $DIR" 2; }
+left=()
+while IFS= read -r -d '' f; do
+  [ -z "${seen["$f"]:-}" ] || continue
+  seen["$f"]=1
+  if has_mark "$f" '^(<<<<<<<|>>>>>>>) ' || { [ -n "${conflicted["$f"]:-}" ] && has_mark "$f" $'^=======\r?$'; }; then left+=("$f"); fi
+done < "$changed"
+rm -f "$changed"
+if [ "${#left[@]}" -gt 0 ]; then
+  echo "충돌 표시(<<<<<<< · ======= · >>>>>>>)가 남은 파일 — push 하지 않음. 풀고 git add 한 뒤 다시:" >&2
+  printf '  - %s\n' "${left[@]}" >&2
+  git -C "$DIR" rev-parse --verify --quiet MERGE_HEAD >/dev/null || echo "이미 커밋에 들어가 있음 — $CB 는 다시 쓰지 않음: --abort 뒤 그 브랜치를 정리하고 새로 시작 (지침 3.15-3)" >&2
+  exit 3
+fi
 reused_list=""
 if git -C "$DIR" rev-parse --verify --quiet MERGE_HEAD >/dev/null; then
   all="$(unmerged)"
-  # 충돌 표시가 남았는지
-  left=""
-  for f in $all; do
-    if grep -qE '^(<<<<<<<|>>>>>>>) ' "$DIR/$f" 2>/dev/null || grep -qE '^=======$' "$DIR/$f" 2>/dev/null; then left="$left $f"; fi
-  done
-  if [ -n "$left" ]; then echo "충돌 표시(<<<<<<< · ======= · >>>>>>>)가 남은 파일 — 풀고 다시:" >&2; for f in $left; do echo "  - $f" >&2; done; exit 3; fi
   remaining="$(git -C "$DIR" rerere remaining 2>/dev/null)"
   reused_list="$(comm -23 <(printf '%s\n' "$all" | sort) <(printf '%s\n' "$remaining" | sort))"
   for f in $all; do git -C "$DIR" add -- "$f" || die "git add 실패: $f" 2; done
