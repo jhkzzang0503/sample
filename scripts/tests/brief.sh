@@ -89,13 +89,13 @@ EOF
     : > "$STUB_LOG"
     check "prod 머지 — 작업 폴더가 열려 있어도 머지 · 남김 안내" 0 "이슈 브랜치 · 작업 폴더는 남김" "소스 브랜치" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     grep -q '^MERGE ' "$STUB_LOG" && ! grep -q -- '--delete-branch' "$STUB_LOG" && ok "머지 호출에 --delete-branch 없음" || bad "머지 인자 이상" "$(cat "$STUB_LOG")"
-    grep '^MERGE ' "$STUB_LOG" | grep -q -- '--subject Merge PR #43 → prod' && ! grep '^MERGE ' "$STUB_LOG" | grep -q 'issue/41' \
+    grep -q -- '--subject Merge PR #43 → prod' <<< "$(grep '^MERGE ' "$STUB_LOG")" && ! grep -q 'issue/41' <<< "$(grep '^MERGE ' "$STUB_LOG")" \
       && ok "머지 메시지 — 브랜치 이름 없이 「Merge PR #43 → prod」 (#343)" || bad "머지 메시지에 브랜치 이름이 있거나 --subject 없음" "$(cat "$STUB_LOG")"
-    [ -d "$W/pm/ax-wt/41" ] && git rev-parse --verify --quiet refs/heads/issue/41-demo >/dev/null && git worktree list | grep -q 'ax-wt/41' \
+    [ -d "$W/pm/ax-wt/41" ] && git rev-parse --verify --quiet refs/heads/issue/41-demo >/dev/null && grep -q 'ax-wt/41' <<< "$(git worktree list)" \
       && ok "머지 뒤 작업 폴더 · 로컬 브랜치 · worktree 등록이 그대로" || bad "작업 폴더 · 브랜치가 사라짐" "$(git worktree list)"
     echo wip > "$W/pm/ax-wt/41/wip.txt"; : > "$STUB_LOG"
     check "미커밋 변경 — 경고만 하고 머지 (종료 0)" 0 "주의: issue/41-demo 의 작업 폴더에 미커밋 변경이 있음" "" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
-    printf '%s' "$OUT" | grep -qF "머지 완료 → prod" && grep -q '^MERGE ' "$STUB_LOG" && [ -f "$W/pm/ax-wt/41/wip.txt" ] \
+    grep -qF "머지 완료 → prod" <<< "$OUT" && grep -q '^MERGE ' "$STUB_LOG" && [ -f "$W/pm/ax-wt/41/wip.txt" ] \
       && ok "미커밋 변경 — 머지됨 · 파일 그대로" || bad "미커밋 경고 뒤 머지 안 됨" "$OUT"
     # conflict/ 는 #100 그대로 — 체크아웃돼 있으면 멈춤 · 없으면 브랜치 삭제 켬
     git worktree add -q -b conflict/41-qa "$W/pm/ax-wt/c41" prod || exit 1
@@ -155,7 +155,7 @@ STUBEOF
     export PATH="$stub:$PATH"
     check "정상 — 충돌 없는 prod PR 은 prod 충돌 줄이 없고 승인 권장" 0 "🟢 승인 권장" "prod 충돌" -- bash scripts/review.sh brief prod pr:51 --dialog questions
     check "예외 — 충돌하는 prod PR: ⚠ prod 충돌 · 승인 권장 아님" 0 "⚠ prod 충돌" "승인 권장" -- bash scripts/review.sh brief prod pr:50 --dialog questions
-    printf '%s' "$OUT" | grep -qF "3.15-5" && printf '%s' "$OUT" | grep -qF "🔴 보류" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
+    grep -qF "3.15-5" <<< "$OUT" && grep -qF "🔴 보류" <<< "$OUT" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
     check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog questions
     check "qa PR — 충돌 예고만(🟡) · 보류 아님" 0 "⚠ prod 충돌 예상" "🔴" -- bash scripts/review.sh brief qa pr:53 --dialog questions
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
@@ -187,7 +187,7 @@ t_toolchg() {
     check "pr.sh prod — AI 도구 변경은 QAS 없이 통과(--dry-run)" 0 "AI 도구 변경 — 최신 QAS 포함 확인 생략" "QAS- 태그가 없습니다" -- bash scripts/pr.sh issue/60-doc 60 prod --dry-run
     check "scripts/ 를 바꾼 AI 도구 변경 — (정상 #334) 도구가 만든 줄이 본문에 들어감" 0 "- 스크립트 시험: brief 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" "" -- env TOOL_TEST_LINES="스크립트 시험: brief 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" bash scripts/pr.sh issue/61-scr 61 prod --dry-run
     check "tool-tests.sh — (정상 #334) 이슈 브랜치와 기준에서 돌려 형식대로 한 줄 · 새 실패 0" 0 " 새 실패 0 (기준 prod " "" -- bash scripts/tool-tests.sh issue/61-scr --bundles wiki
-    printf '%s' "$OUT" | grep -qE '^스크립트 시험: wiki 통과 [1-9][0-9]* · 실패 0 · 새 실패 0 \(기준 prod [0-9a-f]{7,40}\)$' && ok "tool-tests.sh 출력이 tool_tests_ok 형식과 같음" || bad "tool-tests.sh 출력 형식 이상" "$OUT"
+    grep -qE '^스크립트 시험: wiki 통과 [1-9][0-9]* · 실패 0 · 새 실패 0 \(기준 prod [0-9a-f]{7,40}\)$' <<< "$OUT" && ok "tool-tests.sh 출력이 tool_tests_ok 형식과 같음" || bad "tool-tests.sh 출력 형식 이상" "$OUT"
     check "tool-tests.sh — (예외 #334) 알 수 없는 묶음은 거절" 2 "알 수 없는 묶음" "" -- bash scripts/tool-tests.sh issue/61-scr --bundles zzz
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass1"
   ) || { bad "pr.sh qa+prod 시험"; return; }
@@ -268,7 +268,7 @@ STUBEOF
     sd="$(git rev-parse origin/issue/60-doc)"; sa="$(git rev-parse origin/issue/62-app)"; ss="$(git rev-parse origin/issue/61-scr)"
     { pr_kv qa 43 issue/60-doc "$sd" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
     check "카드 — qa PR + prod PR(AI 도구 변경)이 카드 한 장 · 승인 대상에 PR · SHA 둘" 0 "승인 대상 qa+prod · qa PR #43 · HEAD $sd · prod PR #44 · HEAD $sd" "" -- bash scripts/review.sh brief --dialog questions
-    [ "$(printf '%s\n' "$OUT" | grep -c '^{"questions"')" = 1 ] && ok "카드 — 선택 창 하나(prod 카드는 합쳐짐)" || bad "카드 수가 다름" "$OUT"
+    [ "$(grep -c '^{"questions"' <<< "$OUT")" = 1 ] && ok "카드 — 선택 창 하나(prod 카드는 합쳐짐)" || bad "카드 수가 다름" "$OUT"
     { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; pr_kv prod 44 issue/62-app "$sa" "" backend/src/main/java/A.java; } > "$STUB_PRS"
     check "카드 — 일반 이슈는 qa 카드 · prod 카드 따로(지금과 같음)" 0 "승인 대상 prod · PR #44 · HEAD $sa" "qa+prod" -- bash scripts/review.sh brief --dialog questions
     { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "" scripts/x.sh; } > "$STUB_PRS"
@@ -282,7 +282,7 @@ STUBEOF
     { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "${two/wiki 통과 5 · 실패 0 · 새 실패 0/wiki 통과 4 · 실패 1 · 새 실패 1}" scripts/x.sh; } > "$STUB_PRS"
     check "카드 시험 줄 — (#387) 새 실패가 있는 묶음만 따로 · 🔴 보류" 0 "새 실패 묶음: wiki 1" "새 실패 묶음: brief" -- bash scripts/review.sh brief
     check "선택 창 — (#387) 취소 · 보류는 미리보기 없이 설명만" 0 '"description":"PR 닫기 · 사유는 메모"},{"label":"⏸ 보류","description":"열어 둠 · 사유는 메모"}]' "" -- bash scripts/review.sh brief --dialog questions
-    [ "$(printf '%s\n' "$OUT" | grep -o '"preview":' | grep -c .)" = 1 ] && ok "선택 창 — 미리보기는 승인 선택지 하나" || bad "미리보기 수가 다름" "$OUT"
+    [ "$(grep -o '"preview":' <<< "$OUT" | grep -c .)" = 1 ] && ok "선택 창 — 미리보기는 승인 선택지 하나" || bad "미리보기 수가 다름" "$OUT"
     # 카드 배경 (#376) — 표 기호 · 번호 · 글머리를 떼고 글만 (표의 배경 줄 · 선택 창 카드)
     export STUB_ISS="$W/tc/iss-bg.txt"
     { pr_kv qa 43 issue/60-doc "$sd" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
@@ -324,14 +324,15 @@ t_toolcache() {
     unset TOOL_TESTS_NO_CACHE   # 바깥 실행의 값이 재사용 사례에 새지 않게
     TT="bash scripts/tool-tests.sh issue/70-c --bundles wiki"; C="$work/.git/tool-tests-cache"
     check "재사용 — 첫 실행은 돌림" 0 "스크립트 시험을 돌립니다" "(재사용)" -- $TT
-    line1="$(printf '%s\n' "$OUT" | grep '^스크립트 시험:')"
+    line1="$(grep '^스크립트 시험:' <<< "$OUT")"
     check "재사용 — (정상) 다시 실행하면 재사용 · 돌리지 않음" 0 "(재사용) 이슈 브랜치 · wiki" "돌립니다" -- $TT
-    [ "$(printf '%s\n' "$OUT" | grep '^스크립트 시험:')" = "$line1" ] \
+    [ "$(grep '^스크립트 시험:' <<< "$OUT")" = "$line1" ] \
       && ( . scripts/gh-lib.sh && tool_tests_ok "- $line1" ) && ok "재사용 — 결과 줄은 첫 실행과 같고 prod 머지 조건 형식" || bad "재사용 결과가 다름" "$OUT"
     for f in "$C"/branch-*; do sed '$d' "$f" > "$f.cut" && mv "$f.cut" "$f"; done
     check "재사용 — (예외) 저장 파일이 깨지면 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
     for f in "$C"/branch-*; do printf 'tool-tests-cache 1\npass 3\nfail 1\n저장된 실패\nend\n' > "$f"; done
     check "재사용 — 저장된 실패 이름으로 새 실패를 판정" 0 "새 실패 1" "(재사용) 기준" -- $TT
+    rm -f "$C"/newfail-*   # 직전 새 실패 기록(#406)이 있으면 같은 실패에서 멈추므로 지우고 재사용만 본다
     check "재사용 — 실패가 있어 돌린 기준 결과도 다음에는 재사용" 0 "(재사용) 기준 · wiki" "돌립니다" -- $TT
     check "재사용 — TOOL_TESTS_NO_CACHE=1 이면 다시 돌림" 0 "새 실패 0" "(재사용)" -- env TOOL_TESTS_NO_CACHE=1 $TT
     git checkout -q issue/70-c && printf 'x' >> scripts/x.sh && git commit -qam "#70 한 글자" && git push -q origin issue/70-c 2>/dev/null
@@ -366,9 +367,16 @@ t_toollazy() {
     [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "branch judge,branch wiki," ] && ok "기준 쪽 — 브랜치가 통과하면 기준은 돌지 않음" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
     : > "$STUB_RUNS"
     check "기준 쪽 — (정상 #402) 실패가 있으면 기준과 비교해 새 실패만 셈" 0 "스크립트 시험: judge 통과 1 · 실패 2 · 새 실패 1 (기준 prod " "" -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
-    printf '%s' "$OUT" | grep -qF "새 실패 [judge]: 새사례" && printf '%s' "$OUT" | grep -qF "기존 실패 [judge](기준에서도 실패): 원래실패" \
+    grep -qF "새 실패 [judge]: 새사례" <<< "$OUT" && grep -qF "기존 실패 [judge](기준에서도 실패): 원래실패" <<< "$OUT" \
       && ok "기준 쪽 — 사례 이름으로 새 · 기존 실패를 구분" || bad "구분이 다름" "$OUT"
     [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "base judge,branch judge,branch wiki," ] && ok "기준 쪽 — 실패한 묶음(judge)만 기준에서 돎" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
+    : > "$STUB_RUNS"
+    check "직전 새 실패 — (#406) 또 새 실패면 멈춤 · 줄 없음" 1 "또 새 실패: judge" "스크립트 시험: " -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
+    [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "base judge,branch judge," ] && ok "직전 새 실패 — 나머지 묶음(wiki)은 돌지 않음" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
+    mk issue/83-fix issue/81-base && git push -q -f origin issue/83-fix:issue/82-new 2>/dev/null || exit 1
+    : > "$STUB_RUNS"
+    check "직전 새 실패 — (#406) 고쳐지면 전부 돌고 줄을 냄" 0 "스크립트 시험: wiki 통과 1 · 실패 0 · 새 실패 0 (기준 prod " "또 새 실패" -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
+    [ ! -e "$work/.git/tool-tests-cache/newfail-issue_82-new" ] && ok "직전 새 실패 — 고쳐지면 기록을 지움" || bad "기록이 남음"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/lazy/pass"
   ) || { bad "tool-tests.sh 기준 쪽 시험"; return; }
   PASS="$(cat "$W/lazy/pass")"

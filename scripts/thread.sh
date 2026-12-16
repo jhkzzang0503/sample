@@ -262,7 +262,7 @@ plan_check() {
       [ "$cov" = 1 ] || pbad "충돌 파일 $u 가 $([ "$cov" = 0 ] && echo 배정되지 않음 || echo "${cov}개 스레드에 배정됨")"
     done <<<"$ul"
     for ((i=0;i<n;i++)); do for p in ${OWN[i]}; do
-      printf '%s\n' "$ul" | grep -qxF -- "$(norm "$p")" || pbad "${TID[i]}: 충돌 파일이 아닌 경로를 담당 — $p"
+      grep -qxF -- "$(norm "$p")" <<< "$ul" || pbad "${TID[i]}: 충돌 파일이 아닌 경로를 담당 — $p"
     done; done
     local mm; mm="$(printf '%s\n' $mods | grep -c -E '^(backend|frontend)$')"
     if [ "$nsh" -ge 3 ] || [ "$mm" -ge 2 ]; then pok "병렬 조건 충족 (스레드에 줄 충돌 파일 ${nsh}개 · 모듈 ${mm}개)"
