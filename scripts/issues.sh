@@ -92,12 +92,15 @@ git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실�
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || conn "GitHub 준비 실패"
-gh_auth_check || exit 2
-REPO="$(gh_repo)" || conn "origin 주소를 읽지 못했습니다"
+# start.sh 가 overlap 을 부를 때(START_OVERLAP=1 · 로그인은 start.sh 가 이미 확인)는 gh 를 부르지 않는다 — overlap 은 git 만 쓴다 (#431)
+NOGH=0; [ "$CMD" = overlap ] && [ "${START_OVERLAP:-0}" = 1 ] && NOGH=1
+[ "$NOGH" = 1 ] || gh_auth_check || exit 2
+[ "$NOGH" = 1 ] || REPO="$(gh_repo)" || conn "origin 주소를 읽지 못했습니다"
 TMP="$(mktemp -d)" || conn "임시 폴더를 만들 수 없습니다"
 trap 'rm -rf "$TMP"' EXIT
 PP="${ISSUES_PER_PAGE:-100}"; { [[ "$PP" =~ ^[0-9]+$ ]] && [ "$PP" -ge 1 ]; } || PP=100
 
+if [ "$NOGH" = 0 ]; then
 # ---- 요청자 · 릴리스 담당 (판별 못 하면 조회 · 변경하지 않음 — 요청서 3.7) ----
 ME="$(gh_ api user --jq .login 2>/dev/null)"; ME="${ME//[$'\r\n']/}"
 [ -n "$ME" ] || conn "요청자를 판별하지 못했습니다(gh api user 실패) — 조회 · 변경하지 않고 멈춤"
@@ -105,6 +108,7 @@ PERM="$(gh_perm 2>/dev/null)"; PERM="${PERM//[$'\r\n']/}"
 [ -n "$PERM" ] || conn "레포 권한을 읽지 못했습니다 — 릴리스 담당 여부를 몰라 멈춤"
 OWNER=0; case "$PERM" in maintain|admin) OWNER=1 ;; esac
 ROLE="$([ "$OWNER" = 1 ] && echo 릴리스 담당 || echo 개발자)"
+fi
 
 # 모든 페이지를 끝까지 읽는다 — gh_pages <경로> <jq(항목마다 정확히 한 줄)> · 다 못 읽으면 일부 결과로 보여 주지 않고 실패
 gh_pages() {
@@ -619,17 +623,21 @@ overlap)
   [ "${#FILES[@]}" -gt 0 ] || { echo "겹치는 이슈: 없음 (#$NUM 은 바꾼 파일이 없음)"; exit 0; }
   stages
   hits=0
+  declare -A mine=(); for f in "${FILES[@]}"; do [ -z "$f" ] || mine[$f]=1; done
+  # prod 에 이미 머지된 브랜치는 prod...브랜치 차이가 비어 있으므로 git 한 번으로 거른다 (#431)
   while read -r other; do
     [ -n "$other" ] || continue
-    on="$(printf '%s' "$other" | sed -E 's#^origin/(issue|hotfix)/([0-9]+)-.*#\2#')"
+    on="$other"; [[ "$other" =~ ^origin/(issue|hotfix)/([0-9]+)- ]] && on="${BASH_REMATCH[2]}"
     [ "$on" != "$NUM" ] || continue
-    common="$(comm -12 <(printf '%s\n' "${FILES[@]}" | sort -u) <(git diff --name-only "origin/prod...$other" | sort -u))"
+    common=""
+    while IFS= read -r f; do [ -z "$f" ] || [ -z "${mine[$f]:-}" ] || common+="$f"$'\n'; done < <(git diff --name-only "origin/prod...$other")
     [ -n "$common" ] || continue
+    common="$(printf '%s' "$common" | sort -u)"
     hits=$((hits+1))
     stg="작업 중"
     if grep -qx "$on" "$TMP/in-prod"; then stg="prod 반영"; elif grep -qx "$on" "$TMP/in-qa"; then stg="qa 반영"; elif grep -qx "$on" "$TMP/in-dev"; then stg="dev 반영"; fi
     echo "#$on ($other · $stg) — 겹치는 파일 $(printf '%s\n' "$common" | grep -c .)개: $(printf '%s\n' "$common" | tr '\n' ' ')"
-  done < <(git for-each-ref --format='%(refname:short)' 'refs/remotes/origin/issue/' 'refs/remotes/origin/hotfix/')
+  done < <(git for-each-ref --no-merged origin/prod --format='%(refname:short)' 'refs/remotes/origin/issue/' 'refs/remotes/origin/hotfix/')
   [ "$hits" -gt 0 ] || echo "겹치는 이슈: 없음 (#$NUM · 바꾼 파일 ${#FILES[@]}개 기준)"
   ;;
 
