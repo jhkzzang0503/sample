@@ -1,5 +1,7 @@
 # 시험 묶음 conflict — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh conflict 로
 # shellcheck shell=bash
+# 묶음순서: 70
+# 설명: conflict-merge.sh · pr.sh 사전 충돌 확인 · rerere (실제 git)
 # ============================================================ conflict
 t_conflict() {
   echo "[conflict] conflict-merge.sh · pr.sh 사전 충돌 확인 — 레포 밖 임시 레포 (실제 git)"
