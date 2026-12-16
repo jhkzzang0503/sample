@@ -1,5 +1,7 @@
 # 시험 묶음 thread — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh thread 로
 # shellcheck shell=bash
+# 묶음순서: 90
+# 설명: thread.sh — plan-check(겹침 · 공유 파일 · 3개 초과 · 모듈 빌드 · 머지 순서표 · 마이그레이션 번호 · --others) · start · verify · commit · status · clean · 충돌 모드 (실제 git · 임시 레포) (#218)
 t_thread() {
   local tw="$W/thread"; mkdir -p "$tw"
   (
