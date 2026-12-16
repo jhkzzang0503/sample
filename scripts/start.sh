@@ -121,11 +121,16 @@ winpath() { cygpath -w "$1" 2>/dev/null || printf '%s' "$1"; }
 
 # 작업 폴더 루트 안의 기존 작업 폴더가 다른 레포 것이면 멈춘다 (#434 · WORKTREE_DIR 를 빠뜨려 다른 레포의 폴더를 쓰는 것을 막음)
 repo_key() { local u; u="$(git -C "$1" remote get-url origin 2>/dev/null)" || return 1; u="${u%/}"; printf '%s' "${u%.git}" | tr 'A-Z' 'a-z'; }
+# 폴더마다 git 을 부르지 않는다 — 작업 폴더의 .git 파일(「gitdir: <레포>/.git/worktrees/<이름>」)을 bash 로 읽어 지금 레포의 git 공용 폴더와 비교하고,
+# 다를 때만 origin 을 확인한다 (같은 origin 의 다른 클론은 통과).
 check_wtbase_repo() {
-  local d mine other
-  mine="$(repo_key "$MAIN")" || return 0
+  local d line mine="" other own="${COMMON,,}/worktrees/"
   for d in "$WTBASE"/[0-9]*/; do
     [ -e "$d.git" ] || continue
+    line=""; [ ! -f "$d.git" ] || IFS= read -r line < "$d.git" || true
+    line="${line%$'\r'}"; line="${line#gitdir: }"
+    [[ "${line,,}" != "$own"* ]] || continue
+    [ -n "$mine" ] || mine="$(repo_key "$MAIN")" || return 0
     other="$(repo_key "$d")" || continue
     [ "$other" = "$mine" ] || die "작업 폴더 위치에 다른 레포의 작업 폴더가 있습니다: $(winpath "${d%/}") (origin $other · 지금 레포 $mine) — 이 레포용 폴더를 WORKTREE_DIR=<작업 폴더> 로 지정해 다시 실행하세요 (지침 3.16-1)" 1
   done
