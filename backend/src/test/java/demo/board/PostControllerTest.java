@@ -179,6 +179,31 @@ class PostControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    private static String bodyContent(String content) {
+        return "{\"title\":\"제목\",\"content\":\"" + content + "\",\"author\":\"개발자\"}";
+    }
+
+    @Test
+    void 내용_4000자는_저장된다() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(bodyContent("가".repeat(4000))))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void 내용_4001자는_400과_안내() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(bodyContent("가".repeat(4001))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("내용은 4000자 이하로 입력하세요"));
+    }
+
+    @Test
+    void 내용_이모지는_2로_세어_2000개는_저장되고_2001개는_400() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(bodyContent("😀".repeat(2000))))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(bodyContent("😀".repeat(2001))))
+                .andExpect(status().isBadRequest());
+    }
+
     @Test
     void 없는_글_조회는_404와_안내_문구() throws Exception {
         mvc.perform(get("/api/posts/999999"))
