@@ -12,6 +12,7 @@
 #   --dry-run        GitHub 을 바꾸지 않음 — 혼입 검사 · 빌드 판정 · PR 내용만 출력 (빌드도 안 함)
 #   (본문 확인 #381) 이슈 세션을 연 뒤 이슈 본문(댓글 제외)이 바뀌었으면 PR 을 만들지 않고 멈춤 → 다시 읽고 bash scripts/start.sh ack <번호> 후 다시. 기록이 없거나 조회 실패면 경고만 하고 진행
 #   (스크립트 시험) scripts/ 를 바꾼 AI 도구 변경의 prod · qa+prod 는 tool-tests.sh 를 직접 돌려 PR 본문에 「스크립트 시험: <묶음> 통과 N · 실패 M · 새 실패 K (기준 prod <커밋>)」 줄을 쓴다 — 손으로 쓴 결과는 받지 않음(--tests 없음) · 새 실패 0 이 prod 머지 조건 (#334 · 지침 3.18)
+#   (지침 점검) AI 도구 변경의 prod · qa+prod 는 guide-check.sh --diff 의 두 줄 「지침 크기: 전 → 후」 · 「지침 점검: … N건」 을 PR 본문에 쓴다 — 경고만 하고 막지 않음 · 점검이 안 되면 빼고 진행 (#379)
 #   대상 qa+prod     AI 도구 변경(지침 3.4-7 · 파일이 모두 AGENTS.md · README.md · docs · scripts — build.sh 제외)만: qa PR · prod PR 을 차례로 올린다.
 #                    일반 이슈에 주면 이유를 출력하고 거부. 승인은 브리핑 카드 한 장 → review.sh approve qa+prod (지침 3.10)
 #   예) bash scripts/pr.sh issue/3-title-limit 3 dev --merge
@@ -38,7 +39,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { R_WHY="$1"; printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0
 while [ $# -gt 0 ]; do
@@ -111,6 +112,17 @@ tool_test_lines() {   # tool_test_lines <이슈 브랜치>
   printf '%s\n' "$TESTLINES" | sed 's/^/  /'
 }
 
+# 지침 점검 줄 (#379) — AI 도구 변경이면 기준(prod)과 이슈 브랜치의 지침 크기 · 오류 후보 수. 결과는 GUIDELINES · 못 만들면 비우고 진행(막지 않음).
+#   GUIDE_CHECK_LINES 가 있으면(qa+prod 가 하위 실행에 넘김) 그대로 쓴다.
+guide_lines() {   # guide_lines <이슈 브랜치>
+  GUIDELINES="${GUIDE_CHECK_LINES:-}"; [ -z "$GUIDELINES" ] || return 0
+  type is_tool_only >/dev/null 2>&1 || . "$HERE/gh-lib.sh" || return 0
+  is_tool_only "$1" "${BASE:-origin/prod}" || return 0
+  GUIDELINES="$(bash "$HERE/guide-check.sh" --diff "${BASE:-origin/prod}" --ref "origin/$1")" || { GUIDELINES=""; echo "주의: 지침 점검을 하지 못함 — PR 본문에서 빼고 진행 (guide-check.sh)" >&2; return 0; }
+  printf '%s\n' "$GUIDELINES" | sed 's/^/  /'
+  case "$GUIDELINES" in *"후보 0건 · 깨진 가리키기 0건"*) ;; *) echo "주의: 지침 점검 후보가 있음 — bash scripts/guide-check.sh cmd · refs 로 확인 (막지 않음)" >&2 ;; esac
+}
+
 # ---- 이슈 본문 확인 (#381) — 이슈 세션이 읽은 뒤 본문이 바뀌었으면 PR 을 만들지 않는다 (dev · qa · prod · qa+prod · --dry-run 에서도) ----
 # gh 가 없거나 로그인 전이면 body_check 가 「확인하지 못함」 경고 후 진행 (PR 생성 단계가 어차피 막는다)
 ( . "$HERE/gh-lib.sh" >/dev/null 2>&1; type body_check >/dev/null 2>&1 || exit 0; body_check "$N" ) || {
@@ -131,6 +143,7 @@ if [ "$TGT" = qa+prod ]; then
   fi
   echo "AI 도구 변경 — qa · prod PR 을 함께 올림 (QAS · PROD 릴리스 없음 · 승인은 카드 한 장 · 지침 3.4-7)"
   R_STAGE="스크립트 시험"; tool_test_lines "$B"; export TOOL_TEST_LINES="$TESTLINES"
+  guide_lines "$B"; export GUIDE_CHECK_LINES="$GUIDELINES"
   SUBA=(); [ "$DRY" = 0 ] || SUBA+=(--dry-run); [ -z "$BASE" ] || SUBA+=(--base "$BASE"); [ -z "$TITLE" ] || SUBA+=(--title "$TITLE")
   R_STAGE="qa PR"
   PR_REPORT_OUT="$TMP/rep.qa" PR_NO_NEXT=1 bash "$0" "$B" "$N" qa "${SUBA[@]+"${SUBA[@]}"}" || { R_WHY="qa PR 단계 실패 — prod PR 은 올리지 않음"; echo "qa PR 단계 실패 — prod PR 은 올리지 않음" >&2; exit 1; }
@@ -254,8 +267,9 @@ fi
 # 스크립트 시험 줄 (#334) — 사전 확인(충돌 · 최신 QAS)을 다 통과한 뒤에 돌린다 (qa+prod 는 위에서 한 번 돌려 TOOL_TEST_LINES 로 넘김)
 R_STAGE="스크립트 시험"
 TESTLINES=""; { [ "$TGT" = prod ] || [ -n "${TOOL_TEST_LINES:-}" ]; } && case "$B" in issue/*) tool_test_lines "$B" ;; esac
+GUIDELINES=""; { [ "$TGT" = prod ] || [ -n "${GUIDE_CHECK_LINES:-}" ]; } && case "$B" in issue/*) guide_lines "$B" ;; esac
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
-DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${TESTLINES:+$'\n'$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
+DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${TESTLINES:+$'\n'$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')}${GUIDELINES:+$'\n'$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
 
 if [ "$DRY" = 1 ]; then
   echo; echo "[--dry-run] PR: $SRC → $TGT · 머지 후 브랜치 삭제 $([ "$REMOVE" = 1 ] && echo 켬 || echo 끔) · 머지 $([ "$MERGE" = 1 ] && echo 함 || echo 안 함)"
@@ -284,7 +298,7 @@ if [ "$TGT" = prod ]; then
   done < <(gh_ pr list --base prod --state open --limit 100 --json number,headRefName,headRefOid,labels              --jq '.[] | select([.labels[].name] | index("시연용") | not) | [(.number|tostring), .headRefName, .headRefOid] | @tsv' 2>/dev/null)
 fi
 
-# 본문의 검사 · 시험 줄 갱신 (#403) — 새 줄 파일에 있는 종류만 바꾼다. 혼입 · 보안 · 빌드는 「## 검사 결과」 절의 「- <이름>:」 줄,
+# 본문의 검사 · 시험 줄 갱신 (#403) — 새 줄 파일에 있는 종류만 바꾼다. 혼입 · 보안 · 빌드 · 지침 크기 · 지침 점검은 「## 검사 결과」 절의 「- <이름>:」 줄,
 # 스크립트 시험은 본문 어디든(tool_tests_ok 가 읽는 줄 전부). 없는 종류는 마지막 검사 줄 뒤에 넣고, 그 밖의 줄은 그대로 둔다.
 body_merge() {   # body_merge <새 줄 파일> <옛 본문 파일>
   awk '
@@ -293,9 +307,11 @@ body_merge() {   # body_merge <새 줄 파일> <옛 본문 파일>
       if (index(l, "- 보안 검사:") == 1) return "s"
       if (index(l, "- 빌드 확인:") == 1) return "b"
       if (index(l, "- 스크립트 시험:") == 1 || index(l, "스크립트 시험:") == 1) return "t"
+      if (index(l, "- 지침 크기:") == 1) return "z"
+      if (index(l, "- 지침 점검:") == 1) return "g"
       return ""
     }
-    function missing(   i, k) { for (i = 1; i <= 4; i++) { k = substr("msbt", i, 1); if ((k in new) && !(k in seen)) print new[k] } }
+    function missing(   i, k) { for (i = 1; i <= 6; i++) { k = substr("msbtzg", i, 1); if ((k in new) && !(k in seen)) print new[k] } }
     NR == FNR { k = kind($0); new[k] = (k in new) ? new[k] "\n" $0 : $0; next }
     { line[++n] = $0; l = $0; sub(/\r$/, "", l)
       if (index(l, "## ") == 1) { sec = (l == "## 검사 결과"); if (sec) anchor = n }
@@ -330,6 +346,7 @@ if [ -n "$PRN" ]; then
   LINES_NOW="- $MIXLINE"$'\n'"- $SECLINE"
   [ "$TGT" != qa ] || LINES_NOW="$LINES_NOW"$'\n'"- 빌드 확인: qa 머지 결과 · 확인 전"   # 옛 커밋의 빌드 결과를 남기지 않음 — 아래 빌드 확인이 다시 씀
   [ -z "$TESTLINES" ] || LINES_NOW="$LINES_NOW"$'\n'"$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')"
+  [ -z "$GUIDELINES" ] || LINES_NOW="$LINES_NOW"$'\n'"$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')"
   body_refresh "$LINES_NOW" || die "PR #$PRN 본문의 검사 · 시험 줄을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
 else
   printf '%s\n' "$DESC" > "$TMP/body.md"
