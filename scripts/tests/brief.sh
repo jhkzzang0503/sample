@@ -23,18 +23,19 @@ t_approval() {
   echo "[brief] 브리핑 대상과 승인 · 머지 연결"
   mkrepo approval || { bad "승인 시험 레포 준비 실패"; return; }
   local work="$W/approval/work" stub="$W/approval/stub" sha other
-  sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   other=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   mkdir -p "$stub"
+  branch "$work" issue/41-demo prod docs/a.md "#41 문서" || { bad "시험 브랜치 준비 실패"; return; }   # 승인 재확인(#502)은 실제 커밋이 필요
+  sha="$(git -C "$work" rev-parse origin/issue/41-demo)"
   cat > "$stub/gh" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
-  "api repos/test/sample") echo maintain ;;
-  "api repos/test/sample/pulls/43/reviews")
+  "api repos/"*"/pulls/43/reviews")
     [[ " $* " == *" event=APPROVE "* && " $* " == *" commit_id=$STUB_HEAD "* ]] || exit 1
     echo "리뷰 SHA 확인" >&2 ;;
+  "api repos/"*) echo maintain ;;   # 로컬 origin 으로 바뀐 주소(insteadOf)도 받음
   "pr view")
     [ "$3" = 43 ] || exit 1
     case "$*" in
@@ -50,6 +51,7 @@ EOF
   chmod +x "$stub/gh"
   (
     cd "$work" || exit 1
+    git config url."$W/approval/origin.git".insteadOf https://github.com/test/sample.git
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH" STUB_HEAD="$sha"
     check "동일 PR · HEAD → 승인 · 머지" 0 "머지 완료" "" -- bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
@@ -66,15 +68,15 @@ EOF
 t_prodmerge() {
   echo "[brief] prod 머지 — 이슈 작업 폴더 · 브랜치를 남김 (#243)"
   mkrepo pm || { bad "prod 머지 시험 레포 준비 실패"; return; }
-  local work="$W/pm/work" stub="$W/pm/stub" sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  local work="$W/pm/work" stub="$W/pm/stub" sha csha
   mkdir -p "$stub"
   cat > "$stub/gh" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
-  "api repos/test/sample") echo maintain ;;
-  "api repos/test/sample/pulls/43/reviews") exit 0 ;;
+  "api repos/"*"/pulls/43/reviews") exit 0 ;;
+  "api repos/"*) echo maintain ;;
   "pr view")
     case "$*" in
       *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_HEAD" ;;
@@ -89,6 +91,14 @@ EOF
   (
     cd "$work" || exit 1
     git worktree add -q -b issue/41-demo "$W/pm/ax-wt/41" prod || exit 1
+    # 승인 재확인(#502)용 실제 커밋 — 이슈 브랜치 · qa 에 다른 이슈 · 임시 브랜치(이슈 + qa 머지 1건)
+    ( cd "$W/pm/ax-wt/41" && echo x >> docs/a.md && git commit -qam "#41 변경" && git push -q origin issue/41-demo 2>/dev/null ) || exit 1
+    branch "$work" issue/63-other qa docs/b.md "#63 다른 이슈" && git push -q origin issue/63-other:qa 2>/dev/null || exit 1
+    git checkout -q prod
+    sha="$(git rev-parse origin/issue/41-demo)"
+    git tag QAS-20261201-01 "$sha" && git push -q origin QAS-20261201-01 2>/dev/null || exit 1   # prod 승인은 최신 QAS 에 있어야 함
+    csha="$(git commit-tree "$(git merge-tree --write-tree "$sha" origin/qa)" -p "$sha" -p origin/qa -m "#41 qa 충돌 해결")" && git push -q origin "$csha:refs/heads/conflict/41-qa" 2>/dev/null || exit 1
+    git config url."$W/pm/origin.git".insteadOf https://github.com/test/sample.git
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH" STUB_HEAD="$sha" STUB_LOG="$W/pm/log"
     : > "$STUB_LOG"
@@ -112,7 +122,7 @@ EOF
     git worktree add -q "$W/pm/other-wt/41" conflict/41-qa || exit 1
     check "WORKTREE_DIR 의 이슈 작업 폴더 — switch 되돌리기 안내 (회귀 #434)" 1 "되돌리기: git -C " "git worktree remove" -- env WORKTREE_DIR="$W/pm/other-wt" STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     git worktree remove "$W/pm/other-wt/41" || exit 1
-    check "conflict/ 체크아웃 없음 — 브랜치 삭제 켜고 머지" 0 "소스 브랜치 conflict/41-qa 삭제" "" -- env STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    check "conflict/ 체크아웃 없음 — 브랜치 삭제 켜고 머지" 0 "소스 브랜치 conflict/41-qa 삭제" "" -- env STUB_HEAD="$csha" STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$csha" --merge
     grep -q -- '--delete-branch' "$STUB_LOG" && ok "conflict/ 머지 — --delete-branch 켬" || bad "conflict/ 머지에 브랜치 삭제 없음" "$(cat "$STUB_LOG")"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/pm/pass"
   ) || { bad "prod 머지 — 작업 폴더 · 브랜치 남김"; return; }
@@ -213,7 +223,10 @@ case "$1 $2" in
       *author*) printf '%s\t%s\tauthor\t%s\t%s\tfalse\t제목\n' "$st" "$base" "$STUB_HR" "$STUB_SHA" ;;
       *) printf '%s\t%s\t%s\t%s\tfalse\n' "$st" "$base" "$STUB_HR" "$STUB_SHA" ;;
     esac ;;
-  "pr merge") [ "$3" = 44 ] && [ "${STUB_FAIL_PROD:-0}" = 1 ] && exit 1; echo "MERGE $3" >> "$STUB_LOG" ;;
+  "pr merge") [ "$3" = 44 ] && [ "${STUB_FAIL_PROD:-0}" = 1 ] && exit 1; echo "MERGE $3" >> "$STUB_LOG"
+    if [ "$3" = 43 ]; then   # 실제 GitHub 처럼 qa 가 앞으로 감
+      git fetch -q origin qa && c="$(git commit-tree "$(git merge-tree --write-tree origin/qa "$STUB_SHA")" -p origin/qa -p "$STUB_SHA" -m sim)" && git push -q origin "$c:refs/heads/qa" 2>/dev/null || exit 1
+    fi ;;
   "issue comment") exit 0 ;;
   *) exit 1 ;;
 esac
@@ -224,6 +237,7 @@ STUBEOF
     cd "$work" || exit 1
     export PATH="$stub:$PATH" STUB_LOG="$W/tc/log"
     shaD="$(git rev-parse origin/issue/60-doc)"; shaS="$(git rev-parse origin/issue/61-scr)"; shaA="$(git rev-parse origin/issue/62-app)"
+    qa0="$(git rev-parse origin/qa)"
     : > "$STUB_LOG"
     check "qa+prod 승인 — 일반 이슈(앱 파일)는 아무것도 머지하지 않음" 1 "AI 도구 변경이 아님" "" -- env STUB_HR=issue/62-app STUB_SHA="$shaA" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaA" --head "$shaA" --merge
     [ ! -s "$STUB_LOG" ] && ok "일반 이슈 — 머지 호출 없음" || bad "일반 이슈인데 머지됨" "$(cat "$STUB_LOG")"
@@ -243,6 +257,7 @@ STUBEOF
     : > "$STUB_LOG"
     check "다시 실행 — qa 가 이미 머지됐으면 prod 만 진행" 0 "qa PR #43 은 이미 머지됨 — prod 만 진행" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" STUB_QST=MERGED bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
     [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 44 " ] && ok "다시 실행 — prod(44) 만 머지" || bad "다시 실행 기록이 다름" "$(cat "$STUB_LOG")"
+    git push -qf origin "$qa0:refs/heads/qa" 2>/dev/null   # 뒤 사례를 위해 qa 를 되돌림 (시험 레포)
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass2"
   ) || { bad "qa+prod 승인 시험"; return; }
   PASS="$(cat "$W/tc/pass2")"
@@ -315,6 +330,7 @@ STUBEOF
     se="$(mktemp_ tmp-evil backend/src/main/java/A.java)" || { bad "앱 섞인 임시 브랜치 준비 실패"; exit 1; }
     git checkout -q -B tmp-extra "$st" && echo x >> docs/a.md && git commit -qam "#60 더" && git push -q origin tmp-extra 2>/dev/null; sx="$(git rev-parse HEAD)"
     git checkout -q qa
+    qa1="$(git rev-parse origin/qa)"
     temp_prs() {   # temp_prs <임시 HEAD> — 원 PR(42) + 임시 PR(43) + prod PR(44)
       { pr_kv qa 42 issue/60-doc "$sd" "" docs/a.md; pr_kv qa 43 conflict/60-qa "$1" "" docs/a.md backend/src/main/java/Noise.java
         pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
@@ -348,6 +364,7 @@ STUBEOF
     chmod +x "$stub/t/gh" "$stub/t/gh.real"
     export PATH="$stub/t:$PATH" STUB_HR=issue/60-doc STUB_SHA="$sd" STUB_QHR=conflict/60-qa
     : > "$STUB_LOG"
+    git push -qf origin "$qa1:refs/heads/qa" 2>/dev/null   # 임시 PR 이 아직 qa 에 머지되기 전 상태 (시험 레포)
     check "qa+prod 승인 — (#496) 앱 파일이 섞인 임시 PR 은 머지하지 않음" 1 "qa 에 들어가는 변경" "" -- env STUB_QSHA="$se" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$se" --head "$sd" --merge
     check "qa+prod 승인 — (#496) 커밋이 더 있는 임시 PR 은 머지하지 않음" 1 "머지 커밋 1개" "" -- env STUB_QSHA="$sx" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$sx" --head "$sd" --merge
     check "qa+prod 승인 — (#496) 다른 이슈의 임시 PR 은 머지하지 않음" 1 "아님" "" -- env STUB_QHR=conflict/61-qa STUB_QSHA="$st" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$st" --head "$sd" --merge
@@ -526,4 +543,84 @@ STUBEOF
   PASS="$(cat "$d/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; }
+# 승인 직전 재확인 (#502) — 검토 보고서의 재현 사례 · 지금 정상 경로 (실제 git · 가짜 gh)
+t_recheck() {
+  echo "[brief] 승인 직전 재확인 (#502)"
+  mkrepo rc || { bad "재확인 시험 레포 준비 실패"; return; }
+  local work="$W/rc/work" stub="$W/rc/stub"
+  mkdir -p "$stub"
+  cat > "$stub/gh" <<'STUBEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api repos/"*"/pulls/"*"/reviews") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "pr view")
+    case "$*" in
+      *"--json body"*) echo "" ;;
+      *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_SHA" ;;
+      *author*) printf 'OPEN\t%s\tauthor\t%s\t%s\tfalse\t제목\n' "$STUB_BASE" "$STUB_HR" "$STUB_SHA" ;;
+      *) printf 'OPEN\t%s\t%s\t%s\tfalse\n' "$([ "$3" = 43 ] && echo qa || echo prod)" "$STUB_HR" "$STUB_SHA" ;;
+    esac ;;
+  "pr merge") echo "MERGE $3" >> "$STUB_LOG" ;;
+  "issue comment") exit 0 ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+  chmod +x "$stub/gh"
+  (
+    cd "$work" || exit 1
+    export PATH="$stub:$PATH" STUB_LOG="$W/rc/log"; : > "$STUB_LOG"
+    ap() {   # ap <대상> <head> [SHA] — 그 PR 의 승인 · 머지
+      local s="${3:-$(git rev-parse "origin/$2")}"
+      STUB_BASE="$1" STUB_HR="$2" STUB_SHA="$s" bash scripts/review.sh approve "$1" pr:43 --head "$s" --merge
+    }
+    git tag -a PROD-20261201-01 -m p && git push -q origin PROD-20261201-01 2>/dev/null
+    branch "$work" issue/92-ok prod frontend/src/main.ts "#92 화면" || exit 1
+    branch "$work" issue/93-late prod backend/src/main/java/A.java "#93 앱" || exit 1
+    check "QAS 태그가 하나도 없는 prod 승인 → 거부" 1 "원격에 QAS- 태그가 없음" "머지 완료" -- ap prod issue/92-ok
+    git checkout -q qa && git merge -q --no-ff -m "#92 qa" origin/issue/92-ok && git push -q origin qa 2>/dev/null || exit 1
+    git tag -a QAS-20261201-01 -m q && git push -q origin QAS-20261201-01 2>/dev/null
+    check "(정상) 일반 prod — 최신 QAS 에 있으면 승인 · 머지" 0 "머지 완료 → prod" "" -- ap prod issue/92-ok
+    check "최신 QAS 에 없는 이슈의 prod 승인 → 거부" 1 "최신 검수 QAS-20261201-01 에 없음" "머지 완료" -- ap prod issue/93-late
+    : > "$STUB_LOG"
+    check "qa → prod PR 승인 → 거부" 1 "승인할 수 없는 브랜치" "머지 완료" -- ap prod qa
+    git push -q origin prod:dev 2>/dev/null
+    check "dev → prod PR 승인 → 거부" 1 "승인할 수 없는 브랜치" "머지 완료" -- ap prod dev
+    git push -q origin issue/92-ok:refs/heads/conflict/92-qa 2>/dev/null
+    check "conflict/ → prod PR 승인 → 거부" 1 "승인할 수 없는 브랜치" "머지 완료" -- ap prod conflict/92-qa
+    # qa 를 머지한 이슈 브랜치 (혼입)
+    git checkout -q -b issue/94-mix prod && echo x >> docs/a.md && git commit -qam "#94 문서" && git merge -q --no-ff -m "qa 머지" origin/qa && git push -q origin issue/94-mix 2>/dev/null || exit 1
+    check "qa 를 머지한 브랜치의 prod 승인 → 혼입 검사로 거부" 1 "혼입 검사 실패" "머지 완료" -- ap prod issue/94-mix
+    check "qa 를 머지한 브랜치의 qa 승인 → 거부" 1 "혼입 검사 실패" "머지 완료" -- ap qa issue/94-mix
+    # 보안 — 값은 시험 파일에 그대로 적지 않고 만들어 넣는다
+    local_p=pass
+    git checkout -q -b issue/96-sec prod && echo "// ${local_p}word = \"Zx81kQ0pLm\"" >> backend/src/main/java/A.java && git commit -qam "#96 앱" && git push -q origin issue/96-sec 2>/dev/null || exit 1
+    check "PR 뒤 보안 검사에 걸리는 브랜치 → 거부 (값은 출력하지 않음)" 1 "보안 검사 실패" "Zx81kQ0pLm" -- ap qa issue/96-sec
+    branch "$work" issue/97-chk prod backend/src/main/java/A.java "#97 앱" && git checkout -q issue/97-chk && echo 'class B { void f() { System.out.println(1); } }' > backend/src/main/java/B.java && git add -A && git commit -qm "#97 출력" && git push -q origin issue/97-chk 2>/dev/null || exit 1
+    check "(정상) 보안 「확인」 항목은 보여 주기만 하고 승인" 0 "[확인] SEC-017" "" -- ap qa issue/97-chk
+    # 조회 실패
+    : > "$STUB_LOG"
+    check "PR 커밋을 가져오지 못함 (시험 줄 없는 scripts 변경 등) → 거부" 1 "바뀐 파일 목록을 읽지 못함" "머지 완료" -- ap prod issue/92-ok dddddddddddddddddddddddddddddddddddddddd
+    branch "$work" issue/98-scr prod scripts/x.sh "#98 스크립트" || exit 1
+    git remote set-url origin "$W/rc/nowhere.git"
+    check "origin 을 읽지 못함 → 승인하지 않음" 1 "승인하지 않음" "머지 완료" -- ap qa issue/98-scr
+    git remote set-url origin "$W/rc/origin.git"
+    [ ! -s "$STUB_LOG" ] && ok "거부 사례 — 머지 호출 없음" || bad "거부해야 하는데 머지됨" "$(cat "$STUB_LOG")"
+    check "승인할 SHA 와 origin 의 브랜치가 다름 → 거부" 1 "승인하려는 커밋이 아니거나 없음" "머지 완료" -- ap qa issue/97-chk "$(git rev-parse origin/issue/93-late)"
+    # 앱 파일을 docs/ 로 옮김 (rename 우회)
+    git checkout -q -b issue/99-mv prod && git mv backend/src/main/java/A.java docs/A.java && git commit -qm "#99 옮김" && git push -q origin issue/99-mv 2>/dev/null || exit 1
+    check "앱 파일을 docs/ 로 옮긴 브랜치는 AI 도구 변경이 아님" 1 "backend/src/main/java/A.java" "" -- bash -c '. scripts/gh-lib.sh; is_tool_only_ref origin/issue/99-mv; rc=$?; echo "$TOOL_WHY"; exit $rc'
+    check "옮긴 브랜치의 qa+prod 승인 → 아무것도 머지하지 않음" 1 "AI 도구 변경이 아님" "머지 완료" -- env STUB_HR=issue/99-mv STUB_SHA="$(git rev-parse origin/issue/99-mv)" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$(git rev-parse origin/issue/99-mv)" --head "$(git rev-parse origin/issue/99-mv)" --merge
+    # 핫픽스 — prod 승인 뒤 같은 브랜치의 qa 역반영
+    git checkout -q -b hotfix/95-h PROD-20261201-01 && echo "// h" >> frontend/src/main.ts && git commit -qam "#95 긴급" && git push -q origin hotfix/95-h 2>/dev/null || exit 1
+    check "(정상) 핫픽스 → prod 승인 (QAS 확인 없음)" 0 "머지 완료 → prod" "" -- ap prod hotfix/95-h
+    git checkout -q prod && git merge -q --no-ff -m "Merge PR #1 → prod" hotfix/95-h && git push -q origin prod 2>/dev/null || exit 1
+    check "(정상) prod 에 들어간 핫픽스의 qa 역반영 승인" 0 "머지 완료 → qa" "" -- ap qa hotfix/95-h
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/rc/pass"
+  ) || { bad "승인 직전 재확인 시험"; return; }
+  PASS="$(cat "$W/rc/pass")"
+}
+
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; }
