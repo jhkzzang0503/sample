@@ -131,6 +131,36 @@ class PostControllerTest {
                 .andExpect(jsonPath("$.author").value("개발자"));
     }
 
+    /** authorField 는 「"author":…」 조각. 빈 문자열이면 author 항목 없이 보낸다. */
+    private void 작성자_저장_확인(String authorField, String expected) throws Exception {
+        String json = "{\"title\":\"첫 글\",\"content\":\"내용\""
+                + (authorField.isEmpty() ? "" : "," + authorField) + "}";
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.author").value(expected));
+    }
+
+    @Test
+    void 작성자가_빈칸이면_익명() throws Exception {
+        작성자_저장_확인("\"author\":\"\"", "익명");
+    }
+
+    @Test
+    void 작성자가_공백만이면_익명() throws Exception {
+        작성자_저장_확인("\"author\":\"   \"", "익명");
+    }
+
+    @Test
+    void 작성자_항목이_없거나_null이면_익명() throws Exception {
+        작성자_저장_확인("", "익명");
+        작성자_저장_확인("\"author\":null", "익명");
+    }
+
+    @Test
+    void 작성자를_쓰면_그대로_저장() throws Exception {
+        작성자_저장_확인("\"author\":\"홍길동\"", "홍길동");
+    }
+
     @Test
     void 공백만_있는_제목은_400() throws Exception {
         mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON)
