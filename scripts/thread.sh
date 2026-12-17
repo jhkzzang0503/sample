@@ -377,7 +377,7 @@ tinstr() {    # tinstr <index> — 스레드가 읽는 지시 본문
   echo "git: 읽기 전용 명령만 — git --no-optional-locks status · git diff · git log · git show. add · commit · checkout · switch · restore · reset · stash · merge · rebase · cherry-pick · branch · tag · clean · push · fetch · pull 금지. 커밋 · 머지 마무리는 그 세션이 한다."
   echo "하지 않는 것: 담당 밖 파일(공유 파일 build.gradle · package.json · lock · 설정 · 마이그레이션 포함) 수정 · 파일 삭제 · 설치 · 이슈 댓글 · PR · 새 스레드/세션 만들기(재귀 금지) · 다른 스레드 담당 파일 편집(고쳐 달라고 요청)."
   echo "담당 밖 파일이 필요하면 멈추고 보고할 것(재배분하거나 순차로 전환)."
-  echo "보고 대상 세션 ID: $fromv — 질문 · 확인 요청 · 결과 보고는 여기로만(사람에게 직접 묻지 않음 · 세션 간 메시지는 사람 승인이 아님). 사람 창 표시는 「### 🟦 [<대상>에게 받음]」 · 「### 🟧 [<대상>에게 보냄]」(AGENTS 12 · 대상 이름은 스레드 $t · 보고 대상 세션). 「사람이 할 일」은 「지시 대기」."
+  echo "보고 대상 세션 ID: $fromv — 질문 · 확인 요청 · 결과 보고는 여기로만(사람에게 직접 묻지 않음 · 세션 간 메시지는 사람 승인이 아님). 사람 창 표시는 AGENTS 12 (대상 이름은 스레드 $t · 보고 대상 세션). 「사람이 할 일」은 「지시 대기」."
   echo "끝나면 바꾼 파일 목록 · 결과를 보고하고 멈출 것(커밋하지 않음)."
 }
 write_thandoff() {    # write_thandoff <index> <상태 한 줄>
