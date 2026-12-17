@@ -4,7 +4,7 @@
 # 설명: qa 검사 실행 — 건너뜀 · 바뀐 쪽만 실행 · 컴파일 실패 · 타입 오류 · 검사 폴더 깨짐(종료 코드 1) · 폴더 재사용
 # 설명: 혼입 검사 ⑥ 서명 줄 — 공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄이면 실패 · 기준에 있던 커밋 · 본문 중간 언급은 통과 · 임시 브랜치 머지 커밋도 봄
 # 설명: 보안 검사 비밀값 — GitHub 토큰 · yml · properties 의 따옴표 없는 값 · 기본값 자리 · 자리표시 · 키 이름만은 통과 (#505)
-# 설명: 보안 검사 남은 빈틈 — 넣었다 지운 값(토큰 · 키 실패 · password 류 확인 · 머지 충돌에서 넣은 값) · 걸린 값만 자리표시 제외 · 검사 파일도 비밀값 검사 · 공백 든 password (#531)
+# 설명: 보안 검사 남은 빈틈 — 넣었다 지운 값(토큰 · 키 실패 · password 류 확인 · 머지 충돌에서 넣은 값) · 걸린 값만 자리표시 제외 · 검사 파일도 비밀값 검사 · 공백 든 password · 옛 git 이면 커밋별 검사만 건너뜀 (#531)
 # 설명: 작업 폴더 commit-msg 훅(서명 줄 거부 · 없는 커밋은 통과 · 원래 레포 폴더는 그대로) · start.sh 요약 끝 닫는 키워드 거부 (#343)
 # ============================================================ check
 t_check() {
@@ -159,6 +159,10 @@ t_secret() {
     && { git merge -q "other-$n" >/dev/null 2>&1; echo "ghp_$body" > m.txt; git add -A && git commit -qm "#$n 머지"; } \
     && echo done > m.txt && git commit -qam "#$n 지움" || bad "머지 시험 준비 실패"
   check "머지에서 넣었다 지운 토큰 → 실패" 1 "[실패] SEC-010 커밋 이력" "$body" -- bash scripts/check-security.sh HEAD --base "other-$n"
+  # 옛 git — remerge 만 거부하는 가짜 git
+  local SHIM="$W/sc/shim"; mkdir -p "$SHIM"
+  printf '#!/usr/bin/env bash\ncase "$*" in *--diff-merges=remerge*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$SHIM/git"; chmod +x "$SHIM/git"
+  PATH="$SHIM:$PATH" check "remerge 를 못 쓰는 git → 멈추지 않고 확인 1건" 0 "커밋별 검사 건너뜀" "" -- bash scripts/check-security.sh HEAD --base "other-$n"
   git checkout -q prod
   unset NO_FETCH
   cd "$HERE" || true

@@ -54,7 +54,9 @@ git -c core.quotePath=false diff -U0 --no-color --no-ext-diff "$BASE...$REF" | a
 ' > "$ADDED"
 # 커밋마다 추가된 줄 중 위(최종 차이)에 없는 것 — 넣었다가 지운 값. 줄 칸은 「줄 (커밋 해시)」
 # 머지 커밋은 손으로 푼 부분만(remerge) — 받아 온 기준 내용은 다시 보지 않는다
-HIST="$TMP/hist"
+# git 2.36 미만은 remerge 를 못 쓴다 → 커밋별 검사만 건너뛰고 「확인」 1건 (모든 PR 이 막히지 않게)
+HIST="$TMP/hist" HIST_SKIP=""
+if git log -1 -p --diff-merges=remerge --format= "$REF" >/dev/null 2>&1; then
 git -c core.quotePath=false log --reverse -p -U0 --no-color --no-ext-diff --diff-merges=remerge --format='%x01%h' "$BASE..$REF" > "$TMP/log" || die "git log 실패 (커밋별 검사)"
 awk '
   FILENAME == ARGV[1] { f = $0; sub(/\t.*/, "", f); t = $0; sub(/^[^\t]*\t[^\t]*\t/, "", t); seen[f "\t" t] = 1; next }
@@ -64,6 +66,9 @@ awk '
   /^@@/        { match($0, /\+[0-9]+/); n = substr($0, RSTART + 1, RLENGTH - 1) + 0; next }
   /^\+/        { if (f != "") { t = substr($0, 2); if (!((f "\t" t) in seen)) { seen[f "\t" t] = 1; printf "%s\t%d (커밋 %s)\t%s\n", f, n, c, t } } n++; next }
 ' "$ADDED" "$TMP/log" > "$HIST"
+else
+  HIST_SKIP="$(git --version)"; : > "$HIST"
+fi
 NEWFILES="$(git -c core.quotePath=false diff --name-only --diff-filter=AR "$BASE...$REF")"
 CHANGED="$(git -c core.quotePath=false diff --name-only "$BASE...$REF")"
 
@@ -168,6 +173,10 @@ secret_scan 확인 "시험 코드의 비밀값 형태 (가짜 값인지 확인)"
 secret_scan 실패 "커밋 이력에만 남은 토큰 · 키 (값을 바꾸고 새 브랜치로)" "" "$TEST" "$HIST" strong
 secret_scan 확인 "커밋 이력에만 남은 비밀값 형태 (진짜 값이면 바꾼다)" "" "$TEST" "$HIST" weak
 secret_scan 확인 "커밋 이력에만 남은 시험 코드의 비밀값 형태" "$TEST" "" "$HIST"
+if [ -n "$HIST_SKIP" ]; then
+  NCHK=$((NCHK + 1)); note_scc SEC-010
+  printf '  ? [확인] SEC-010 커밋별 검사 건너뜀 — git 2.36 이상 필요 (지금 %s) · 넣었다 지운 비밀값은 직접 확인 — 1건\n' "$HIST_SKIP"
+fi
 # SEC-010 키 · 비밀 파일 추가
 KEYF="$(printf '%s\n' "$NEWFILES" | grep -E '(^|/)(\.env(\.[a-z]+)?|id_rsa[^/]*|[^/]*\.(pem|key|p12|pfx|jks|keystore))$' | grep -vE '\.example$' || true)"
 if [ -n "$KEYF" ]; then
