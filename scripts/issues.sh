@@ -361,7 +361,13 @@ status)
   : >> "$TMP/tips-log.txt"; : >> "$TMP/mentions.txt"
   declare -A MENT
   while read -r n l; do [ -n "${MENT[$n]:-}" ] || MENT[$n]="$l"; done < "$TMP/mentions.txt"
-  while read -r n h; do [ -n "${TIP[$n]:-}" ] || TIP[$n]="$h"; done < "$TMP/tips.txt"
+  # 커밋 0 인 이슈 브랜치(끝 = prod 커밋)는 「들어 있음」으로 읽힌다 — 「#번호 …」 비머지 커밋이 하나라도 있는 이슈만 브랜치 끝을 기준으로 삼는다 (#559)
+  declare -A HAS NOCOMMIT
+  while read -r n; do HAS[$n]=1; done < <(git log --no-merges --format='%s' ${SB[@]+"${SB[@]}"} --glob=refs/remotes/origin/issue --glob=refs/remotes/origin/hotfix 2>/dev/null | sed -nE 's/^#([0-9]+)( .*)?$/\1/p' | sort -u)
+  while read -r n h; do
+    if [ -z "${HAS[$n]:-}" ]; then NOCOMMIT[$n]=1; continue; fi
+    [ -n "${TIP[$n]:-}" ] || TIP[$n]="$h"
+  done < "$TMP/tips.txt"
   while read -r n h; do [ -n "${TIP[$n]:-}" ] || TIP[$n]="$h"; done < "$TMP/tips-log.txt"
   for b in dev qa prod; do
     git rev-parse --verify --quiet "origin/$b" >/dev/null || continue
@@ -437,7 +443,7 @@ status)
     unsure=""
     if [ -n "${MENT[$n]:-}" ]; then unsure="확인 필요(커밋 기준 판정 불가 — ${MENT[$n]} 커밋이 #$n 을 언급)"; fi
     if [ -z "$tip" ]; then
-      if [ -n "$unsure" ]; then next="$unsure"; elif [ "$st" = closed ]; then next="닫힘(작업 없음)"; else next="착수 전"; fi
+      if [ -n "$unsure" ]; then next="$unsure"; elif [ "$st" = closed ]; then next="닫힘(작업 없음)"; elif [ -n "${NOCOMMIT[$n]:-}" ]; then next="커밋 없음"; else next="착수 전"; fi
     elif [ "$d" = ❌ ]; then pr="$(pr_of "$n" dev)"; if [ -n "$pr" ]; then next="dev PR #$(col "$pr" 1) 열림"; pnote="$(pr_note "$pr")"; elif [ -n "$unsure" ]; then next="$unsure"; else next="수정 중 → dev PR"; fi
     elif [ "$q" = ❌ ]; then pr="$(pr_of "$n" qa)"; if [ -n "$pr" ]; then next="qa 선택 창 (PR #$(col "$pr" 1))"; pnote="$(pr_note "$pr")"; elif [ -n "$unsure" ] || unsure="$(same_content "$n" dev qa)"; then next="$unsure"; else next="qa PR 만들기"; fi
     elif [ "$qt" = - ] && [ "$p" = ❌ ]; then next="QAS 릴리스"; echo "$n" >> "$TMP/w-qas"
@@ -453,10 +459,12 @@ status)
       printf '#%s %s ← %s (이슈 #%s)%s\n' "$pn" "$pb" "$ph" "$n" "${tg:+ — $tg}" >> "$TMP/w-prs"
       if { [ "$pb" = qa ] || [ "$pb" = prod ]; } && [ -z "$tg" ]; then printf '#%s (이슈 #%s) %s 선택 창\n' "$pn" "$n" "$pb" >> "$TMP/w-win"; fi
     done < <(awk -F'\t' -v n="$n" 'match($3, /^(issue|hotfix|conflict)\/[0-9]+-/) { s = substr($3, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); if (s == n) print }' "$TMP/prs.tsv")
-    # 이슈가 닫혔는데(완료 처리 뒤) 작업 폴더가 남은 이슈 → 세션 닫기 대상 — 열린 이슈는 아직 마무리 전이라 뺀다 (#441 · 지침 3.14-9)
-    if [ "$p" = ✅ ] && [ "$st" = closed ]; then
+    # 세션 닫기 대상 (지침 3.14-9 · #559) — 작업 폴더가 남은 것 중: 일반 이슈는 prod 머지(열려 있어도) · AI 도구 변경은 이슈 닫힘(완료 처리 뒤)
+    if [ "$p" = ✅ ]; then
       w="$(awk -F'\t' -v n="$n" '$1 == n { print $2; exit }' "$TMP/wts.tsv")"
-      if [ -n "$w" ] && [ -d "$w" ] && [ "$w" != "$main_wt" ]; then printf '#%s — %s\n' "$n" "$w" >> "$TMP/w-close"; fi
+      if [ -n "$w" ] && [ -d "$w" ] && [ "$w" != "$main_wt" ] && { [ "$st" = closed ] || ! issue_tool_only_in_prod "$n"; }; then
+        printf '#%s (%s) — %s\n' "$n" "$([ "$st" = closed ] && echo '이슈 닫힘' || echo '일반 이슈 · prod 머지')" "$w" >> "$TMP/w-close"
+      fi
     fi
     ST_PROD_OK=0; { [ "$pt" != - ] || { [ -z "$tip" ] && [ "$st" = closed ] && [ -z "${MENT[$n]:-}" ]; }; } && ST_PROD_OK=1
     printf '#%s %s · 담당 %s · %s | dev %s | qa %s | QAS %s | prod %s | PROD %s | 다음: %s\n' "$n" "$ti" "${as:-미지정}" "$([ "$st" = open ] && echo 열림 || echo 닫힘)" "$d" "$q" "$qt" "$p" "$pt" "$next"
@@ -502,7 +510,8 @@ status)
   if [ -s "$TMP/w-win" ]; then sed 's/^/  /' "$TMP/w-win"; none=0; fi
   if [ -s "$TMP/w-done" ]; then sed 's/^/  /' "$TMP/w-done"; none=0; fi
   [ "$none" = 0 ] || echo "  없음"
-  echo "[세션 닫기 대상 — 이슈 닫힘 · 작업 폴더 남음] $(grep -c . "$TMP/w-close" || true)건"; sed 's/^/  /' "$TMP/w-close"
+  echo "[세션 닫기 대상 — 작업 폴더 남음 · 일반 이슈는 prod 머지 · AI 도구 변경은 이슈 닫힘] $(grep -c . "$TMP/w-close" || true)건"; sed 's/^/  /' "$TMP/w-close"
+  [ ! -s "$TMP/w-close" ] || echo "  (일반 이슈: 마무리 보고를 받았으면 닫기 · 폴더는 완료 처리 때 정리 — 이미 닫은 세션도 그때까지 남음)"
   [ "$shown" -gt 0 ] || echo "(보이는 이슈 없음)"
   ;;
 
