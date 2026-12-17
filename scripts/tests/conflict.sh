@@ -60,10 +60,11 @@ t_conflict() {
     git worktree remove -f "$W/conflict/hold"
     check "(#436) --remake — 옛 브랜치를 지우고 새 dev 로 다시 (rerere 재사용 · 종료 3)" 3 "옛 원격 브랜치 삭제: conflict/2-dev ($oldcb)" "" -- $CM 2 dev --remake --no-pr
     [ -z "$(git ls-remote --heads origin conflict/2-dev)" ] && [ -f "$CONFLICT_DIR/2-dev/docs/n.md" ] && ok "(#436) 새 임시 브랜치에 새 dev 내용" || bad "(#436) 다시 만든 결과 이상"
-    # #436 — 충돌이 없던 파일을 머지 커밋에 섞으면 ⑤-4 실패
+    # #436 — 충돌이 없던 파일을 머지 커밋에 섞으면 ⑤-4 「확인」(🟡 · 통과)
     echo sneaky > "$CONFLICT_DIR/2-dev/docs/a.md"; git -C "$CONFLICT_DIR/2-dev" add docs/a.md
     $CM 2 dev --finish --no-pr >/dev/null 2>&1
-    check "(#436) 충돌 없던 파일을 머지 커밋에서 바꿈 → ⑤-4 실패" 1 "충돌이 없던 파일이 바뀜 1건" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/2-a 2 --temp conflict/2-dev --target dev
+    check "(#436) 충돌 없던 파일을 머지 커밋에서 바꿈 → 🟡 확인 · 통과" 0 "🟡 확인 ⑤-4 머지 커밋에 충돌이 없던 파일이 바뀜 1건" "혼입 검사: 실패" -- bash scripts/check-mix.sh issue/2-a 2 --temp conflict/2-dev --target dev
+    grep -qE "^ +docs/a\.md$" <<< "$OUT" && grep -qF "새 내용 1(🟡 확인)" <<< "$OUT" && ok "(#436) 바뀐 파일 목록 · 마지막 줄에 🟡 확인" || bad "(#436) 🟡 목록 · 마지막 줄 없음" "$OUT"
     # rerere — qa 의 같은 충돌은 기억한 대로 풀림(확인만)
     check "conflict-merge qa — rerere 로 풀린 파일로 나옴 (종료 3)" 3 "rerere 로 풀린 파일" "" -- $CM 2 qa
     grep -qx "line=resolved" "$CONFLICT_DIR/2-qa/docs/c.md" && ok "rerere 가 기억한 해결로 파일이 풀려 있음" || bad "rerere 해결 아님" "$(cat "$CONFLICT_DIR/2-qa/docs/c.md")"
