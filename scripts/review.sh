@@ -92,6 +92,11 @@ own_summary() {
     && git -c core.quotePath=false diff --numstat "origin/prod...$2" > "$TMP/own-stat" 2>/dev/null || return 2
   [ -s "$TMP/own-files" ] || return 1
 }
+# PR 본문의 「이슈 세션 보고」 절 (#559 · pr.sh --decided · --removed) — 검사 · 시험 줄은 이 절을 뺀 본문(nr)에서만 읽는다 (인용한 글이 검사 줄로 읽히지 않게)
+JQ_REP='def rtext: (.body // "") | gsub("\r"; "");
+def nr: rtext | split("<!-- 이슈 세션 보고 -->") | if length > 1 then .[0] + ((.[1:] | join("") | split("<!-- /이슈 세션 보고 -->"))[1:] | join("")) else (.[0] // "") end;
+def part(h): rtext | (split("<!-- 이슈 세션 보고 -->")[1] // "") | (split("<!-- /이슈 세션 보고 -->")[0] // "") | (split("\n### " + h + "\n")[1] // "") | (split("\n### ")[0] // "") | [split("\n")[] | select(startswith(">")) | ltrimstr(">") | ltrimstr(" ") | select(length > 0)] | join(" · ");
+'
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
 gh_auth_check || exit 2
@@ -205,7 +210,7 @@ if [ "$PAIR" = 1 ]; then
   tool_scripts_changed_ref "$PH" origin/prod; src=$?
   [ "$src" != 2 ] || pbad "scripts/ 를 바꿨는지 확인하지 못함"
   if [ "$src" = 0 ]; then
-    pbody="$(gh_ pr view "$PPR" --json body --jq '.body // ""' 2>/dev/null)" || pbad "prod PR 본문을 읽지 못함"
+    pbody="$(gh_ pr view "$PPR" --json body --jq "$JQ_REP"'nr' 2>/dev/null)" || pbad "prod PR 본문을 읽지 못함"
     tool_tests_ok "$pbody" || pbad "scripts/ 를 바꿨는데 PR 본문에 스크립트 시험 통과 결과가 없거나 실패 ($TOOL_TESTS_WHY) — prod 머지 조건(지침 3.18) · pr.sh 가 시험을 돌려 쓴 「스크립트 시험:」 줄(새 실패 0)이어야 함"
   fi
   echo "qa+prod 한 카드 승인 — 이슈 #$PIS · qa PR #$QPR → prod PR #$PPR (AI 도구 변경 · QAS · PROD 릴리스 없음)"
@@ -226,7 +231,7 @@ if [ "$PAIR" = 1 ]; then
   # --dry-run 은 qa 를 실제로 머지하지 않으므로 「qa 에 있음」을 아직 보지 않는다
   PD=0; [ "$DRY" = 0 ] || [ "$qst" != OPEN ] || PD=1
   REVIEW_PAIR_DRY="$PD" bash "$0" approve prod "pr:$PPR" --head "$PH" "${SUBA[@]}" || { echo "⚠ prod 단계 실패 — qa 만 들어간 상태입니다(qa PR #$QPR 머지됨 · prod PR #$PPR 머지 전). 원인을 해결한 뒤 같은 명령을 다시 실행하면 prod 만 진행합니다" >&2; exit 1; }
-  [ "$DRY" = 1 ] || echo "qa + prod 머지 완료 — 릴리스 없음. 다음(이 이슈의 마지막 PR 이면 · 지침 3.14-9): 이슈 세션 마무리 지시 bash scripts/start.sh next $PIS close → 완료 처리 bash scripts/issues.sh tool-done $PIS → 이슈 세션 닫기"
+  [ "$DRY" = 1 ] || echo "qa + prod 머지 완료 — 릴리스 없음. 다음(이 이슈의 마지막 PR 이면 · 지침 3.14-9): 이슈 세션 마무리 지시 bash scripts/start.sh next $PIS close → 보고를 받고 완료 조건 체크 → 완료 처리 bash scripts/issues.sh tool-done $PIS → 이슈 세션 닫기"
   exit 0
 fi
 
@@ -235,8 +240,8 @@ if [ "$CMD" = list ]; then
   for t in "${TGTS[@]}"; do
     echo; echo "## → $t"
     rows="$(gh_ pr list --base "$t" --state open --json number,title,author,createdAt,headRefName,body,mergeable,reviewDecision,comments,reviews \
-      --jq 'sort_by(.number) | .[] | [ (.number|tostring), .headRefName, .title, .author.login, .createdAt[0:10], .mergeable, .reviewDecision,
-                   ((.body // "") | [scan("(?:혼입 검사|보안 검사|빌드 확인): [^\n]*")] | join(" / ")),
+      --jq "$JQ_REP"'sort_by(.number) | .[] | [ (.number|tostring), .headRefName, .title, .author.login, .createdAt[0:10], .mergeable, .reviewDecision,
+                   (nr | [scan("(?:혼입 검사|보안 검사|빌드 확인): [^\n]*")] | join(" / ")),
                    ([.comments[]?, .reviews[]? | .body | select(startswith("릴리스 담당 보류")) | gsub("\n"; " ")] | last) ]
                  | map(if . == null or . == "" then "-" else . end) | @tsv')" || die "PR 목록을 읽지 못했습니다"
     if [ -z "$rows" ]; then echo "  (열린 PR 없음)"; continue; fi
@@ -259,11 +264,13 @@ if [ "$CMD" = show ]; then
   sfail=0
   local_ok=1; git fetch --quiet origin prod 2>/dev/null || local_ok=0   # qa PR 의 이슈 변경 기준 (#473)
   for n in "${NUMS[@]}"; do
-    gh_ pr view "$n" --json number,title,author,createdAt,baseRefName,headRefName,url,body,mergeable,reviewDecision,additions,deletions,files,headRefOid --jq '
+    gh_ pr view "$n" --json number,title,author,createdAt,baseRefName,headRefName,url,body,mergeable,reviewDecision,additions,deletions,files,headRefOid --jq "$JQ_REP"'
       "PR #\(.number) · \(.title)",
       "대상: \(.headRefName) → \(.baseRefName) · 작성 \(.author.login) · \(.createdAt[0:10]) · 머지 \(.mergeable) · 리뷰 \(if (.reviewDecision // "") == "" then "아직" else .reviewDecision end) · +\(.additions) -\(.deletions)",
       "PR: \(.url)",
-      "검사: \((.body // "") | [scan("(?:혼입 검사|보안 검사|빌드 확인): [^\n]*")] | join(" / "))",
+      "검사: \(nr | [scan("(?:혼입 검사|보안 검사|빌드 확인): [^\n]*")] | join(" / "))",
+      "정한 것: \(part("스스로 정한 것") | if . == "" then "⚠ 비어 있음" else . end)",
+      "지움 · 합침: \(part("지우거나 합친 것") | if . == "" then "⚠ 비어 있음" else . end)",
       "HEAD: \(.headRefOid)",
       "@@files",
       (.files[] | "  \(.path)  +\(.additions) -\(.deletions)")' > "$TMP/pr.txt" || { echo "PR #$n: 읽지 못함" >&2; sfail=1; continue; }
@@ -313,16 +320,18 @@ if [ "$CMD" = brief ]; then
     gq="$gq b_$t: pullRequests(baseRefName:\"$t\", states:OPEN, first:100){nodes{number title url createdAt headRefName headRefOid mergeable isDraft additions deletions author{login} body labels(first:50){nodes{name}} comments(last:100){nodes{body}} reviews(last:100){nodes{body}} commits(first:250){nodes{commit{messageHeadline}}} files(first:100){nodes{path}}}}"
   done
   gq="$gq}}"
-  gh_ api graphql -f query="$gq" -F o="${REPO%%/*}" -F r="${REPO#*/}" --jq '
+  gh_ api graphql -f query="$gq" -F o="${REPO%%/*}" -F r="${REPO#*/}" --jq "$JQ_REP"'
     .data.repository | to_entries[] | (.key | ltrimstr("b_")) as $t | .value.nodes[] |
       "@@@@PR \($t) \(.number)",
       "title=\(.title)", "author=\(.author.login // "ghost")", "date=\(.createdAt[5:10] | sub("-"; "/"))", "head=\(.headRefName)",
       "sha=\(.headRefOid)", "mg=\(.mergeable)", "draft=\(.isDraft)", "add=\(.additions)", "del=\(.deletions)", "url=\(.url)",
       "demo=\([.labels.nodes[].name] | index("시연용") != null)",
-      "mix=\((.body // "") | [scan("혼입 검사: [^\n]*")] | first // "")",
-      "sec=\((.body // "") | [scan("보안 검사: [^\n]*")] | first // "")",
-      "build=\((.body // "") | [scan("빌드 확인: [^\n]*")] | first // "")",
-      "tests=\((.body // "") | [scan("스크립트 시험: [^\n]*")] | join(" ¦ "))",
+      "mix=\(nr | [scan("혼입 검사: [^\n]*")] | first // "")",
+      "sec=\(nr | [scan("보안 검사: [^\n]*")] | first // "")",
+      "build=\(nr | [scan("빌드 확인: [^\n]*")] | first // "")",
+      "tests=\(nr | [scan("스크립트 시험: [^\n]*")] | join(" ¦ "))",
+      "decided=\(part("스스로 정한 것"))",
+      "removed=\(part("지우거나 합친 것"))",
       "hold=\([.comments.nodes[]?, .reviews.nodes[]? | .body | select(startswith("릴리스 담당 보류")) | gsub("\n"; " ")] | last // "")",
       "commits=\([.commits.nodes[].commit.messageHeadline | select(startswith("Merge ") | not) | sub("^#[0-9]+ "; "")] | join(" ¦ "))",
       (.files.nodes[] | "file=\(.path)")' > "$TMP/prs.txt" || die "PR 목록을 읽지 못했습니다"
@@ -537,7 +546,7 @@ if [ "$CMD" = brief ]; then
     for n in $nums; do
       cnt_all=$((cnt_all+1))
       [ -s "$TMP/pr-$n.kv" ] || { echo "PR #$n: 읽지 못함" >&2; continue; }
-      title="" author="" date="" head="" sha="" mg="" draft="" add="" del="" url="" demo="" mix="" sec="" build="" tests="" hold="" commits="" files=""
+      title="" author="" date="" head="" sha="" mg="" draft="" add="" del="" url="" demo="" mix="" sec="" build="" tests="" hold="" commits="" files="" decided="" removed=""
       while IFS= read -r l; do
         case "$l" in
           title=*) title="${title:-${l#title=}}" ;; author=*) author="${author:-${l#author=}}" ;; date=*) date="${date:-${l#date=}}" ;;
@@ -545,6 +554,7 @@ if [ "$CMD" = brief ]; then
           draft=*) draft="${draft:-${l#draft=}}" ;; add=*) add="${add:-${l#add=}}" ;; del=*) del="${del:-${l#del=}}" ;;
           url=*) url="${url:-${l#url=}}" ;; demo=*) demo="${demo:-${l#demo=}}" ;; mix=*) mix="${mix:-${l#mix=}}" ;;
           sec=*) sec="${sec:-${l#sec=}}" ;; build=*) build="${build:-${l#build=}}" ;; tests=*) tests="${tests:-${l#tests=}}" ;; hold=*) hold="${hold:-${l#hold=}}" ;;
+          decided=*) decided="${decided:-${l#decided=}}" ;; removed=*) removed="${removed:-${l#removed=}}" ;;
           commits=*) commits="${commits:-${l#commits=}}" ;; file=*) files="$files${files:+$'\n'}${l#file=}" ;;
         esac
       done < "$TMP/pr-$n.kv"
@@ -648,7 +658,8 @@ if [ "$CMD" = brief ]; then
         PP="${PAIRQ[$n]}"; tl="qa+prod"; ps="" pg="" pd="" pdm="" pmx="" psc="" pt=""
         while IFS= read -r l; do
           case "$l" in sha=*) ps="${ps:-${l#sha=}}" ;; mg=*) pg="${pg:-${l#mg=}}" ;; draft=*) pd="${pd:-${l#draft=}}" ;; demo=*) pdm="${pdm:-${l#demo=}}" ;;
-            mix=*) pmx="${pmx:-${l#mix=}}" ;; sec=*) psc="${psc:-${l#sec=}}" ;; tests=*) pt="${pt:-${l#tests=}}" ;; esac
+            mix=*) pmx="${pmx:-${l#mix=}}" ;; sec=*) psc="${psc:-${l#sec=}}" ;; tests=*) pt="${pt:-${l#tests=}}" ;;
+            decided=*) decided="${decided:-${l#decided=}}" ;; removed=*) removed="${removed:-${l#removed=}}" ;; esac
         done < "$TMP/pr-$PP.kv"
         apline="qa+prod · qa PR #$n · HEAD $sha · prod PR #$PP · HEAD $ps"
         add_chk "qa + prod 한 카드 — prod PR #$PP 도 함께 승인 · 머지 (AI 도구 변경 · QAS · PROD 릴리스 없음 · 지침 3.4-7)"
@@ -675,6 +686,10 @@ if [ "$CMD" = brief ]; then
       [ -n "$commits" ] || commits="머지 커밋만 — 기준 받기 · 충돌 해결 (이슈 변경은 이미 $t 에 있음)"
       cut1_v bgc "${bg:-(이슈 본문 없음)}" 160; cm="${commits:-(PR 본문에 변경 목록 없음)}"; cut1_v chg "${cm// ¦ / · }" 160
       cell_v c_t "${ititle:-$title}"; cell_v c_sum "$sum"; cell_v c_bg "$bgc"; cell_v c_chg "$chg"; cell_v c_chk "$chk"
+      # 이슈 세션 보고 두 칸 (#559) — 한 줄씩 · 비어 있으면 ⚠ (「없음」은 빈 것이 아님 · 의견 · 승인은 바꾸지 않음)
+      cut1_v dec "${decided:-⚠ 비어 있음}" 120; cut1_v rem "${removed:-⚠ 비어 있음}" 120; cell_v c_dec "$dec"; cell_v c_rem "$rem"
+      wrapc_v decw 34 "$dec"; wrapc_v remw 34 "$rem"
+      asked="${asked:-} #${iss:-?}"
        links="${iss:+https://github.com/$REPO/issues/$iss · }$url (PR #$n · HEAD $sha)"
       [ -z "$PP" ] || links="$links · prod PR #$PP (HEAD $ps)"
       {
@@ -685,6 +700,8 @@ if [ "$CMD" = brief ]; then
         echo "| ↳ 배경 | $c_bg | | |"
         echo "| ↳ 변경 | $c_chg | | |"
         echo "| ↳ 확인 | $c_chk | | |"
+        echo "| ↳ 정한 것 | $c_dec | | |"
+        echo "| ↳ 지움 · 합침 | $c_rem | | |"
         echo "| ↳ 링크 | $links | | |"
         echo
       } >> "$TMP/md"
@@ -704,7 +721,7 @@ if [ "$CMD" = brief ]; then
         [ -n "$l" ] && { wrapc_v l 34 "$l"; chkc="$chkc${chkc:+$'\n'          }$l"; }
       done
       first1_v bgl "${bg:-(이슈 본문 없음)}"; wrapc_v bgl 34 "$bgl"
-       card="$ico 이슈 #${iss:-?} · ${ititle:-$title}"$'\n\n'"↳ 요약   $sum"$'\n'"↳ 검사   $ck"$'\n'"↳ 의견   $op"$'\n'"↳ 작업자 👤 $author · $date"$'\n'"↳ 배경   $bgl"$'\n'"↳ 변경   $chgc"$'\n'"↳ 확인   $chkc"$'\n'"↳ 링크   ${iss:+https://github.com/$REPO/issues/$iss}"$'\n'"          $url"$'\n'"↳ 승인 대상 $apline"
+       card="$ico 이슈 #${iss:-?} · ${ititle:-$title}"$'\n\n'"↳ 요약   $sum"$'\n'"↳ 검사   $ck"$'\n'"↳ 의견   $op"$'\n'"↳ 작업자 👤 $author · $date"$'\n'"↳ 배경   $bgl"$'\n'"↳ 변경   $chgc"$'\n'"↳ 확인   $chkc"$'\n'"↳ 정한 것 $decw"$'\n'"↳ 지움·합침 $remw"$'\n'"↳ 링크   ${iss:+https://github.com/$REPO/issues/$iss}"$'\n'"          $url"$'\n'"↳ 승인 대상 $apline"
       card="${card//\`/}"   # 코드 표시(`)는 선택 창에서 간격을 깨므로 뺀다
       jesc_v c "$card"
       case "$op" in "🟢"*) key=1 ;; "🟡"*) key=2 ;; "🔴 보류 (시연용)") key=4 ;; *) key=3 ;; esac
@@ -728,6 +745,13 @@ if [ "$CMD" = brief ]; then
       echo "{\"message\":\"$(jesc "$ico $t · ${n_t}건 — 이슈마다 승인 · 머지 / 취소 / 보류 / 건너뜀을 고르고 사유를 적으세요")\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{$props},\"required\":[$req]}}" >> "$TMP/dlg-schema"
     fi
   done
+  # 원래 세션 확인 (#559 · 지침 3.10 의 1-1) — stderr 로 · 선택 창에 넣는 출력(stdout)보다 먼저 · 선택 창 내용은 그대로
+  if [ "$cnt_all" -gt 0 ]; then
+    { echo "[원래 세션 확인 — 선택 창 전 (지침 3.10 의 1-1) · 대상 이슈:$(printf '%s\n' $asked | sort -u | tr '\n' ' ' | sed 's/^/ /; s/ $//')]"
+      echo "  □ 이슈 세션 보고의 핵심 결과를 실제 레포에서 직접 다시 돌렸는가 (스크립트면 그 명령 — 이슈 브랜치 판 · 앱이면 해당 화면 · API 면 그 호출)"
+      echo "  결과가 다르면 선택 창을 띄우기 전에 사람에게 알리고 권장(보류 등)을 붙인다. 이 안내는 선택 창에 넣지 않는다."
+    } >&2
+  fi
   if [ "$DIALOG" = 1 ]; then
     case "$DFMT" in schema) cat "$TMP/dlg-schema" 2>/dev/null ;; *) cat "$TMP/dlg" ;; esac
     exit 0
@@ -795,7 +819,7 @@ for n in "${PRS[@]}"; do
   src=1; if [ "$TOOLCHG" = 1 ] && [ "$base" = prod ]; then tool_scripts_changed_ref "$sha" origin/prod; src=$?; fi
   [ "$src" != 2 ] || { echo "#${iss:-?} → prod (PR #$n): scripts/ 를 바꿨는지 확인하지 못함 — 승인하지 않음" >&2; fail=1; continue; }
   if [ "$src" = 0 ]; then
-    pbody="$(gh_ pr view "$n" --json body --jq '.body // ""' 2>/dev/null)" || { echo "#${iss:-?} → prod (PR #$n): PR 본문을 읽지 못함 — 승인하지 않음" >&2; fail=1; continue; }
+    pbody="$(gh_ pr view "$n" --json body --jq "$JQ_REP"'nr' 2>/dev/null)" || { echo "#${iss:-?} → prod (PR #$n): PR 본문을 읽지 못함 — 승인하지 않음" >&2; fail=1; continue; }
     if ! tool_tests_ok "$pbody"; then
       echo "#${iss:-?} → prod (PR #$n): scripts/ 를 바꾼 AI 도구 변경인데 PR 본문에 스크립트 시험 통과 결과가 없거나 실패($TOOL_TESTS_WHY) — 승인 · 머지하지 않음 (지침 3.18 · pr.sh 가 시험을 돌려 쓴 「스크립트 시험:」 줄 · 새 실패 0)" >&2; fail=1; continue
     fi
@@ -871,8 +895,8 @@ for n in "${PRS[@]}"; do
     case "$base" in
       qa) if [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — QAS 릴리스 없음 · prod PR 은 qa+prod 로 함께 올렸으면 이어서 승인(지침 3.4-7)"
           else echo "  다음: QAS 릴리스는 「검수 릴리스 만들어줘」 요청 시 (release.sh QAS) · QAS 에 들어간 뒤 이슈 세션에 prod PR 지시: bash scripts/start.sh next ${iss:-<번호>} prod-pr"; fi ;;
-      prod) if [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — PROD 릴리스 없음 · 이 이슈의 마지막 PR 이면(지침 3.14-9) 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close → 완료 처리: bash scripts/issues.sh tool-done ${iss:-<번호>} → 이슈 세션 닫기"
-          else echo "  다음: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시 (release.sh PROD ${iss:-<번호>}) · 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close → 배포 완료 처리(지침 3.14) → 이슈 세션 닫기"; fi ;;
+      prod) if [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — PROD 릴리스 없음 · 이 이슈의 마지막 PR 이면(지침 3.14-9) 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close → 보고를 받고 완료 조건 체크 → 완료 처리: bash scripts/issues.sh tool-done ${iss:-<번호>} → 이슈 세션 닫기"
+          else echo "  다음: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시 (release.sh PROD ${iss:-<번호>}) · 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close → 보고를 받고 완료 조건 체크 → 이슈 세션 닫기 (작업 폴더 · 브랜치는 배포 완료 처리 때 정리 · 지침 3.14-9)"; fi ;;
     esac
   fi
 done
