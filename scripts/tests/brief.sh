@@ -329,6 +329,11 @@ STUBEOF
     [ "$(grep -c '^{"questions"' <<< "$OUT")" = 1 ] && ok "카드 — 선택 창 하나(prod 카드는 합쳐짐)" || bad "카드 수가 다름" "$OUT"
     { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; pr_kv prod 44 issue/62-app "$sa" "" backend/src/main/java/A.java; } > "$STUB_PRS"
     check "카드 — 일반 이슈는 qa 카드 · prod 카드 따로(지금과 같음)" 0 "승인 대상 prod · PR #44 · HEAD $sa" "qa+prod" -- bash scripts/review.sh brief --dialog questions
+    { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; echo "decided=없음"; } > "$STUB_PRS"
+    check "카드 — (#559) 적은 칸은 내용(「없음」 포함) · 안 적은 칸은 ⚠ 비어 있음" 0 "| ↳ 지움 · 합침 | ⚠ 비어 있음 |" "| ↳ 정한 것 | ⚠" -- bash scripts/review.sh brief qa
+    grep -qF "| ↳ 정한 것 | 없음 |" <<< "$OUT" && grep -qF "선택 창 전 (지침 3.10 의 1-1) · 대상 이슈: #62" <<< "$OUT" && ok "카드 — (#559) 「없음」 표시 · 원래 세션 확인 안내" || bad "(#559) 카드 두 칸 · 확인 안내 이상" "$OUT"
+    out1="$(bash scripts/review.sh brief qa --dialog questions 2>/dev/null)"
+    grep -qF "비어 있음" <<< "$out1" && ! grep -qF "원래 세션 확인" <<< "$out1" && ok "선택 창 — (#559) 두 칸은 보이고 확인 안내는 stdout 에 없음" || bad "(#559) 선택 창 출력 이상" "$out1"
     { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "" scripts/x.sh; } > "$STUB_PRS"
     check "카드 — scripts/ 변경 + 시험 줄 없음 → 🔴 보류 · 이유" 0 "🔴 보류" "" -- bash scripts/review.sh brief
     { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" scripts/x.sh; } > "$STUB_PRS"

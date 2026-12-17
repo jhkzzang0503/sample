@@ -10,6 +10,8 @@
 #   --base <기준>    혼입 검사 기준 (기본 origin/prod · 핫픽스는 분기한 PROD- 태그) — origin/prod 의 조상만 · 그 밖(이슈 브랜치 중간 커밋 · qa · dev)은 거부 (#503)
 #   --title <요약>   PR 제목 요약 (기본: 이슈 제목) → 「#<번호> <요약> → <대상>」
 #   --dry-run        GitHub 을 바꾸지 않음 — 혼입 검사 · 빌드 판정 · PR 내용만 출력 (빌드도 안 함)
+#   --decided <글> · --removed <글>   이슈 세션 보고의 「스스로 정한 것」 · 「지우거나 합친 것」(없으면 「없음」) — PR 본문의 「이슈 세션 보고」 절에 쓰고 승인 카드에 보임 (#559 · 지침 3.4-2)
+#   --decided-file <파일> · --removed-file <파일>   긴 글은 파일로 · 다시 실행할 때 안 주면 앞의 내용을 남김 · 「<!--」 · 닫는 키워드 + #번호는 거부
 #   (본문 확인 #381) 이슈 세션을 연 뒤 이슈 본문(댓글 제외)이 바뀌었으면 PR 을 만들지 않고 멈춤 → 다시 읽고 bash scripts/start.sh ack <번호> 후 다시. 기록이 없거나 조회 실패면 경고만 하고 진행
 #   (스크립트 시험) scripts/ 를 바꾼 AI 도구 변경의 prod · qa+prod 는 tool-tests.sh 를 직접 돌려 PR 본문에 「스크립트 시험: <묶음> 통과 N · 실패 M · 새 실패 K (기준 prod <커밋>)」 줄을 쓴다 — 손으로 쓴 결과는 받지 않음(--tests 없음) · 새 실패 0 이 prod 머지 조건 (#334 · 지침 3.18)
 #   (지침 점검) AI 도구 변경의 prod · qa+prod 는 guide-check.sh --diff 의 두 줄 「지침 크기: 전 → 후」 · 「지침 점검: … N건」 을 PR 본문에 쓴다 — 경고만 하고 막지 않음 · 점검이 안 되면 빼고 진행 (#379)
@@ -40,9 +42,16 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { R_WHY="$1"; printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
 
-B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0
+B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0 DECIDED="" REMOVED=""
+report_text() {   # report_text <옵션> <글> → 글 (PR 본문에 넣으면 안 되는 것이 있으면 멈춤)
+  local low="${2,,}"
+  [ -n "${2//[[:space:]]/}" ] || die "$1 의 글이 비었습니다 — 없으면 「없음」"
+  [[ "$2" != *'<!--'* ]] || die "$1 의 글에 「<!--」 는 쓸 수 없습니다"
+  [[ ! "$low" =~ (close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space:]:]*([a-z0-9_.-]+/[a-z0-9_.-]+)?#[0-9] ]] || die "$1 의 글에 닫는 키워드 + #번호가 있습니다 — 머지 때 이슈가 닫힙니다 (지침 2장). 고쳐서 다시"
+  printf '%s' "$2"
+}
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -51,6 +60,10 @@ while [ $# -gt 0 ]; do
     --temp) [ $# -ge 2 ] || die "--temp 뒤에 임시 브랜치를 적으세요"; T="${2#origin/}"; shift 2 ;;
     --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
     --title) [ $# -ge 2 ] || die "--title 뒤에 요약을 적으세요"; TITLE="$2"; shift 2 ;;
+    --decided) [ $# -ge 2 ] || die "--decided 뒤에 글을 적으세요"; DECIDED="$(report_text "$1" "$2")" || exit 2; shift 2 ;;
+    --removed) [ $# -ge 2 ] || die "--removed 뒤에 글을 적으세요"; REMOVED="$(report_text "$1" "$2")" || exit 2; shift 2 ;;
+    --decided-file) [ $# -ge 2 ] && [ -f "$2" ] || die "--decided-file 뒤에 있는 파일을 적으세요"; DECIDED="$(report_text "$1" "$(cat "$2")")" || exit 2; shift 2 ;;
+    --removed-file) [ $# -ge 2 ] && [ -f "$2" ] || die "--removed-file 뒤에 있는 파일을 적으세요"; REMOVED="$(report_text "$1" "$(cat "$2")")" || exit 2; shift 2 ;;
     --tests) die "--tests 는 없어졌습니다 — scripts/ 를 바꾼 AI 도구 변경의 스크립트 시험 줄은 도구가 직접 돌려 씁니다 (tool-tests.sh · 지침 3.18)" ;;
     -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
     *) if [ -z "$B" ]; then B="${1#origin/}"; elif [ -z "$N" ]; then N="$1"; elif [ -z "$TGT" ]; then TGT="${1#origin/}"
@@ -167,6 +180,7 @@ if [ "$TGT" = qa+prod ]; then
   R_STAGE="스크립트 시험"; tool_test_lines "$B"; export TOOL_TEST_LINES="$TESTLINES"
   guide_lines "$B"; export GUIDE_CHECK_LINES="$GUIDELINES"
   SUBA=(); [ "$DRY" = 0 ] || SUBA+=(--dry-run); [ -z "$BASE" ] || SUBA+=(--base "$BASE"); [ -z "$TITLE" ] || SUBA+=(--title "$TITLE")
+  [ -z "$DECIDED" ] || SUBA+=(--decided "$DECIDED"); [ -z "$REMOVED" ] || SUBA+=(--removed "$REMOVED")
   R_STAGE="qa PR"
   PR_REPORT_OUT="$TMP/rep.qa" PR_NO_NEXT=1 bash "$0" "$B" "$N" qa "${SUBA[@]+"${SUBA[@]}"}" || { R_WHY="qa PR 단계 실패 — prod PR 은 올리지 않음"; echo "qa PR 단계 실패 — prod PR 은 올리지 않음" >&2; exit 1; }
   R_STAGE="prod PR"
@@ -213,6 +227,21 @@ BUILDLINE=""
 if [ "$TGT" = qa ] && [ "$DRY" = 1 ]; then BUILDLINE="빌드 확인: qa 머지 결과 · 바뀐 쪽만 (--dry-run 이라 검사하지 않음)"; echo "$BUILDLINE"; fi
 
 # ---- 3. PR 내용 ----
+# 「이슈 세션 보고」 절 (#559) — 본문 끝 · 시작 · 끝 표시 사이. 글은 줄마다 「> 」 를 붙여 검사 · 시험 줄로 읽히지 않게 한다(review.sh 는 이 절을 빼고 검사 줄을 읽는다)
+RB='<!-- 이슈 세션 보고 -->' RE='<!-- /이슈 세션 보고 -->'
+rep_quote() { [ -z "$1" ] || printf '%s\n' "$1" | sed 's/\r$//; s/^/> /'; }
+rep_section() {   # rep_section <정한 것(인용)> <지운 것(인용)> — 둘 다 비면 아무것도 안 냄
+  [ -n "$1$2" ] || return 0
+  printf '%s\n## 이슈 세션 보고\n### 스스로 정한 것\n%s\n### 지우거나 합친 것\n%s\n%s' "$RB" "$1" "$2" "$RE"
+}
+rep_old() {   # rep_old <소제목> <본문 파일> → 앞 본문의 그 칸(인용 줄)
+  awk -v b="$RB" -v e="$RE" -v want="### $1" '{ sub(/\r$/, "") } $0 == b { s = 1; next } $0 == e { s = 0; c = 0; next } s && /^##/ { c = ($0 == want); next } s && c && /^>/' "$2"
+}
+rep_strip() {   # rep_strip <본문 파일> → 그 절을 뺀 본문 (끝 표시가 없으면 그대로)
+  awk -v b="$RB" -v e="$RE" '{ l = $0; sub(/\r$/, "", l); raw[++m] = $0; t[m] = l; if (l == e) closed = 1 }
+    END { for (i = 1; i <= m; i++) { if (closed && t[i] == b) s = 1; if (!s) buf[++n] = raw[i]; if (t[i] == e) s = 0 }
+          while (n && buf[n] ~ /^\r?$/) n--; for (i = 1; i <= n; i++) print buf[i] }' "$1"
+}
 REMOVE=0
 if [ -n "$T" ]; then REMOVE=1; fi   # 지우는 것은 충돌 임시 브랜치뿐 — 이슈 브랜치는 완료 처리(지침 3.14) 때 정리 (#441)
 COMMITS="$(git log --no-merges --format='- %s' "${BASE:-origin/prod}..origin/$B")"
@@ -288,6 +317,8 @@ TESTLINES=""; { [ "$TGT" = prod ] || [ -n "${TOOL_TEST_LINES:-}" ]; } && case "$
 GUIDELINES=""; { [ "$TGT" = prod ] || [ -n "${GUIDE_CHECK_LINES:-}" ]; } && case "$B" in issue/*) guide_lines "$B" ;; esac
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
 DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${TESTLINES:+$'\n'$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')}${GUIDELINES:+$'\n'$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
+REPSEC="$(rep_section "$(rep_quote "$DECIDED")" "$(rep_quote "$REMOVED")")"
+[ -z "$REPSEC" ] || DESC="$DESC"$'\n\n'"$REPSEC"
 
 if [ "$DRY" = 1 ]; then
   echo; echo "[--dry-run] PR: $SRC → $TGT · 머지 후 브랜치 삭제 $([ "$REMOVE" = 1 ] && echo 켬 || echo 끔) · 머지 $([ "$MERGE" = 1 ] && echo 함 || echo 안 함)"
@@ -355,6 +386,17 @@ body_refresh() {   # body_refresh <새 줄들> — PR #$PRN 본문을 읽어 검
   echo "PR #$PRN 본문의 검사 · 시험 줄을 이번 결과로 바꿔 씀"
 }
 
+report_refresh() {   # 「이슈 세션 보고」 절 — 옵션으로 준 칸만 바꾸고 안 준 칸은 앞 내용 유지 (#559)
+  [ -n "$DECIDED$REMOVED" ] || return 0
+  local d r
+  gh_ pr view "$PRN" --json body --jq '.body // ""' > "$TMP/old.md" || return 1
+  d="$(rep_quote "$DECIDED")"; [ -n "$d" ] || d="$(rep_old "스스로 정한 것" "$TMP/old.md")"
+  r="$(rep_quote "$REMOVED")"; [ -n "$r" ] || r="$(rep_old "지우거나 합친 것" "$TMP/old.md")"
+  { rep_strip "$TMP/old.md"; printf '\n'; rep_section "$d" "$r"; printf '\n'; } > "$TMP/body.md" || return 1
+  gh_ pr edit "$PRN" --body-file "$TMP/body.md" >/dev/null || return 1
+  echo "PR #$PRN 본문의 「이슈 세션 보고」 절을 바꿔 씀"
+}
+
 # 같은 소스 → 대상의 열린 PR 이 있으면 그것을 쓴다
 PRN="$(gh_ pr list --head "$SRC" --base "$TGT" --state open --json number --jq '.[0].number // empty')"
 if [ -n "$PRN" ]; then
@@ -366,11 +408,13 @@ if [ -n "$PRN" ]; then
   [ -z "$TESTLINES" ] || LINES_NOW="$LINES_NOW"$'\n'"$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')"
   [ -z "$GUIDELINES" ] || LINES_NOW="$LINES_NOW"$'\n'"$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')"
   body_refresh "$LINES_NOW" || die "PR #$PRN 본문의 검사 · 시험 줄을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
+  report_refresh || die "PR #$PRN 본문의 「이슈 세션 보고」 절을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
 else
   printf '%s\n' "$DESC" > "$TMP/body.md"
   DRAFT=(); [ "$TGT" = qa ] && DRAFT=(--draft)   # qa 는 머지 결과 빌드가 통과할 때까지 초안
   URL="$(gh_ pr create "${DRAFT[@]}" --head "$SRC" --base "$TGT" --title "#$N $TITLE → $TGT" --body-file "$TMP/body.md")" || die "PR 을 만들지 못했습니다"
   PRN="${URL##*/}"; echo "PR #$PRN 생성: $SRC → $TGT"
+  if [ "$TGT" != dev ] && { [ -z "$DECIDED" ] || [ -z "$REMOVED" ]; }; then echo "주의: --decided · --removed 를 다 주지 않음 — 승인 카드에 「⚠ 비어 있음」으로 보임. 같은 명령에 붙여 다시 실행하면 채움 (없으면 「없음」)" >&2; fi
   R_STATE="열림 · 머지 전"; [ "$TGT" != qa ] || R_STATE="초안 · 머지 전"
 fi
 R_PR="$PRN"
