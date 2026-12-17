@@ -33,7 +33,8 @@
 #                   겹치는 열린 이슈(issues.sh overlap) · 사람 승인이 필요한 지점. 첫 지시에는 이슈 본문 · 작업지시서 원문도 붙는다. 사람이 쓸 것은 없음
 #                   첫 지시 뒤에 같은 내용의 「메시지용 재전송 지시문」도 출력 — 첫 지시가 안 들어갔을 때 세션 간 메시지로 그대로 보냄 (#254)
 #   <요약>: 영문 소문자 · 숫자 · - (예: title-limit) → 브랜치 issue/<번호>-<요약>
-#   작업 폴더: 원래 레포 폴더 옆 ax-wt/<번호> · 작업지시서: ax-wt/handoff-<번호>.md (WORKTREE_DIR 로 바꿈)
+#   작업 폴더: <자리>/<번호> · 작업지시서: <자리>/handoff-<번호>.md — 자리(#471): WORKTREE_DIR > git config ax.worktreeDir > 기존 이슈 작업 폴더 > 원래 레포 폴더 옆 ax-wt
+#                   작업 폴더를 만들 때 ax.worktreeDir 이 없으면 저장한다
 #                   그 안의 기존 작업 폴더가 다른 레포(origin 이 다름) 것이면 멈춘다(#434)
 #   예) bash scripts/start.sh 3 title-limit --from 1a2b3c4d
 #       bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file /tmp/3.md --assignee dev1
@@ -116,24 +117,16 @@ git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실�
 HERE="$(cd "$(dirname "$0")" && pwd)"
 COMMON="$(git rev-parse --path-format=absolute --git-common-dir)" || die "git 폴더를 찾지 못했습니다"
 MAIN="$(cd "$(dirname "$COMMON")" && pwd)"            # 원래 레포 폴더 (worktree 안에서 실행해도 같음)
-WTBASE="${WORKTREE_DIR:-$(dirname "$MAIN")/ax-wt}"
+wtlib() { ( . "$HERE/gh-lib.sh" >/dev/null 2>&1; "$@" ); }   # 작업 폴더 자리 함수(gh-lib.sh · gh 가 없어도 됨)만 하위 셸에서
+# ack 는 작업 폴더 자리를 쓰지 않는다
+WTBASE=""; [ "$MODE" = ack ] || WTBASE="$(wtlib gh_wt_base "$MAIN")" || die "작업 폴더 자리를 정할 수 없습니다" 1
 winpath() { cygpath -w "$1" 2>/dev/null || printf '%s' "$1"; }
 
-# 작업 폴더 루트 안의 기존 작업 폴더가 다른 레포 것이면 멈춘다 (#434 · WORKTREE_DIR 를 빠뜨려 다른 레포의 폴더를 쓰는 것을 막음)
-repo_key() { local u; u="$(git -C "$1" remote get-url origin 2>/dev/null)" || return 1; u="${u%/}"; printf '%s' "${u%.git}" | tr 'A-Z' 'a-z'; }
-# 폴더마다 git 을 부르지 않는다 — 작업 폴더의 .git 파일(「gitdir: <레포>/.git/worktrees/<이름>」)을 bash 로 읽어 지금 레포의 git 공용 폴더와 비교하고,
-# 다를 때만 origin 을 확인한다 (같은 origin 의 다른 클론은 통과).
+# 작업 폴더 루트 안의 기존 작업 폴더가 다른 레포 것이면 멈춘다 (#434 · 다른 레포의 자리를 쓰는 것을 막음 · 검사는 gh_wt_foreign)
 check_wtbase_repo() {
-  local d line mine="" other own="${COMMON,,}/worktrees/"
-  for d in "$WTBASE"/[0-9]*/; do
-    [ -e "$d.git" ] || continue
-    line=""; [ ! -f "$d.git" ] || IFS= read -r line < "$d.git" || true
-    line="${line%$'\r'}"; line="${line#gitdir: }"
-    [[ "${line,,}" != "$own"* ]] || continue
-    [ -n "$mine" ] || mine="$(repo_key "$MAIN")" || return 0
-    other="$(repo_key "$d")" || continue
-    [ "$other" = "$mine" ] || die "작업 폴더 위치에 다른 레포의 작업 폴더가 있습니다: $(winpath "${d%/}") (origin $other · 지금 레포 $mine) — 이 레포용 폴더를 WORKTREE_DIR=<작업 폴더> 로 지정해 다시 실행하세요 (지침 3.16-1)" 1
-  done
+  local d other mine
+  IFS=$'\t' read -r d other mine < <(wtlib gh_wt_foreign "$WTBASE" "$MAIN") || return 0
+  die "작업 폴더 위치에 다른 레포의 작업 폴더가 있습니다: $(winpath "$d") (origin $other · 지금 레포 $mine) — 이 레포용 폴더를 정해 다시 실행하세요: git config ax.worktreeDir <작업 폴더> (한 번만이면 WORKTREE_DIR=<작업 폴더> · 지침 3.16-1)" 1
 }
 [ "$MODE" = ack ] || check_wtbase_repo
 
@@ -197,6 +190,7 @@ print_local_hint() {
 
 # 원래 레포 폴더를 최신 origin/prod 로 맞춘다 — 이슈 세션이 거기서 읽는 AGENTS.md · 지침이 옛것이 아니게 (#101).
 # prod 브랜치 · 추적 파일 미커밋 변경 없음 · fast-forward 가능할 때만. 아니면 바꾸지 않고 경고만(진행은 계속). 추적 안 된 파일은 그대로.
+show_cause() { printf '%s\n' "$1" | awk 'NR<=15 { print "  " $0 } END { if (NR>15) print "  … 외 " NR-15 "줄" }' >&2; }
 sync_main() {
   local cur old new
   old="$(git -C "$MAIN" rev-parse --short=9 HEAD 2>/dev/null)" || return 0
@@ -204,10 +198,12 @@ sync_main() {
   [ "$old" = "$new" ] && return 0
   cur="$(git -C "$MAIN" branch --show-current 2>/dev/null)"
   if [ "$cur" != prod ]; then echo "주의: 원래 레포 폴더가 prod 가 아니라(${cur:-detached}) 최신 prod 로 맞추지 않습니다 — 지침이 옛것일 수 있음" >&2; return 0; fi
-  if [ -n "$(git -C "$MAIN" status --porcelain --untracked-files=no)" ]; then echo "주의: 원래 레포 폴더에 커밋하지 않은 변경이 있어 최신 prod 로 맞추지 않습니다 (prod $old · origin/prod $new)" >&2; return 0; fi
-  if ! git -C "$MAIN" merge-base --is-ancestor HEAD origin/prod; then echo "주의: 원래 레포 폴더 prod 가 origin/prod 와 갈라져 맞추지 않습니다 (prod $old · origin/prod $new)" >&2; return 0; fi
+  local why
+  why="$(git -C "$MAIN" -c core.quotepath=false status --porcelain --untracked-files=no)"
+  if [ -n "$why" ]; then echo "주의: 원래 레포 폴더에 커밋하지 않은 변경이 있어 최신 prod 로 맞추지 않습니다 (prod $old · origin/prod $new)" >&2; show_cause "$why"; return 0; fi
+  if ! git -C "$MAIN" merge-base --is-ancestor HEAD origin/prod; then echo "주의: 원래 레포 폴더 prod 가 origin/prod 와 갈라져 맞추지 않습니다 (prod $old · origin/prod $new) — origin 에 없는 커밋:" >&2; show_cause "$(git -C "$MAIN" log --oneline origin/prod..HEAD)"; return 0; fi
   if [ "$DRY" = 1 ]; then echo "[--dry-run] 원래 레포 폴더: prod $old → $new (맞출 예정)"; return 0; fi
-  git -C "$MAIN" merge --quiet --ff-only origin/prod >/dev/null 2>&1 || { echo "주의: 원래 레포 폴더를 최신 prod 로 맞추지 못했습니다 (prod $old · origin/prod $new)" >&2; return 0; }
+  why="$(git -C "$MAIN" -c core.quotepath=false merge --quiet --ff-only origin/prod 2>&1)" || { echo "주의: 원래 레포 폴더를 최신 prod 로 맞추지 못했습니다 (prod $old · origin/prod $new) — git 출력:" >&2; show_cause "$why"; return 0; }
   echo "원래 레포 폴더: prod $old → $new"
 }
 
@@ -537,7 +533,7 @@ if [ "$MODE" = open ]; then
       git branch --quiet --track "$B" "origin/$B" || die "브랜치를 가져오지 못했습니다: $B"
     fi
     if [ "$DRY" = 1 ]; then echo "[--dry-run] 작업 폴더 다시 만듦: $DIR ← $B"
-    else mkdir -p "$WTBASE"; git worktree add --quiet "$DIR" "$B" || die "작업 폴더를 다시 만들지 못했습니다: $DIR"; echo "작업 폴더를 다시 만들었습니다: $(winpath "$DIR") ← $B"; type gh_install_commit_hook >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_install_commit_hook "$DIR" || echo "주의: 서명 줄 거부 훅을 설치하지 못했습니다" >&2; fi
+    else mkdir -p "$WTBASE"; git worktree add --quiet "$DIR" "$B" || die "작업 폴더를 다시 만들지 못했습니다: $DIR"; echo "작업 폴더를 다시 만들었습니다: $(winpath "$DIR") ← $B"; wtlib gh_wt_base_save "$MAIN" "$WTBASE"; type gh_install_commit_hook >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_install_commit_hook "$DIR" || echo "주의: 서명 줄 거부 훅을 설치하지 못했습니다" >&2; fi
   fi
   HF="$WTBASE/handoff-$N.md"
   # 인계 블록의 브랜치 · 기준 커밋 — 작업 폴더 · 작업지시서가 이미 있어도 채운다 (#382 · 비면 「미착수 · origin/prod @ ?」로 나옴)
@@ -668,6 +664,7 @@ $AGAIN" 1
   lock
   git worktree add --quiet --no-track -b "$B" "$DIR" origin/prod || die "작업 폴더 생성 실패"
   gh_install_commit_hook "$DIR" && echo "서명 줄 거부 훅 설치(이 작업 폴더만)" || echo "주의: 서명 줄 거부 훅을 설치하지 못했습니다 — 커밋에 서명 줄을 넣지 마세요(pr.sh ⑥ 이 막음)" >&2
+  gh_wt_base_save "$MAIN" "$WTBASE"
   unlock
 else
   DIR="$(git rev-parse --show-toplevel)"
