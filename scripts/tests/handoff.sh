@@ -177,6 +177,24 @@ ISSUE_SESSION_MODEL=model-x
     check "다른 레포의 작업 폴더가 있으면 멈춤 (#434)" 1 "다른 레포의 작업 폴더" "" -- bash scripts/start.sh open 5
     rm -rf "$W/handoff/wt/99"
     check "다른 레포 폴더를 치우면 진행 (#434)" 0 "이어서 할 지시" "다른 레포" -- bash scripts/start.sh open 5
+    # 작업 폴더 자리 자동 인식 (#471) — WORKTREE_DIR > git config ax.worktreeDir > 기존 이슈 작업 폴더 > ../ax-wt · 원래 레포 폴더에서
+    local M471 B471 n471; M471="$(pwd)"; B471="$(cd "$W/handoff/wt" && pwd)"
+    base471() { ( . scripts/gh-lib.sh >/dev/null 2>&1; env_u="$1"; [ -z "$env_u" ] || export WORKTREE_DIR="$env_u"; [ -n "$env_u" ] || unset WORKTREE_DIR; gh_wt_base "$M471" ); }
+    [ "$(git config --get ax.worktreeDir | xargs -I{} sh -c 'cd "{}" && pwd')" = "$B471" ] && ok "(정상 #471) start — 작업 폴더를 만들며 ax.worktreeDir 저장" || bad "(#471) 설정 저장 안 됨" "$(git config --get ax.worktreeDir)"
+    git config --unset ax.worktreeDir
+    [ "$(base471 "")" = "$B471" ] && ok "(정상 #471) WORKTREE_DIR · 설정 없이 기존 작업 폴더에서 역추적" || bad "(#471) 역추적 실패" "$(base471 "" 2>&1)"
+    check "(정상 #471) WORKTREE_DIR 없이 open — 이 레포의 작업 폴더를 씀" 0 "이어서 할 지시" "작업 폴더를 다시 만들었습니다" -- env -u WORKTREE_DIR bash scripts/start.sh open 5
+    git worktree add -q -b issue/77-other "$W/handoff/wt2/77" prod
+    check "(예외 #471) 역추적 자리가 둘이면 고르지 않고 멈춤" 1 "둘 이상" "" -- env -u WORKTREE_DIR bash scripts/start.sh open 5
+    git config ax.worktreeDir "$B471"
+    [ "$(base471 "")" = "$B471" ] && [ "$(base471 /x/y)" = /x/y ] && ok "(경계 #471) 설정이 역추적보다 · WORKTREE_DIR 가 설정보다 먼저" || bad "(#471) 우선순위 이상" "$(base471 "" 2>&1)"
+    git worktree remove "$W/handoff/wt2/77"; git branch -q -D issue/77-other
+    # prod 맞춤 실패 원인 (#471)
+    n471="$(git commit-tree -m "#471 up" -p origin/prod "$( { git ls-tree origin/prod; printf '100644 blob %s\tblocker-471.txt\n' "$(echo up | git hash-object -w --stdin)"; } | git mktree)")"
+    git push -q origin "$n471:refs/heads/prod" 2>/dev/null; echo mine > blocker-471.txt
+    check "(예외 #471) prod 맞춤 실패 — 막는 파일 · git 오류 출력" 0 "blocker-471.txt" "" -- bash scripts/start.sh open 5
+    grep -qF "맞추지 못했습니다" <<< "$OUT" && grep -qiF "untracked working tree files" <<< "$OUT" && ok "(예외 #471) git 오류 원문이 보임" || bad "(#471) git 오류 없음" "$OUT"
+    rm -f blocker-471.txt
     # 여러 건 동시 시작 (#382) — 하나(이미 있는 #5)가 실패해도 나머지는 결과 · 파일
     : > "$stub/list.log"
     check "여러 건 — 하나가 실패해도 나머지 진행 · 결과 표시 (종료 1)" 1 "#5 실패" "" -- bash scripts/start.sh 5 validate 8 eight 9 nine --from abc12345
