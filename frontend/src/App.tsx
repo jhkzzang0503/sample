@@ -73,7 +73,7 @@ export default function App() {
         {error && <p className="error">{error}</p>}
       </form>
 
-      {loaded && posts.length === 0 && <p className="empty">글이 없습니다</p>}
+      {loaded && posts.length === 0 && <p className="empty">아직 글이 없습니다</p>}
 
       <ul className="list">
         {posts.map((p) => (
