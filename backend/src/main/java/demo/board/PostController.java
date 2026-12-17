@@ -26,6 +26,8 @@ public class PostController {
 
     static final int MAX_SIZE = 50;
 
+    static final String ANONYMOUS = "익명";
+
     /**
      * 목록 한 페이지 (#134). 최신 글부터, page 는 0부터, size 는 1~50.
      * page · size 없이 부르면 첫 10개. 마지막 페이지를 넘는 page 는 빈 목록.
@@ -50,8 +52,10 @@ public class PostController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public Post create(@Valid @RequestBody PostRequest req) {
-        // 제목 · 작성자 앞뒤 공백은 지운다 (#45). 공백만 있으면 @NotBlank 가 400 으로 막는다
-        return posts.save(new Post(req.title().strip(), req.content(), req.author().strip()));
+        // 제목 · 작성자 앞뒤 공백은 지운다 (#45). 제목이 공백뿐이면 @NotBlank 가 400 으로 막는다
+        // 작성자가 없거나 공백뿐이면 「익명」으로 저장한다 (#375)
+        String author = req.author() == null || req.author().isBlank() ? ANONYMOUS : req.author().strip();
+        return posts.save(new Post(req.title().strip(), req.content(), author));
     }
 
     @DeleteMapping("/{id}")
