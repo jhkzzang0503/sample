@@ -7,6 +7,7 @@
 #   bash scripts/check-security.sh HEAD                    push 전에 지금 커밋(HEAD)으로 미리 보기
 #
 # 실패: 비밀값 · 키 파일 · 로그에 비밀값 · printStackTrace → 머지하지 않는다
+#   비밀값(SEC-010)은 커밋마다 추가된 줄도 본다 — 넣었다 지운 값은 토큰 · 키 형식이면 실패, password 류면 확인
 # 확인: 사람이 보고 판단해 PR 본문에 적는다 (실패 아님)
 # 비밀값으로 잡힌 줄은 내용을 출력하지 않는다 (파일:줄만).
 # 브랜치는 origin 기준으로 본다 (시작할 때 git fetch). NO_FETCH=1 이면 fetch 생략.
@@ -19,7 +20,7 @@ die()  { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   die "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용"
 fi
-usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" BASE="origin/prod"
 while [ $# -gt 0 ]; do
@@ -51,10 +52,27 @@ git -c core.quotePath=false diff -U0 --no-color --no-ext-diff "$BASE...$REF" | a
   /^@@/        { match($0, /\+[0-9]+/); n = substr($0, RSTART + 1, RLENGTH - 1) + 0; next }
   /^\+/        { if (f != "") printf "%s\t%d\t%s\n", f, n, substr($0, 2); n++; next }
 ' > "$ADDED"
+# 커밋마다 추가된 줄 중 위(최종 차이)에 없는 것 — 넣었다가 지운 값. 줄 칸은 「줄 (커밋 해시)」
+# 머지 커밋은 손으로 푼 부분만(remerge) — 받아 온 기준 내용은 다시 보지 않는다
+# git 2.36 미만은 remerge 를 못 쓴다 → 커밋별 검사만 건너뛰고 「확인」 1건 (모든 PR 이 막히지 않게)
+HIST="$TMP/hist" HIST_SKIP=""
+if git log -1 -p --diff-merges=remerge --format= "$REF" >/dev/null 2>&1; then
+git -c core.quotePath=false log --reverse -p -U0 --no-color --no-ext-diff --diff-merges=remerge --format='%x01%h' "$BASE..$REF" > "$TMP/log" || die "git log 실패 (커밋별 검사)"
+awk '
+  FILENAME == ARGV[1] { f = $0; sub(/\t.*/, "", f); t = $0; sub(/^[^\t]*\t[^\t]*\t/, "", t); seen[f "\t" t] = 1; next }
+  /^\001/      { c = substr($0, 2); f = ""; next }
+  /^diff /     { f = ""; next }
+  /^\+\+\+ /   { f = ($0 == "+++ /dev/null") ? "" : substr($0, 7); next }
+  /^@@/        { match($0, /\+[0-9]+/); n = substr($0, RSTART + 1, RLENGTH - 1) + 0; next }
+  /^\+/        { if (f != "") { t = substr($0, 2); if (!((f "\t" t) in seen)) { seen[f "\t" t] = 1; printf "%s\t%d (커밋 %s)\t%s\n", f, n, c, t } } n++; next }
+' "$ADDED" "$TMP/log" > "$HIST"
+else
+  HIST_SKIP="$(git --version)"; : > "$HIST"
+fi
 NEWFILES="$(git -c core.quotePath=false diff --name-only --diff-filter=AR "$BASE...$REF")"
 CHANGED="$(git -c core.quotePath=false diff --name-only "$BASE...$REF")"
 
-# 이 검사 자체와 지침 문서는 패턴 설명이 들어 있어 제외
+# 이 검사 자체와 지침 문서는 패턴 설명이 들어 있어 제외 — 비밀값(SEC-010)은 이 두 파일도 본다
 SELF='^(scripts/check-security\.sh|docs/secure-coding\.md)$'
 TEST='(^backend/src/test/|\.test\.(ts|tsx|js)$|\.spec\.(ts|tsx|js)$|/__tests__/|(^|/)tests?/|(^|/)test_[^/]*\.py$|_test\.py$)'
 MAIN='^(backend/src/main/|frontend/src/|frontend/public/)'
@@ -97,38 +115,68 @@ echo "[보안 검사] $REF · 기준 $BASE · 추가된 줄 $(wc -l < "$ADDED" |
 
 # ---- 실패 ----
 # SEC-010 비밀값 — 한 줄이 아래 중 하나라도 맞으면 1건
-#   ① 따옴표 안 값 · 설정 기본값 · 키 · 토큰 형식 (같은 줄에 sample 등 자리표시 낱말이 있으면 제외)
+#   ① 따옴표 안 값 · 설정 기본값 · 키 · 토큰 형식 (걸린 값에 sample 등 자리표시 낱말이 있으면 제외 — 줄의 다른 곳은 보지 않음)
 #   ② GitHub 토큰 형식 — 모든 파일. 형식이 정해져 있어 줄의 낱말로 제외하지 않는다 (x 만 채운 자리표시는 제외)
 #   ③ yml · properties 의 따옴표 없는 값 · ${이름:기본값} 의 기본값 — 키가 password 등으로 끝날 때. 값 전체가 자리표시면 제외
-QUOTED='(password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)["'"'"']?[ \t]*[:=][ \t]*["'"'"'][^"'"'"' \t$<{]{6,}["'"'"']|(password|passwd|secret|token)[a-z_.-]*[ \t]*:[ \t]*\$\{[a-z0-9_.]+:[^}]{4,}\}|-----begin [a-z ]*private key-----|akia[0-9a-z]{16}|glpat-[0-9a-z_-]{20}|_authtoken=[^$ \t]'
+#     공백이 든 값은 키가 password · passwd · pwd 로 끝날 때만
+QUOTED='(password|passwd|pwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|private[_-]?key)["'"'"']?[ \t]*[:=][ \t]*["'"'"'][^"'"'"' \t$<{]{6,}["'"'"']|(password|passwd|secret|token)[a-z_.-]*[ \t]*:[ \t]*\$\{[a-z0-9_.]+:[^}]{4,}\}|-----begin [a-z ]*private key-----|akia[0-9a-z]{16}|glpat-[0-9a-z_-]{20}|_auth[t]oken=[^$ \t]'
 QUOTED_SKIP='(example|sample|dummy|changeme|placeholder|<[^>]*>|\$\{[a-z0-9_.]+\}|\*\*\*)'
 GHTOKEN='gh[pousr]_[a-z0-9]{36,}|github_pat_[a-z0-9_]{22,}'
 CONFKEY='^[ \t]*(-[ \t]+)?(export[ \t]+)?[a-z0-9_.-]*(password|passwd|pwd|secret|token|api[_.-]?key|access[_.-]?key|private[_.-]?key)[ \t]*[:=][ \t]*'
 PLACEHOLDER='^(changeme|change-me|example|sample|dummy|placeholder|null|none|true|false|x+|\*+)$|^your[-_]|^<.*>$|^\{.*\}$|^enc\(|^!vault'
-secret_scan() {   # secret_scan <실패|확인> <제목> <파일 정규식> <제외 파일 정규식>
+secret_scan() {   # secret_scan <실패|확인> <제목> <파일 정규식> <제외 파일 정규식> [<입력>] [strong|weak]
   local hits
-  hits="$(FRE="$3" XRE="$4" SELFRE="$SELF" QUOTED="$QUOTED" QSKIP="$QUOTED_SKIP" GHTOKEN="$GHTOKEN" CONFKEY="$CONFKEY" PH="$PLACEHOLDER" awk -F'\t' '
-    BEGIN { fre = ENVIRON["FRE"]; xre = ENVIRON["XRE"]; self = ENVIRON["SELFRE"]; quoted = ENVIRON["QUOTED"]; qskip = ENVIRON["QSKIP"]
+  #   strong : 형식이 정해진 토큰 · 키만   weak : password 류(키=값 모양)만
+  hits="$(FRE="$3" XRE="$4" WANT="${6:-}" QUOTED="$QUOTED" QSKIP="$QUOTED_SKIP" GHTOKEN="$GHTOKEN" CONFKEY="$CONFKEY" PH="$PLACEHOLDER" awk -F'\t' '
+    BEGIN { fre = ENVIRON["FRE"]; xre = ENVIRON["XRE"]; want = ENVIRON["WANT"]; quoted = ENVIRON["QUOTED"]; qskip = ENVIRON["QSKIP"]
             ghtoken = ENVIRON["GHTOKEN"]; confkey = ENVIRON["CONFKEY"]; ph = ENVIRON["PH"] }
     function github_token(s) { gsub(/(gh[pousr]|github_pat)_x+/, "", s); return s ~ ghtoken }
-    function plain_value(f, s,   v) {
+    # 걸린 곳마다 값만 떼어 자리표시인지 본다 → 2 토큰 · 키 형식 · 1 password 류 · 0 없음
+    function quoted_kind(s,   m, v, kind, found) {
+      found = 0
+      while (match(s, quoted)) {
+        m = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); v = m; kind = 1
+        if (m ~ /^(-----|akia|glpat-)/) kind = 2
+        else if (m ~ /^_auth/) { kind = 2; sub(/^[^=]*=/, "", v); if (match(s, /^[^ \t]*/)) v = v substr(s, 1, RLENGTH) }
+        else if (m ~ /\}$/) { sub(/^[^{]*\{[a-z0-9_.]+:/, "", v); sub(/\}$/, "", v) }
+        else { sub(/["\047]$/, "", v); sub(/^.*["\047]/, "", v) }
+        if (v !~ qskip && kind > found) found = kind
+      }
+      return found
+    }
+    function plain_value(f, s,   v, k, spaced) {
       if (f !~ /\.(yml|yaml|properties)$/ || !match(s, confkey)) return 0
+      k = substr(s, 1, RLENGTH); sub(/[ \t]*[:=][ \t]*$/, "", k)
       v = substr(s, RLENGTH + 1); sub(/[ \t]+#.*$/, "", v); sub(/[ \t\r]+$/, "", v)
       if (v ~ /^\$\{[a-z0-9_.-]+:.*\}$/) { v = substr(v, index(v, ":") + 1); v = substr(v, 1, length(v) - 1); sub(/^-/, "", v) }
       if (v ~ /^["\047]/ || v ~ /^\$\{.*\}$/ || v ~ /^\$[a-z_][a-z0-9_]*$/) return 0
+      spaced = (k ~ /(password|passwd|pwd)$/ && v ~ / / && v !~ /^your /)
+      if (spaced) return v ~ /^[ -~]{6,}$/ && v !~ ph
       return v ~ /^[!-~]{6,}$/ && v !~ ph
     }
     { f = $1; t = $0; sub(/^[^\t]*\t[^\t]*\t/, "", t); s = tolower(t) }
-    f ~ self { next }
     fre != "" && f !~ fre { next }
     xre != "" && f ~ xre { next }
-    (s ~ quoted && s !~ qskip) || github_token(s) || plain_value(tolower(f), s) { print f "\t" $2 "\t" t }
-  ' "$ADDED")"
+    {
+      kind = quoted_kind(s)
+      if (github_token(s)) kind = 2
+      if (!kind && plain_value(tolower(f), s)) kind = 1
+      if (kind && (want == "" || (want == "strong" && kind == 2) || (want == "weak" && kind == 1))) print f "\t" $2 "\t" t
+    }
+  ' "${5:-$ADDED}")"
   report "$1" SEC-010 "$2" "$hits" hide
 }
 secret_scan 실패 "비밀값으로 보이는 문자열" "" "$TEST"
 # 시험 코드의 가짜 값은 흔하다 → 확인 (진짜 값이면 지운다)
 secret_scan 확인 "시험 코드의 비밀값 형태 (가짜 값인지 확인)" "$TEST" ""
+# 넣었다 지운 값 — 이력에 남아 머지하면 함께 들어간다
+secret_scan 실패 "커밋 이력에만 남은 토큰 · 키 (값을 바꾸고 새 브랜치로)" "" "$TEST" "$HIST" strong
+secret_scan 확인 "커밋 이력에만 남은 비밀값 형태 (진짜 값이면 바꾼다)" "" "$TEST" "$HIST" weak
+secret_scan 확인 "커밋 이력에만 남은 시험 코드의 비밀값 형태" "$TEST" "" "$HIST"
+if [ -n "$HIST_SKIP" ]; then
+  NCHK=$((NCHK + 1)); note_scc SEC-010
+  printf '  ? [확인] SEC-010 커밋별 검사 건너뜀 — git 2.36 이상 필요 (지금 %s) · 넣었다 지운 비밀값은 직접 확인 — 1건\n' "$HIST_SKIP"
+fi
 # SEC-010 키 · 비밀 파일 추가
 KEYF="$(printf '%s\n' "$NEWFILES" | grep -E '(^|/)(\.env(\.[a-z]+)?|id_rsa[^/]*|[^/]*\.(pem|key|p12|pfx|jks|keystore))$' | grep -vE '\.example$' || true)"
 if [ -n "$KEYF" ]; then
