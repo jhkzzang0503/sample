@@ -9,6 +9,58 @@ GH_SIGRE='^[[:space:]]*(co-authored-by:|(🤖[[:space:]]*)?generated (with|by)[[
 # gh_sig_lines — 표준입력의 커밋 메시지에서 서명 줄을 출력한다. 있으면 0 · 없으면 1
 gh_sig_lines() { grep -iE "$GH_SIGRE"; }
 
+# ---- 작업 폴더 자리 (#471) — start.sh · thread.sh · pc-check.sh · 아래 gh_wt_guard · gh_issue_cleanup 이 같이 쓴다 (gh 가 없어도 쓰도록 위에 둔다)
+#   gh_wt_base <원래 레포 폴더> — 이 레포의 작업 폴더 자리를 출력
+#     WORKTREE_DIR > git config ax.worktreeDir > 기존 이슈 작업 폴더(<자리>/<번호>)에서 역추적 > <원래 레포 폴더 옆>/ax-wt
+#   역추적한 자리가 둘 이상이면 고르지 않고 1 (stderr 에 후보 · 정하는 명령)
+gh_wt_base() {
+  local main="$1" v d found=()
+  if [ -n "${WORKTREE_DIR:-}" ]; then printf '%s\n' "$WORKTREE_DIR"; return 0; fi
+  v="$(git -C "$main" config --type=path --get ax.worktreeDir 2>/dev/null)"
+  if [ -n "$v" ]; then
+    v="${v//\\//}"
+    case "$v" in /*|[A-Za-z]:*) ;; *) v="$main/$v" ;; esac
+    gh_path "$v"; return 0
+  fi
+  # 폴더 이름 = 그 폴더 브랜치의 이슈 번호인 것만 (해결 폴더 .conflict/<대상> · 임시 검사 폴더는 세지 않음) · conflict/ 로 바꿔 둔 이슈 폴더도 인정
+  mapfile -t found < <(git -C "$main" worktree list --porcelain 2>/dev/null \
+    | awk '/^worktree /{w=substr($0,10)} /^branch refs\/heads\/(issue|conflict|hotfix)\/[0-9]+-/{n=$2; sub(/^refs\/heads\/[a-z]+\//,"",n); sub(/-.*/,"",n); m=split(w,a,"/"); if (a[m]==n) { sub(/\/[^\/]*$/,"",w); print w } }' \
+    | sort -u | while IFS= read -r d; do [ ! -d "$d" ] || gh_path "$d"; done)
+  case "${#found[@]}" in
+    0) printf '%s\n' "$(dirname "$main")/ax-wt" ;;
+    1) printf '%s\n' "${found[0]}" ;;
+    *) printf 'ERROR: 이 레포의 이슈 작업 폴더 자리가 둘 이상이라 고르지 않습니다: %s\n  하나를 정해 다시 실행: git -C "%s" config ax.worktreeDir "<작업 폴더 자리>"  (한 번만이면 WORKTREE_DIR=<자리>)\n' "${found[*]}" "$main" >&2; return 1 ;;
+  esac
+}
+# 경로 표기(C:/ · /c/)를 같게 — 폴더가 있으면 pwd 표기, 없으면 그대로
+gh_path() { ( cd "$1" 2>/dev/null && pwd ) || printf '%s\n' "$1"; }
+# gh_wt_base_save <원래 레포 폴더> <자리> — 설정(.git/config · 커밋 안 됨 · 작업 폴더끼리 공유)이 없을 때만 남긴다
+gh_wt_base_save() {
+  [ -z "$(git -C "$1" config --get ax.worktreeDir 2>/dev/null)" ] && [ -d "$2" ] || return 0
+  git -C "$1" config ax.worktreeDir "$(gh_path "$2")" 2>/dev/null \
+    && echo "작업 폴더 자리를 이 레포 설정(ax.worktreeDir)에 저장: $(gh_path "$2")  (바꾸기: git config ax.worktreeDir <자리>)"
+  return 0
+}
+# gh_wt_foreign <자리> <원래 레포 폴더> — 그 자리에 다른 레포의 작업 폴더가 있으면 「<폴더><탭><그 origin><탭><지금 origin>」 출력 · 0, 없으면 1
+# 폴더마다 git 을 부르지 않는다 — 작업 폴더의 .git 파일(「gitdir: <레포>/.git/worktrees/<이름>」)을 bash 로 읽어 지금 레포의 git 공용 폴더와 비교하고,
+# 다를 때만 origin 을 확인한다 (같은 origin 의 다른 클론은 통과).
+gh_repo_key() { local u; u="$(git -C "$1" remote get-url origin 2>/dev/null)" || return 1; u="${u%/}"; printf '%s' "${u%.git}" | tr 'A-Z' 'a-z'; }
+gh_wt_foreign() {
+  local base="$1" main="$2" d line mine="" other own
+  own="$(git -C "$main" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  own="${own,,}/worktrees/"
+  for d in "$base"/[0-9]*/; do
+    [ -e "$d.git" ] || continue
+    line=""; [ ! -f "$d.git" ] || IFS= read -r line < "$d.git" || true
+    line="${line%$'\r'}"; line="${line#gitdir: }"
+    [[ "${line,,}" != "$own"* ]] || continue
+    [ -n "$mine" ] || mine="$(gh_repo_key "$main")" || return 1
+    other="$(gh_repo_key "$d")" || continue
+    [ "$other" = "$mine" ] || { printf '%s\t%s\t%s\n' "${d%/}" "$other" "$mine"; return 0; }
+  done
+  return 1
+}
+
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; return 2 2>/dev/null || exit 2
@@ -71,7 +123,7 @@ gh_wt_guard() {
   case "$br" in conflict/*) ;; *) return 0 ;; esac
   main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
   # 이슈 작업 폴더 루트 — 경로 표기(C:/ · /c/)가 달라도 같게 보이도록 pwd 로 맞춤 (#434)
-  base="$(cd "${WORKTREE_DIR:-$(dirname "$main")/ax-wt}" 2>/dev/null && pwd -P)"
+  base="$(gh_wt_base "$main")" && base="$(cd "$base" 2>/dev/null && pwd -P)" || base=""
   n="$(printf '%s' "$br" | sed -nE 's#^[a-z]+/([0-9]+)-.*#\1#p')"
   while IFS=$'\t' read -r wt b; do
     { [ "$b" = "refs/heads/$br" ] && [ -d "$wt" ]; } || continue
@@ -103,7 +155,7 @@ gh_wt_dirty_warn() {
 
 # 배포 완료 처리(3.14) 뒤 이슈 정리 (#243) — gh_issue_cleanup <번호>   (issues.sh milestone close --yes 가 부름)
 #   issue/<번호>-… 의 작업 폴더(git worktree remove) → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일 순으로 지운다.
-#   작업지시서 · 첫 지시 파일 = 작업 폴더 상위(ax-wt · WORKTREE_DIR)의 handoff-<번호>.md · first-<번호>.txt · prompt-<번호>.txt · launch-<번호>.sh (있는 것만)
+#   작업지시서 · 첫 지시 파일 = 작업 폴더 상위(gh_wt_base)의 handoff-<번호>.md · first-<번호>.txt · prompt-<번호>.txt · launch-<번호>.sh (있는 것만)
 #                                  + 스레드 파일 handoff-<번호>-t<k>.md (전부) · thread-<번호>/ 폴더 — 다른 번호 파일은 남김
 #   그 이슈만 건너뛰고 1 — 지우기 전에 판단하므로 아무것도 지우지 않음(작업 폴더 삭제 실패만 예외):
 #     브랜치(로컬 · 원격)에 origin/prod 에 없는 커밋(prod 에 머지 안 됨) · 원격 브랜치를 읽지 못함 · 원래 레포 폴더에 체크아웃 ·
@@ -115,7 +167,8 @@ gh_issue_cleanup() {
   r="$(gh_repo)" || { printf '  #%s 정리 건너뜀 — origin 주소를 읽지 못함\n' "$n"; return 1; }
   main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
   here="$(git rev-parse --show-toplevel 2>/dev/null)"
-  base="${WORKTREE_DIR:-$(dirname "$main")/ax-wt}"
+  base="$(gh_wt_base "$main")" || { printf '  #%s 정리 건너뜀 — 작업 폴더 자리를 정할 수 없음 (위 안내)\n' "$n"; return 1; }
+  gh_wt_base_save "$main" "$base" >/dev/null   # 작업 폴더를 다 지운 뒤에도 같은 자리를 알도록 (#471)
   git rev-parse --verify --quiet origin/prod >/dev/null || { printf '  #%s 정리 건너뜀 — origin/prod 를 찾을 수 없음\n' "$n"; return 1; }
   mapfile -t lb < <(git for-each-ref --format='%(refname:short)' "refs/heads/issue/$n-*")
   remote="$(gh_ api "repos/$r/git/matching-refs/heads/issue/$n-" --jq '.[] | [(.ref | sub("^refs/heads/"; "")), .object.sha] | @tsv' 2>/dev/null)" \

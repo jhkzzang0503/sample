@@ -55,8 +55,8 @@ bash scripts/start.sh open 3                                                   #
 
 - **`<WT_ROOT>/local.env`**(레포 밖 · `ax-wt/`) — 값은 레포에 적지 않는다. 키 이름: `ORIGIN_SESSION`(우선순위 `--from` > 기존 작업지시서 2장 > `local.env` · `--from` 이 다르면 작업지시서 2장도 고침) · `ISSUE_SESSION_OPEN`(`app` · `wt` · `manual`) · `ISSUE_SESSION_MODEL`. `start.sh` 가 읽어 「이 PC 에서 여는 방법」 한 줄을 낸다. 파일이 없어도 된다.
 - `ISSUE_SESSION_OPEN=app` 이면 「세션 열 폴더」와 「세션을 옮길 작업 폴더 (이 표기 그대로)」가 나온다. **나온 경로를 그대로 쓴다** — 슬래시로 바꾸거나 직접 조합하면 앱이 거절할 수 있다.
-- **한 PC 에서 여러 레포를 쓰면** 레포마다 작업 폴더 자리(`<WT_ROOT>` · 기본 `../ax-wt`)를 따로 두고 `start.sh` · `thread.sh` · `issues.sh`(완료 처리의 정리)에 `WORKTREE_DIR=<그 레포의 작업 폴더 자리>` 를 붙인다. 그 폴더 `local.env` 의 `ORIGIN_SESSION` 이 이 세션과 같은지 확인한다.
-- 다른 레포의 작업 폴더가 있으면 `start.sh` 가 멈춘다. 다른 레포 것으로 만들어졌으면 손으로 고치지 않고 멈춰 보고하고, 정리 후 맞는 `WORKTREE_DIR` 로 다시 만든다.
+- **작업 폴더 자리(`<WT_ROOT>`)** 는 스크립트가 알아낸다 — `WORKTREE_DIR` > 레포의 `git config ax.worktreeDir` > 기존 이슈 작업 폴더 > `../ax-wt`. **한 PC 에서 여러 레포를 쓰면** 레포마다 자리를 따로 두고 처음 한 번 `git config ax.worktreeDir <그 레포의 작업 폴더 자리>` 로 정한다(작업 폴더를 만들 때 설정이 없으면 `start.sh` 가 저장한다). 역추적한 자리가 둘 이상이면 스크립트가 멈춘다. 그 폴더 `local.env` 의 `ORIGIN_SESSION` 이 이 세션과 같은지 확인한다.
+- 다른 레포의 작업 폴더가 있으면 `start.sh` 가 멈춘다. 다른 레포 것으로 만들어졌으면 손으로 고치지 않고 멈춰 보고하고, 정리 후 맞는 자리(`ax.worktreeDir` 또는 `WORKTREE_DIR`)로 다시 만든다.
 
 **2. 첫 지시 — `start.sh` 가 만든다**
 
