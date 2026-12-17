@@ -46,6 +46,24 @@ t_conflict() {
     check "(#504) 표시가 남은 채 손으로 커밋 뒤 --finish — 거부" 3 "이미 커밋에" "push: " -- $CM 7 dev --finish --no-pr
     [ -z "$(git ls-remote --heads origin conflict/7-dev)" ] && ok "(#504) 손 커밋 — push 없음" || bad "(#504) 손 커밋 push 됨"
     $CM 7 dev --abort >/dev/null 2>&1; git checkout -q issue/2-a
+    # #436 — 머지 커밋 안의 새 내용 (⑤-4): 지금 conflict/2-dev 는 충돌 파일만 풀어 통과
+    check "(#436) 충돌 파일만 푼 머지 커밋 → ⑤-4 통과 · 푼 파일 목록" 0 "새 내용 0건" "" -- bash scripts/check-mix.sh issue/2-a 2 --temp conflict/2-dev --target dev
+    grep -qF "docs/c.md" <<< "$OUT" && ok "(#436) 충돌을 푼 파일이 목록에 나옴" || bad "(#436) 푼 파일 목록 없음" "$OUT"
+    # #436 — 대상이 바뀌어 다시 풀기: 옛 브랜치가 있으면 멈추고 --remake 안내 → --remake 로 새로 만듦
+    git checkout -q dev && echo more > docs/n.md && git add -A && git commit -qm "#1 더" && git push -q origin dev 2>/dev/null; git checkout -q issue/2-a
+    local oldcb; oldcb="$(git ls-remote --heads origin conflict/2-dev | cut -f1)"
+    check "(#436) 옛 임시 브랜치가 있으면 멈추고 --remake 안내" 1 "2 dev --remake" "" -- $CM 2 dev
+    check "(#436) --remake 는 --finish 와 같이 못 씀" 1 "같이 쓰지 않습니다" "" -- $CM 2 dev --remake --finish
+    git worktree add -q "$W/conflict/hold" conflict/2-dev 2>/dev/null
+    check "(#436) 임시 브랜치가 작업 폴더에 체크아웃돼 있으면 --remake 는 아무것도 안 지움" 1 "아무것도 지우지 않음" "삭제:" -- $CM 2 dev --remake --no-pr
+    [ "$(git ls-remote --heads origin conflict/2-dev | cut -f1)" = "$oldcb" ] && ok "(#436) 원격 옛 브랜치 그대로" || bad "(#436) 원격 브랜치가 바뀜"
+    git worktree remove -f "$W/conflict/hold"
+    check "(#436) --remake — 옛 브랜치를 지우고 새 dev 로 다시 (rerere 재사용 · 종료 3)" 3 "옛 원격 브랜치 삭제: conflict/2-dev ($oldcb)" "" -- $CM 2 dev --remake --no-pr
+    [ -z "$(git ls-remote --heads origin conflict/2-dev)" ] && [ -f "$CONFLICT_DIR/2-dev/docs/n.md" ] && ok "(#436) 새 임시 브랜치에 새 dev 내용" || bad "(#436) 다시 만든 결과 이상"
+    # #436 — 충돌이 없던 파일을 머지 커밋에 섞으면 ⑤-4 실패
+    echo sneaky > "$CONFLICT_DIR/2-dev/docs/a.md"; git -C "$CONFLICT_DIR/2-dev" add docs/a.md
+    $CM 2 dev --finish --no-pr >/dev/null 2>&1
+    check "(#436) 충돌 없던 파일을 머지 커밋에서 바꿈 → ⑤-4 실패" 1 "충돌이 없던 파일이 바뀜 1건" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/2-a 2 --temp conflict/2-dev --target dev
     # rerere — qa 의 같은 충돌은 기억한 대로 풀림(확인만)
     check "conflict-merge qa — rerere 로 풀린 파일로 나옴 (종료 3)" 3 "rerere 로 풀린 파일" "" -- $CM 2 qa
     grep -qx "line=resolved" "$CONFLICT_DIR/2-qa/docs/c.md" && ok "rerere 가 기억한 해결로 파일이 풀려 있음" || bad "rerere 해결 아님" "$(cat "$CONFLICT_DIR/2-qa/docs/c.md")"

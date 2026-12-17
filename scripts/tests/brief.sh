@@ -140,6 +140,10 @@ t_prodconf() {
   branch "$work" issue/51-y prod frontend/src/main.ts "#51 화면 변경" || { bad "시험 브랜치 준비 실패"; return; }
   branch "$work" issue/53-q prod docs/a.md "#53 문서 변경" || { bad "시험 브랜치 준비 실패"; return; }
   sc="$(git -C "$work" rev-parse origin/issue/50-x)"; sd="$(git -C "$work" rev-parse origin/issue/51-y)"; sq="$(git -C "$work" rev-parse origin/issue/53-q)"
+  # qa PR 끼리 순서 충돌 (#436) — 같은 파일을 고친 임시 PR 둘 (qa 기준)
+  local s54 s55
+  branch "$work" conflict/54-qa qa docs/a.md "#54 임시" && branch "$work" conflict/55-qa qa docs/a.md "#55 임시" || { bad "시험 브랜치 준비 실패"; return; }
+  s54="$(git -C "$work" rev-parse origin/conflict/54-qa)"; s55="$(git -C "$work" rev-parse origin/conflict/55-qa)"
   # prod 가 먼저 앞서 나감 — 50 · 53 과 같은 파일의 같은 자리를 다르게 고침
   ( cd "$work" && git checkout -q prod && echo "// prod 먼저" >> docs/a.md && git add -A && git commit -qm "#49 prod 먼저" && git push -q origin prod ) || { bad "prod 앞서가기 실패"; return; }
   cat > "$stub/gh" <<STUBEOF
@@ -156,7 +160,10 @@ case "\$1 \$2" in
         pr prod 50 issue/50-x $sc MERGEABLE
         pr prod 51 issue/51-y $sd MERGEABLE
         pr prod 52 issue/52-z cccccccccccccccccccccccccccccccccccccccc MERGEABLE
-        pr qa 53 issue/53-q $sq MERGEABLE ;;
+        pr qa 53 issue/53-q $sq MERGEABLE
+        pr qa 54 conflict/54-qa $s54 MERGEABLE
+        pr qa 55 conflict/55-qa $s55 MERGEABLE
+        pr prod 56 issue/56-w $sd CONFLICTING ;;
     esac ;;
   "pr diff") exit 0 ;;
   *) exit 1 ;;
@@ -173,6 +180,9 @@ STUBEOF
     grep -qF "3.15-5" <<< "$OUT" && grep -qF "🔴 보류" <<< "$OUT" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
     check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog questions
     check "qa PR — 충돌 예고만(🟡) · 보류 아님" 0 "⚠ prod 충돌 예상" "🔴" -- bash scripts/review.sh brief qa pr:53 --dialog questions
+    check "(#436) qa 임시 PR 끼리 같은 파일 — 순서 충돌 · --remake 안내" 0 "PR #54 이 먼저 머지되면 충돌" "" -- bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions
+    grep -qF "PR #55 이 먼저 머지되면 충돌" <<< "$OUT" && grep -qF -- "--remake 로 다시" <<< "$OUT" && ok "(#436) 두 카드 모두 상대 PR · 다시 만들 명령" || bad "(#436) 순서 충돌 표시가 한쪽만" "$OUT"
+    check "(#436) GitHub 충돌인 prod PR 카드 — 이슈 브랜치에 prod 머지 안내 · conflict/ 안내 없음" 0 "이슈 브랜치에 origin/prod 머지로" "conflict/ 임시 브랜치로" -- bash scripts/review.sh brief prod pr:56 --dialog questions
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "prod 충돌 표시"; return; }
   PASS="$(cat "$d/pass")"
