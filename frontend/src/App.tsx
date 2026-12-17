@@ -21,6 +21,7 @@ export default function App() {
   const [posts, setPosts] = useState<Post[]>([]);
   const [page, setPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
+  const [totalElements, setTotalElements] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
   const [error, setError] = useState('');
@@ -34,6 +35,7 @@ export default function App() {
         setPosts(r.content);
         setPage(r.page);
         setTotalPages(r.totalPages);
+        setTotalElements(r.totalElements);
         setLoaded(true);
       })
       .catch((e) => setError(e.message));
@@ -72,6 +74,8 @@ export default function App() {
         </div>
         {error && <p className="error">{error}</p>}
       </form>
+
+      {loaded && <p className="count">전체 {totalElements}건</p>}
 
       {loaded && posts.length === 0 && <p className="empty">아직 글이 없습니다</p>}
 

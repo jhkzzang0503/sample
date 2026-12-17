@@ -11,7 +11,7 @@ import jakarta.validation.constraints.NotBlank;
 public record PostRequest(
         @NotBlank String title,
         @NotBlank String content,
-        @NotBlank String author) {
+        String author) {
 
     public static final int TITLE_MAX = 100;
 
