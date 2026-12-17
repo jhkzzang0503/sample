@@ -94,8 +94,8 @@ FAKE
     for k in "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "쓰는 도구 · 앱의 안내와 달라도 질문 · 확인 요청 · 결과 보고는 세션 간 메시지로 원래 세션에 보낸다(자동 전달이 있어도)"; do
       grep -qF -- "$k" <<< "$OUT" && ok "next dev 메시지에 「$k」" || bad "next dev 메시지에 「$k」 없음" "$OUT"
     done
-    grep -qF "작업 중에도 애매하면 자기 의견을 붙여 묻고" <<< "$OUT" && ! grep -qF "중간 보고 없음" <<< "$OUT" && grep -qF "질문은 작업 중에도 원래 세션에 보낸다" <<< "$OUT" && ok "(#558) next dev 메시지 — 작업 중 질문 · 「중간 보고 없음」 없음" || bad "(#558) next dev 의 작업 중 질문 문장" "$OUT"
-    grep -qF "작업 중에도 원래 세션에 자기 의견을 붙여 묻고" "$F5" && grep -qF "「지우거나 합친 것(전 · 후 문장)」" "$F5" && ok "(#558) 첫 지시 — 작업 중 질문 · 보고 두 칸" || bad "(#558) 첫 지시의 문장 없음" "$(cat "$F5")"
+    grep -qF "물은 것에 걸린 부분은 답을 받을 때까지 고치지 않는다" <<< "$OUT" && ! grep -qF "중간 보고 없음" <<< "$OUT" && grep -qF "질문은 작업 중에도 원래 세션에 보낸다" <<< "$OUT" && ok "(#558) next dev 메시지 — 작업 중 질문 · 「중간 보고 없음」 없음" || bad "(#558) next dev 의 작업 중 질문 문장" "$OUT"
+    grep -qF "작업 중에도 원래 세션에 자기 의견을 붙여 묻는다. 물은 것에 걸린 부분은 답을 받을 때까지 고치지 않는다" "$F5" && grep -qF "「지우거나 합친 것(전 · 후 문장)」" "$F5" && ok "(#558) 첫 지시 — 작업 중 질문 · 보고 두 칸" || bad "(#558) 첫 지시의 문장 없음" "$(cat "$F5")"
     OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
     grep -qxF "### 🟧 [#5 이슈에게 보냄]" <<< "$OUT" && grep -qxF "dev 반영 — dev PR · dev 머지 · qa PR 지시" <<< "$OUT" && ok "(#558) next 출력에 🟧 제목줄 · 요지" || bad "(#558) next 출력에 🟧 제목줄 없음" "$OUT"
     OUT="$(nextf 5 dev 2>&1)"
