@@ -361,7 +361,13 @@ status)
   : >> "$TMP/tips-log.txt"; : >> "$TMP/mentions.txt"
   declare -A MENT
   while read -r n l; do [ -n "${MENT[$n]:-}" ] || MENT[$n]="$l"; done < "$TMP/mentions.txt"
-  while read -r n h; do [ -n "${TIP[$n]:-}" ] || TIP[$n]="$h"; done < "$TMP/tips.txt"
+  # 커밋 0 인 이슈 브랜치(끝 = prod 커밋)는 「들어 있음」으로 읽힌다 — 「#번호 …」 비머지 커밋이 하나라도 있는 이슈만 브랜치 끝을 기준으로 삼는다 (#559)
+  declare -A HAS NOCOMMIT
+  while read -r n; do HAS[$n]=1; done < <(git log --no-merges --format='%s' ${SB[@]+"${SB[@]}"} --glob=refs/remotes/origin/issue --glob=refs/remotes/origin/hotfix 2>/dev/null | sed -nE 's/^#([0-9]+)( .*)?$/\1/p' | sort -u)
+  while read -r n h; do
+    if [ -z "${HAS[$n]:-}" ]; then NOCOMMIT[$n]=1; continue; fi
+    [ -n "${TIP[$n]:-}" ] || TIP[$n]="$h"
+  done < "$TMP/tips.txt"
   while read -r n h; do [ -n "${TIP[$n]:-}" ] || TIP[$n]="$h"; done < "$TMP/tips-log.txt"
   for b in dev qa prod; do
     git rev-parse --verify --quiet "origin/$b" >/dev/null || continue
@@ -437,7 +443,7 @@ status)
     unsure=""
     if [ -n "${MENT[$n]:-}" ]; then unsure="확인 필요(커밋 기준 판정 불가 — ${MENT[$n]} 커밋이 #$n 을 언급)"; fi
     if [ -z "$tip" ]; then
-      if [ -n "$unsure" ]; then next="$unsure"; elif [ "$st" = closed ]; then next="닫힘(작업 없음)"; else next="착수 전"; fi
+      if [ -n "$unsure" ]; then next="$unsure"; elif [ "$st" = closed ]; then next="닫힘(작업 없음)"; elif [ -n "${NOCOMMIT[$n]:-}" ]; then next="커밋 없음"; else next="착수 전"; fi
     elif [ "$d" = ❌ ]; then pr="$(pr_of "$n" dev)"; if [ -n "$pr" ]; then next="dev PR #$(col "$pr" 1) 열림"; pnote="$(pr_note "$pr")"; elif [ -n "$unsure" ]; then next="$unsure"; else next="수정 중 → dev PR"; fi
     elif [ "$q" = ❌ ]; then pr="$(pr_of "$n" qa)"; if [ -n "$pr" ]; then next="qa 선택 창 (PR #$(col "$pr" 1))"; pnote="$(pr_note "$pr")"; elif [ -n "$unsure" ] || unsure="$(same_content "$n" dev qa)"; then next="$unsure"; else next="qa PR 만들기"; fi
     elif [ "$qt" = - ] && [ "$p" = ❌ ]; then next="QAS 릴리스"; echo "$n" >> "$TMP/w-qas"
