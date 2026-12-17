@@ -614,6 +614,9 @@ if [ "$CMD" = brief ]; then
       [ "$demo" = true ] && add_chk "시연용 PR — 승인 · 머지하지 않음"
       [ -n "$hold" ] && { add_chk "⏸ 보류 중: $(printf '%s' "$hold" | sed 's/^릴리스 담당 보류 ([^)]*)//; s/^ — 사유: //; s/ — 자기 PR.*$//')"; warn=1; }
       [ "$draft" = true ] && { add_chk "❌ draft"; bad=1; }
+      # 임시 PR 의 머지 커밋이 충돌 없던 파일을 바꿈 (#436 · check-mix ⑤-4 의 「확인」)
+      re='새 내용 ([0-9]+)\(🟡 확인: (.*)\) · ⑥'
+      if [[ "$mix" =~ $re ]]; then ck="${ck/✅ 혼입/⚠ 혼입}"; add_chk "⚠ 머지 커밋이 충돌 없던 파일을 바꿈 ${BASH_REMATCH[1]}건: ${BASH_REMATCH[2]} — 직접 확인"; warn=1; fi
       case "$mg" in CONFLICTING) if [ "$t" = prod ]; then add_chk "❌ 충돌 — 이슈 브랜치에 origin/prod 머지로 (3.15-5)"; else add_chk "❌ 충돌 — conflict/ 임시 브랜치로"; fi; bad=1 ;; UNKNOWN) add_chk "머지 가능 여부 계산 중(GitHub) — 머지할 때 다시 확인" ;; esac
       case "$sec" in *확인\ [1-9]*) add_chk "⚠ 보안 「확인」 항목 — PR 본문의 판단 확인" ;; esac
       [[ "$head" =~ ^conflict/ ]] && [ -n "$iss" ] && [ -n "${ORIG[$iss]:-}" ] && add_chk "원 PR #${ORIG[$iss]} 은 이 PR 머지로 함께 머지됨"

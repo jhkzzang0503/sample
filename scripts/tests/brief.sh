@@ -148,8 +148,8 @@ t_prodconf() {
   ( cd "$work" && git checkout -q prod && echo "// prod 먼저" >> docs/a.md && git add -A && git commit -qm "#49 prod 먼저" && git push -q origin prod ) || { bad "prod 앞서가기 실패"; return; }
   cat > "$stub/gh" <<STUBEOF
 #!/usr/bin/env bash
-pr() { # pr <대상> <번호> <머리> <SHA> <mergeable>
-  printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev1\ndate=12/14\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/a.md\n' "\$1" "\$2" "\$2" "\$3" "\$4" "\$5" "\$2"
+pr() { # pr <대상> <번호> <머리> <SHA> <mergeable> [혼입 검사 줄]
+  printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev1\ndate=12/14\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=%s\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/a.md\n' "\$1" "\$2" "\$2" "\$3" "\$4" "\$5" "\$2" "\${6:-혼입 검사: 통과}"
 }
 case "\$1 \$2" in
   "auth status") exit 0 ;;
@@ -163,7 +163,8 @@ case "\$1 \$2" in
         pr qa 53 issue/53-q $sq MERGEABLE
         pr qa 54 conflict/54-qa $s54 MERGEABLE
         pr qa 55 conflict/55-qa $s55 MERGEABLE
-        pr prod 56 issue/56-w $sd CONFLICTING ;;
+        pr prod 56 issue/56-w $sd CONFLICTING
+        pr qa 57 conflict/57-qa $sd MERGEABLE "혼입 검사: 통과 (새 내용 1(🟡 확인: docs/b.md) · ⑥ 서명 0건)" ;;
     esac ;;
   "pr diff") exit 0 ;;
   *) exit 1 ;;
@@ -183,6 +184,8 @@ STUBEOF
     check "(#436) qa 임시 PR 끼리 같은 파일 — 순서 충돌 · --remake 안내" 0 "PR #54 이 먼저 머지되면 충돌" "" -- bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions
     grep -qF "PR #55 이 먼저 머지되면 충돌" <<< "$OUT" && grep -qF -- "--remake 로 다시" <<< "$OUT" && ok "(#436) 두 카드 모두 상대 PR · 다시 만들 명령" || bad "(#436) 순서 충돌 표시가 한쪽만" "$OUT"
     check "(#436) GitHub 충돌인 prod PR 카드 — 이슈 브랜치에 prod 머지 안내 · conflict/ 안내 없음" 0 "이슈 브랜치에 origin/prod 머지로" "conflict/ 임시 브랜치로" -- bash scripts/review.sh brief prod pr:56 --dialog questions
+    check "(#436) 혼입 검사 「새 내용 N(🟡 확인)」 → 카드 ⚠ 혼입 · 🟡 확인 후" 0 "⚠ 혼입" "✅ 혼입" -- bash scripts/review.sh brief qa pr:57
+    grep -qF "🟡 확인 후" <<< "$OUT" && grep -qF "충돌 없던 파일을 바꿈 1건: docs/b.md" <<< "$OUT" && ok "(#436) 카드에 바뀐 파일 목록" || bad "(#436) 카드의 🟡 표시 · 파일 목록 없음" "$OUT"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "prod 충돌 표시"; return; }
   PASS="$(cat "$d/pass")"

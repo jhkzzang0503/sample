@@ -141,7 +141,8 @@ if [ -n "$T" ]; then
     fi
   fi
   SUMMARY="$SUMMARY / 임시 브랜치 ⑤ ${R51} · ${R52} · ${R53} · 새 내용 ${R54}"
-  case "$R54" in -|0) ;; *) SUMMARY="$SUMMARY(🟡 확인)" ;; esac
+  # 파일 이름까지 마지막 줄에 — 승인 카드(review.sh)는 PR 본문의 이 줄만 읽는다
+  case "$R54" in -|0) ;; *) NL="$(printf '%s, ' "${NEW[@]}")"; SUMMARY="$SUMMARY(🟡 확인: ${NL%, })" ;; esac
 fi
 
 # ⑥ 서명 줄 — 이 PR 이 들여오는 커밋(이슈 브랜치 · 임시 브랜치의 머지 포함)의 메시지에
