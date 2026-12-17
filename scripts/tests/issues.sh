@@ -180,6 +180,10 @@ y
     check "status — (#290 보완) #32: 다른 이슈(#41) 커밋이 번호를 언급 → 확인 필요 · 행동 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — #41 커밋이 #32 을 언급)" "qa PR 만들기" -- $R $I status 32
     check "status — (#290 재작업 · 실제 #215 모양) #31: 일부 커밋은 qa 에 있고 나머지는 없는데 qa 에 같은 파일을 고친 다른 이슈(#42) 커밋이 있음 → 확인 필요 · 행동 지시 없음" 0 "다음: 확인 필요(커밋 기준 판정 불가 — 이 이슈 커밋 일부는 qa 에 있고 나머지 1개는 없는데, qa 에는 같은 파일을 고친 다른 이슈 커밋(#42)이 있어" "qa PR 만들기" -- $R $I status 31
     git update-ref refs/remotes/origin/dev "$dev0"; git update-ref refs/remotes/origin/qa "$qa0"; cp "$stub/issues.bak" "$stub/issues.tsv"
+    # (#559) 커밋이 없는 이슈 브랜치(끝 = prod)는 반영 ✅ 가 아니다 · PROD 릴리스 대기에도 안 올림
+    git update-ref refs/remotes/origin/issue/4-empty origin/prod   # 시험 레포의 origin 은 가짜 주소라 원격 추적 참조를 직접 만든다
+    check "status — (#559 회귀) 커밋 0 인 브랜치는 「커밋 없음」 · 반영 ✅ 아님 · 릴리스 대기 아님" 0 "dev ❌ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: 커밋 없음" "릴리스 대기" -- $R $I status 4
+    git update-ref -d refs/remotes/origin/issue/4-empty
     check "status — 개발자 dev1 은 조회 범위 안만 (#6 · #2 담당 아님 → #1 · #2 만 생성자)" 0 "요청자 dev1(개발자)" "#6 " -- env STUB_ME=dev1 $I status
     # ---- 담당자 · 조회 범위 (요청서 시험 1 ~ 18) ----
     check "B 「이슈 목록」 — 담당 #3 (dev 반영) · 운영 반영만 된 #1 도 열려 있으니 보임 · 남의 #6 은 안 보임" 0 "#3 개발 반영된 일 · dev 반영" "#6 " -- env STUB_ME=dev2 $I list

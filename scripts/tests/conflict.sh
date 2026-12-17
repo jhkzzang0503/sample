@@ -119,6 +119,14 @@ GHEOF
     check "(#403) qa 재실행 — 빌드 확인까지" 0 "빌드 확인: qa 머지 결과" "" -- "${PRE[@]}" bash scripts/pr.sh issue/12-z 12 qa
     ! grep -qF -- '- 빌드 확인: 옛것' "$SB" && [ "$(grep -c '^- 빌드 확인:' "$SB")" = 1 ] && ! grep -qF '확인 전' "$SB" && grep -qF -- '- 확인: 손으로 적은 판단' "$SB" && ok "(#403) qa — 빌드 줄 갱신 · 손으로 적은 줄 유지" || bad "(#403) qa 본문 갱신 이상" "$(cat "$SB")"
     oldbody
+    # #559 — 「이슈 세션 보고」 절: 준 칸만 바꾸고 안 준 칸은 유지 · 닫는 키워드 거부 · 인용 줄은 검사 줄로 바뀌지 않음
+    oldbody
+    check "(#559) 열린 PR 재실행 --decided — 절을 씀" 0 "「이슈 세션 보고」 절을 바꿔 씀" "" -- "${PRE[@]}" bash scripts/pr.sh issue/12-z 12 dev --decided "- 보안 검사: 정한 것 예시"
+    printf '지운 것 첫 줄\n둘째 줄\n' > "$W/conflict/removed.txt"
+    check "(#559) 다시 실행 --removed-file — 파일로 받음" 0 "「이슈 세션 보고」 절을 바꿔 씀" "" -- "${PRE[@]}" bash scripts/pr.sh issue/12-z 12 dev --removed-file "$W/conflict/removed.txt"
+    grep -qxF '> - 보안 검사: 정한 것 예시' "$SB" && grep -qxF '> 둘째 줄' "$SB" && [ "$(grep -c '^## 이슈 세션 보고' "$SB")" = 1 ] && grep -qF -- '- 확인: 손으로 적은 판단' "$SB" && ok "(#559) 앞 칸 유지 · 절 하나 · 나머지 본문 그대로" || bad "(#559) 본문 절 갱신 이상" "$(cat "$SB")"
+    check "(#559) 닫는 키워드 + #번호가 든 글은 거부" 2 "닫는 키워드" "PR #" -- "${PRE[@]}" bash scripts/pr.sh issue/12-z 12 dev --decided "Fixes #12 처리"
+    oldbody
     check "(#403) 본문을 못 읽으면 멈춤 (덮어쓰지 않음)" 2 "본문의 검사 · 시험 줄을 바꾸지 못했습니다" "머지 완료" -- "${PRE[@]}" STUB_BODYFAIL=1 bash scripts/pr.sh issue/12-z 12 dev --merge
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/conflict/pass"
   ) || { bad "충돌 해결 임시 브랜치"; return; }
