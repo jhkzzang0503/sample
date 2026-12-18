@@ -14,7 +14,7 @@
 #   --decided-file <파일> · --removed-file <파일>   긴 글은 파일로 · 다시 실행할 때 안 주면 앞의 내용을 남김 · 「<!--」 · 닫는 키워드 + #번호는 거부
 #   (본문 확인 #381) 이슈 세션을 연 뒤 이슈 본문(댓글 제외)이 바뀌었으면 PR 을 만들지 않고 멈춤 → 다시 읽고 bash scripts/start.sh ack <번호> 후 다시. 기록이 없거나 조회 실패면 경고만 하고 진행
 #   (스크립트 시험) scripts/ 를 바꾼 AI 도구 변경의 prod · qa+prod 는 tool-tests.sh 를 직접 돌려 PR 본문에 「스크립트 시험: <묶음> 통과 N · 실패 M · 새 실패 K (기준 prod <커밋>)」 줄을 쓴다 — 손으로 쓴 결과는 받지 않음(--tests 없음) · 새 실패 0 이 prod 머지 조건 (#334 · 지침 3.18)
-#   (지침 점검) AI 도구 변경의 prod · qa+prod 는 guide-check.sh --diff 의 두 줄 「지침 크기: 전 → 후」 · 「지침 점검: … N건」 을 PR 본문에 쓴다 — 경고만 하고 막지 않음 · 점검이 안 되면 빼고 진행 (#379)
+#   (지침 점검) AI 도구 변경의 prod · qa+prod 는 guide-check.sh --diff 의 네 줄 「지침 크기: 전 → 후」 · 「지침 점검: … N건」 · 「핵심 규칙: N개 중 없음 · 읽는 파일 밖 · 목록 변경」 · 「지침 변경: 지운 줄 · 더한 줄 · 파일」 을 PR 본문에 쓴다 — pr.sh 는 경고만 하고 막지 않음(핵심 규칙은 승인 카드가 PR head 로 다시 돌려 🔴 · #678) · 점검이 안 되면 빼고 진행 (#379)
 #   대상 qa+prod     AI 도구 변경(지침 3.4-7 · 파일이 모두 AGENTS.md · README.md · docs · scripts — build.sh 제외)만: qa PR · prod PR 을 차례로 올린다.
 #                    일반 이슈에 주면 이유를 출력하고 거부. 승인은 브리핑 카드 한 장 → review.sh approve qa+prod (지침 3.10)
 #   예) bash scripts/pr.sh issue/3-title-limit 3 dev --merge
@@ -156,6 +156,8 @@ guide_lines() {   # guide_lines <이슈 브랜치>
   GUIDELINES="$(bash "$HERE/guide-check.sh" --diff "${BASE:-origin/prod}" --ref "origin/$1")" || { GUIDELINES=""; echo "주의: 지침 점검을 하지 못함 — PR 본문에서 빼고 진행 (guide-check.sh)" >&2; return 0; }
   printf '%s\n' "$GUIDELINES" | sed 's/^/  /'
   case "$GUIDELINES" in *"후보 0건 · 깨진 가리키기 0건"*) ;; *) echo "주의: 지침 점검 후보가 있음 — bash scripts/guide-check.sh cmd · refs 로 확인 (막지 않음)" >&2 ;; esac
+  # 핵심 규칙 (#678) — PR 본문에는 표시만 · 없음 · 읽는 파일 밖은 승인 카드가 PR head 로 다시 돌려 🔴 보류로 막는다
+  case "$GUIDELINES" in *"핵심 규칙: "*"없음 0 · 읽는 파일 밖 0 ·"*) ;; *) echo "주의: 핵심 규칙 점검에 걸림 — bash scripts/guide-check.sh core --ref origin/$1 (승인 카드에서 🔴 보류)" >&2 ;; esac
 }
 
 # ---- 이슈 본문 확인 (#381) — 이슈 세션이 읽은 뒤 본문이 바뀌었으면 PR 을 만들지 않는다 (dev · qa · prod · qa+prod · --dry-run 에서도) ----
@@ -358,9 +360,11 @@ body_merge() {   # body_merge <새 줄 파일> <옛 본문 파일>
       if (index(l, "- 스크립트 시험:") == 1 || index(l, "스크립트 시험:") == 1) return "t"
       if (index(l, "- 지침 크기:") == 1) return "z"
       if (index(l, "- 지침 점검:") == 1) return "g"
+      if (index(l, "- 핵심 규칙:") == 1) return "c"
+      if (index(l, "- 지침 변경:") == 1) return "w"
       return ""
     }
-    function missing(   i, k) { for (i = 1; i <= 6; i++) { k = substr("msbtzg", i, 1); if ((k in new) && !(k in seen)) print new[k] } }
+    function missing(   i, k) { for (i = 1; i <= 8; i++) { k = substr("msbtzgcw", i, 1); if ((k in new) && !(k in seen)) print new[k] } }
     NR == FNR { k = kind($0); new[k] = (k in new) ? new[k] "\n" $0 : $0; next }
     { line[++n] = $0; l = $0; sub(/\r$/, "", l)
       if (index(l, "## ") == 1) { sec = (l == "## 검사 결과"); if (sec) anchor = n }

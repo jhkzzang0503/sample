@@ -182,6 +182,12 @@ recheck() {
   echo "$line"
   [ -z "$ckey" ] || { [ -z "$res" ] || printf '%s\n' "$res"; printf '%s\n' "$line (앞에서 한 검사 결과 재사용)"; } > "$REVIEW_CHECK_CACHE/$ckey" 2>/dev/null || true
   fi
+  # 핵심 규칙 (#678) — 승인할 SHA 로 직접 다시 돌린다 (캐시 · 본문 줄을 쓰지 않음). 없음 · 읽는 파일 밖 · 못 돌림은 거부
+  core_recheck "$sha"
+  if [ "$CORE_RC" = 2 ]; then RECHECK_WHY="핵심 규칙 점검을 하지 못함 ($CORE_WHY)"; return 1
+  elif [ "$CORE_RC" = 3 ]; then :
+  elif [ "$CORE_RC" = 1 ]; then RECHECK_WHY="핵심 규칙 점검 실패 — 없음 $CORE_MISS · 읽는 파일 밖 $CORE_OUTS: $CORE_DETAIL (bash scripts/guide-check.sh core --ref $sha)"; return 1; fi
+  [ "$CORE_CHG" = 0 ] || echo "#$iss 재확인 (PR #$n): 핵심 규칙 목록이 기준(prod)과 다름 — 바뀐 줄 $CORE_CHG (카드의 🟡 에서 확인한 것)"
   # prod — 최신 QAS 에 들어 있어야 함 (hotfix 는 해당 없음 · pr.sh 와 같음)
   [ "$base" = prod ] && [[ "$hr" == issue/* ]] || return 0
   refs="$(git ls-remote --tags --refs origin 'refs/tags/QAS-*' 2>/dev/null)" || { RECHECK_WHY="QAS- 태그를 조회하지 못함"; return 1; }
@@ -209,6 +215,25 @@ is_revert_head() {
   [ -n "$(git rev-list --no-merges "origin/prod..$r" 2>/dev/null)" ] && git diff --quiet "origin/prod...$r" 2>/dev/null
 }
 fetch_pr_commit() { git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true; }   # <PR> <SHA>
+
+# 핵심 규칙 (#678 · 지침 3.10) — PR head 로 guide-check.sh core 를 직접 다시 돌린다. PR 본문 「핵심 규칙:」 줄은 표시용이라 믿지 않는다(손으로 고쳐도 통과 못 함).
+# core_recheck <SHA> → CORE_RC(0 통과 · 1 없음 · 읽는 파일 밖 · 목록을 지움 · 2 못 돌림 · 3 기준에도 목록이 없어 건너뜀) · CORE_N · CORE_MISS · CORE_OUTS · CORE_CHG · CORE_DETAIL(걸린 규칙 · 줄바꿈 → ¦) · CORE_CHGTXT(바뀐 목록 줄 · ¦) · CORE_WHY(못 돌린 이유)
+core_recheck() {
+  local out rc sum
+  CORE_RC=2 CORE_N="" CORE_MISS="" CORE_OUTS="" CORE_CHG="" CORE_DETAIL="" CORE_CHGTXT="" CORE_WHY=""
+  out="$(bash "$HERE/guide-check.sh" core --ref "$1" --against origin/prod 2>&1)"; rc=$?
+  sum="$(grep -m1 '^핵심 규칙: ' <<<"$out")"
+  if [ "$rc" = 1 ] && [[ "$sum" == "핵심 규칙: 목록 파일 없음"* ]]; then   # 기준(prod)에도 목록이 없으면 이 점검을 안 쓰는 레포 — 건너뜀(3) · 기준에는 있는데 이 커밋에서 없어졌으면 지운 것 — 걸림(1)
+    if [[ "$sum" == *"기준에는 있음"* ]]; then CORE_RC=1 CORE_N=0 CORE_MISS=0 CORE_OUTS=0 CORE_CHG=0 CORE_DETAIL="scripts/core-rules.list 를 지움"; else CORE_RC=3; fi
+    return 0
+  fi
+  if [ "$rc" -gt 1 ] || ! [[ "$sum" =~ ^핵심\ 규칙:\ ([0-9]+)개\ 중\ 없음\ ([0-9]+)\ ·\ 읽는\ 파일\ 밖\ ([0-9]+)\ ·\ 목록\ 변경\ ([0-9]+) ]]; then
+    CORE_WHY="$(grep -m1 -E '^ERROR|^핵심 규칙: ' <<<"$out")"; CORE_WHY="${CORE_WHY:-점검 출력을 읽지 못함}"; return 0
+  fi
+  CORE_N="${BASH_REMATCH[1]}" CORE_MISS="${BASH_REMATCH[2]}" CORE_OUTS="${BASH_REMATCH[3]}" CORE_CHG="${BASH_REMATCH[4]}" CORE_RC="$rc"
+  CORE_DETAIL="$(awk '/^  (없음|읽는 파일 밖) /{m=1;next} /^  목록 변경/{m=0} m && /^    /{sub(/^    /, ""); print}' <<<"$out" | paste -sd'¦' - | sed 's/¦/ ¦ /g')"
+  CORE_CHGTXT="$(awk '/^  목록 변경/{m=1;next} m && /^    [-+] /{sub(/^    /, ""); print}' <<<"$out" | cut -c1-80 | paste -sd'¦' - | sed 's/¦/ ¦ /g')"
+}
 
 # ---- approve qa+prod (#327 · 지침 3.10) — AI 도구 변경 한 카드 승인: qa 머지 → prod 머지 (각각 이 스크립트의 approve 를 다시 실행) ----
 # 시작 전에 모두 확인한다: 두 PR 이 같은 이슈 브랜치(issue/…)이고 카드의 SHA 와 같고 · 파일이 모두 AI 도구 파일이고 · scripts/ 를 바꿨으면 시험 통과 줄이 있어야 한다.
@@ -364,6 +389,7 @@ if [ "$CMD" = brief ]; then
       "mix=\(nr | [scan("혼입 검사: [^\n]*")] | first // "")",
       "sec=\(nr | [scan("보안 검사: [^\n]*")] | first // "")",
       "build=\(nr | [scan("빌드 확인: [^\n]*")] | first // "")",
+      "core=\(nr | [scan("핵심 규칙: [^\n]*")] | first // "")",
       "tests=\(nr | [scan("스크립트 시험: [^\n]*")] | join(" ¦ "))",
       "decided=\(part("스스로 정한 것"))",
       "removed=\(part("지우거나 합친 것"))",
@@ -590,14 +616,14 @@ if [ "$CMD" = brief ]; then
     for n in $nums; do
       cnt_all=$((cnt_all+1))
       [ -s "$TMP/pr-$n.kv" ] || { echo "PR #$n: 읽지 못함" >&2; continue; }
-      title="" author="" date="" head="" sha="" mg="" draft="" add="" del="" url="" demo="" mix="" sec="" build="" tests="" hold="" commits="" files="" decided="" removed=""
+      title="" author="" date="" head="" sha="" mg="" draft="" add="" del="" url="" demo="" mix="" sec="" build="" core="" tests="" hold="" commits="" files="" decided="" removed=""
       while IFS= read -r l; do
         case "$l" in
           title=*) title="${title:-${l#title=}}" ;; author=*) author="${author:-${l#author=}}" ;; date=*) date="${date:-${l#date=}}" ;;
           head=*) head="${head:-${l#head=}}" ;; sha=*) sha="${sha:-${l#sha=}}" ;; mg=*) mg="${mg:-${l#mg=}}" ;;
           draft=*) draft="${draft:-${l#draft=}}" ;; add=*) add="${add:-${l#add=}}" ;; del=*) del="${del:-${l#del=}}" ;;
           url=*) url="${url:-${l#url=}}" ;; demo=*) demo="${demo:-${l#demo=}}" ;; mix=*) mix="${mix:-${l#mix=}}" ;;
-          sec=*) sec="${sec:-${l#sec=}}" ;; build=*) build="${build:-${l#build=}}" ;; tests=*) tests="${tests:-${l#tests=}}" ;; hold=*) hold="${hold:-${l#hold=}}" ;;
+          sec=*) sec="${sec:-${l#sec=}}" ;; build=*) build="${build:-${l#build=}}" ;; core=*) core="${core:-${l#core=}}" ;; tests=*) tests="${tests:-${l#tests=}}" ;; hold=*) hold="${hold:-${l#hold=}}" ;;
           decided=*) decided="${decided:-${l#decided=}}" ;; removed=*) removed="${removed:-${l#removed=}}" ;;
           commits=*) commits="${commits:-${l#commits=}}" ;; file=*) files="$files${files:+$'\n'}${l#file=}" ;;
         esac
@@ -733,6 +759,18 @@ if [ "$CMD" = brief ]; then
             if [ "$f_scr" = 1 ] && ! tool_tests_ok "- ${tests// ¦ /$'\n'- }"; then add_chk "❌ scripts/ 를 바꿨는데 스크립트 시험이 형식 · 새 실패 0 이 아님${TOOL_TESTS_WHY:+ ($TOOL_TESTS_WHY)} — prod 머지 조건(지침 3.18)"; bad=1; fi
           else add_chk "❌ 최신 검수 $LASTQ 에 없음 — 검수 먼저"; bad=1; fi
         fi
+      fi
+      # 핵심 규칙 (#678) — PR head 로 guide-check.sh core 를 다시 돌려 판정한다. 본문 「핵심 규칙:」 줄은 표시용 — AI 도구 변경인데 줄이 없거나 다시 센 값과 다르면 🔴
+      fetch_pr_commit "$n" "$sha"; core_recheck "$sha"
+      if [ "$CORE_RC" = 2 ]; then add_chk "❔ 핵심 규칙 점검을 하지 못함 ($CORE_WHY)"; warn=1
+      elif [ "$CORE_RC" != 3 ]; then
+        if [ "$CORE_RC" = 1 ]; then add_chk "❌ 핵심 규칙 — 없음 $CORE_MISS · 읽는 파일 밖 $CORE_OUTS: $CORE_DETAIL (지침 수정 중 빠지거나 자동으로 안 읽히는 파일로 밀림 · bash scripts/guide-check.sh core --ref $sha)"; bad=1; fi
+        is_tool_only_ref "$sha" origin/prod; ctoc=$?
+        if [ "$ctoc" = 0 ]; then
+          if [ -z "$core" ]; then add_chk "❌ 핵심 규칙: PR 본문에 「핵심 규칙:」 줄이 없음 — pr.sh 를 다시 실행(손으로 쓰지 않음)"; bad=1
+          elif ! [[ "$core" =~ ^핵심\ 규칙:\ ${CORE_N}개\ 중\ 없음\ ${CORE_MISS}\ ·\ 읽는\ 파일\ 밖\ ${CORE_OUTS}\ · ]]; then add_chk "❌ 핵심 규칙: PR 본문 줄이 기계가 다시 센 값(${CORE_N}개 · 없음 ${CORE_MISS} · 읽는 파일 밖 ${CORE_OUTS})과 다름 — pr.sh 를 다시 실행"; bad=1; fi
+        fi
+        [ "$CORE_CHG" = 0 ] || { add_chk "⚠ 핵심 규칙 목록 변경 ${CORE_CHG}줄 — 지운 · 더한 줄을 보고 일부러 바꾼 것인지 확인: ${CORE_CHGTXT}"; warn=1; }
       fi
       # AI 도구 변경 짝 (#327) — qa 카드 한 장에 prod PR 도 묶는다 (prod PR 의 충돌 · 검사 · 시험 결과까지 이 카드의 의견에 반영). 일반 이슈는 PP 가 비어 그대로.
       PP=""; tl="$t"; apline="$t · PR #$n · HEAD $sha"

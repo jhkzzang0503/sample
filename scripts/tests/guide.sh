@@ -66,4 +66,68 @@ X
   check "없는 커밋 → 종료 2"                    2 "커밋을 찾을 수 없습니다" "" -- run --diff nope
 }
 
-bundle_guide() { t_guide; }
+# 핵심 규칙 (#678) — guide-check.sh core · --diff 의 핵심 규칙 · 지침 변경 줄 (임시 레포의 가짜 지침 · 목록)
+t_core() {
+  echo "[guide] 핵심 규칙 목록 — 문구 · 읽는 파일 · 목록 변경 · PR 본문 줄"
+  local r="$W/core" g="$HERE/guide-check.sh" o
+  mkdir -p "$r/docs/guide" "$r/scripts"; git init -q "$r"; git -C "$r" config core.autocrlf false
+  printf '# 규칙\n\n**이슈 세션은 묻는다** 가 핵심이다.\n둘째 줄\n' > "$r/AGENTS.md"
+  printf '# 공통\n\n지시받은 단계까지만 한다.\n' > "$r/docs/ai-work-guide.md"
+  printf '# 이슈\n\n보고를 쓴다.\n' > "$r/docs/guide/issue-session.md"
+  printf '# 참고\n\n(비어 있음)\n' > "$r/docs/pm-guide.md"
+  cat > "$r/scripts/core-rules.list" <<'X'
+# 목록
+C01 :: 이슈 세션은 묻는다 :: AGENTS.md :: 이슈 세션은 묻는다 :: issue
+C02 :: 단계까지만 :: docs/ai-work-guide.md :: 지시받은 단계까지만 :: all
+C03 :: 원래 세션 보고 :: docs/guide/issue-session.md :: 보고를 쓴다 :: issue
+X
+  git -C "$r" add -A; git -C "$r" commit -qm "기준"; git -C "$r" tag base
+  run() { ( cd "$r" && bash "$g" "$@" ); }
+  check "core — (정상) 문구가 모두 있고 읽는 파일이면 종료 0 · 숫자" 0 "핵심 규칙: 3개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 0 (기준 prod " "" -- run core --against base
+  # 규칙 문구 하나를 지운 브랜치
+  git -C "$r" checkout -q -b del base; printf '# 규칙\n\n둘째 줄\n' > "$r/AGENTS.md"; git -C "$r" commit -qam "지움"
+  check "core — 규칙 문구를 지우면 종료 1 · 그 번호 출력" 1 "C01  이슈 세션은 묻는다 — AGENTS.md 에 문구 「이슈 세션은 묻는다」 없음" "" -- run core --against base
+  check "core — 요약 줄이 없음 1 로" 1 "핵심 규칙: 3개 중 없음 1 · 읽는 파일 밖 0 · 목록 변경 0" "" -- run core --against base
+  check "core — 같은 브랜치에서도 다른 점검은 종료 0 (막지 않음)" 0 "" "" -- run
+  o="$(run --diff base --ref del)"
+  grep -qF "핵심 규칙: 3개 중 없음 1 · 읽는 파일 밖 0 · 목록 변경 0" <<< "$o" && ok "--diff — 본문 줄에 기계가 센 없음 1" || bad "--diff 의 핵심 규칙 줄 이상" "$o"
+  grep -qF "지침 변경: 지운 줄 1 · 더한 줄 0 · 파일 1 (AGENTS.md 1)" <<< "$o" && ok "--diff — 지침 변경 줄은 git 이 센 지운 줄 1 · 파일 1" || bad "--diff 의 지침 변경 줄 이상" "$o"
+  # 규칙을 그 세션이 항상 읽지 않는 파일로 옮기고 목록도 맞춤 (목록을 안 맞추면 「없음」)
+  git -C "$r" checkout -q -b move base
+  printf '# 공통\n' > "$r/docs/ai-work-guide.md"; printf '# 참고\n\n지시받은 단계까지만 한다.\n' > "$r/docs/pm-guide.md"
+  git -C "$r" commit -qam "옮김"
+  check "core — 목록을 안 맞추고 옮기면 없음으로 실패" 1 "C02  단계까지만 — docs/ai-work-guide.md 에 문구 「지시받은 단계까지만」 없음" "" -- run core --against base
+  sed -i 's#docs/ai-work-guide.md :: 지시받은#docs/pm-guide.md :: 지시받은#' "$r/scripts/core-rules.list"; git -C "$r" commit -qam "목록도"
+  check "core — 항상 읽지 않는 파일로 옮기면 종료 1 · 읽는 파일 밖 · 두 세션" 1 "C02  단계까지만 — docs/pm-guide.md 은 이슈 세션 · 원래 세션 가 항상 읽는 파일이 아님" "" -- run core --against base
+  check "core — 그때 목록 변경 2 (바뀐 줄이 보임)" 1 "목록 변경 2" "" -- run core --against base
+  # 세션이 다르면 읽는 파일도 다르다 — issue 규칙이 origin 전용 파일에 있으면 실패
+  git -C "$r" checkout -q -b sess base
+  sed -i 's#^C03 :: 원래 세션 보고 :: docs/guide/issue-session.md#C03 :: 원래 세션 보고 :: docs/guide/origin-session.md#' "$r/scripts/core-rules.list"
+  printf '# 원래\n\n보고를 쓴다.\n' > "$r/docs/guide/origin-session.md"; git -C "$r" add -A; git -C "$r" commit -qm "원래 세션 파일"
+  check "core — 이슈 세션 규칙이 원래 세션 파일에 있으면 읽는 파일 밖" 1 "C03  원래 세션 보고 — docs/guide/origin-session.md 은 이슈 세션 가 항상 읽는 파일이 아님" "" -- run core --against base
+  # 목록과 지침을 함께 고침 — 통과 · 바뀐 목록 줄
+  git -C "$r" checkout -q -b both base
+  printf '# 규칙\n\n**이슈 세션은 반드시 묻는다** 가 핵심이다.\n둘째 줄\n' > "$r/AGENTS.md"
+  sed -i 's/이슈 세션은 묻는다 :: issue/이슈 세션은 반드시 묻는다 :: issue/; s/:: AGENTS.md :: 이슈 세션은 묻는다/:: AGENTS.md :: 이슈 세션은 반드시 묻는다/' "$r/scripts/core-rules.list"; git -C "$r" commit -qam "함께"
+  check "core — 목록과 지침을 함께 고치면 종료 0 · 목록 변경 2 · 바뀐 줄 출력" 0 "목록 변경 2" "없음 1" -- run core --against base
+  grep -qF "+ C01 :: 이슈 세션은 묻는다 :: AGENTS.md :: 이슈 세션은 반드시 묻는다 :: issue" <<< "$OUT" && grep -qF -- "- C01 :: 이슈 세션은 묻는다 :: AGENTS.md :: 이슈 세션은 묻는다 :: issue" <<< "$OUT" && ok "바뀐 목록 줄이 지운 것 · 더한 것으로 보임" || bad "바뀐 목록 줄 출력 이상" "$OUT"
+  # 목록 파일을 지움 — 분기점에 있던 것이 없어짐 · 옛 브랜치(분기점에 목록 없음)는 기준의 목록으로
+  git -C "$r" checkout -q -b gone base; git -C "$r" rm -q scripts/core-rules.list; git -C "$r" commit -qm "목록 지움"
+  check "core — 목록 파일을 지우면 종료 1 (기준에는 있음)" 1 "핵심 규칙: 목록 파일 없음 (scripts/core-rules.list) · 기준에는 있음" "" -- run core --against base
+  git -C "$r" checkout -q -b pre base; git -C "$r" rm -q scripts/core-rules.list; git -C "$r" commit -qm "목록이 아직 없던 때"
+  git -C "$r" checkout -q -b newb pre; git -C "$r" checkout base -- scripts/core-rules.list; git -C "$r" commit -qm "목록을 들임"
+  git -C "$r" checkout -q -b old pre; echo y >> "$r/docs/pm-guide.md"; git -C "$r" commit -qam "옛 브랜치 — 분기점에 목록 없음"
+  check "core — (경계) 분기점에도 목록이 없던 옛 브랜치는 기준의 목록으로 점검" 0 "핵심 규칙: 3개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 0" "" -- run core --ref old --against newb
+  # 기준에 목록이 없던 때(이 점검을 처음 넣는 PR) — 전부 더한 줄
+  git -C "$r" checkout -q base; git -C "$r" checkout -q -b first2 base; git -C "$r" rm -q scripts/core-rules.list; git -C "$r" commit -qm "목록 없는 기준"; git -C "$r" tag nolist
+  git -C "$r" checkout -q base
+  check "core — (경계) 기준에 목록이 없으면 목록 변경은 전부 더한 줄 · 종료 0" 0 "목록 변경 3" "" -- run core --against nolist
+  check "core — 잘못된 인자(없는 커밋)는 종료 2" 2 "커밋을 찾을 수 없습니다" "" -- run core --ref nope
+  # 줄 모양 · 세션 낱말 오류는 「없음」으로
+  git -C "$r" checkout -q -b badline base
+  printf 'C09 :: 이름만\nC10 :: 이름 :: AGENTS.md :: 둘째 줄 :: robot\nC03 :: 번호 겹침 :: AGENTS.md :: 둘째 줄 :: all\n' >> "$r/scripts/core-rules.list"; git -C "$r" commit -qam "나쁜 줄"
+  check "core — 줄 모양 · 세션 낱말 · 번호 겹침 오류는 없음으로 센다" 1 "없음 3" "" -- run core --against base
+  git -C "$r" checkout -q base
+}
+
+bundle_guide() { t_guide; t_core; }

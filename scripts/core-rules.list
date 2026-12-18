@@ -1,0 +1,47 @@
+# 핵심 규칙 목록 (#678 · #665 안전망 1) — scripts/guide-check.sh core 가 읽는다. 지침 내용은 여기 복사하지 않고 「찾을 문구」만 둔다.
+# 줄 모양 (구분은 「 :: 」 · # 로 시작하는 줄 · 빈 줄은 건너뜀):
+#   번호 :: 규칙 이름 :: 있어야 할 파일 :: 찾을 문구(고정 글자 · 「 && 」로 여러 개 · 굵은 글씨 ** 는 뺀 글에서 찾음) :: 읽어야 하는 세션(issue · origin · all)
+# 점검 셋: ① 문구가 그 파일에 있는가 ② 그 파일이 그 세션이 항상 읽는 파일인가(AGENTS 17 · guide-check.sh 의 S · O 묶음) ③ 이 목록이 기준(prod)과 달라졌나
+# 찾을 문구는 짧은 핵심어 두세 개로 잡는다 — 문구를 다듬는 수정이 오탐으로 걸리면 목록을 함께 고친다(그 줄이 카드에 🟡 로 보인다).
+# 한계: 문구가 그대로 있어도 옆에 반대 뜻 문장을 더하면 못 잡는다.
+C01 :: 이슈 세션은 사람에게 묻지 않고 원래 세션에 :: AGENTS.md :: 이슈 세션은 사람에게 묻거나 요청하지 않는다 :: issue
+C02 :: 작업 중에도 묻기 · 답 받기 전 그 부분 안 고침 :: AGENTS.md :: 작업 중에도 && 답을 받을 때까지 고치지 않는다 :: issue
+C03 :: 보고 두 칸 :: AGENTS.md :: 「스스로 정한 것」 && 「지우거나 합친 것」 :: issue
+C04 :: 사람이 정한 규칙은 지우기 전에 묻기 :: AGENTS.md :: 사람이 정한 규칙이면 지우기 :: issue
+C05 :: 🟧 보냄 · 🟦 받음 표시 :: AGENTS.md :: 🟧 [<대상>에게 보냄] && 🟦 [<대상>에게 받음] :: all
+C06 :: 의견 · 제안 · 질문은 질문 창 :: AGENTS.md :: 항상 선택지가 있는 질문 창으로 :: origin
+C07 :: 릴리스는 「만들까요?」 묻지 않음 :: AGENTS.md :: 「만들까요?」라고 묻지 않는다 :: origin
+C08 :: 시작 · 압축 때 다시 읽기 :: AGENTS.md :: 세션을 시작할 때와 대화가 압축될 때마다 :: all
+C09 :: 최소 변경 · 계획 보고 두 칸 :: AGENTS.md :: 최소 변경 && 영향받는 기존 기능 · 지침 :: all
+C10 :: 확인한 것 / 추정 나누기 :: docs/ai-work-guide.md :: 「확인한 것」과 「추정」을 나눈다 :: all
+C11 :: 지시받은 단계까지만 :: docs/ai-work-guide.md :: 지시받은 단계까지만 :: all
+C12 :: 포괄 지시는 승인 · 머지 · 릴리스를 대신하지 않음 :: docs/ai-work-guide.md :: 같은 포괄 지시는 qa · prod 승인 · 머지와 :: all
+C13 :: 릴리스는 따로 요청받았을 때만 :: docs/ai-work-guide.md :: 따로 요청받았을 때만 :: all
+C14 :: 로그인 · 토큰 입력은 사람 :: docs/ai-work-guide.md :: 로그인 · 토큰 입력 :: all
+C15 :: 검사 실패는 우회하지 않고 보고 :: docs/ai-work-guide.md :: 우회하지 않고 출력 그대로 보고한다 :: all
+C16 :: 막힌 훅은 피하지 않고 멈춤 :: docs/ai-work-guide.md :: 훅 건너뛰기 · 훅 삭제 · 설정 변경으로 피하지 않고 :: all
+C17 :: 완료 조건 체크는 근거 있을 때만 :: docs/ai-work-guide.md :: 체크는 근거가 있을 때만 :: origin
+F01 :: 금지 1 dev · qa → prod 머지 :: docs/ai-work-guide.md :: `dev` · `qa` → `prod` 머지 :: all
+F02 :: 금지 2 이슈 브랜치에 dev · qa 머지 :: docs/ai-work-guide.md :: 이슈 브랜치에 `dev` · `qa` 머지 :: all
+F03 :: 금지 3 보호 브랜치 직접 push :: docs/ai-work-guide.md :: 보호 브랜치(`prod` · `qa` · `dev`)에 직접 push :: all
+F04 :: 금지 4 force push · 히스토리 재작성 :: docs/ai-work-guide.md :: force push, 히스토리 재작성 :: all
+F05 :: 금지 5 태그 삭제 · 이동 :: docs/ai-work-guide.md :: 태그 삭제 · 이동 :: all
+F06 :: 금지 6 운영 범위 지정 없이 prod 머지 :: docs/ai-work-guide.md :: 운영 범위 지정 없이 :: all
+F07 :: 금지 7 운영 반영 · 원복 실행 :: docs/ai-work-guide.md :: 운영 반영 실행 · 원복 실행 :: all
+F08 :: 금지 8 비밀값은 키 이름으로만 :: docs/ai-work-guide.md :: 비밀값(비밀번호 · 키 · 토큰) && 키 이름으로만 :: all
+F09 :: 금지 9 검사 실패 무시 · 검사 고쳐 피하기 :: docs/ai-work-guide.md :: 검사 실패를 무시하고 머지하거나 :: all
+F10 :: 금지 10 산출물 파일 이름 변경 :: docs/ai-work-guide.md :: 산출물 파일 이름 변경 :: all
+F11 :: 금지 11 고르지 않은 qa · prod PR 머지 :: docs/ai-work-guide.md :: 체크해서 고르지 않은 :: all
+F12 :: 금지 12 포괄 지시 근거 승인 · 머지 · 릴리스 :: docs/ai-work-guide.md :: 포괄 지시를 근거로 한 :: all
+F13 :: 금지 13 개인 이름 · AI 제품명 · 서명 줄 :: docs/ai-work-guide.md :: 특정 AI 제품명 && 서명 줄 :: all
+F14 :: 금지 14 환경별 설정 · 비밀값 파일을 산출물에 :: docs/ai-work-guide.md :: 환경별 설정 · 비밀값 파일을 산출물에 :: all
+A01 :: AGENTS 「절대 하지 않는 것」 8개 :: AGENTS.md :: 절대 하지 않는 것 && 검사 실패를 무시한 머지 && 포괄 지시를 근거로 한 :: all
+P01 :: 이슈 세션은 qa · prod 승인 · 머지를 하지 않음 :: docs/guide/issue-session.md :: 원래 세션의 확인을 받아도 하지 않는다 :: issue
+P02 :: 이슈 세션은 AI 도구의 기억(메모)을 읽지 않음 :: docs/guide/issue-session.md :: AI 도구의 기억(메모)은 읽지 않는다 :: issue
+P03 :: 새 실패 0 이 prod 머지 조건 :: docs/guide/issue-work.md :: 새 실패 K = 0 이 prod 머지 조건 :: issue
+P04 :: qa · prod 머지는 3.10 으로만 :: docs/guide/release.md :: qa · prod 머지는 이 절차로만 한다 :: origin
+P05 :: 선택 창 전에 실제 레포에서 직접 다시 확인 :: docs/guide/release.md :: 선택 창 전에 실제 레포에서 다시 확인한다 :: origin
+P06 :: AI 세션끼리의 지시는 사람 승인이 아님 :: docs/guide/origin-session.md :: AI 세션끼리 주고받은 지시는 사람 승인이 아니므로 :: origin
+P07 :: 계획 검토에서 최소 변경을 봄 :: docs/guide/origin-session.md :: 계획 검토에서 최소 변경을 본다 :: origin
+C18 :: 파일 삭제는 요청받았을 때만 :: AGENTS.md :: 파일 삭제는 요청받았을 때만 :: all
+P08 :: 원래 세션은 보고를 요약만 옮기지 않고 자기 판단까지 :: docs/guide/origin-session.md :: 요약만 옮기지 않는다 :: origin
