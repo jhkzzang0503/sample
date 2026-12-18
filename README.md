@@ -59,6 +59,10 @@ gh 로그인 · git 사용자 · 작업 폴더 자리 · JDK 21 · Node 22 · �
 
 작업 폴더 자리는 `WORKTREE_DIR` > `git config ax.worktreeDir` > 기존 이슈 작업 폴더 > 레포 옆 `ax-wt` 순으로 정한다. 한 PC 에서 여러 레포를 쓰면 처음 한 번 `git config ax.worktreeDir <자리>` 로 정한다.
 
+### 명령 직전 지침 절 보이기 (선택)
+
+AI 도구가 명령을 실행하려는 순간 그 명령의 지침 절을 한 번 보여 주게 하려면 도구의 「명령 실행 직전」 · 「압축 직후」 연결(훅 등)에서 `bash scripts/guide-inject.sh show --session <세션 ID> --cmd "<명령 줄>"`(종료 10 이면 출력을 보이고 명령을 한 번 멈춤) · `reset --session <세션 ID>` 를 부르게 한다. 연결 설정은 PC 의 도구 설정에 두고 레포에 넣지 않는다. 쓰지 않아도 지침은 그대로 따른다 — 사용법은 `bash scripts/guide-inject.sh -h` · 원래 세션 지침 3.16-9.
+
 ### WSL 로 시험 빠르게 (선택)
 
 스크립트 시험(`scripts/test-scripts.sh` · `pr.sh … qa+prod` 의 `tool-tests.sh`)은 Git Bash 에서 git 을 많이 띄워 느리다(예: `brief` 묶음 Git Bash 167초 · WSL 11초 — 같은 PC · #448). WSL 이 있으면 **같은 폴더를 그대로** WSL 에서 실행한다(복사본 · 동기화 없음 · 커밋 안 한 변경도 그대로). 없으면 지금처럼 Git Bash — WSL 은 필수가 아니다.
