@@ -306,6 +306,12 @@ STUBEOF
     check "qa+prod 승인 — 문서만: qa → prod 차례로 머지 · 릴리스 없음" 0 "qa + prod 머지 완료 — 릴리스 없음" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
     [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 MERGE 44 " ] && ok "머지 순서 qa(43) → prod(44)" || bad "머지 순서가 다름" "$(cat "$STUB_LOG")"
     : > "$STUB_LOG"
+    check "qa+prod 승인 — (#662) 같은 이슈 브랜치 · 같은 HEAD 면 혼입 · 보안 검사는 한 번만 · 실제 머지 두 단계는 결과를 재사용" 0 "앞에서 한 검사 결과 재사용" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
+    [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 MERGE 44 " ] && ok "재사용해도 머지 순서 qa(43) → prod(44)" || bad "재사용 뒤 머지 순서가 다름" "$(cat "$STUB_LOG")"
+    : > "$STUB_LOG"; mkdir -p "$W/tc/fake-cache"; printf '999999' > "$W/tc/fake-cache/owner"
+    for _ in 1 2; do env REVIEW_CHECK_CACHE="$W/tc/fake-cache" STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa pr:43 --head "$shaD" --merge --dry-run > "$W/tc/fake-out" 2>&1; done
+    grep -q "재확인 (PR #43): 혼입 검사 통과" "$W/tc/fake-out" && ! grep -q "재사용" "$W/tc/fake-out" && ok "(#662) 표식이 부모와 다른 캐시 폴더는 무시하고 검사 — 재사용 없음" || bad "(#662) 남의 캐시 폴더를 재사용함" "$(cat "$W/tc/fake-out")"
+    : > "$STUB_LOG"
     check "qa+prod 승인 — scripts/ 를 바꿨는데 시험 줄 없음 → 머지하지 않음 (prod 머지 조건)" 1 "스크립트 시험 통과 결과가 없거나 실패" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 혼입 검사: 통과" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge
     check "qa+prod 승인 — (예외 #334) 손으로 쓴 문장(#321 PR 줄 같은 것)은 통과로 보지 않음 → 머지하지 않음" 1 "형식이 아닌 줄" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 스크립트 시험: …같은 1건만 실패 · 이번 변경으로 새 실패 없음(… 2건 통과)" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge
     check "qa+prod 승인 — (예외 #334) 새 실패 1 이면 머지하지 않음" 1 "새 실패 1" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 1 (기준 prod ea9a0c2)" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge

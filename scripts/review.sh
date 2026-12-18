@@ -126,8 +126,18 @@ prod_tools() {
   mkdir -p "$d" || return 1
   for f in check-mix.sh check-security.sh gh-lib.sh; do git show "origin/prod:scripts/$f" > "$d/$f" 2>/dev/null || return 1; done
 }
+# 검사 결과 재사용은 qa+prod 부모 실행이 만든 캐시 폴더일 때만 (1장 9 — 밖에서 환경변수로 폴더를 넣어 검사를 건너뛰게 못 하도록)
+# 부모가 폴더에 표식($$)을 쓰고, 하위 실행은 표식이 자기 부모 프로세스($PPID · $(…) 안이면 그 위)와 같을 때만 쓴다. 아니면 무시하고 검사한다.
+ppid_of() { local v; v="$(cat "/proc/$1/ppid" 2>/dev/null)" || v=""; [ -n "$v" ] || v="$(awk '{print $4}' "/proc/$1/stat" 2>/dev/null)"; [ -n "$v" ] || v="$(ps -o ppid= -p "$1" 2>/dev/null | tr -d ' ')"; printf '%s' "$v"; }
+cache_owner_ok() {
+  local own up
+  [ -n "${REVIEW_CHECK_CACHE:-}" ] && [ -d "$REVIEW_CHECK_CACHE" ] && [ -s "$REVIEW_CHECK_CACHE/owner" ] || return 1
+  own="$(cat "$REVIEW_CHECK_CACHE/owner" 2>/dev/null)"; [[ "$own" =~ ^[0-9]+$ ]] || return 1
+  [ "$own" = "$PPID" ] && return 0
+  up="$(ppid_of "$PPID")"; [ -n "$up" ] && [ "$own" = "$up" ]
+}
 recheck() {
-  local n="$1" base="$2" hr="$3" sha="$4" iss="" ib="" bsha m mbase=origin/prod refs lastq rc out tmpa=()
+  local n="$1" base="$2" hr="$3" sha="$4" cached=0 ckey res line iss="" ib="" bsha m mbase=origin/prod refs lastq rc out tmpa=()
   RECHECK_WHY=""
   if [[ "$hr" =~ ^(issue|hotfix)/([0-9]+)- ]]; then iss="${BASH_REMATCH[2]}"; ib="$hr"
   elif [ "$base" = qa ] && [[ "$hr" =~ ^conflict/([0-9]+)-qa$ ]]; then iss="${BASH_REMATCH[1]}"
@@ -148,14 +158,29 @@ recheck() {
     [ -n "$m" ] || { RECHECK_WHY="prod 에 들어간 머지 커밋을 찾지 못함"; return 1; }
     mbase="$m^1"
   fi
+  # 같은 입력(이슈 브랜치 · 기준 · 임시 브랜치 · 커밋)으로 이미 통과한 혼입 · 보안 검사는 다시 돌리지 않는다 (#662) — qa+prod 한 카드의 사전 확인 · 실제 실행이 한 번만 검사하게.
+  # 통과만 남기고(실패는 남기지 않아 fail-closed) · 캐시 폴더는 qa+prod 실행이 만들어 넘긴다. 입력에 커밋 · 기준(origin/prod · 임시 PR 이면 origin/qa)이 들어 있어 바뀌면 다시 돌린다.
+  ckey=""
+  if cache_owner_ok; then
+    ckey="$(printf '%s\n' "$iss" "$ib" "$bsha" "$mbase" "$(git rev-parse --verify --quiet "$mbase")" "$hr" "$sha" \
+      "$([ "${#tmpa[@]}" = 0 ] || git rev-parse --verify --quiet origin/qa)" | git hash-object --stdin 2>/dev/null)" || ckey=""
+    if [ -n "$ckey" ] && [ -s "$REVIEW_CHECK_CACHE/$ckey" ]; then
+      cat "$REVIEW_CHECK_CACHE/$ckey"; cached=1
+    fi
+  fi
+  if [ "$cached" != 1 ]; then
   prod_tools || { RECHECK_WHY="origin/prod 의 검사 스크립트를 꺼내지 못함"; return 1; }
   out="$(NO_FETCH=1 bash "$TMP/prod-tools/check-mix.sh" "$ib" "$iss" --base "$mbase" "${tmpa[@]+"${tmpa[@]}"}" 2>&1)"; rc=$?
   [ "$rc" = 0 ] || { printf '%s\n' "$out" >&2; RECHECK_WHY="혼입 검사 실패 (종료 코드 $rc)"; return 1; }
   out="$(NO_FETCH=1 bash "$TMP/prod-tools/check-security.sh" "$ib" --base "$mbase" 2>&1)"; rc=$?
   [ "$rc" = 0 ] || { printf '%s\n' "$out" >&2; RECHECK_WHY="보안 검사 실패 (종료 코드 $rc)"; return 1; }
   # 「확인」 항목은 거부하지 않고 보여 주기만
-  grep -F '[확인]' <<< "$out" || true
-  echo "#$iss 재확인 (PR #$n): 혼입 검사 통과 · ${out##*$'\n'}"
+  res="$(grep -F '[확인]' <<< "$out" || true)"
+  [ -z "$res" ] || printf '%s\n' "$res"
+  line="#$iss 재확인 (PR #$n): 혼입 검사 통과 · ${out##*$'\n'}"
+  echo "$line"
+  [ -z "$ckey" ] || { [ -z "$res" ] || printf '%s\n' "$res"; printf '%s\n' "$line (앞에서 한 검사 결과 재사용)"; } > "$REVIEW_CHECK_CACHE/$ckey" 2>/dev/null || true
+  fi
   # prod — 최신 QAS 에 들어 있어야 함 (hotfix 는 해당 없음 · pr.sh 와 같음)
   [ "$base" = prod ] && [[ "$hr" == issue/* ]] || return 0
   refs="$(git ls-remote --tags --refs origin 'refs/tags/QAS-*' 2>/dev/null)" || { RECHECK_WHY="QAS- 태그를 조회하지 못함"; return 1; }
@@ -223,6 +248,7 @@ if [ "$PAIR" = 1 ]; then
   echo "qa+prod 한 카드 승인 — 이슈 #$PIS · qa PR #$QPR → prod PR #$PPR (AI 도구 변경 · QAS · PROD 릴리스 없음)"
   SUBA=(--merge); [ "$DRY" = 0 ] || SUBA+=(--dry-run); [ -z "$REASON" ] || SUBA+=(--reason "$REASON")
   # 재확인(#502)을 두 PR 모두 먼저 --dry-run 으로 — 하나라도 실패하면 아무것도 머지하지 않는다
+  export REVIEW_CHECK_CACHE="$TMP/check-cache"; mkdir -p "$REVIEW_CHECK_CACHE" && printf '%s' "$$" > "$REVIEW_CHECK_CACHE/owner" || unset REVIEW_CHECK_CACHE   # 같은 검사는 한 번만 (#662)
   if [ "$DRY" = 0 ]; then
     PRE=(--merge --dry-run)
     if [ "$qst" = OPEN ]; then
