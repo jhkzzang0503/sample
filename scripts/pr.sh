@@ -222,6 +222,25 @@ else
   SECLINE="보안 검사: 생략 (check-security.sh 없음)"; echo "$SECLINE"
 fi
 
+# ---- 1-3. 핵심 규칙 먼저 멈춤 (#696 · #678) — 지침 · 목록을 건드린 이슈 브랜치만 · 없음 · 읽는 파일 밖이 있으면 PR 을 만들지 않고 종료 1 (카드 · 승인의 재검사는 마지막 확인으로 그대로) ----
+# 분기점 이후 AGENTS.md · README.md · docs · scripts/core-rules.list 를 안 건드렸으면 prod 와 같은 결과라 돌리지 않는다. prod 판 guide-check.sh 로 돌린다(이슈 브랜치가 고친 검사로 피하지 못하게).
+case "$B" in
+  issue/*)
+    R_STAGE="핵심 규칙 검사"
+    CG="$(prod_script guide-check.sh)"; CBASE="${BASE:-origin/prod}"; cmb="$(git merge-base "$CBASE" "origin/$B" 2>/dev/null)" || cmb=""
+    if [ -f "$CG" ] && { [ -z "$cmb" ] || ! git diff --quiet "$cmb" "origin/$B" -- AGENTS.md README.md docs scripts/core-rules.list 2>/dev/null; }; then
+      bash "$CG" core --ref "origin/$B" --against "$CBASE" > "$TMP/core.txt" 2>&1; rc=$?
+      csum="$(grep -m1 '^핵심 규칙: ' "$TMP/core.txt")"
+      if [ "$rc" = 1 ] && [[ "$csum" == "핵심 규칙: 목록 파일 없음"* ]] && [[ "$csum" != *"기준에는 있음"* ]]; then echo "핵심 규칙 검사: 이 레포는 목록(scripts/core-rules.list)이 없어 건너뜀"
+      elif [ "$rc" = 1 ]; then
+        grep -E '^    [A-Za-z0-9]+  |^핵심 규칙: ' "$TMP/core.txt" | grep -v '^    [-+] ' >&2
+        R_WHY="핵심 규칙 검사 실패 — 없음 · 읽는 파일 밖 (위 규칙 번호)"
+        echo "핵심 규칙 검사 실패 — PR 을 만들지 않고 멈춤. 걸린 규칙 번호의 문구를 되살리거나 읽는 파일로 옮기고 다시 (bash scripts/guide-check.sh core --ref origin/$B · 지침 3.10-4)" >&2; exit 1
+      elif [ "$rc" != 0 ]; then sed 's/^/  /' "$TMP/core.txt" >&2; die "핵심 규칙 검사를 실행하지 못했습니다 (종료 코드 $rc)"
+      else echo "핵심 규칙 검사: ${csum:-통과}"; fi
+    fi ;;
+esac
+
 # ---- 2. qa 빌드 확인 — PR 을 초안으로 올린 뒤 GitHub 가 계산한 머지 결과(refs/pull/N/merge)를 빌드 (#56) ----
 # 이슈 브랜치만 빌드하거나 로컬에서 머지해 빌드하면, 서버가 실제로 만드는 머지 결과의 깨짐을 못 본다
 # (#53: 같은 변경이 prod 를 거쳐 다시 들어와 GitHub 머지에서 테스트가 두 번 들어감 — 로컬 git 머지는 멀쩡했음).
