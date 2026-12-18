@@ -313,6 +313,7 @@ if [ "$CMD" = brief ]; then
   # 새 API 확인용 diff 는 동시에. 최신 QAS 태그는 로컬에 있으면 fetch 생략. 출력(표 · 선택 창)은 그대로.
   REPO="$(gh_repo)" || die "origin 주소를 읽지 못했습니다"
   local_ok=1; git fetch --quiet origin prod 2>/dev/null || local_ok=0   # prod 충돌 확인용 (#282) · qa 요약 기준 (#459) — 실패하면 카드에 「확인 못 함」
+  qa_ok=1; [[ " ${TGTS[*]} " != *" qa "* ]] || git fetch --quiet origin qa 2>/dev/null || qa_ok=0   # qa PR 끼리의 순서 충돌 확인용 (#436)
   git ls-remote --tags --refs origin 'refs/tags/QAS-*' > "$TMP/qtags" 2>/dev/null &
   qpid=$!
   gq='query($o:String!,$r:String!){repository(owner:$o,name:$r){'
@@ -533,10 +534,8 @@ if [ "$CMD" = brief ]; then
 '}$n"
     done
     nums="$keep"
-    # prod: 함께 열린 PR 끼리 차례 머지 충돌 (시연용 제외) — 커밋이 없으면 가져온다
-    if [ "$t" = prod ]; then
-      for n in $nums; do git cat-file -e "${SHA[$n]}^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null; done
-    fi
+    # 함께 열린 PR 끼리 차례 머지 충돌 (시연용 제외 · prod · qa) — 커밋이 없으면 가져온다
+    for n in $nums; do git cat-file -e "${SHA[$n]}^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null; done
     n_t="$(printf '%s\n' "$nums" | grep -c '[0-9]')"
     summary_t="$summary_t${summary_t:+ · }$t ${n_t}건"
     if [ "$t" = qa ]; then { echo "### 🟡 qa · 검수 반영 (${n_t}건)"; echo; } >> "$TMP/md"
@@ -615,14 +614,26 @@ if [ "$CMD" = brief ]; then
       [ "$demo" = true ] && add_chk "시연용 PR — 승인 · 머지하지 않음"
       [ -n "$hold" ] && { add_chk "⏸ 보류 중: $(printf '%s' "$hold" | sed 's/^릴리스 담당 보류 ([^)]*)//; s/^ — 사유: //; s/ — 자기 PR.*$//')"; warn=1; }
       [ "$draft" = true ] && { add_chk "❌ draft"; bad=1; }
-      case "$mg" in CONFLICTING) add_chk "❌ 충돌 — conflict/ 임시 브랜치로"; bad=1 ;; UNKNOWN) add_chk "머지 가능 여부 계산 중(GitHub) — 머지할 때 다시 확인" ;; esac
+      # 임시 PR 의 머지 커밋이 충돌 없던 파일을 바꿈 (#436 · check-mix ⑤-4 의 「확인」)
+      re='새 내용 ([0-9]+)\(🟡 확인: (.*)\) · ⑥'
+      if [[ "$mix" =~ $re ]]; then ck="${ck/✅ 혼입/⚠ 혼입}"; add_chk "⚠ 머지 커밋이 충돌 없던 파일을 바꿈 ${BASH_REMATCH[1]}건: ${BASH_REMATCH[2]} — 직접 확인"; warn=1; fi
+      case "$mg" in CONFLICTING) if [ "$t" = prod ]; then add_chk "❌ 충돌 — 이슈 브랜치에 origin/prod 머지로 (3.15-5)"; else add_chk "❌ 충돌 — conflict/ 임시 브랜치로"; fi; bad=1 ;; UNKNOWN) add_chk "머지 가능 여부 계산 중(GitHub) — 머지할 때 다시 확인" ;; esac
       case "$sec" in *확인\ [1-9]*) add_chk "⚠ 보안 「확인」 항목 — PR 본문의 판단 확인" ;; esac
       [[ "$head" =~ ^conflict/ ]] && [ -n "$iss" ] && [ -n "${ORIG[$iss]:-}" ] && add_chk "원 PR #${ORIG[$iss]} 은 이 PR 머지로 함께 머지됨"
-      if [ "$t" = prod ] && [ "$demo" != true ]; then
-        for m in $nums; do
-          [ "$m" != "$n" ] && [ "${DEMO[$m]}" != true ] || continue
-          git_after_conflict origin/prod "${SHA[$m]}" "$sha" && { add_chk "⚠ PR #$m 이 먼저 머지되면 충돌 — 머지 순서 확인 · 나중 것은 3.15-5 순서로 다시"; warn=1; }
-        done
+      if [ "$demo" != true ]; then
+        later="3.15-5 순서로 다시"
+        if [ "$t" = qa ]; then
+          later="conflict-merge.sh 로 임시 브랜치에서 (3.15)"
+          [[ "$head" != conflict/* ]] || later="conflict-merge.sh ${iss:-<번호>} qa --remake 로 다시 (3.15-3)"
+        fi
+        if [ "$t" = qa ] && [ "$qa_ok" = 0 ]; then
+          [ "$n_t" -le 1 ] || { add_chk "❔ qa PR 끼리 순서 충돌 확인 못 함 (origin/qa 조회 실패)"; warn=1; }
+        else
+          for m in $nums; do
+            [ "$m" != "$n" ] && [ "${DEMO[$m]}" != true ] || continue
+            git_after_conflict "origin/$t" "${SHA[$m]}" "$sha" && { add_chk "⚠ PR #$m 이 먼저 머지되면 충돌 — 머지 순서 확인 · 나중 것은 $later"; warn=1; }
+          done
+        fi
       fi
       # prod 충돌 (#282) — 지금 origin/prod 와 모의 머지. prod PR = 보류 권장 · qa PR = prod 로 갈 때의 예고(qa 승인은 막지 않음)
       # 짝인 임시 PR 은 qa 내용이 들어 있어 건너뜀 — prod 충돌은 아래 prod PR 로 본다 (#496)
@@ -630,7 +641,7 @@ if [ "$CMD" = brief ]; then
         git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true
         git_prod_conflict "$sha"; pc=$?
         if [ "$pc" = 0 ] || { [ "$mg" = CONFLICTING ] && [ "$t" = prod ] && [ "$pc" = 1 ]; }; then
-          if [ "$t" = prod ]; then add_chk "⚠ prod 충돌 — origin/prod 와 충돌: conflict/ 임시 브랜치로 푼 뒤 다시 (3.15-5)"; bad=1
+          if [ "$t" = prod ]; then add_chk "⚠ prod 충돌 — origin/prod 와 충돌: 이슈 브랜치에 origin/prod 를 머지해 푼 뒤 다시 (3.15-5)"; bad=1
           else add_chk "⚠ prod 충돌 예상 — qa 승인은 가능 · prod 로 갈 때 3.15-5 순서로"; warn=1; fi
         elif [ "$pc" = 2 ]; then add_chk "❔ prod 충돌 확인 못 함 (커밋 · origin/prod 조회 실패)"; warn=1; fi
       fi
@@ -669,7 +680,7 @@ if [ "$CMD" = brief ]; then
         case "$pmx$psc" in *실패\ [1-9]*|*혼입\ 검사:\ 실패*|*보안\ 검사:\ 실패*) add_chk "❌ prod PR #$PP 혼입 · 보안 검사 실패"; bad=1 ;; esac
         git cat-file -e "$ps^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$PP/head" 2>/dev/null || true
         git_prod_conflict "$ps"; ppc=$?
-        [ "$ppc" != 0 ] || { add_chk "❌ prod 충돌 — prod PR #$PP 가 origin/prod 와 충돌: conflict/ 임시 브랜치로 (3.15-5)"; bad=1; }
+        [ "$ppc" != 0 ] || { add_chk "❌ prod 충돌 — prod PR #$PP 가 origin/prod 와 충돌: 이슈 브랜치에 origin/prod 를 머지해 푼 뒤 다시 (3.15-5)"; bad=1; }
         if [ "$f_scr" = 1 ]; then
           tsum=""; tsum_v tsum "$pt" || tsum=""
           if [ -n "$pt" ] && tool_tests_ok "- ${pt// ¦ /$'\n'- }"; then add_chk "✅ ${tsum:-$pt}"
@@ -882,7 +893,7 @@ for n in "${PRS[@]}"; do
       [ "$mg" = UNKNOWN ] || [ -z "$mg" ] || break; sleep 2
     done
     [ "$now" = "$sha" ] || { echo "#${iss:-?} → $base (PR #$n): 승인 뒤 새 커밋이 들어옴 — 머지하지 않음 (다시 브리핑)" >&2; fail=1; continue; }
-    [ "$mg" = MERGEABLE ] || { echo "#${iss:-?} → $base (PR #$n): 머지할 수 없는 상태($mg) — 보고하고 멈춤 (충돌이면 conflict/ 임시 브랜치로)" >&2; fail=1; continue; }
+    [ "$mg" = MERGEABLE ] || { echo "#${iss:-?} → $base (PR #$n): 머지할 수 없는 상태($mg) — 보고하고 멈춤 (충돌이면 $([ "$base" = prod ] && echo '이슈 브랜치에 origin/prod 머지 — 3.15-5' || echo 'conflict/ 임시 브랜치로'))" >&2; fail=1; continue; }
     [ "$WTG" = 0 ] || gh_wt_guard check "$hr" "$IB" \
       || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
     gh_merge_msg "$n" "$base" "$iss"

@@ -8,6 +8,8 @@
 #   bash scripts/conflict-merge.sh <번호> <dev|qa> --finish  바뀐 파일 전체에 충돌 표시가 남았는지 확인 → 머지 커밋(충돌은 머지 커밋 안에서만) → push → 작업 폴더 정리
 #                                                            → pr.sh --temp 로 임시 브랜치 PR (혼입 검사 4.2 · 보안 검사 포함 · 머지는 하지 않음)
 #        --no-pr  (시작 · --finish 둘 다)                      PR 을 만들지 않고 push 까지만 (실행할 pr.sh 명령을 출력)
+#   bash scripts/conflict-merge.sh <번호> <dev|qa> --remake   대상 · 이슈 브랜치가 바뀌어 다시 풀 때 — 옛 conflict 브랜치(로컬 · 원격)를 지우고 최신 이슈 브랜치에서 새로 만든다
+#                                                            (열린 PR 은 원격 삭제로 닫힘 · 해결 폴더가 남아 있으면 먼저 --abort)
 #   bash scripts/conflict-merge.sh <번호> <dev|qa> --abort   진행 중인 머지만 취소하고 작업 폴더를 지운다. 브랜치는 지우지 않는다
 # 작업 폴더: 이슈 작업 폴더 안 .conflict/<대상> (별도 worktree · 이슈 브랜치 폴더에는 conflict 브랜치를 체크아웃하지 않음 — #100) · 만들 때 .conflict/ 를 info/exclude 에 넣음
 #   이슈 작업 폴더가 없으면 멈춘다. CONFLICT_DIR 를 주면 그 아래 <번호>-<대상> (시험 · 예외용). 이슈 세션이 자기 폴더 안에서 풀고 --finish 까지 한다(#260 · 지침 3.15-3 · 3.16-3)
@@ -20,15 +22,16 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; exit 2
 fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
-N="" TGT="" MODE=start NOPR=0
+N="" TGT="" MODE=start NOPR=0 REMAKE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --finish) MODE=finish; shift ;;
     --abort) MODE=abort; shift ;;
     --no-pr) NOPR=1; shift ;;
+    --remake) REMAKE=1; shift ;;
     -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
     *) if [ -z "$N" ]; then N="${1#\#}"; elif [ -z "$TGT" ]; then TGT="${1#origin/}"; else die "인자가 너무 많습니다: $1"; fi; shift ;;
   esac
@@ -37,6 +40,7 @@ done
 [[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자만: $N"
 case "$TGT" in dev|qa) ;; *) die "대상은 dev · qa 만 (prod 충돌은 이슈 브랜치에 prod 를 머지 — 지침 3.2의 5번): $TGT" ;; esac
 [ "$NOPR" = 0 ] || [ "$MODE" != abort ] || die "--no-pr 은 --abort 와 같이 쓰지 않습니다"
+[ "$REMAKE" = 0 ] || [ "$MODE" = start ] || die "--remake 는 --finish · --abort 와 같이 쓰지 않습니다"
 
 # Git 2.38 이상 (merge-tree --write-tree) — 낮으면 멈춘다 (우회 없음)
 gv="$(git --version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')"
@@ -73,10 +77,34 @@ fi
 
 if [ "$MODE" = start ]; then
   [ -n "$IB" ] || die "origin/issue/$N-… 이슈 브랜치가 없습니다 — push 했는지 확인"
-  git rev-parse --verify --quiet "refs/heads/$CB" >/dev/null && die "로컬에 $CB 브랜치가 이미 있습니다 — 지우거나 덮어쓰지 않음. 쓰던 것이면 --finish · 필요 없으면 --abort 후 직접 정리"
-  [ -z "$(git ls-remote --heads origin "refs/heads/$CB")" ] || die "원격에 $CB 브랜치가 이미 있습니다 — 지우거나 덮어쓰지 않음. 이전 PR 이 끝났는지 확인"
-  [ ! -e "$DIR" ] || die "작업 폴더가 이미 있습니다: $DIR — 지우거나 덮어쓰지 않음"
+  again="다시 만들려면 bash scripts/conflict-merge.sh $N $TGT --remake (지침 3.15-3)"
+  if [ "$REMAKE" = 0 ]; then
+    git rev-parse --verify --quiet "refs/heads/$CB" >/dev/null && die "로컬에 $CB 브랜치가 이미 있습니다 — 지우거나 덮어쓰지 않음. 쓰던 것이면 --finish · $again"
+    [ -z "$(git ls-remote --heads origin "refs/heads/$CB")" ] || die "원격에 $CB 브랜치가 이미 있습니다 — 지우거나 덮어쓰지 않음. 이전 PR 이 끝났는지 확인 · $again"
+  fi
+  [ ! -e "$DIR" ] || die "작업 폴더가 이미 있습니다: $DIR — 지우거나 덮어쓰지 않음. 진행 중이면 --finish · 버리려면 --abort"
   git rev-parse --verify --quiet "origin/$TGT" >/dev/null || die "origin/$TGT 를 찾을 수 없습니다" 2
+  if [ "$REMAKE" = 1 ]; then
+    # 옛 conflict 브랜치만 지운다 (지침 3.15-3 「지우고 새로 만든다」) — 지울 수 없는 이유가 있으면 아무것도 지우기 전에 멈춤
+    used="$(git worktree list --porcelain | awk -v r="refs/heads/$CB" '/^worktree /{w=substr($0,10)} $1=="branch" && $2==r{print w}')"
+    [ -z "$used" ] || die "$CB 가 작업 폴더에 체크아웃돼 있습니다: $used — 아무것도 지우지 않음"
+    rsha="$(git ls-remote --heads origin "refs/heads/$CB")" || die "원격 조회 실패 — 아무것도 지우지 않음" 2
+    rsha="${rsha%%[[:space:]]*}"
+    if [ -n "$rsha" ]; then
+      prn="$( . "$HERE/gh-lib.sh" >/dev/null 2>&1 && gh_ pr list --repo "$(gh_repo)" --head "$CB" --state open --json number --jq '.[].number' 2>/dev/null )" || prn="?"
+      git push --quiet origin --delete "$CB" || die "원격 $CB 삭제 실패" 2
+      echo "옛 원격 브랜치 삭제: $CB ($rsha)"
+      case "$prn" in
+        "") echo "열린 PR: 없음" ;;
+        "?") echo "열린 PR: 확인 못 함 — 있었다면 브랜치 삭제로 닫혔습니다" ;;
+        *) echo "열린 PR #$(printf '%s' "$prn" | tr '\n' ' ') 은 브랜치 삭제로 닫힙니다 — 새 PR 을 만듭니다" ;;
+      esac
+    fi
+    if lsha="$(git rev-parse --verify --quiet "refs/heads/$CB")"; then
+      git branch -q -D "$CB" || die "로컬 $CB 삭제 실패" 2
+      echo "옛 로컬 브랜치 삭제: $CB ($lsha)"
+    fi
+  fi
   [ "$(git config --get rerere.enabled || true)" = true ] || { git config rerere.enabled true && echo "rerere 켬: 이 레포 설정(.git/config)에만 — 한 번 푼 충돌을 기억함"; }
   mkdir -p "$(dirname "$DIR")" || die "작업 폴더 위치를 만들 수 없습니다" 2
   # 이슈 작업 폴더 안의 .conflict/ 가 바깥 git add -A 에 섞이지 않게 제외 목록에 넣는다 (#260 · 모든 작업 폴더 공통 info/exclude)
@@ -149,7 +177,7 @@ rm -f "$changed"
 if [ "${#left[@]}" -gt 0 ]; then
   echo "충돌 표시(<<<<<<< · ======= · >>>>>>>)가 남은 파일 — push 하지 않음. 풀고 git add 한 뒤 다시:" >&2
   printf '  - %s\n' "${left[@]}" >&2
-  git -C "$DIR" rev-parse --verify --quiet MERGE_HEAD >/dev/null || echo "이미 커밋에 들어가 있음 — $CB 는 다시 쓰지 않음: --abort 뒤 그 브랜치를 정리하고 새로 시작 (지침 3.15-3)" >&2
+  git -C "$DIR" rev-parse --verify --quiet MERGE_HEAD >/dev/null || echo "이미 커밋에 들어가 있음 — $CB 는 다시 쓰지 않음: --abort 뒤 --remake 로 새로 시작 (지침 3.15-3)" >&2
   exit 3
 fi
 reused_list=""
