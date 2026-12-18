@@ -9,28 +9,31 @@
 #   bash scripts/guide-check.sh refs                가리킨 절 번호(3.15-6 · AGENTS 9) · 파일(docs/… · scripts/…)이 없는 것
 #   bash scripts/guide-check.sh unused              지침에 언급 없는 하위 명령 · 옵션 (삭제 후보)
 #   --ref <브랜치 · 태그 · 커밋>   작업 폴더 대신 그 커밋의 내용을 본다 (체크아웃하지 않음)
-#   --diff <기준>                  PR 본문용 두 줄만 — 「지침 크기: 전 → 후」 · 「지침 점검: … N건」 (pr.sh 가 씀 · 후 = --ref 또는 작업 폴더)
+#   bash scripts/guide-check.sh core                핵심 규칙 목록(scripts/core-rules.list · #678) — ① 문구가 그 파일에 있는가 ② 그 파일이 그 세션이 항상 읽는 파일인가 ③ 목록이 기준과 달라졌나. 없음 · 읽는 파일 밖이 1 이상이면 종료 1 (전부 · 다른 점검에는 넣지 않음)
+#   --against <기준>               core 의 ③ 비교 기준 (기본 origin/prod · 못 찾으면 목록 변경은 세지 않음)
+#   --diff <기준>                  PR 본문용 네 줄만 — 「지침 크기: 전 → 후」 · 「지침 점검: … N건」 · 「핵심 규칙: N개 중 …」 · 「지침 변경: 지운 줄 · 더한 줄 · 파일」 (pr.sh 가 씀 · 후 = --ref 또는 작업 폴더)
 #
 # 보는 지침: AGENTS.md · README.md · docs/ 의 .md (docs/requests 제외). 크기의 「전체」는 AGENTS · 공통 · docs/guide.
 # 한계: 지침의 명령은 코드 표시(백틱 · 코드 블록) 안에서만, 스크립트의 안내문은 「bash scripts/…」 모양만 본다. <번호> · … · 변수 · 따옴표 안은 자리표시로 보고 건너뛴다.
 #       스크립트 쪽은 case 문의 하위 명령 · 옵션만 본다. 이름은 맞는데 뜻이 어긋난 규칙은 잡지 못한다.
-# 종료 코드: 0 점검함 (후보가 있어도) · 2 인자 · git 오류
+# 종료 코드: 0 점검함 (후보가 있어도) · 1 core 만 — 핵심 규칙이 없거나 읽는 파일 밖 · 2 인자 · git 오류
 set -uo pipefail
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
 
-WHAT=all REF="" BASE="" TOP=20
+WHAT=all REF="" BASE="" TOP=20 AGAINST=origin/prod
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --ref) [ $# -ge 2 ] || die "--ref 뒤에 브랜치 · 태그 · 커밋을 적으세요"; REF="$2"; shift 2 ;;
     --diff) [ $# -ge 2 ] || die "--diff 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
+    --against) [ $# -ge 2 ] || die "--against 뒤에 기준을 적으세요"; AGAINST="$2"; shift 2 ;;
     --top) [ $# -ge 2 ] && [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "--top 뒤에 1 이상의 수를 적으세요"; TOP="$2"; shift 2 ;;
     -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
     *) WHAT="$1"; shift ;;
   esac
 done
-case "$WHAT" in all|size|dup|cmd|refs|unused) ;; *) die "점검은 size · dup · cmd · refs · unused 중 하나: $WHAT" ;; esac
+case "$WHAT" in all|size|dup|cmd|refs|unused|core) ;; *) die "점검은 size · dup · cmd · refs · unused · core 중 하나: $WHAT" ;; esac
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git 레포 안에서 실행하세요"
 TMP="$(mktemp -d)" || exit 2
 trap 'rm -rf "$TMP"' EXIT
@@ -49,21 +52,26 @@ tree() {   # tree <ref 또는 빈 값> <이름>  → TREE = 파일이 있는 폴
 docs_of() { ( cd "$1" && for f in AGENTS.md README.md docs/*.md docs/guide/*.md; do [ -f "$f" ] && echo "$f"; done; true ); }
 scripts_of() { ( cd "$1" && for f in scripts/*.sh scripts/tests/*.sh; do [ -f "$f" ] && echo "$f"; done; true ); }
 
+# 세션별로 항상 읽는 파일 (AGENTS 17 · 첫 지시의 「읽을 파일」 중 항상 읽는 것) — 크기 계산과 core 의 ② 가 같이 쓴다
+SET_C="AGENTS.md docs/ai-work-guide.md"
+SET_S="$SET_C docs/guide/issue-work.md docs/guide/issue-session.md"
+SET_O="$SET_C docs/guide/origin-session.md docs/guide/release.md docs/guide/issue-admin.md"
+
 # ---- 1. 크기 — 줄마다: 파일 <탭> 바이트 <탭> 줄 수 <탭> 400자 넘는 줄 수, 이어서 S(이슈 세션) · O(원래 세션) · A(전체) 합계 ----
 # 이슈 세션 기본 = start.sh 첫 지시의 「읽을 파일」 중 항상 읽는 4개 (목표 35KB · #441) · secure-coding 은 코드를 고칠 때만이라 따로
 size_data() {   # size_data <폴더>
   local fs; mapfile -t fs < <(docs_of "$1")
   [ "${#fs[@]}" -gt 0 ] || die "지침 파일이 없습니다: $1"
-  ( cd "$1" && awk '
+  ( cd "$1" && awk -v sset="$SET_S" -v oset="$SET_O" '
     { sub(/\r$/, ""); b[FILENAME] += length($0) + 1; n[FILENAME]++
       l = $0; gsub(/[\200-\277]/, "", l); if (length(l) > 400) w[FILENAME]++ }
     function grp(k, list,   a, i, m, sb, sw) { m = split(list, a, " "); for (i = 1; i <= m; i++) { sb += b[a[i]]; sw += w[a[i]] } printf "%s\t%d\t-\t%d\n", k, sb, sw }
     END {
       for (i = 1; i < ARGC; i++) { f = ARGV[i]; printf "%s\t%d\t%d\t%d\n", f, b[f], n[f], w[f]; if (f ~ /^docs\/guide\//) g = g " " f }
       c = "AGENTS.md docs/ai-work-guide.md"
-      grp("S", c " docs/guide/issue-work.md docs/guide/issue-session.md")
+      grp("S", sset)
       grp("C", "docs/secure-coding.md")
-      grp("O", c " docs/guide/origin-session.md docs/guide/release.md docs/guide/issue-admin.md")
+      grp("O", oset)
       grp("A", c g)
     }' "${fs[@]}" )
 }
@@ -246,7 +254,130 @@ show_unused() {
   if [ "$UNUSEDN" = 0 ]; then echo "  없음"; else cat "$TMP/unused"; fi
 }
 
-# ---- PR 본문용 두 줄 ----
+# ---- 6. 핵심 규칙 목록 (#678) — scripts/core-rules.list. 줄 모양 · 뜻은 그 파일 머리 ----
+CORE_LIST=scripts/core-rules.list
+# core_prepare <기준> <볼 커밋 · 빈 값이면 작업 폴더> — 점검할 폴더를 만든다 (H1 · #678 재작업).
+#   기준(prod)의 지침 파일을 바탕으로, 분기점(merge-base) 뒤에 그 PR 이 바꾼 파일만 볼 커밋의 것으로 덮는다 — 지침을 안 건드린 옛 브랜치가 분기 뒤 prod 에 생긴 문구 때문에 걸리지 않는다.
+#   CORE_DIR(점검할 폴더) · CORE_FILE(쓸 목록 · 없으면 빈 값) · CORE_BASE(분기점 판 목록 · 목록 변경 비교용) · CORE_LISTCHG(PR 이 목록을 바꿨나) · CORE_EXIST(기준 쪽에 목록이 있었나) · CORE_NOTE(「기준…」 으로 시작하면 기준을 못 찾은 것)
+core_prepare() {
+  local against="$1" ref="$2" mb d f st path paths=()
+  CORE_DIR="" CORE_FILE="" CORE_BASE="" CORE_NOTE="" CORE_LISTCHG=0 CORE_EXIST=0
+  : > "$TMP/core.base"; : > "$TMP/core.against"
+  if [ -n "$ref" ]; then git -C "$ROOT" rev-parse --verify --quiet "$ref^{commit}" >/dev/null || die "커밋을 찾을 수 없습니다: $ref"; fi
+  if [ -z "$against" ] || ! git -C "$ROOT" rev-parse --verify --quiet "$against^{commit}" >/dev/null; then
+    [ -z "$against" ] || CORE_NOTE="기준 $against 를 찾지 못함 — 목록 변경은 세지 않고 파일은 그 커밋 전체를 봄"
+    tree "$ref" head; CORE_DIR="$TREE"; [ ! -f "$CORE_DIR/$CORE_LIST" ] || { CORE_FILE="$CORE_DIR/$CORE_LIST"; CORE_EXIST=1; }
+    return 0
+  fi
+  mb="$(git -C "$ROOT" merge-base "$against" "${ref:-HEAD}" 2>/dev/null)" || mb=""
+  if [ -z "$mb" ]; then
+    CORE_NOTE="기준 $against 와 분기점을 찾지 못함 — 목록 변경은 세지 않고 파일은 그 커밋 전체를 봄"
+    tree "$ref" head; CORE_DIR="$TREE"; [ ! -f "$CORE_DIR/$CORE_LIST" ] || { CORE_FILE="$CORE_DIR/$CORE_LIST"; CORE_EXIST=1; }
+    return 0
+  fi
+  d="$TMP/coretree"; rm -rf "$d"; mkdir -p "$d"
+  for f in AGENTS.md README.md docs "$CORE_LIST"; do git -C "$ROOT" cat-file -e "$against:$f" 2>/dev/null && paths+=("$f"); done
+  if [ "${#paths[@]}" -gt 0 ]; then git -C "$ROOT" archive "$against" -- "${paths[@]}" | tar -x -C "$d" || die "$against 의 파일을 꺼내지 못했습니다"; fi
+  git -C "$ROOT" show "$against:$CORE_LIST" > "$TMP/core.against" 2>/dev/null || : > "$TMP/core.against"
+  git -C "$ROOT" show "$mb:$CORE_LIST" > "$TMP/core.base" 2>/dev/null || : > "$TMP/core.base"
+  CORE_BASE="$TMP/core.base"
+  while IFS=$'\t' read -r st path; do
+    [ -n "$path" ] || continue
+    case "$path" in AGENTS.md|README.md|docs/*|"$CORE_LIST") ;; *) continue ;; esac
+    [ "$path" != "$CORE_LIST" ] || CORE_LISTCHG=1
+    if [ "$st" = D ]; then rm -f "$d/$path"; continue; fi
+    mkdir -p "$d/$(dirname "$path")"
+    if [ -n "$ref" ]; then git -C "$ROOT" show "$ref:$path" > "$d/$path" 2>/dev/null || die "$ref 의 $path 를 읽지 못했습니다"
+    else cp "$ROOT/$path" "$d/$path" 2>/dev/null || rm -f "$d/$path"; fi
+  done < <(git -C "$ROOT" -c core.quotepath=false diff --name-status --no-renames "$mb" ${ref:+"$ref"} -- AGENTS.md README.md docs "$CORE_LIST" 2>/dev/null)
+  CORE_DIR="$d"
+  { [ -s "$TMP/core.base" ] || [ -s "$TMP/core.against" ]; } && CORE_EXIST=1
+  [ ! -f "$d/$CORE_LIST" ] || { CORE_FILE="$d/$CORE_LIST"; CORE_EXIST=1; }
+  return 0
+}
+# core_eval <폴더> — CORE_FILE 의 규칙을 그 폴더의 파일로 본다. CORE_N · CORE_MISS(없음) · CORE_OUTS(읽는 파일 밖) · 세부는 $TMP/core.miss · core.outs (줄마다: 번호 <탭> 이름 <탭> 이유)
+core_eval() {
+  local dir="$1" line id name file ph sess t p rd bad s lab rset seen=" " arr=() A=$'\x01' B=$'\x02'
+  CORE_N=0 CORE_MISS=0 CORE_OUTS=0; : > "$TMP/core.miss"; : > "$TMP/core.outs"
+  [ -n "$CORE_FILE" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in ''|'#'*) continue ;; esac
+    CORE_N=$((CORE_N+1))
+    line="${line// :: /$A}"; id="" name="" file="" ph="" sess=""
+    IFS="$A" read -r id name file ph sess <<<"$line"
+    if [ -z "$id" ] || [ -z "$name" ] || [ -z "$file" ] || [ -z "$ph" ] || [ -z "$sess" ]; then
+      printf '%s\t%s\t%s\n' "${id:-줄 $CORE_N}" "${name:-?}" "목록 줄 모양이 아님 (번호 :: 이름 :: 파일 :: 문구 :: 세션)" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue
+    fi
+    case "$seen" in *" $id "*) printf '%s\t%s\t%s\n' "$id" "$name" "번호가 겹침" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue ;; esac
+    seen="$seen$id "
+    case "$sess" in issue|origin|all) ;; *) printf '%s\t%s\t%s\n' "$id" "$name" "세션 낱말이 issue · origin · all 이 아님: $sess" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue ;; esac
+    case "$file" in /*|*..*) printf '%s\t%s\t%s\n' "$id" "$name" "파일 경로가 맞지 않음: $file" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue ;; esac
+    if [ ! -f "$dir/$file" ]; then printf '%s\t%s\t%s\n' "$id" "$name" "파일 없음: $file" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue; fi
+    t="$(tr -d '\r' < "$dir/$file" | sed 's/\*\*//g')"
+    ph="${ph//" && "/$B}"; IFS="$B" read -ra arr <<<"$ph"; bad=""
+    for p in "${arr[@]}"; do
+      p="${p//\*\*/}"
+      grep -qF -- "$p" <<<"$t" || { bad="$p"; break; }
+    done
+    if [ -n "$bad" ]; then printf '%s\t%s\t%s\n' "$id" "$name" "$file 에 문구 「$bad」 없음" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue; fi
+    rd=""
+    for s in issue origin; do
+      [ "$sess" = all ] || [ "$sess" = "$s" ] || continue
+      if [ "$s" = issue ]; then rset="$SET_S"; lab="이슈 세션"; else rset="$SET_O"; lab="원래 세션"; fi
+      case " $rset " in *" $file "*) ;; *) rd="$rd${rd:+ · }$lab" ;; esac
+    done
+    if [ -n "$rd" ]; then printf '%s\t%s\t%s\n' "$id" "$name" "$file 은 $rd 가 항상 읽는 파일이 아님" >> "$TMP/core.outs"; CORE_OUTS=$((CORE_OUTS+1)); fi
+  done < "$CORE_FILE"
+  # 목록을 주석만 남기고 비웠는데 기준에는 규칙이 있으면 없음으로 센다 (M4)
+  if [ "$CORE_N" = 0 ]; then
+    n1="$(grep -cvE '^[[:space:]]*(#|$)' "$TMP/core.base" 2>/dev/null)"; n2="$(grep -cvE '^[[:space:]]*(#|$)' "$TMP/core.against" 2>/dev/null)"
+    [ "${n1:-0}" -ge "${n2:-0}" ] || n1="$n2"
+    if [ "${n1:-0}" -gt 0 ]; then printf '%s\t%s\t%s\n' "목록" "규칙 0개" "목록에 규칙이 하나도 없음 (기준에는 ${n1}개)" >> "$TMP/core.miss"; CORE_MISS=1; fi
+  fi
+}
+# core_changes — 목록 변경: 이 PR 이 목록을 바꿨을 때만 분기점 판 목록(CORE_BASE)과 CORE_FILE 의 규칙 줄 비교. CORE_CHG · 세부 $TMP/core.chg (「- 줄」 · 「+ 줄」)
+core_changes() {
+  CORE_CHG=0; : > "$TMP/core.chg"
+  { [ "$CORE_LISTCHG" = 1 ] && [ -n "$CORE_FILE" ] && [ -n "$CORE_BASE" ]; } || return 0
+  tr -d '\r' < "$CORE_BASE" | grep -vE '^[[:space:]]*(#|$)' | sort -u > "$TMP/core.base.s"
+  tr -d '\r' < "$CORE_FILE" | grep -vE '^[[:space:]]*(#|$)' | sort -u > "$TMP/core.head.s"
+  { comm -23 "$TMP/core.base.s" "$TMP/core.head.s" | sed 's/^/- /'; comm -13 "$TMP/core.base.s" "$TMP/core.head.s" | sed 's/^/+ /'; } > "$TMP/core.chg"
+  CORE_CHG="$(wc -l < "$TMP/core.chg" | tr -d ' ')"
+}
+# core_line <기준> — PR 본문 · 요약 줄 (손으로 쓰지 않음 · review.sh 가 같은 모양을 읽는다)
+core_line() {
+  local sh=""
+  [ -n "$1" ] && sh="$(git -C "$ROOT" rev-parse --short=9 "$1^{commit}" 2>/dev/null)"
+  if [ -z "$CORE_FILE" ]; then printf '핵심 규칙: 목록 파일 없음 (%s)%s\n' "$CORE_LIST" "$([ "$CORE_EXIST" = 1 ] && echo ' · 기준에는 있음')"; return 0; fi
+  printf '핵심 규칙: %d개 중 없음 %d · 읽는 파일 밖 %d · 목록 변경 %d%s\n' "$CORE_N" "$CORE_MISS" "$CORE_OUTS" "$CORE_CHG" "${sh:+ (기준 prod $sh)}"
+}
+show_core() {   # show_core <기준> <볼 커밋> — 종료 코드를 CORE_RC 에 둔다
+  core_prepare "$1" "$2"; core_eval "$CORE_DIR"; core_changes
+  echo "== 6. 핵심 규칙 ($CORE_LIST) =="
+  [ -z "$CORE_NOTE" ] || echo "  주의: $CORE_NOTE"
+  if [ -z "$CORE_FILE" ]; then echo "  목록 파일이 없음"; CORE_RC=1; core_line "$1"; return 0; fi
+  echo "  없음 $CORE_MISS"; awk -F'\t' '{ printf "    %s  %s — %s\n", $1, $2, $3 }' "$TMP/core.miss"
+  echo "  읽는 파일 밖 $CORE_OUTS"; awk -F'\t' '{ printf "    %s  %s — %s\n", $1, $2, $3 }' "$TMP/core.outs"
+  echo "  목록 변경 $CORE_CHG"; sed 's/^/    /' "$TMP/core.chg"
+  CORE_RC=0; [ $((CORE_MISS + CORE_OUTS)) = 0 ] || CORE_RC=1
+  echo; core_line "$1"
+}
+# 지침 변경 줄 (#678) — 기준...후 의 지침 파일(AGENTS · README · docs/*.md · docs/guide/*.md) 변경 줄을 git 이 센 대로
+guide_change_line() {   # guide_change_line <기준> <후>
+  local out
+  out="$(git -C "$ROOT" diff --numstat "$1...$2" -- AGENTS.md README.md docs 2>/dev/null)" || { echo "지침 변경: 확인 못 함 (git diff 실패)"; return 0; }
+  printf '%s\n' "$out" | awk -F'\t' '
+    $1 ~ /^[0-9]+$/ && $3 ~ /^(AGENTS\.md|README\.md|docs\/[^\/]+\.md|docs\/guide\/[^\/]+\.md)$/ { d += $2; a += $1; n++; f = $3; sub(/^.*\//, "", f); t[n] = $1 + $2; nm[n] = f }
+    END {
+      for (k = 1; k <= n; k++) { b = k; for (j = k + 1; j <= n; j++) if (t[j] > t[b]) b = j; if (b != k) { x = t[k]; t[k] = t[b]; t[b] = x; x = nm[k]; nm[k] = nm[b]; nm[b] = x } }
+      s = ""; for (k = 1; k <= n && k <= 5; k++) s = s (k > 1 ? " · " : "") nm[k] " " t[k]
+      if (n > 5) s = s " · …"
+      printf "지침 변경: 지운 줄 %d · 더한 줄 %d · 파일 %d%s\n", d, a, n, (n ? " (" s ")" : "")
+    }'
+}
+
+# ---- PR 본문용 줄 (지침 크기 · 지침 점검 · 핵심 규칙 · 지침 변경) ----
 if [ -n "$BASE" ]; then
   tree "$BASE" base; size_data "$TREE" > "$TMP/size.old" || exit 2
   tree "$REF" head; size_data "$TREE" > "$TMP/size.new" || exit 2
@@ -255,10 +386,16 @@ if [ -n "$BASE" ]; then
     END { printf "지침 크기: 이슈 세션 %s · 원래 세션 %s · 전체 %s · 400자 초과 %d → %d줄\n", kb("S"), kb("O"), kb("A"), w["A"], nw["A"] }' "$TMP/size.old" "$TMP/size.new"
   cmd_data "$TREE" > "$TMP/cmd" && refs_data "$TREE" > "$TMP/refs" || exit 2
   echo "지침 점검: 지침 → 스크립트 오류 후보 $(wc -l < "$TMP/cmd" | tr -d ' ')건 · 깨진 가리키기 $(wc -l < "$TMP/refs" | tr -d ' ')건"
+  core_prepare "$BASE" "$REF"; core_eval "$CORE_DIR"; core_changes; core_line "$BASE"
+  guide_change_line "$BASE" "${REF:-HEAD}"
   exit 0
 fi
 
 tree "$REF" head
+if [ "$WHAT" = core ]; then
+  echo "핵심 규칙 점검 — ${REF:-작업 폴더 $(git rev-parse --short=9 HEAD 2>/dev/null)} · 기준 $AGAINST"
+  show_core "$AGAINST" "$REF"; exit "$CORE_RC"
+fi
 SUM=()
 echo "지침 점검 — ${REF:-작업 폴더 $(git rev-parse --short=9 HEAD 2>/dev/null)} · 모두 후보이며 사람이 판단"
 case "$WHAT" in all|size) echo; show_size "$TREE" ;; esac
