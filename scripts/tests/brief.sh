@@ -805,4 +805,98 @@ t_prodsync() {
   read -r PASS FAIL < "$W/ps/cnt"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; }
+# 핵심 규칙 (#678 · 지침 3.10) — 카드는 PR head 로 guide-check.sh core 를 다시 돌려 판정한다 · 본문 줄은 표시용 · 승인 직전 재확인도 같음 (실제 git · 가짜 gh)
+t_corerules() {
+  echo "[brief] 핵심 규칙 (#678) — 규칙 지움 · 읽는 파일 밖 · 본문 줄 조작 · 목록과 지침을 함께 고침"
+  mkrepo cr || { bad "핵심 규칙 시험 레포 준비 실패"; return; }
+  local work="$W/cr/work" stub="$W/cr/stub" sa sd sm sb sl
+  mkdir -p "$stub"
+  ( cd "$work" && git checkout -q prod && mkdir -p docs/guide \
+      && printf '# 규칙\n\n핵심문구하나 가 있다.\n' > AGENTS.md && printf '# 지침\n\n핵심문구둘 이 있다.\n' > docs/ai-work-guide.md && printf '# pm\n' > docs/pm-guide.md \
+      && printf '# 목록\nC01 :: 규칙 하나 :: AGENTS.md :: 핵심문구하나 :: all\nC02 :: 규칙 둘 :: docs/ai-work-guide.md :: 핵심문구둘 :: all\n' > scripts/core-rules.list \
+      && git add -A && git commit -qm "#1 기준" && git push -q origin prod ) || { bad "핵심 규칙 시험 기준 준비 실패"; return; }
+  mk() { ( cd "$work" && git checkout -q -b "$1" prod && eval "$2" && git add -A && git commit -qm "$3" && git push -q origin "$1" 2>/dev/null && git checkout -q prod ); }
+  mk issue/80-ok "echo '// 80' >> docs/a.md" "#80 문서" \
+    && mk issue/81-del "sed -i 's/핵심문구하나//' AGENTS.md" "#81 규칙 지움" \
+    && mk issue/82-move "sed -i 's/핵심문구둘//' docs/ai-work-guide.md && echo '핵심문구둘' >> docs/pm-guide.md && sed -i 's#docs/ai-work-guide.md :: 핵심문구둘#docs/pm-guide.md :: 핵심문구둘#' scripts/core-rules.list" "#82 규칙을 안 읽는 파일로 옮김" \
+    && mk issue/83-both "sed -i 's/핵심문구하나/핵심문구셋/' AGENTS.md && sed -i 's/핵심문구하나/핵심문구셋/' scripts/core-rules.list" "#83 목록과 지침을 함께 고침" \
+    && mk issue/84-gone "git rm -q scripts/core-rules.list" "#84 목록 지움" \
+    && mk issue/85-long "L='가나다라마바사아자차카타파하 매우 긴 핵심 문구를 일부러 길게 적어서 구십 글자를 훨씬 넘기게 만든다 한글이 중간에서 끊기는지 보려는 시험 문장이다 끝'; printf '%s\n' \"\$L\" >> AGENTS.md; printf 'C05 :: 긴 규칙 :: AGENTS.md :: %s :: all\nC06 :: 둘째 :: AGENTS.md :: 핵심문구하나 :: all\nC07 :: 셋째 :: AGENTS.md :: 핵심문구하나 :: all\n' \"\$L\" >> scripts/core-rules.list" "#85 긴 한글 문구" || { bad "핵심 규칙 시험 브랜치 준비 실패"; return; }
+  cat > "$stub/gh" <<'STUBEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api graphql")
+    case "$*" in
+      *pullRequests*) cat "$STUB_PRS" ;;
+      *issueOrPullRequest*) printf '@@@@ISS 80\ntitle=문서\n@@\n## 배경\n문서를 정리한다.\n' ;;
+    esac ;;
+  "api repos/"*"/pulls/"*"/reviews") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "pr view")
+    case "$*" in
+      *"--json body"*) printf '%s\n' "${STUB_BODY:-}" ;;
+      *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_SHA" ;;
+      *author*) printf 'OPEN\tqa\tauthor\t%s\t%s\tfalse\t제목\n' "$STUB_HR" "$STUB_SHA" ;;
+      *) printf 'OPEN\tqa\t%s\t%s\tfalse\n' "$STUB_HR" "$STUB_SHA" ;;
+    esac ;;
+  "pr merge") echo "MERGE $3" >> "$STUB_LOG" ;;
+  "issue comment") exit 0 ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+  chmod +x "$stub/gh"
+  pr_kv2() {   # pr_kv2 <브랜치> <SHA> <핵심 규칙 줄> — qa PR #43 · 문서 파일만
+    printf '@@@@PR qa 43\ntitle=#80 제목\nauthor=dev\ndate=12/18\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/43\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=\ncore=%s\ntests=\nhold=\ncommits=변경\nfile=docs/a.md\n' "$1" "$2" "$3"
+  }
+  (
+    cd "$work" || exit 1
+    export PATH="$stub:$PATH" STUB_PRS="$W/cr/prs.txt" STUB_LOG="$W/cr/log"; : > "$STUB_LOG"
+    sa="$(git rev-parse origin/issue/80-ok)"; sd="$(git rev-parse origin/issue/81-del)"; sm="$(git rev-parse origin/issue/82-move)"; sb="$(git rev-parse origin/issue/83-both)"; sl="$(git rev-parse origin/issue/84-gone)"; sg="$(git rev-parse origin/issue/85-long)"
+    # prod 가 분기 뒤에 새 규칙 C03 을 들임 (H1) — 위 브랜치들은 그 전에 갈라진 옛 브랜치
+    git checkout -q prod && printf '핵심문구셋째 가 있다.\n' >> docs/ai-work-guide.md && printf 'C03 :: 규칙 셋 :: docs/ai-work-guide.md :: 핵심문구셋째 :: all\n' >> scripts/core-rules.list \
+      && git commit -qam "#2 prod 에 새 규칙" && git push -q origin prod && git fetch -q origin || exit 1
+    ln="핵심 규칙: 2개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 0 (기준 prod abcdef123)"
+    pr_kv2 issue/80-ok "$sa" "$ln" > "$STUB_PRS"
+    check "카드 — (정상 · H1) 지침을 안 건드린 옛 브랜치는 prod 의 새 규칙이 없어도 걸리지 않음 · 본문 줄 규칙 수가 달라도 됨" 0 "🟢 승인 권장" "핵심 규칙" -- bash scripts/review.sh brief qa
+    pr_kv2 issue/80-ok "$sa" "" > "$STUB_PRS"
+    check "카드 — (M5) 본문에 핵심 규칙 줄이 없어도 다시 센 값이 맞으면 🔴 아님 (qa 만 올린 PR)" 0 "🟢 승인 권장" "「핵심 규칙:」 줄이 없음" -- bash scripts/review.sh brief qa
+    pr_kv2 issue/80-ok "$sa" "핵심 규칙: 2개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 0" > "$STUB_PRS"
+    check "카드 — (정상) 본문 줄에 기준 커밋이 없어도 숫자가 맞으면 통과" 0 "🟢 승인 권장" "핵심 규칙" -- bash scripts/review.sh brief qa
+    # 규칙 문구를 지운 브랜치 — 본문 줄을 「없음 0」으로 손봐도 통과하지 못한다
+    pr_kv2 issue/81-del "$sd" "$ln" > "$STUB_PRS"
+    check "카드 — 규칙 문구를 지우면 🔴 보류 · 번호 · 본문 줄을 손으로 고쳐도 통과 못 함" 0 "핵심 규칙 — 없음 1 · 읽는 파일 밖 0: C01" "" -- bash scripts/review.sh brief qa
+    grep -qF "🔴 보류" <<< "$OUT" && ok "문구 지움 → 🔴 보류" || bad "문구를 지웠는데 🔴 보류가 아님" "$OUT"
+    # 규칙을 그 세션이 항상 읽지 않는 파일로 옮기고 목록도 맞춰 고침
+    pr_kv2 issue/82-move "$sm" "핵심 규칙: 2개 중 없음 0 · 읽는 파일 밖 1 · 목록 변경 2" > "$STUB_PRS"
+    check "카드 — 규칙을 항상 읽지 않는 파일로 옮기면 🔴 보류" 0 "읽는 파일 밖 1: C02" "" -- bash scripts/review.sh brief qa
+    grep -qF "🔴 보류" <<< "$OUT" && ok "옮김 → 🔴 보류" || bad "옮겼는데 🔴 보류가 아님" "$OUT"
+    # 목록과 지침을 함께 고침 — 통과 · 🟡 로 바뀐 목록 줄
+    pr_kv2 issue/83-both "$sb" "핵심 규칙: 2개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 2" > "$STUB_PRS"
+    check "카드 — (경계) 목록과 지침을 함께 고치면 통과 · 🟡 확인 후 · 바뀐 목록 줄" 0 "핵심 규칙 목록 변경 2줄" "" -- bash scripts/review.sh brief qa
+    grep -qF -- "- C01 핵심문구하나 (AGENTS.md) ¦ + C01 핵심문구셋 (AGENTS.md)" <<< "$OUT" && ok "카드 — (H2) 문구만 바꾼 목록 줄이 「- C01 …」 · 「+ C01 …」 로 구별되어 한 줄에 이어짐" || bad "(H2) 바뀐 목록 줄 표시 이상" "$OUT"
+    grep -qF "🟡 확인 후" <<< "$OUT" && grep -qF "핵심문구셋" <<< "$OUT" && ! grep -qF "🔴 보류" <<< "$OUT" && ok "목록 변경 → 🟡 (바뀐 줄 보임 · 🔴 아님)" || bad "목록 변경 카드가 이상함" "$OUT"
+    # 긴 한글 문구 · 여러 줄 — 글자 단위로 자르고 깨진 글자가 없어야 한다 (H2)
+    pr_kv2 issue/85-long "$sg" "" > "$STUB_PRS"
+    check "카드 — (H2) 긴 한글 문구 · 여러 줄도 글자 단위로 잘려 나옴" 0 "핵심 규칙 목록 변경 3줄" "" -- bash scripts/review.sh brief qa
+    if printf '%s' "$OUT" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then ok "카드 — (H2) 출력이 올바른 UTF-8 (한글이 중간에서 끊기지 않음)"; else bad "(H2) 한글이 끊김" "$OUT"; fi
+    grep -qF "…" <<< "$OUT" && ok "카드 — (H2) 긴 줄은 … 로 줄임" || bad "(H2) 긴 줄을 줄이지 않음" "$OUT"
+    # 본문 줄 숫자가 다시 센 값과 다르면 🔴 (읽는 파일 밖을 0 으로 쓴 가짜 줄)
+    pr_kv2 issue/82-move "$sm" "$ln" > "$STUB_PRS"
+    check "카드 — 본문 줄을 0 으로 꾸며도 다시 센 값으로 🔴 (두 가지 이유)" 0 "PR 본문 줄이 기계가 다시 센 값" "" -- bash scripts/review.sh brief qa
+    # 목록 파일을 지운 브랜치
+    pr_kv2 issue/84-gone "$sl" "$ln" > "$STUB_PRS"
+    check "카드 — 목록 파일을 지우면 🔴 보류" 0 "scripts/core-rules.list 를 지움" "" -- bash scripts/review.sh brief qa
+    # 승인 직전 재확인 — 같은 판정 (가짜 gh · --dry-run)
+    check "승인 — 규칙 문구를 지운 SHA 는 거부" 1 "핵심 규칙 점검 실패" "" -- env STUB_HR=issue/81-del STUB_SHA="$sd" bash scripts/review.sh approve qa pr:43 --head "$sd" --merge --dry-run
+    check "승인 — 읽는 파일 밖으로 옮긴 SHA 는 거부" 1 "읽는 파일 밖 1" "" -- env STUB_HR=issue/82-move STUB_SHA="$sm" bash scripts/review.sh approve qa pr:43 --head "$sm" --merge --dry-run
+    check "승인 — 목록을 지운 SHA 는 거부" 1 "scripts/core-rules.list 를 지움" "" -- env STUB_HR=issue/84-gone STUB_SHA="$sl" bash scripts/review.sh approve qa pr:43 --head "$sl" --merge --dry-run
+    check "승인 — (경계) 목록과 지침을 함께 고친 SHA 는 통과 · 바뀐 줄 수 안내" 0 "핵심 규칙 목록이 기준(prod)과 다름" "점검 실패" -- env STUB_HR=issue/83-both STUB_SHA="$sb" bash scripts/review.sh approve qa pr:43 --head "$sb" --merge --dry-run
+    check "승인 — (정상) 문서만 바꾼 SHA 는 통과" 0 "혼입 검사 통과" "점검 실패" -- env STUB_HR=issue/80-ok STUB_SHA="$sa" bash scripts/review.sh approve qa pr:43 --head "$sa" --merge --dry-run
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/cr/pass"
+  ) || { bad "핵심 규칙 카드 · 승인 시험"; return; }
+  PASS="$(cat "$W/cr/pass")"
+}
+
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_corerules; }
