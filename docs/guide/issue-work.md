@@ -61,4 +61,4 @@ prod 에 가지 않기로 한 이슈의 변경을 dev · qa 에서 뺀다. **pro
 4. **끝 확인 — 그 이슈가 바꾼 파일만** prod 와 비교한다(qa 에만 있는 다른 이슈 때문에 전체 diff 는 쓰지 않는다). 그 이슈의 줄이 dev · qa 에서 사라졌는지 본다 — 남은 차이가 있으면 누구 것인지 확인한다.
    - 파일 목록: `git log --no-merges --format= --name-only origin/prod..HEAD | sort -u`
    - 비교: `git fetch origin` → `git diff origin/prod origin/dev -- <파일…>` · qa 에 넣었던 것이면 `origin/qa` 도
-5. 원래 세션이 이슈를 닫는다 — `gh issue close <번호> --reason "not planned"`. 이슈 브랜치 · 작업 폴더는 **남긴다** — 삭제는 사람이 요청할 때만.
+5. 원래 세션이 이슈를 닫는다 — `gh issue close <번호> --reason "not planned"`. 이슈 브랜치 · 작업 폴더는 닫을 때 **남긴다** — 삭제는 사람이 요청할 때만. 닫은 뒤 `bash scripts/issues.sh cleanup <번호>` 는 순 변경 0 인 되돌림 이슈의 폴더 · 브랜치를 정리한다(요청받았을 때 · 3.14-8).
