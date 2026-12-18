@@ -39,3 +39,9 @@ git +(-C +[^ ]+ +)?(rebase|reset +--hard)|git +(-C +[^ ]+ +)?commit +.*--amend :
 git +(-C +[^ ]+ +)?(switch|checkout) +[^- ] :: note :: origin :: 원래 레포 폴더에서는 브랜치를 바꾸지 않는다 — 작업은 이슈 작업 폴더에서 :: docs/guide/origin-session.md 3.16-1
 @compact :: origin :: docs/ai-work-guide.md docs/guide/origin-session.md docs/guide/release.md docs/guide/issue-admin.md
 @compact :: issue :: first-<번호>.txt · prompt-<번호>.txt 와 거기 적힌 「읽을 파일」
+# 메시지 층 (#679) — 줄 모양: @종류 :: 쓰는 세션 :: 낱말(' · ' 로 나눔 · 없으면 -) :: 안내 :: 근거. 연결이 msg-in · msg-out · send-check · ask-check 로 부른다.
+@msg-in :: all :: - :: 세션 간 메시지를 받았다 — 작업 전에 「### 🟦 [<대상>에게 받음]」 + 요지 한두 줄을 사람 창에 쓴다 :: AGENTS.md 12
+@msg-out :: all :: - :: 세션 간 메시지를 보냈다 — 「### 🟧 [<대상>에게 보냄]」 + 요지를 사람 창에 쓴다 :: AGENTS.md 12
+@report-shape :: issue :: 한 일 · 확인한 것 :: 보고 모양(「한 일」 · 「확인한 것」)의 메시지다 :: AGENTS.md 9
+@report-need :: issue :: 스스로 정한 것 · 지우거나 합친 것 :: 이슈 세션 보고에는 「스스로 정한 것」 · 「지우거나 합친 것」 두 칸이 있어야 한다(없으면 「없음」) :: AGENTS.md 16
+@ask-block :: origin :: 릴리스 · 만들까요 :: 검수 · 운영 릴리스는 「만들까요?」로 묻지 않는다 — 따로 요청받았을 때만 한다 :: docs/ai-work-guide.md 0장
