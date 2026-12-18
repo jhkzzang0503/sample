@@ -369,6 +369,67 @@ HOOK
   git -C "$dir" config --worktree core.hooksPath "$hd" 2>/dev/null || return 1
 }
 
+# ---------------------------------------------------------------- push 직전 막기 (#645 · #640-3)
+
+# gh_prepush_check <원격 이름> — pre-push 훅의 규칙(한 곳). 표준입력 = git 이 주는 「<로컬 ref> <로컬 sha> <원격 ref> <원격 sha>」 줄들.
+# 막는 것: ① 보호 브랜치(prod · qa · dev)로 가는 모든 push(삭제 포함) ② force(원격 커밋이 올리는 쪽의 조상이 아님 · 원격 커밋이 이 PC 에 없으면 알 수 없어 막음 → git fetch)
+#          ③ 태그 삭제 ④ 이미 있는 원격 태그를 다른 커밋으로 이동.
+# 통과: 이슈 · conflict · hotfix 브랜치 push(보호 아닌 브랜치 삭제 포함) · 새 태그 · 그 밖의 ref.
+# 종료 코드: 0 통과 · 10 막음(그 밖의 코드는 규칙을 못 돌린 것 — 훅은 통과로 본다). 사유는 stderr. 푸는 길은 사람만 — 사람이 직접 git push --no-verify (README 「push 막기 풀기」 · AI 는 쓰지 않음).
+gh_prepush_check() {
+  local lref lsha rref rsha why blocked=0 zero='^0+$'
+  while read -r lref lsha rref rsha; do
+    [ -n "${rsha:-}" ] || continue
+    why=""
+    case "$rref" in
+      refs/heads/prod|refs/heads/qa|refs/heads/dev) why="보호 브랜치(${rref#refs/heads/})에 직접 push — 모든 반영은 PR (지침 1장 3)" ;;
+      refs/heads/*)
+        if [[ ! $lsha =~ $zero && ! $rsha =~ $zero ]]; then
+          if ! git cat-file -e "$rsha^{commit}" 2>/dev/null; then why="원격 ${rref#refs/heads/} 의 커밋이 이 PC 에 없어 force 인지 알 수 없음 — git fetch 한 뒤 다시 (지침 1장 4)"
+          elif ! git merge-base --is-ancestor "$rsha" "$lsha" 2>/dev/null; then why="force push(원격 커밋이 올리는 쪽의 조상이 아님) (지침 1장 4)"; fi
+        fi ;;
+      refs/tags/*)
+        if [[ $lsha =~ $zero ]]; then why="원격 태그 삭제 — 잘못 만든 태그는 새 번호로 다시 (지침 1장 5)"
+        elif [[ ! $rsha =~ $zero && $lsha != "$rsha" ]]; then why="이미 있는 원격 태그를 다른 커밋으로 이동 — 새 번호로 다시 (지침 1장 5)"; fi ;;
+    esac
+    if [ -n "$why" ]; then blocked=1; printf 'ERROR: push 막음 — %s [%s]\n' "$why" "${rref}" >&2; fi
+  done
+  [ "$blocked" = 0 ] || { printf '       이 막기를 푸는 것은 사람만 한다 — README 「push 막기 풀기」 (AGENTS 「절대 하지 않는 것」)\n' >&2; return 10; }
+  return 0
+}
+
+GH_PREPUSH_MARK='# ax-pre-push-hook'
+# gh_prepush_hook_dir <폴더> — 그 폴더에서 git 이 훅을 찾는 자리(core.hooksPath 를 따름)
+gh_prepush_hook_dir() {
+  local h; h="$(git -C "$1" rev-parse --git-path hooks 2>/dev/null)" || return 1
+  case "$h" in /*|[A-Za-z]:*) ;; *) h="$1/$h" ;; esac
+  printf '%s\n' "$h"
+}
+# gh_prepush_installed <폴더> — 그 폴더의 pre-push 훅이 이 훅이면 0
+gh_prepush_installed() {
+  local hd; hd="$(gh_prepush_hook_dir "$1")" || return 1
+  [ -f "$hd/pre-push" ] && grep -qF "$GH_PREPUSH_MARK" "$hd/pre-push"
+}
+# gh_install_prepush_hook <폴더> — 그 폴더(원래 레포 폴더 · 이슈 작업 폴더)에 pre-push 훅을 설치한다. 규칙은 그 폴더 scripts/gh-lib.sh 의 gh_prepush_check
+# (없거나 못 읽으면 통과). 다른 pre-push 훅이 이미 있으면 덮어쓰지 않고 2. 설치하지 못하면 1. 사람 PC 전역 설정은 건드리지 않는다.
+gh_install_prepush_hook() {
+  local hd f; hd="$(gh_prepush_hook_dir "$1")" || return 1
+  f="$hd/pre-push"
+  if [ -f "$f" ] && ! grep -qF "$GH_PREPUSH_MARK" "$f"; then return 2; fi
+  mkdir -p "$hd" || return 1
+  cat > "$f" <<'HOOK'
+#!/usr/bin/env bash
+# ax-pre-push-hook — 보호 브랜치 · force · 태그 막기 (지침 1장 3 · 4 · 5 · 이슈 #645). 규칙은 scripts/gh-lib.sh 한 곳 · 못 읽으면 통과.
+top="$(git rev-parse --show-toplevel 2>/dev/null)"
+[ -f "$top/scripts/gh-lib.sh" ] || exit 0
+( . "$top/scripts/gh-lib.sh" >/dev/null 2>&1 && type gh_prepush_check >/dev/null 2>&1 && gh_prepush_check "$1" )
+[ "$?" = 10 ] && exit 1
+exit 0
+HOOK
+  chmod +x "$f" 2>/dev/null
+  return 0
+}
+
 # ---------------------------------------------------------------- 이슈 본문 해시 (#381)
 # 이슈 세션이 읽은 본문(댓글 제외)의 해시를 레포의 git 공용 폴더에 둔다 — git 에 올라가지 않고, 작업 폴더 · 원래 레포 폴더 어디서 pr.sh 를 돌려도 같은 값.
 #   body_hash_file <번호>            기록 파일 경로

@@ -549,7 +549,7 @@ if [ "$MODE" = open ]; then
       git branch --quiet --track "$B" "origin/$B" || die "브랜치를 가져오지 못했습니다: $B"
     fi
     if [ "$DRY" = 1 ]; then echo "[--dry-run] 작업 폴더 다시 만듦: $DIR ← $B"
-    else mkdir -p "$WTBASE"; git worktree add --quiet "$DIR" "$B" || die "작업 폴더를 다시 만들지 못했습니다: $DIR"; echo "작업 폴더를 다시 만들었습니다: $(winpath "$DIR") ← $B"; wtlib gh_wt_base_save "$MAIN" "$WTBASE"; type gh_install_commit_hook >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_install_commit_hook "$DIR" || echo "주의: 서명 줄 거부 훅을 설치하지 못했습니다" >&2; fi
+    else mkdir -p "$WTBASE"; git worktree add --quiet "$DIR" "$B" || die "작업 폴더를 다시 만들지 못했습니다: $DIR"; echo "작업 폴더를 다시 만들었습니다: $(winpath "$DIR") ← $B"; wtlib gh_wt_base_save "$MAIN" "$WTBASE"; type gh_install_commit_hook >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_install_commit_hook "$DIR" || echo "주의: 서명 줄 거부 훅을 설치하지 못했습니다" >&2; gh_install_prepush_hook "$DIR" || echo "주의: push 막기 훅을 설치하지 못했습니다(이미 다른 pre-push 훅이 있으면 그대로 둠)" >&2; fi
   fi
   HF="$WTBASE/handoff-$N.md"
   # 인계 블록의 브랜치 · 기준 커밋 — 작업 폴더 · 작업지시서가 이미 있어도 채운다 (#382 · 비면 「미착수 · origin/prod @ ?」로 나옴)
@@ -680,6 +680,7 @@ $AGAIN" 1
   lock
   git worktree add --quiet --no-track -b "$B" "$DIR" origin/prod || die "작업 폴더 생성 실패"
   gh_install_commit_hook "$DIR" && echo "서명 줄 거부 훅 설치(이 작업 폴더만)" || echo "주의: 서명 줄 거부 훅을 설치하지 못했습니다 — 커밋에 서명 줄을 넣지 마세요(pr.sh ⑥ 이 막음)" >&2
+  gh_install_prepush_hook "$DIR" && echo "push 막기 훅 설치(보호 브랜치 · force · 태그)" || echo "주의: push 막기 훅을 설치하지 못했습니다(이미 다른 pre-push 훅이 있으면 그대로 둠) — 보호 브랜치에 직접 push 하지 마세요" >&2
   gh_wt_base_save "$MAIN" "$WTBASE"
   unlock
 else
