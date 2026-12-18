@@ -148,6 +148,14 @@ t_issues() {
     check "overlap — 요청자 · 권한 조회 없음" 0 "#21 (origin/issue/21-b" "" -- env STUB_ME= $I overlap 20
     ! called '^api user' && ! called "$PQ" && called '^auth status' && ok "overlap — 로그인 확인만" || bad "overlap 조회 이상" "$(cat "$stub/calls")"
     check "status — 남의 #6 은 조회 범위 밖 · 없는 #999 는 확인 못 함 (종료 0)" 0 "#6 — 조회 범위 밖" "" -- env STUB_ME=dev1 $I status 6 999
+    # ---- 선행 관계 경고 (#637) — #2 는 qa 까지 · 다음 대상 prod · #3 은 dev 만 · #1 은 prod 에 있음 ----
+    printf '## 목적\n가\n선행: #3, #1\n' > "$stub/body-2.md"
+    check "status — (정상) 선행 #3 이 prod 에 없으면 경고 · prod 에 있는 #1 은 안 나옴" 0 "⚠ 선행 #3 이 prod 에 아직 없음" "선행 #1" -- env STUB_ME=dev1 $I status 2
+    printf '## 목적\n가\n선행: #1\n' > "$stub/body-2.md"
+    check "status — (경계) 선행 이슈가 이미 prod 에 있으면 경고 없음" 0 "#2 검수 중인 일" "⚠ 선행" -- env STUB_ME=dev1 $I status 2
+    printf '## 목적\n선행 줄 없음\n' > "$stub/body-2.md"
+    check "status — (경계) 「선행:」 줄이 없으면 경고 없음" 0 "#2 검수 중인 일" "⚠ 선행" -- env STUB_ME=dev1 $I status 2
+    rm -f "$stub/body-2.md"
     : > "$stub/gql"
     check "status — 번호 없으면 열린 배포 마일스톤 전체 · 열린 이슈 없는 마일스톤은 안내 · 완료 처리 안내" 0 "[배포-20261208 (배포일 2026-12-08)]" "" -- $R $I status
     [ "$(wc -l < "$stub/gql")" = 1 ] && cmp -s "$stub/issues.tsv" "$stub/issues.bak" && [ ! -s "$stub/log" ] && ok "status — 열린 PR 은 한 번만 조회 · 쓰기(PATCH · 댓글) 없음" || bad "status — PR 조회 횟수 또는 쓰기 이상" "$(cat "$stub/gql" "$stub/log")"
