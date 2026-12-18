@@ -17,11 +17,12 @@ scripts/review\.sh +brief :: record:brief :: origin
 scripts/review\.sh +brief :: docs/guide/release.md :: 3.10 :: origin
 scripts/release\.sh +QAS :: docs/guide/release.md :: 3.5 :: origin
 scripts/release\.sh +PROD :: docs/guide/release.md :: 3.7 :: origin
-scripts/issues\.sh +(tool-done|milestone +close) :: docs/guide/issue-admin.md :: 3.14 :: origin
+scripts/issues\.sh +(tool-done|finish|milestone +close) :: docs/guide/issue-admin.md :: 3.14 :: origin
 scripts/conflict-merge\.sh :: docs/guide/conflict.md :: 3.15 :: all
 scripts/release\.sh +.*--dry-run :: pass :: issue
 scripts/release\.sh +(QAS|PROD) :: block :: issue :: 이슈 세션은 릴리스하지 않는다 — 원래 세션에 보고한다 :: docs/guide/issue-session.md 3.16-3 하지 않는 일
-scripts/issues\.sh +(tool-done|milestone +close) :: block :: issue :: 완료 처리는 원래 세션이 한다 — 보고만 한다 :: docs/guide/issue-session.md 3.16-3 하지 않는 일
+scripts/issues\.sh +(tool-done|finish|milestone +close) :: block :: issue :: 완료 처리는 원래 세션이 한다 — 보고만 한다 :: docs/guide/issue-session.md 3.16-3 하지 않는 일
+scripts/issues\.sh +check :: block :: issue :: 완료 조건 체크는 원래 세션이 한다 — 근거를 보고에 적는다 :: docs/ai-work-guide.md 9장 진척
 scripts/start\.sh +(new|next) :: block :: issue :: 이슈를 열거나 단계를 지시하는 것은 원래 세션이다 :: docs/guide/issue-session.md 3.16-3 하지 않는 일
 gh +pr +merge :: block :: all :: qa · prod 는 bash scripts/review.sh approve <qa|prod> pr:<PR 번호> --head <SHA> --merge (릴리스 담당이 고른 것만) · dev 는 bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge :: docs/ai-work-guide.md 1장 11
 gh +api +.*pulls/[0-9]+/merge :: block :: all :: qa · prod 는 bash scripts/review.sh approve … --merge · dev 는 bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge :: docs/ai-work-guide.md 1장 11
@@ -30,7 +31,7 @@ gh +pr +review +.*--approve :: block :: all :: 승인은 bash scripts/review.sh 
 gh +release +(create|upload|delete) :: block :: all :: 릴리스는 따로 요청받았을 때만 bash scripts/release.sh QAS 또는 PROD <번호…> 로 :: docs/ai-work-guide.md 0장
 git +(-C +[^ ]+ +)?merge +.*origin/(dev|qa)\b :: block :: issue :: 이슈 브랜치에 dev · qa 를 머지하지 않는다 — 충돌은 bash scripts/conflict-merge.sh <번호> <dev|qa> :: docs/ai-work-guide.md 1장 2
 gh +issue +edit +.*--body :: block :: issue :: 이슈 본문은 고치지 않는다 — 원래 세션에 알린다(범위 변경은 issues.sh scope) :: docs/ai-work-guide.md 9장
-gh +issue +edit +.*--body :: note :: origin :: 본문 범위 변경은 bash scripts/issues.sh scope 로 한다(체크 표시만 바꾸는 것은 예외) :: docs/ai-work-guide.md 9장
+gh +issue +edit +.*--body :: note :: origin :: 본문 범위 변경은 bash scripts/issues.sh scope 로 한다(체크 표시만 바꾸는 것은 예외 — 체크는 issues.sh check) :: docs/ai-work-guide.md 9장
 gh +issue +close :: note :: origin :: 닫기는 완료 처리(issues.sh milestone close · tool-done)로 한다 — 되돌림 · 합치기는 예외 :: docs/guide/issue-admin.md 3.14
 gh +issue +list :: note :: all :: 이슈 조회는 손으로 치지 않고 bash scripts/issues.sh list 로 :: docs/guide/issue-admin.md 3.11
 scripts/issues\.sh +.*--yes :: note :: all :: --yes 는 같은 명령의 미리보기를 본 뒤에만 :: docs/guide/issue-admin.md 3.11
