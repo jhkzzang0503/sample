@@ -221,8 +221,10 @@ core_oneline() { LC_ALL=C awk -v N="$1" '{ s = $0; n = 0; for (i = 1; i <= lengt
 # 핵심 규칙 (#678 · 지침 3.10) — PR head 로 guide-check.sh core 를 직접 다시 돌린다. PR 본문 「핵심 규칙:」 줄은 표시용이라 믿지 않는다(손으로 고쳐도 통과 못 함).
 # core_recheck <SHA> → CORE_RC(0 통과 · 1 없음 · 읽는 파일 밖 · 목록을 지움 · 2 못 돌림 · 3 기준에도 목록이 없어 건너뜀) · CORE_N · CORE_MISS · CORE_OUTS · CORE_CHG · CORE_DETAIL(걸린 규칙 · 줄바꿈 → ¦) · CORE_CHGTXT(바뀐 목록 줄 · ¦) · CORE_WHY(못 돌린 이유)
 core_recheck() {
-  local out rc sum
+  local out rc sum mb
   CORE_RC=2 CORE_N="" CORE_MISS="" CORE_OUTS="" CORE_CHG="" CORE_DETAIL="" CORE_CHGTXT="" CORE_WHY=""
+  # 분기점 이후 지침 · 목록을 안 건드린 PR 은 prod 자신과 같은 결과라 돌리지 않는다(건너뜀 3 · #696) — 앱 + 지침이 섞인 PR 은 건드린 경로가 있어 그대로 돈다
+  mb="$(git merge-base origin/prod "$1" 2>/dev/null)" && git diff --quiet "$mb" "$1" -- AGENTS.md README.md docs scripts/core-rules.list 2>/dev/null && { CORE_RC=3; return 0; }
   out="$(bash "$HERE/guide-check.sh" core --ref "$1" --against origin/prod 2>&1)"; rc=$?
   sum="$(grep -m1 '^핵심 규칙: ' <<<"$out")"
   if grep -q '^  주의: 기준 ' <<<"$out"; then CORE_WHY="$(grep -m1 '^  주의: 기준 ' <<<"$out" | sed 's/^  주의: //')"; return 0; fi   # 기준(prod)을 못 찾으면 확인 못 함(2) — 건너뛰지 않고 거부

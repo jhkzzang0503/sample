@@ -25,7 +25,7 @@ bash scripts/pr.sh issue/3-title-limit 3 dev --temp conflict/3-dev --merge     #
 bash scripts/pr.sh issue/3-title-limit 3 dev --dry-run                         # GitHub 을 바꾸지 않고 내용만
 ```
 
-1. `pr.sh` 가 **혼입 검사(4장) · 보안 검사**(`docs/secure-coding.md` 2장) **· 충돌 사전 확인**을 하고, 하나라도 걸리면 PR 을 만들지 않는다. 검사 실패는 우회하지 않고 보고하고 멈춘다. 검사는 `origin/prod` 판 스크립트로 돌고(이슈 브랜치가 고친 검사는 시험 묶음으로만 확인), `--base` 는 `prod` 의 조상(PROD- 태그)만 받는다. 충돌은 3번으로 간다. 보안 「확인」 항목은 판단을 PR 본문에 한 줄씩 적는다.
+1. `pr.sh` 가 **혼입 검사(4장) · 보안 검사**(`docs/secure-coding.md` 2장) **· 충돌 사전 확인**을 하고, 하나라도 걸리면 PR 을 만들지 않는다. 지침 · 목록(`AGENTS.md` · `README.md` · `docs/` · `scripts/core-rules.list`)을 건드렸으면 핵심 규칙 검사도 하고 없음 · 읽는 파일 밖이면 걸린 규칙 번호와 함께 멈춘다. 검사 실패는 우회하지 않고 보고하고 멈춘다. 검사는 `origin/prod` 판 스크립트로 돌고(이슈 브랜치가 고친 검사는 시험 묶음으로만 확인), `--base` 는 `prod` 의 조상(PROD- 태그)만 받는다. 충돌은 3번으로 간다. 보안 「확인」 항목은 판단을 PR 본문에 한 줄씩 적는다.
    - 열린 PR 이 있을 때 다시 실행하면 새로 만들지 않고 본문의 검사 · 스크립트 시험 줄만 바꿔 쓴다. PR 을 닫고 다시 만들지 않는다.
 2. 머지 방식은 **Merge commit** 이고 「머지 후 브랜치 삭제」는 끈다 — 같은 이슈 브랜치를 qa · prod 에도 PR 한다.
 3. `dev` 와 충돌하면 **3.15** 대로 이어서 푼다(판단이 필요한 충돌만 멈추고 묻는다). 겹치는 이슈는 `bash scripts/issues.sh overlap <번호>` 로 본다 — 커밋한 파일과 이슈 본문 「영향 범위」의 파일을 착수한 다른 이슈와 비교하고 머지 순서를 권한다(막지 않음).
