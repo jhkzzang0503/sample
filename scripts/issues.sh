@@ -452,6 +452,18 @@ status)
     elif [ "$st" = open ]; then next="배포 완료 처리"
     else next="배포 완료 처리(이미 닫힘)"; fi
     [ -n "$pnote" ] && next="$next ⚠ $pnote"
+    # 선행 관계 (#637) — 본문 「선행: #n」 인 이슈가 다음 PR 대상(dev · qa · prod)에 아직 없으면 경고(막지 않음). 아직 prod 에 안 간 열린 이슈만 본문을 읽고, 읽지 못하면 조용히 건너뜀
+    if [ -n "$tip" ] && [ "$p" = ❌ ] && [ "$st" = open ]; then
+      local tgt=prod body pre m miss=""
+      [ "$q" = ❌ ] && tgt=qa; [ "$d" = ❌ ] && tgt=dev
+      if body="$(body_fetch "$n")"; then
+        pre="$(printf '%s\n' "$body" | tr -d '\r' | grep -m1 -E '^[[:space:]]*선행[[:space:]]*:' | grep -oE '#[0-9]+' | tr -d '#' | sort -un | grep -vx "$n" | tr '\n' ' ')"
+        for m in $pre; do
+          case "$tgt" in dev) [ -n "${INDEV[$m]:-}" ] ;; qa) [ -n "${INQA[$m]:-}" ] ;; *) [ -n "${INPROD[$m]:-}" ] ;; esac || miss="$miss${miss:+ }#$m"
+        done
+        [ -z "$miss" ] || next="$next ⚠ 선행 $miss 이 $tgt 에 아직 없음"
+      fi
+    fi
     # 열린 PR 요약 재료 — 이 이슈의 열린 PR 모두
     while IFS=$'\t' read -r pn pb ph pd pm pk; do
       [ -n "$pn" ] || continue
