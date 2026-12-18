@@ -30,7 +30,7 @@
 #   (근거는 추정: Flyway outOfOrder 기본 false 라 낮은 번호가 높은 번호 뒤에 반영되면 검증 오류 가능 · git 조회만 · 스레드 표 없이 순서표만 있어도 검사함)
 # --others: 이슈 번호의 열린 원격 브랜치(issue/ · hotfix/ · conflict/ · dev · qa)가 prod 대비 바꾼 파일과 담당 경로가 겹치면 계획 단계에서 경고(경고만 · API 호출 0 · git fetch 만).
 #   pr.sh 의 PR 전 충돌 모의 머지(merge-tree · 작업이 끝난 뒤 · 진짜 충돌 여부)와 달리 경로 수준의 조기 힌트 — 겹치지 않아도 의미가 얽힐 수 있고, 겹쳐도 충돌이 아닐 수 있다.
-# 공유 파일 추가: THREAD_SHARED_EXTRA="glob glob" (case 패턴) · 스냅샷 · 지시서 위치: ax-wt/thread-<번호>/ · ax-wt/handoff-<번호>-t<k>.md (레포 밖 · git 에 올리지 않음)
+# 공유 파일 추가: THREAD_SHARED_EXTRA="glob glob" (case 패턴) · 스냅샷 · 지시서 위치: <작업 폴더 자리>/thread-<번호>/ · handoff-<번호>-t<k>.md (자리는 gh-lib.sh gh_wt_base · 레포 밖 · git 에 올리지 않음)
 # verify 가 잡는 것: 담당 밖 파일 · 공유 파일 변경 · 삭제(일반) · 스테이징(git add) · 커밋(HEAD 이동) · 브랜치 전환 · stash 증가 · MERGE_HEAD 변화 · (충돌 모드) 충돌 표시 잔존.
 #   못 잡는 것: 담당 경로 안에서 누가 고쳤는지 · 되돌려진 변경(checkout · stash+pop) · 같은 파일 동시 편집 · 빌드 산출물(.gitignore) — 모두 사후에만 감지하거나 감지하지 못한다.
 # 종료 코드: 0 통과 · 1 검사 실패(병렬 중단 · 되돌리지 말고 원래 세션에 보고) · 2 인자 · git 오류
@@ -286,7 +286,7 @@ common() {
   git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
   COMMON="$(git rev-parse --path-format=absolute --git-common-dir)" || die "git 폴더를 찾지 못했습니다"
   MAIN="$(cd "$(dirname "$COMMON")" && pwd)"
-  WTBASE="${WORKTREE_DIR:-$(dirname "$MAIN")/ax-wt}"
+  WTBASE="$(. "$(dirname "${BASH_SOURCE[0]}")/gh-lib.sh" >/dev/null 2>&1; gh_wt_base "$MAIN")" || die "작업 폴더 자리를 정할 수 없습니다" 1
   IDIR="$WTBASE/$N"; ST="$WTBASE/thread-$N"
 }
 need_state() {

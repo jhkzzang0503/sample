@@ -49,6 +49,16 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 
 JDK 21 · Node 22 를 설치하지 않은 PC 는 공유 폴더의 `tools.zip` 을 레포 최상위 `tools/` 에 풀어 두면 빌드 스크립트가 먼저 쓴다(`scripts/use-tools.sh` · git 에 올리지 않음).
 
+### 새 PC 점검
+
+```bash
+bash scripts/pc-check.sh
+```
+
+gh 로그인 · git 사용자 · 작업 폴더 자리 · JDK 21 · Node 22 · 빌드 캐시 중 **빠진 것만** 출력한다(WSL 은 선택이라 「참고」). 설치 · 로그인은 사람이 한다.
+
+작업 폴더 자리는 `WORKTREE_DIR` > `git config ax.worktreeDir` > 기존 이슈 작업 폴더 > 레포 옆 `ax-wt` 순으로 정한다. 한 PC 에서 여러 레포를 쓰면 처음 한 번 `git config ax.worktreeDir <자리>` 로 정한다.
+
 ### WSL 로 시험 빠르게 (선택)
 
 스크립트 시험(`scripts/test-scripts.sh` · `pr.sh … qa+prod` 의 `tool-tests.sh`)은 Git Bash 에서 git 을 많이 띄워 느리다(예: `brief` 묶음 Git Bash 167초 · WSL 11초 — 같은 PC · #448). WSL 이 있으면 **같은 폴더를 그대로** WSL 에서 실행한다(복사본 · 동기화 없음 · 커밋 안 한 변경도 그대로). 없으면 지금처럼 Git Bash — WSL 은 필수가 아니다.

@@ -4,6 +4,7 @@
 # 설명: qa 검사 실행 — 건너뜀 · 바뀐 쪽만 실행 · 컴파일 실패 · 타입 오류 · 검사 폴더 깨짐(종료 코드 1) · 폴더 재사용
 # 설명: 혼입 검사 ⑥ 서명 줄 — 공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄이면 실패 · 기준에 있던 커밋 · 본문 중간 언급은 통과 · 임시 브랜치 머지 커밋도 봄
 # 설명: 보안 검사 비밀값 — GitHub 토큰 · yml · properties 의 따옴표 없는 값 · 기본값 자리 · 자리표시 · 키 이름만은 통과 (#505)
+# 설명: 보안 검사 남은 빈틈 — 넣었다 지운 값(토큰 · 키 실패 · password 류 확인 · 머지 충돌에서 넣은 값) · 걸린 값만 자리표시 제외 · 검사 파일도 비밀값 검사 · 공백 든 password · 옛 git 이면 커밋별 검사만 건너뜀 (#531)
 # 설명: 작업 폴더 commit-msg 훅(서명 줄 거부 · 없는 커밋은 통과 · 원래 레포 폴더는 그대로) · start.sh 요약 끝 닫는 키워드 거부 (#343)
 # ============================================================ check
 t_check() {
@@ -131,6 +132,38 @@ t_secret() {
     'password: ${DB_PASSWORD:changeme}' 'secret: <your-secret>' 'token: your-token-here' 'password: xxxxxxxx' 'secret: ENC(abcdefgh)' \
     'token-expiry: 3600000' 'password: $DB_PASSWORD' '# BOARD_DB_PASSWORD 를 환경변수로 준다')" 0
   sec "문서의 키 이름 · 자리표시 토큰"      docs/a.md "$(printf '%s\n' 'BOARD_DB_PASSWORD=<값>' 'password: 운영 값은 서버에서 설정' "ghp_$(printf 'x%.0s' {1..36})")" 0
+  # #531 — 걸린 값만 자리표시 제외 · 검사 파일 · 공백 든 password
+  sec "같은 줄 example 주석이 있는 따옴표 값"  backend/src/main/java/A.java "String password = \"$pw\"; // example" 1
+  sec "sample 줄의 private key 머리"        docs/a.md "sample -----BEGIN RSA PRIVATE"" KEY-----" 1
+  sec "값 자체가 자리표시(따옴표 · 기본값 · AWS 예시 키)" docs/a.md "$(printf '%s\n' 'password="sample-value"' 'password: ${SAMPLE_PW:changeme}' "AKIA""IOSFODNN7EXAMPLE")" 0
+  sec "검사 스크립트 파일의 토큰"           scripts/check-security.sh "# ghp_$body" 1
+  sec "보안 지침 파일의 password"           docs/secure-coding.md "password=\"$pw\"" 1
+  sec "yml 공백 든 password"                app.yml "password: $pw $pw" 1
+  sec "properties 공백 든 db.pwd"           app.properties "db.pwd=$pw $pw" 1
+  sec "공백 든 secret · token · 안내 문구는 통과" app.yml "$(printf '%s\n' 'secret: see the vault page' 'token: issued by server' 'password: your password here')" 0
+  # 넣었다 지운 값 — hist <사례 이름> <줄> <종료 코드> <나와야 할 출력>
+  hist() {
+    n=$((n + 1))
+    git checkout -q -b "issue/$n-sec" prod && printf '%s\n' "$2" >> app.yml && git add -A && git commit -qm "#$n 넣음" \
+      && git rm -q app.yml && git commit -qm "#$n 지움" || { bad "$1 — 시험 브랜치 준비 실패"; return; }
+    check "$1" "$3" "$4" "$pw" -- bash scripts/check-security.sh HEAD --base prod
+    git checkout -q prod
+  }
+  hist "넣었다 지운 토큰 → 실패"                "x: ghp_$body" 1 "[실패] SEC-010 커밋 이력"
+  hist "넣었다 지운 password → 확인(통과)"      "password: $pw" 0 "[확인] SEC-010 커밋 이력"
+  hist "넣었다 지운 자리표시 → 통과"            "password: changeme" 0 "걸린 항목 없음"
+  # 머지 충돌을 풀며 넣었다가 지운 값
+  n=$((n + 1))
+  git checkout -q -b "issue/$n-sec" prod && echo mine > m.txt && git add -A && git commit -qm "#$n 내 것" \
+    && git checkout -q -b "other-$n" prod && echo theirs > m.txt && git add -A && git commit -qm "#$n 기준" && git checkout -q "issue/$n-sec" \
+    && { git merge -q "other-$n" >/dev/null 2>&1; echo "ghp_$body" > m.txt; git add -A && git commit -qm "#$n 머지"; } \
+    && echo done > m.txt && git commit -qam "#$n 지움" || bad "머지 시험 준비 실패"
+  check "머지에서 넣었다 지운 토큰 → 실패" 1 "[실패] SEC-010 커밋 이력" "$body" -- bash scripts/check-security.sh HEAD --base "other-$n"
+  # 옛 git — remerge 만 거부하는 가짜 git
+  local SHIM="$W/sc/shim"; mkdir -p "$SHIM"
+  printf '#!/usr/bin/env bash\ncase "$*" in *--diff-merges=remerge*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$SHIM/git"; chmod +x "$SHIM/git"
+  PATH="$SHIM:$PATH" check "remerge 를 못 쓰는 git → 멈추지 않고 확인 1건" 0 "커밋별 검사 건너뜀" "" -- bash scripts/check-security.sh HEAD --base "other-$n"
+  git checkout -q prod
   unset NO_FETCH
   cd "$HERE" || true
 }

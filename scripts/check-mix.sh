@@ -114,7 +114,35 @@ if [ -n "$T" ]; then
     if [ "$R53" = "B T" ]; then ok "⑤-3 머지의 두 부모: 이슈 브랜치 끝 · 대상 브랜치 안"
     else bad "⑤-3 머지의 부모가 「B T」가 아님 ($R53)"; fi
   fi
-  SUMMARY="$SUMMARY / 임시 브랜치 ⑤ ${R51} · ${R52} · ${R53}"
+  # ⑤-4 머지 커밋 안의 새 내용 — 두 부모를 다시 자동 머지한 결과와 비교. 충돌이 없던 파일이 다르면 「확인」(🟡 알림 · 목록 · 실패 아님) · 충돌 파일의 해결 내용은 판정하지 않고 목록만
+  R54="-"
+  if [ "$R53" = "B T" ]; then
+    read -r P1 P2 <<< "$(git log -1 --format='%P' "$X")"
+    MT="$(mktemp)" || die "임시 파일을 만들지 못했습니다"
+    DF="$(mktemp)" || die "임시 파일을 만들지 못했습니다"
+    rc=0; git merge-tree --write-tree --name-only --no-messages -z "$P1" "$P2" > "$MT" || rc=$?
+    [ "$rc" -le 1 ] || die "머지를 다시 계산하지 못했습니다: $X"
+    declare -A CONFL=()
+    CL=(); NEW=()
+    { IFS= read -r -d '' TREE
+      while IFS= read -r -d '' f; do [ -n "${CONFL["$f"]:-}" ] || CL+=("$f"); CONFL["$f"]=1; done
+    } < "$MT"
+    git diff --no-renames --name-only -z "$TREE" "$X" > "$DF" || die "머지 커밋을 비교하지 못했습니다: $X"
+    while IFS= read -r -d '' f; do [ -n "${CONFL["$f"]:-}" ] || NEW+=("$f"); done < "$DF"
+    rm -f "$MT" "$DF"
+    R54="${#NEW[@]}"
+    if [ "$R54" = 0 ]; then ok "⑤-4 머지 커밋에 충돌 밖의 새 내용 0건"
+    else printf '  🟡 확인 ⑤-4 머지 커밋에 충돌이 없던 파일이 바뀜 %s건 — 해결에 필요한 수정인지 직접 확인 (아니면 conflict-merge.sh --remake 로 다시)\n' "$R54"
+      printf '      %s\n' "${NEW[@]}"
+    fi
+    if [ "${#CL[@]}" -gt 0 ]; then
+      echo "  ⑤ 충돌을 푼 파일 ${#CL[@]}개 — 해결 내용은 검사하지 않음, 직접 확인:"
+      printf '      %s\n' "${CL[@]}"
+    fi
+  fi
+  SUMMARY="$SUMMARY / 임시 브랜치 ⑤ ${R51} · ${R52} · ${R53} · 새 내용 ${R54}"
+  # 파일 이름까지 마지막 줄에 — 승인 카드(review.sh)는 PR 본문의 이 줄만 읽는다
+  case "$R54" in -|0) ;; *) NL="$(printf '%s, ' "${NEW[@]}")"; SUMMARY="$SUMMARY(🟡 확인: ${NL%, })" ;; esac
 fi
 
 # ⑥ 서명 줄 — 이 PR 이 들여오는 커밋(이슈 브랜치 · 임시 브랜치의 머지 포함)의 메시지에
