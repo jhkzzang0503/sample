@@ -56,6 +56,7 @@ AI 도구가 이 레포에서 작업을 시작할 때 읽는 안내다. 어떤 A
     - 원래 세션: `docs/ai-work-guide.md` · `docs/guide/origin-session.md` · `docs/guide/release.md` · `docs/guide/issue-admin.md` 전부
     - 이슈 세션: 첫 지시 파일 `first-<번호>.txt` 와 거기 적힌 「읽을 파일」 · 마지막 지시 파일 `prompt-<번호>.txt` (원래 세션용 파일은 읽지 않는다)
     - 그 일이 생겼을 때만: `conflict.md` · `script-test.md` · `thread.md` · `secure-coding.md` · `pm-guide.md` · `sample-ops.md` · 원래 세션은 `issue-work.md` · `issue-session.md` 도(이슈 작업을 직접 하거나 그 절을 볼 때)
+18. **최소 변경** — 작업은 기존 기능 · 지침이 망가지는 것을 최소로 한다. 바꿔야 하면 계획에서 이유와 함께 밝힌다(계획 보고의 「영향받는 기존 기능 · 지침」 · 「확인 방법」 칸 — 지침 3.16-3).
 
 ## 할 일과 명령
 
