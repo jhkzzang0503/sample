@@ -152,4 +152,52 @@ X
   check "check — 없는 근거 파일"                         1 "없는 근거 파일: docs/없는.md" "" -- env GUIDE_INJECT_LIST="$r/나쁜목록" bash "$g" check
 }
 
-bundle_inject() { t_inject; t_inject2; }
+# ============================================================ inject3 — 메시지 층 (#679)
+t_inject3() {
+  echo "[inject] 메시지 층 — 🟦 · 🟧 알림 · 보고 두 칸 검사 · 릴리스 질문 막기 · 깨져도 통과"
+  local r="$W/inject3" g
+  mkdir -p "$r/scripts" "$r/docs"
+  cp "$HERE/guide-inject.sh" "$r/scripts/guide-inject.sh"; g="$r/scripts/guide-inject.sh"
+  git init -q "$r"; git -C "$r" checkout -q -b prod 2>/dev/null; git -C "$r" commit -q --allow-empty -m 초기
+  printf '# 근거\n' > "$r/docs/g.md"
+  cat > "$r/scripts/guide-inject.list" <<'X'
+@msg-in :: all :: - :: 받음 표시를 쓴다 :: docs/g.md 12
+@msg-out :: all :: - :: 보냄 표시를 쓴다 :: docs/g.md 12
+@report-shape :: issue :: 한 일 · 확인한 것 :: 보고 모양 :: docs/g.md 9
+@report-need :: issue :: 스스로 정한 것 · 지우거나 합친 것 :: 두 칸이 있어야 한다 :: docs/g.md 16
+@ask-block :: origin :: 릴리스 · 만들까요 :: 릴리스는 묻지 않는다 :: docs/g.md 0장
+X
+  export GUIDE_INJECT_STATE="$W/inject3-state"
+  local full=$'한 일: x\n확인한 것: y\n스스로 정한 것: 없음\n지우거나 합친 것: 없음'
+  local nof=$'한 일: x\n확인한 것: y\n스스로 정한 것: 없음'
+  echo "$full" > "$r/full.txt"; echo "$nof" > "$r/nof.txt"
+
+  check "msg-in — 🟦 안내 한 줄 · 종료 11"            11 "[note] 받음 표시" "" -- bash "$g" msg-in --role issue
+  check "msg-out — 🟧 안내 한 줄 · 종료 11"           11 "[note] 보냄 표시" "" -- bash "$g" msg-out --role origin
+  check "두 칸 없는 보고 — 막음(2) · 빠진 칸을 알림"    2  "빠진 칸: 「지우거나 합친 것」" "" -- bash "$g" send-check --role issue --text "$nof"
+  check "두 칸 없는 보고(파일) — 막음"                2  "[block]" "" -- bash "$g" send-check --role issue --text-file "$r/nof.txt"
+  check "두 칸이 있으면(「없음」 포함) — 통과"          0  "" "[block]" -- bash "$g" send-check --role issue --text "$full"
+  check "보고 모양이 아닌 메시지 — 통과"               0  "" "[block]" -- bash "$g" send-check --role issue --text "작업 폴더로 이동 요청함"
+  check "원래 세션의 메시지 — 두 칸 검사 안 함"         0  "" "[block]" -- bash "$g" send-check --role origin --text "$nof"
+  check "릴리스 + 만들까요 질문 — 막음(2)"            2  "[block] 릴리스는 묻지 않는다" "" -- bash "$g" ask-check --role origin --text "검수 릴리스 만들까요?"
+  check "릴리스만 있는 질문 — 통과"                    0  "" "[block]" -- bash "$g" ask-check --role origin --text "릴리스 담당이 누구인가요?"
+  check "만들까요만 있는 질문 — 통과"                  0  "" "[block]" -- bash "$g" ask-check --role origin --text "PR 을 만들까요?"
+  check "이슈 세션의 질문 — 검사 안 함"                0  "" "[block]" -- bash "$g" ask-check --role issue --text "릴리스 만들까요"
+  check "끄는 변수(환경) — 통과"                       0  "" "[block]" -- env GUIDE_INJECT_OFF=1 bash "$g" ask-check --role origin --text "릴리스 만들까요"
+  # 깨져도 막지 않는다
+  check "글 없음 — 통과"                               0  "" "[block]" -- bash "$g" send-check --role issue
+  check "없는 글 파일 — 통과"                          0  "" "[block]" -- bash "$g" send-check --role issue --text-file "$r/없음.txt"
+  check "목록 없음 — 통과"                             0  "" "[" -- env GUIDE_INJECT_LIST="$r/없는목록" bash "$g" ask-check --role origin --text "릴리스 만들까요"
+  printf '깨진 줄\n@ask-block :: origin\n@report-shape\n@report-need :: issue :: - :: x\n' > "$r/깨진"
+  check "깨진 목록 — 통과"                             0  "" "[block]" -- env GUIDE_INJECT_LIST="$r/깨진" bash "$g" ask-check --role origin --text "릴리스 만들까요"
+  check "깨진 목록(두 칸 줄) — 통과"                    0  "" "[block]" -- env GUIDE_INJECT_LIST="$r/깨진" bash "$g" send-check --role issue --text "$nof"
+  check "깨진 목록 msg-in — 통과"                      0  "" "[" -- env GUIDE_INJECT_LIST="$r/깨진" bash "$g" msg-in --role issue
+  # 목록 점검
+  check "check — 새 @ 줄 이상 없음"                    0  "이상 없음" "" -- env GUIDE_INJECT_LIST="$r/scripts/guide-inject.list" bash "$g" check
+  printf '@ask-block :: 아무나 :: 릴리스 :: 안내 :: docs/g.md 1\n@report-need :: issue :: - :: 안내 :: docs/g.md 1\n@msg-in :: all :: - :: 안내 :: docs/없는.md 1\n' > "$r/나쁜목록"
+  check "check — @ 줄 역할 · 낱말 · 근거 파일 오류"      1  "역할 칸 오류" "" -- env GUIDE_INJECT_LIST="$r/나쁜목록" bash "$g" check
+  check "check — 낱말 칸 없음"                         1  "낱말 칸 없음" "" -- env GUIDE_INJECT_LIST="$r/나쁜목록" bash "$g" check
+  check "check — 없는 근거 파일"                       1  "없는 근거 파일: docs/없는.md" "" -- env GUIDE_INJECT_LIST="$r/나쁜목록" bash "$g" check
+}
+
+bundle_inject() { t_inject; t_inject2; t_inject3; }
