@@ -15,6 +15,8 @@ t_pccheck() {
   chmod +x "$d/stub/gh" "$t/jdk-21/bin/java" "$t/node-v22/node" "$t/node-v22/npm"
   printf '[user]\n\tname = t\n\temail = t@t\n' > "$d/gitconfig"; : > "$d/empty"
   run() { ( cd "$R" && env -u WORKTREE_DIR -u JAVA_HOME PATH="$d/stub:$PATH" NO_WSL=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="${GC:-$d/gitconfig}" GRADLE_USER_HOME="${GH_DIR:-$d/gradle}" bash scripts/pc-check.sh ); }
+  check "push 막기 훅이 없으면 설치 명령 안내" 1 "없음: push 막기(pre-push) 훅" "GitHub 로그인" -- run
+  ( . "$R/scripts/gh-lib.sh" && gh_install_prepush_hook "$R" ) || bad "훅 설치 실패"
   check "다 있으면 「빠진 것 없음」만" 0 "빠진 것 없음" "없음:" -- run
   touch "$d/nologin"
   check "gh 로그인만 없으면 그 항목만" 1 "없음: GitHub 로그인" "git user" -- run
