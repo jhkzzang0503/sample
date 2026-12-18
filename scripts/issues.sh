@@ -29,6 +29,11 @@
 #        prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더면 그 이슈만 건너뛰고 「이 폴더는 직접 지우세요: <경로>」 (완료 처리는 막지 않음)
 #   bash scripts/issues.sh tool-done <번호> [--yes]          AI 도구 변경(지침 3.4-7)의 완료 처리 — prod 머지 직후 · 릴리스 · 마일스톤 없이 (릴리스 담당만 · 지침 3.14-7)
 #        파일이 모두 AGENTS.md · README.md · docs · scripts(build.sh 제외)인 이슈만. --yes 없으면 미리보기(종료 4) → 댓글 「운영 반영 완료 · AI 도구 변경 · 릴리스 없음 · prod <SHA>」 · 닫기(completed) · 3.14 와 같은 정리
+#   bash scripts/issues.sh finish <번호> [--yes]             AI 도구 변경 마무리 한 번에 (#668) — tool-done(완료 처리 · 정리) + 정리를 건너뛴 이슈의 다시 정리 + 비어 있는 작업 폴더 <자리>/<번호> 지움 (릴리스 담당만)
+#        세션이 폴더를 잡고 있어 정리가 건너뛰어지면 기록 · 알림만 하고 끝남 — 세션을 닫은 뒤 같은 명령을 다시 실행. 작업 폴더는 비어 있을 때만 지우고 아니면 알림만. --yes 없으면 미리보기(종료 4)
+#   bash scripts/issues.sh check <번호> <조건 번호…|all> --evidence "근거" [--unchecked "번호: 이유"]… [--yes]   완료 조건 체크 한 번에 (#668 · 지침 9장 진척)
+#        본문 「## 완료 조건」 절의 체크박스를 1부터 센다. 고른 조건만 체크(all = 아직 안 한 것 전부 · --unchecked 로 적은 번호는 뺌) + 댓글 「YYYY-MM-DD 완료 조건 체크 > 진행 공유」(근거 · 미체크 이유)를 한 번에
+#        없는 번호 · 중복 · 이미 체크된 번호면 아무것도 바꾸지 않고 알림(종료 1). --yes 없으면 미리보기(종료 4). 체크 표시만 바꾸므로 범위 변경이 아님 · 근거 판단은 호출한 쪽 몫(자동 판정 없음)
 #   bash scripts/issues.sh cleanup [<번호>…] [--yes]        정리를 건너뛴 이슈(번호를 주면 그 이슈만 · 닫힌 이슈 · 되돌린 이슈 포함 #620)를 한 번에 다시 정리 (릴리스 담당만 · --yes 없으면 미리보기 · 종료 4)
 #        milestone close · tool-done 이 건너뛴 번호는 git 공용 폴더 cleanup-pending 에 남는다 · 다시 건너뛰면 그대로 남김 · 다시 열린 이슈는 정리하지 않음
 # 환경: ISSUES_PER_PAGE(기본 100 · 시험용으로 줄임)
@@ -43,11 +48,11 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 deny() { printf '%s\n' "$1" >&2; exit 3; }
-usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
-case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|milestone|tool-done|cleanup) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
-SUB="" ARGS=() DONE=0 PERIOD="" YES=0 WITHTEST=0 TAG="" WEEKDAY="" BODYF="" REASON=""
+case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|milestone|tool-done|finish|check|cleanup) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
+SUB="" ARGS=() DONE=0 PERIOD="" YES=0 WITHTEST=0 TAG="" WEEKDAY="" BODYF="" REASON="" EVID="" UNCH=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --done) DONE=1; shift ;;
@@ -56,6 +61,8 @@ while [ $# -gt 0 ]; do
     --with-test) WITHTEST=1; shift ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODYF="$2"; shift 2 ;;
     --reason) [ $# -ge 2 ] || die "--reason 뒤에 사유를 적으세요"; REASON="$2"; shift 2 ;;
+    --evidence) [ $# -ge 2 ] || die "--evidence 뒤에 근거를 적으세요"; EVID="$2"; shift 2 ;;
+    --unchecked) [ $# -ge 2 ] || die "--unchecked 뒤에 「번호: 이유」를 적으세요"; UNCH+=("$2"); shift 2 ;;
     --tag) [ $# -ge 2 ] || die "--tag 뒤에 PROD 태그를 적으세요"; TAG="$2"; shift 2 ;;
     --weekday) [ $# -ge 2 ] || die "--weekday 뒤에 요일(월~일)을 적으세요"; WEEKDAY="$2"; shift 2 ;;
     -*) die "알 수 없는 옵션: $1" ;;
@@ -69,7 +76,8 @@ if [ "$CMD" = milestone ]; then
 fi
 if [ "$CMD" != list ] && { [ "$DONE" = 1 ] || [ -n "$PERIOD" ]; }; then die "--done · --period 는 list 에만 씁니다"; fi
 if [ "$WITHTEST" = 1 ] && [ "$CMD" != list ]; then die "--with-test 는 list 에만 씁니다"; fi
-if [ "$YES" = 1 ] && [ "$CMD" != assign ] && [ "$CMD" != milestone ] && [ "$CMD" != tool-done ] && [ "$CMD" != scope ] && [ "$CMD" != cleanup ]; then die "--yes 는 assign · milestone · tool-done · scope · cleanup 에만 씁니다"; fi
+if [ "$YES" = 1 ] && [ "$CMD" != assign ] && [ "$CMD" != milestone ] && [ "$CMD" != tool-done ] && [ "$CMD" != finish ] && [ "$CMD" != check ] && [ "$CMD" != scope ] && [ "$CMD" != cleanup ]; then die "--yes 는 assign · milestone · tool-done · finish · check · scope · cleanup 에만 씁니다"; fi
+if [ "$CMD" != check ] && [ -n "$EVID${UNCH[*]:-}" ]; then die "--evidence · --unchecked 는 check 에만 씁니다"; fi
 if [ "$CMD" != scope ] && [ -n "$BODYF$REASON" ]; then die "--body-file · --reason 은 scope 에만 씁니다"; fi
 if [ -n "$TAG" ] && [ "$SUB" != close ]; then die "--tag 는 milestone close 에만 씁니다"; fi
 if [ -n "$WEEKDAY" ] && [ "$SUB" != create ] && [ "$SUB" != add ]; then die "--weekday 는 milestone create · add 에만 씁니다"; fi
@@ -82,7 +90,9 @@ case "$CMD" in
   assign) [ "${#ARGS[@]}" = 2 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "assign <번호> <로그인|none> 형식으로 적으세요" ;;
   members) [ "${#ARGS[@]}" -le 1 ] || die "인자가 너무 많습니다" ;;
   status) for n in "${ARGS[@]}"; do [[ "${n#\#}" =~ ^[0-9]+$ ]] || die "status 인자는 이슈 번호: $n"; done ;;
-  tool-done) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "tool-done <번호> [--yes] 형식으로 적으세요" ;;
+  tool-done|finish) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "$CMD <번호> [--yes] 형식으로 적으세요" ;;
+  check) [ "${#ARGS[@]}" -ge 2 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "check <번호> <조건 번호…|all> --evidence \"근거\" [--unchecked \"번호: 이유\"] [--yes] 형식으로 적으세요"
+         [ -n "${EVID//[[:space:]]/}" ] || die "--evidence 는 필수입니다 — 체크는 근거(커밋 · PR · 시험 결과)가 있을 때만 (지침 9장)" ;;
   scope) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] && [ -n "$BODYF" ] || die "scope <번호> --body-file <파일> [--reason \"사유\"] [--yes] 형식으로 적으세요"
          [ -s "$BODYF" ] || die "본문 파일이 없거나 비어 있습니다: $BODYF" ;;
   overlap) [ "${#ARGS[@]}" -ge 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "overlap <번호> [파일…] 형식으로 적으세요" ;;
@@ -757,7 +767,8 @@ overlap)
   fi
   ;;
 
-tool-done)
+tool-done|finish)
+  # finish(#668) = 아래 tool-done 흐름 + 끝에 비어 있는 작업 폴더 지움
   # AI 도구 변경 완료 처리 (#327 · 지침 3.14-7) — prod 머지 직후 · QAS · PROD 태그 · 배포 마일스톤 없이 닫는다
   NUM="${ARGS[0]#\#}"
   [ "$OWNER" = 1 ] || deny "릴리스 담당만 할 수 있음 — AI 도구 변경 완료 처리 (지금 계정 $ME · $PERM)"
@@ -777,6 +788,7 @@ tool-done)
   if [ "$ALREADY" = 0 ]; then echo "  코멘트 「$MARK_TOOL · 릴리스 없음 · prod $PSHA」 + 닫기(completed) — QAS · PROD 태그 · 배포 마일스톤 없음"
   elif [ "$ALREADY" = 2 ]; then echo "  닫기(completed)만 — 완료 코멘트는 이미 있음"; fi
   echo "  이어서 정리 — 작업 폴더 · 로컬 브랜치 · 원격 브랜치 · 작업지시서 · 첫 지시 파일 (prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더면 건너뜀)"
+  [ "$CMD" != finish ] || echo "  끝으로 비어 있는 작업 폴더 <자리>/$NUM 지움 (비어 있을 때만 · 아니면 알림만 · 세션이 폴더를 잡고 있으면 먼저 세션을 닫을 것)"
   [ "$YES" = 1 ] || { echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; }
   if [ "$ALREADY" != 1 ]; then
     [ "$ALREADY" = 2 ] || gh_ api "repos/$REPO/issues/$NUM/comments" -f "body=$MARK_TOOL · 릴리스 없음 · prod $PSHA" >/dev/null || conn "#$NUM 완료 코멘트를 남기지 못함"
@@ -788,8 +800,84 @@ tool-done)
   echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
   skipped=0
   cleanup_one "$NUM" || { skipped=1; echo "정리 건너뜀 — 완료 처리는 끝남. 위 안내대로 정리한 뒤 bash scripts/issues.sh cleanup 으로 다시 정리 (기록해 둠)"; }
+  if [ "$CMD" = finish ]; then
+    fmain="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+    if fbase="$(gh_wt_base "$fmain" 2>/dev/null)" && [ -n "$fbase" ] && [ -d "$fbase/$NUM" ]; then
+      if [ -n "$(ls -A "$fbase/$NUM" 2>/dev/null)" ]; then echo "  작업 폴더가 비어 있지 않아 지우지 않음 — 확인 후 직접: $fbase/$NUM"
+      elif rmdir "$fbase/$NUM" 2>/dev/null; then echo "  빈 작업 폴더 지움: $fbase/$NUM"
+      else echo "  빈 작업 폴더를 지우지 못함(잠김 · 열린 창) — 창을 닫고 같은 명령을 다시 실행: $fbase/$NUM"; fi
+    fi
+  fi
   echo "다음: 닫은 이슈와 파일이 겹치는 열린 이슈는 prod 반영 권장 — bash scripts/issues.sh overlap $NUM (지침 3.14)"
-  [ "$skipped" = 0 ] || echo "다음: 이슈 세션 닫기 → bash scripts/issues.sh cleanup"
+  if [ "$skipped" != 0 ]; then
+    if [ "$CMD" = finish ]; then echo "다음: 이슈 세션 닫기 → bash scripts/issues.sh finish $NUM --yes (정리 · 빈 폴더 삭제를 이어서)"
+    else echo "다음: 이슈 세션 닫기 → bash scripts/issues.sh cleanup"; fi
+  fi
+  ;;
+
+check)
+  # 완료 조건 체크 (#668 · 지침 9장 진척) — 고른 조건만 체크 + 근거 · 미체크 이유 댓글. 체크 표시만 바꾸므로 범위 변경이 아님
+  NUM="${ARGS[0]#\#}"; SEL=("${ARGS[@]:1}")
+  row="$(fetch_one "$NUM")" || exit 2
+  can_change "$row" || deny "담당자 · 생성자 · 릴리스 담당만 할 수 있음 — #$NUM 완료 조건 체크 (요청자 $ME · $ROLE)"
+  old="$(body_fetch "$NUM")" || conn "이슈 #$NUM 본문을 읽지 못했습니다"
+  # 「## 완료 조건」 절의 체크박스 → 「번호 TAB c(체크됨)|u(안 됨) TAB 문구」
+  printf '%s\n' "$old" | awk '/^## / { sec = ($0 ~ /^## 완료 조건/) }
+    sec && /^[[:space:]]*- \[[ xX]\]/ { n++; t = $0; st = (t ~ /^[[:space:]]*- \[ \]/) ? "u" : "c"; sub(/^[[:space:]]*- \[[ xX]\] */, "", t); sub(/\r$/, "", t); print n "\t" st "\t" t }' > "$TMP/conds"
+  total="$(grep -c . "$TMP/conds")"
+  [ "$total" -gt 0 ] || die "#$NUM 본문의 「## 완료 조건」 절에 체크박스(- [ ])가 없습니다 — 바꾸지 않음"
+  cstate() { awk -F'\t' -v n="$1" '$1 == n { print $2 }' "$TMP/conds"; }
+  ctext() { awk -F'\t' -v n="$1" '$1 == n { print $3 }' "$TMP/conds"; }
+  errs=(); CHK=(); UNN=(); UNR=()
+  # --unchecked "번호: 이유"
+  for u in "${UNCH[@]}"; do
+    un="${u%%:*}"; un="${un//[[:space:]]/}"; ur="${u#*:}"; ur="$(printf '%s' "$ur" | sed 's/^ *//; s/ *$//')"
+    if [ "$u" = "$un" ] || ! [[ "$un" =~ ^[0-9]+$ ]] || [ -z "$ur" ]; then errs+=("--unchecked 는 「번호: 이유」 형식: $u"); continue; fi
+    st="$(cstate "$un")"
+    if [ -z "$st" ]; then errs+=("없는 조건 번호(--unchecked): $un (조건은 1~$total)"); continue; fi
+    if [ "$st" = c ]; then errs+=("이미 체크된 조건(--unchecked): $un"); continue; fi
+    UNN+=("$un"); UNR+=("$ur")
+  done
+  if [ "${#SEL[@]}" = 1 ] && [ "${SEL[0]}" = all ]; then
+    while IFS=$'\t' read -r n st _; do
+      [ "$st" = u ] || continue
+      skip=0; for x in "${UNN[@]}"; do [ "$x" != "$n" ] || skip=1; done
+      [ "$skip" = 1 ] || CHK+=("$n")
+    done < "$TMP/conds"
+  else
+    for c in "${SEL[@]}"; do
+      if ! [[ "$c" =~ ^[0-9]+$ ]]; then errs+=("조건 번호는 숫자 또는 all: $c"); continue; fi
+      c=$((10#$c)); st="$(cstate "$c")"
+      if [ -z "$st" ]; then errs+=("없는 조건 번호: $c (조건은 1~$total)"); continue; fi
+      if [ "$st" = c ]; then errs+=("이미 체크된 조건: $c"); continue; fi
+      dup=0; for x in "${CHK[@]}"; do [ "$x" != "$c" ] || dup=1; done
+      if [ "$dup" = 1 ]; then errs+=("같은 번호를 두 번 적음: $c"); continue; fi
+      for x in "${UNN[@]}"; do [ "$x" != "$c" ] || errs+=("체크할 번호와 --unchecked 가 겹침: $c"); done
+      CHK+=("$c")
+    done
+  fi
+  if [ "${#errs[@]}" -gt 0 ]; then
+    echo "ERROR: #$NUM 완료 조건을 바꾸지 않았습니다 — 아래를 고쳐 다시 실행:" >&2
+    printf '  - %s\n' "${errs[@]}" >&2; exit 1
+  fi
+  [ "${#CHK[@]}" -gt 0 ] || { echo "체크할 조건 없음 — #$NUM 은 이미 모두 체크됨(또는 남은 것은 --unchecked 로 뺌)"; exit 0; }
+  echo "[완료 조건 체크 미리보기] #$NUM $(col "$row" 12) — 조건 ${total}개 중 ${#CHK[@]}개 체크"
+  for c in "${CHK[@]}"; do echo "  체크 $c. $(ctext "$c")"; done
+  for i in "${!UNN[@]}"; do echo "  미체크 ${UNN[$i]}. $(ctext "${UNN[$i]}") — ${UNR[$i]}"; done
+  echo "  근거: $EVID"
+  if [ "$YES" = 0 ]; then echo "확인 뒤 같은 명령에 --yes 를 붙여 실행 (본문 체크 표시 + 댓글 「완료 조건 체크 > 진행 공유」 한 번에)"; exit 4; fi
+  CHKS="|$(IFS='|'; echo "${CHK[*]}")|"
+  printf '%s\n' "$old" | CHKS="$CHKS" awk '/^## / { sec = ($0 ~ /^## 완료 조건/) }
+    sec && /^[[:space:]]*- \[[ xX]\]/ { n++; if (index(ENVIRON["CHKS"], "|" n "|") && $0 ~ /^[[:space:]]*- \[ \]/) sub(/\[ \]/, "[x]") }
+    { print }' > "$TMP/newbody.md"
+  [ -s "$TMP/newbody.md" ] || conn "새 본문을 만들지 못했습니다"
+  gh_ issue edit "$NUM" --body-file "$TMP/newbody.md" >/dev/null || conn "이슈 #$NUM 본문을 바꾸지 못했습니다"
+  { printf '%s 완료 조건 체크\n> 진행 공유\n\n- 체크한 조건 %s개: %s\n' "$(kst +%F)" "${#CHK[@]}" "$(printf '%s · ' "${CHK[@]}" | sed 's/ · $//')"
+    for c in "${CHK[@]}"; do printf '  - %s. %s\n' "$c" "$(ctext "$c")"; done
+    printf -- '- 근거: %s\n' "$EVID"
+    if [ "${#UNN[@]}" -gt 0 ]; then printf -- '- 미체크:\n'; for i in "${!UNN[@]}"; do printf '  - %s. %s — %s\n' "${UNN[$i]}" "$(ctext "${UNN[$i]}")" "${UNR[$i]}"; done; fi; } > "$TMP/comment.md"
+  gh_ api "repos/$REPO/issues/$NUM/comments" -f "body=$(cat "$TMP/comment.md")" >/dev/null || echo "주의: 이슈 댓글 실패 — 본문 체크는 바뀜 · 근거 댓글을 직접 남길 것" >&2
+  echo "#$NUM 완료 조건 ${#CHK[@]}개 체크 · 근거 댓글"
   ;;
 
 cleanup)

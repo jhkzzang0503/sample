@@ -116,6 +116,25 @@ FAKE
     [ "$line" = "원래 세션 확인($today): X" ] && grep -qxF "$line" "$HF5" && ok "next --note — --by 없으면 원래 세션 확인 줄 (#382)" || bad "next --note 첫 줄" "$line"
     line="$(msg1)"
     [[ "$line" == "#5 이슈 세션 지시 — dev 반영 — dev PR · dev 머지 · qa PR · 이 파일을 읽고 그대로 따를 것: "* ]] && ! grep -qF "원래 세션 확인(" <(sed -n '/^## 4\./,/^## 5\./p' "$HF5") && ok "next — --note 없으면 확인 줄 없음 (#382)" || bad "--note 없는데 첫 줄이 다름" "$line"
+    # --msg-only · --note-file (#668)
+    local nf="$W/handoff/note.txt" mo
+    mo="$(bash scripts/start.sh next 5 dev --note "Y" --msg-only 2>/dev/null)"
+    [ "$(head -1 <<< "$mo")" = "원래 세션 확인($today): Y" ] && [ "$(printf '%s\n' "$mo" | wc -l)" = 2 ] && grep -qxF "원래 세션 확인($today): Y" "$HF5" && ok "next --msg-only — 보낼 메시지(확인 줄 + 지시 줄)만 · 4장은 그대로 갱신 (#668)" || bad "--msg-only 출력이 다름" "$mo"
+    mo="$(bash scripts/start.sh next 5 dev --msg-only 2>/dev/null)"
+    [ "$(printf '%s\n' "$mo" | wc -l)" = 1 ] && [[ "$mo" == "#5 이슈 세션 지시 — dev 반영 — dev PR · dev 머지 · qa PR · 이 파일을 읽고 그대로 따를 것: "* ]] && ! grep -qF -- "-----" <<< "$mo" && ok "next --msg-only — note 없으면 지시 한 줄만" || bad "--msg-only(note 없음)" "$mo"
+    check "next --msg-only — next 밖에서는 거절" 2 "next 에만" "" -- bash scripts/start.sh 5 x --msg-only
+    printf '짧은 결정\n두 번째 줄\n' > "$nf"; rm -f "$stub/comments.log"
+    mo="$(bash scripts/start.sh next 5 dev --note-file "$nf" --msg-only 2>/dev/null)"
+    [ "$(head -1 <<< "$mo")" = "원래 세션 확인($today): 짧은 결정 두 번째 줄" ] && ok "next --note-file — 400자 이하면 --note 와 같음 (#668)" || bad "--note-file 짧은 경우" "$mo"
+    grep -qF "짧은 결정 두 번째 줄" "$stub/comments.log" && ok "next --note-file — 짧으면 댓글도 --note 와 같음" || bad "짧은 --note-file 댓글" "$(cat "$stub/comments.log")"
+    { echo "요약 한 줄"; for i in $(seq 1 60); do echo "자세한 결정 내용 줄 $i 입니다 입니다"; done; } > "$nf"; rm -f "$stub/comments.log"
+    mo="$(bash scripts/start.sh next 5 dev --note-file "$nf" --msg-only 2>/dev/null)"
+    [ "$(head -1 <<< "$mo")" = "원래 세션 확인($today): 요약 한 줄 (전문은 이슈 #5 댓글 「원래 세션 결정」)" ] && ! grep -qF "줄 30" <<< "$mo" && ok "next --note-file — 400자 초과면 첫 줄 요약만 메시지에 (#668)" || bad "--note-file 긴 경우 메시지" "$mo"
+    grep -qF "자세한 결정 내용 줄 60" "$stub/comments.log" && grep -qF "요약 한 줄" "$stub/comments.log" && ok "next --note-file — 전문은 이슈 댓글에" || bad "긴 --note-file 댓글에 전문 없음" "$(cat "$stub/comments.log")"
+    printf '%0500d\n' 0 > "$nf"
+    check "next --note-file — 첫 줄 요약도 400자를 넘으면 거절" 2 "첫 줄 요약도 400자를 넘습니다" "" -- bash scripts/start.sh next 5 dev --note-file "$nf"
+    check "next — --note 와 --note-file 은 같이 못 씀" 2 "같이 쓰지 않습니다" "" -- bash scripts/start.sh next 5 dev --note a --note-file "$nf"
+    check "next --note — 400자 초과 안내에 --note-file 언급" 2 "--note-file" "" -- bash scripts/start.sh next 5 dev --note "$(printf '%0500d' 0)"
     bash scripts/start.sh next 5 close >/dev/null 2>&1   # 아래 #292 시험은 close 문구가 들어 있는 상태에서 시작
     # 예외 — 모르는 단계 · 작업지시서 없음 · 제목 못 찾음은 바꾸지 않고 멈춤
     check "next — (예외 #292) 모르는 단계는 거절" 2 "모르는 단계: zzz" "" -- bash scripts/start.sh next 5 zzz
