@@ -311,6 +311,9 @@ STUBEOF
     : > "$STUB_LOG"; mkdir -p "$W/tc/fake-cache"; printf '999999' > "$W/tc/fake-cache/owner"
     for _ in 1 2; do env REVIEW_CHECK_CACHE="$W/tc/fake-cache" STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa pr:43 --head "$shaD" --merge --dry-run > "$W/tc/fake-out" 2>&1; done
     grep -q "재확인 (PR #43): 혼입 검사 통과" "$W/tc/fake-out" && ! grep -q "재사용" "$W/tc/fake-out" && ok "(#662) 표식이 부모와 다른 캐시 폴더는 무시하고 검사 — 재사용 없음" || bad "(#662) 남의 캐시 폴더를 재사용함" "$(cat "$W/tc/fake-out")"
+    mkdir -p "$W/tc/fake-cache1"; printf '1' > "$W/tc/fake-cache1/owner"
+    for _ in 1 2; do env REVIEW_CHECK_CACHE="$W/tc/fake-cache1" STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa pr:43 --head "$shaD" --merge --dry-run > "$W/tc/fake-out" 2>&1; done
+    grep -q "재확인 (PR #43): 혼입 검사 통과" "$W/tc/fake-out" && ! grep -q "재사용" "$W/tc/fake-out" && ok "(#662) 표식 1 인 가짜 캐시 폴더는 거부 — 재사용 없음" || bad "(#662) 표식 1 인 폴더를 재사용함" "$(cat "$W/tc/fake-out")"
     : > "$STUB_LOG"
     check "qa+prod 승인 — scripts/ 를 바꿨는데 시험 줄 없음 → 머지하지 않음 (prod 머지 조건)" 1 "스크립트 시험 통과 결과가 없거나 실패" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 혼입 검사: 통과" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge
     check "qa+prod 승인 — (예외 #334) 손으로 쓴 문장(#321 PR 줄 같은 것)은 통과로 보지 않음 → 머지하지 않음" 1 "형식이 아닌 줄" "" -- env STUB_HR=issue/61-scr STUB_SHA="$shaS" STUB_BODY="- 스크립트 시험: …같은 1건만 실패 · 이번 변경으로 새 실패 없음(… 2건 통과)" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaS" --head "$shaS" --merge

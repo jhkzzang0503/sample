@@ -132,7 +132,8 @@ ppid_of() { local v; v="$(cat "/proc/$1/ppid" 2>/dev/null)" || v=""; [ -n "$v" ]
 cache_owner_ok() {
   local own up
   [ -n "${REVIEW_CHECK_CACHE:-}" ] && [ -d "$REVIEW_CHECK_CACHE" ] && [ -s "$REVIEW_CHECK_CACHE/owner" ] || return 1
-  own="$(cat "$REVIEW_CHECK_CACHE/owner" 2>/dev/null)"; [[ "$own" =~ ^[0-9]+$ ]] || return 1
+  own="$(cat "$REVIEW_CHECK_CACHE/owner" 2>/dev/null)"; [[ "$own" =~ ^[0-9]+$ ]] && [ "$own" -gt 1 ] || return 1   # 1 이하는 거부 — 셸 위 부모가 1 로 읽히는 PC 에서 가짜 폴더(표식 1)가 통과하지 않게
+  # 한계: 바깥 셸이 자기 $$ 를 표식으로 쓰고 이 스크립트를 직접 부르는 경우는 못 막는다 — 일부러 피하는 것은 1장 9 위반
   [ "$own" = "$PPID" ] && return 0
   up="$(ppid_of "$PPID")"; [ -n "$up" ] && [ "$own" = "$up" ]
 }
