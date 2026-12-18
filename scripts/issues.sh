@@ -29,7 +29,7 @@
 #        prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더면 그 이슈만 건너뛰고 「이 폴더는 직접 지우세요: <경로>」 (완료 처리는 막지 않음)
 #   bash scripts/issues.sh tool-done <번호> [--yes]          AI 도구 변경(지침 3.4-7)의 완료 처리 — prod 머지 직후 · 릴리스 · 마일스톤 없이 (릴리스 담당만 · 지침 3.14-7)
 #        파일이 모두 AGENTS.md · README.md · docs · scripts(build.sh 제외)인 이슈만. --yes 없으면 미리보기(종료 4) → 댓글 「운영 반영 완료 · AI 도구 변경 · 릴리스 없음 · prod <SHA>」 · 닫기(completed) · 3.14 와 같은 정리
-#   bash scripts/issues.sh cleanup [--yes]                  정리를 건너뛴 이슈를 한 번에 다시 정리 (릴리스 담당만 · --yes 없으면 미리보기 · 종료 4)
+#   bash scripts/issues.sh cleanup [<번호>…] [--yes]        정리를 건너뛴 이슈(번호를 주면 그 이슈만 · 닫힌 이슈 · 되돌린 이슈 포함 #620)를 한 번에 다시 정리 (릴리스 담당만 · --yes 없으면 미리보기 · 종료 4)
 #        milestone close · tool-done 이 건너뛴 번호는 git 공용 폴더 cleanup-pending 에 남는다 · 다시 건너뛰면 그대로 남김 · 다시 열린 이슈는 정리하지 않음
 # 환경: ISSUES_PER_PAGE(기본 100 · 시험용으로 줄임)
 #
@@ -75,7 +75,7 @@ if [ -n "$TAG" ] && [ "$SUB" != close ]; then die "--tag 는 milestone close 에
 if [ -n "$WEEKDAY" ] && [ "$SUB" != create ] && [ "$SUB" != add ]; then die "--weekday 는 milestone create · add 에만 씁니다"; fi
 SCOPE=""
 case "$CMD" in
-  cleanup) [ "${#ARGS[@]}" = 0 ] || die "cleanup 은 번호를 받지 않습니다 (기록된 이슈 전부): ${ARGS[*]}" ;;
+  cleanup) for a in "${ARGS[@]}"; do [[ "${a#\#}" =~ ^[0-9]+$ ]] || die "cleanup 의 번호는 숫자: $a"; done ;;
   list) [ "${#ARGS[@]}" -le 1 ] || die "인자가 너무 많습니다: ${ARGS[*]}"
         SCOPE="${ARGS[0]:-}"; case "$SCOPE" in ""|mine|created|unassigned|all) ;; *) die "list 구분은 mine · created · unassigned · all 중 하나: $SCOPE" ;; esac ;;
   show|can-work) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "이슈 번호를 하나 적으세요: ${ARGS[*]:-없음}" ;;
@@ -155,7 +155,7 @@ fetch_ms() {
   printf '%s\n' "$out" | grep . > "$TMP/ms.tsv" || : > "$TMP/ms.tsv"
 }
 
-# 완료 처리 코멘트가 있는 이슈 → $TMP/done (번호) — 닫힌 이슈 중 마일스톤이 배포-… 인 것만 댓글을 본다
+# 완료 처리 코멘트가 있는 이슈 → $TMP/done (번호) — 닫힌 이슈 중 마일스톤이 배포-… 이거나 없는 것(AI 도구 변경 · #620)만 댓글을 본다
 MARK='운영 반영 완료 · 배포-'
 MARK_TOOL='운영 반영 완료 · AI 도구 변경'   # AI 도구 변경 완료 처리(tool-done · #327) 댓글의 머리말
 has_done_comment() {  # has_done_comment <번호> → 0 있음 (배포 완료 처리 또는 AI 도구 변경 완료 처리)
@@ -166,7 +166,7 @@ fetch_done() {
   : > "$TMP/done"
   local n
   while read -r n; do [ -n "$n" ] || continue; if has_done_comment "$n"; then echo "$n" >> "$TMP/done"; fi; done \
-    < <(awk -F'\t' '$2 == "closed" && $11 ~ /^배포-/ { print $1 }' "$TMP/issues.tsv")
+    < <(awk -F'\t' '$2 == "closed" && ($11 ~ /^배포-/ || $11 == "") { print $1 }' "$TMP/issues.tsv")
 }
 
 # ---- 정리를 건너뛴 이슈 기록 (#398) — git 공용 폴더(어느 작업 폴더에서 실행해도 같은 파일) · 한 줄에 번호 하나 ----
@@ -755,14 +755,19 @@ tool-done)
   row="$(gh_ api "repos/$REPO/issues/$NUM" --jq "$ROW" 2>/dev/null)" || conn "이슈 #$NUM 을 읽지 못했습니다"
   ist="$(col "$row" 2)"; ims="$(col "$row" 11)"; ititle="$(col "$row" 12)"
   [ -z "$ims" ] || die "#$NUM 은 배포 마일스톤($ims)에 들어 있음 — AI 도구 변경은 마일스톤에 넣지 않음. 마일스톤에서 뺀 뒤(milestone remove $NUM) 다시"
-  if has_done_comment "$NUM"; then echo "#$NUM 이미 완료 코멘트가 있음 — 정리만 다시 실행"; ALREADY=1; else ALREADY=0; fi
+  # 코멘트가 있어도 열려 있으면 닫기만 다시 (#620) — ALREADY 1 코멘트 있음 · 닫혀 있음 / 2 코멘트 있음 · 열려 있음
+  if has_done_comment "$NUM"; then
+    if [ "$ist" = closed ]; then echo "#$NUM 이미 완료 코멘트가 있음 — 정리만 다시 실행"; ALREADY=1
+    else echo "#$NUM 완료 코멘트는 있는데 이슈가 열려 있음 — 닫기만 다시 실행"; ALREADY=2; fi
+  else ALREADY=0; fi
   PSHA="$(git log --no-merges --format='%H %s' origin/prod | awk -v p="#$NUM " 'index($0, " " p) == 41 { print substr($1,1,9); exit }')"
   echo "[AI 도구 변경 완료 처리 미리보기] #$NUM $ititle · 상태 $ist · prod $PSHA"
-  if [ "$ALREADY" = 0 ]; then echo "  코멘트 「$MARK_TOOL · 릴리스 없음 · prod $PSHA」 + 닫기(completed) — QAS · PROD 태그 · 배포 마일스톤 없음"; fi
+  if [ "$ALREADY" = 0 ]; then echo "  코멘트 「$MARK_TOOL · 릴리스 없음 · prod $PSHA」 + 닫기(completed) — QAS · PROD 태그 · 배포 마일스톤 없음"
+  elif [ "$ALREADY" = 2 ]; then echo "  닫기(completed)만 — 완료 코멘트는 이미 있음"; fi
   echo "  이어서 정리 — 작업 폴더 · 로컬 브랜치 · 원격 브랜치 · 작업지시서 · 첫 지시 파일 (prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더면 건너뜀)"
   [ "$YES" = 1 ] || { echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; }
-  if [ "$ALREADY" = 0 ]; then
-    gh_ api "repos/$REPO/issues/$NUM/comments" -f "body=$MARK_TOOL · 릴리스 없음 · prod $PSHA" >/dev/null || conn "#$NUM 완료 코멘트를 남기지 못함"
+  if [ "$ALREADY" != 1 ]; then
+    [ "$ALREADY" = 2 ] || gh_ api "repos/$REPO/issues/$NUM/comments" -f "body=$MARK_TOOL · 릴리스 없음 · prod $PSHA" >/dev/null || conn "#$NUM 완료 코멘트를 남기지 못함"
     if [ "$ist" != closed ]; then
       printf '{"state":"closed","state_reason":"completed"}' | gh_ api -X PATCH "repos/$REPO/issues/$NUM" --input - >/dev/null || conn "#$NUM 코멘트는 남았지만 이슈를 닫지 못함"
     fi
@@ -778,7 +783,7 @@ tool-done)
 cleanup)
   # 정리를 건너뛴 이슈를 한 번에 다시 정리 (#398) — 판단은 gh_issue_cleanup 그대로
   [ "$OWNER" = 1 ] || deny "릴리스 담당만 할 수 있음 — 이슈 정리 (지금 계정 $ME · $PERM)"
-  mapfile -t PEND < <(pending_list)
+  if [ "${#ARGS[@]}" -gt 0 ]; then mapfile -t PEND < <(printf '%s\n' "${ARGS[@]#\#}" | sort -un); else mapfile -t PEND < <(pending_list); fi
   [ "${#PEND[@]}" -gt 0 ] || { echo "정리할 것 없음 — 건너뛴 이슈 기록이 없음"; exit 0; }
   echo "[다시 정리 미리보기] ${#PEND[@]}건: $(printf '#%s ' "${PEND[@]}")"
   echo "  이슈마다 작업 폴더 · 로컬 브랜치 · 원격 브랜치 · 작업지시서 · 첫 지시 파일 (prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더 · 다시 열린 이슈는 건너뜀)"
@@ -915,10 +920,14 @@ milestone)
     git rev-parse --verify --quiet origin/prod >/dev/null || conn "origin/prod 를 찾을 수 없습니다"
     gh_pages "repos/$REPO/issues?state=all&milestone=$mn" "if .pull_request then \"PR\" else ($ROW) end" > "$TMP/mi.raw" || conn "마일스톤 이슈를 끝까지 읽지 못했습니다"
     grep -v '^PR$' "$TMP/mi.raw" | grep . > "$TMP/mi.tsv" || : > "$TMP/mi.tsv"
-    : > "$TMP/c-todo"; : > "$TMP/c-skip"; : > "$TMP/c-other"; : > "$TMP/c-miss"
+    : > "$TMP/c-todo"; : > "$TMP/c-skip"; : > "$TMP/c-other"; : > "$TMP/c-miss"; : > "$TMP/c-reclose"
     while IFS=$'\t' read -r n st; do
       row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/mi.tsv")"; ti="$(col "$row" 12)"
-      if has_done_comment "$n"; then echo "#$n $ti" >> "$TMP/c-skip"; continue; fi
+      if has_done_comment "$n"; then
+        # 코멘트는 있는데 열려 있으면 닫기만 다시 (#620 · 지난번 닫기 실패) — 정리 대상 · 코멘트는 다시 남기지 않음
+        if [ "$st" = open ]; then echo "$n $st only" >> "$TMP/c-todo"; echo "#$n $ti" >> "$TMP/c-reclose"; else echo "#$n $ti" >> "$TMP/c-skip"; fi
+        continue
+      fi
       # prod 에 들어간 #n 커밋(비머지)이 모두 태그에 들어 있어야 한다
       commits="$(git log --no-merges --format='%H %s' origin/prod | awk -v p="#$n " 'index($0, " " p) == 41 { print $1 }')"
       ok=1; [ -n "$commits" ] || ok=0
@@ -935,18 +944,19 @@ milestone)
     echo "  처리할 이슈 $(grep -c . "$TMP/c-todo" || true)건 — 코멘트 「운영 반영 완료 · $mt · $TAG」 + 닫기, 마지막에 마일스톤 닫기"
     echo "  닫은 뒤 이슈마다 정리 — 작업 폴더 · 로컬 브랜치 · 원격 브랜치 · 작업지시서 · 첫 지시 파일 (prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더면 그 이슈만 건너뜀)"
     if [ -s "$TMP/c-other" ]; then echo "  완료 처리 외 닫힘(자동 닫힘 등 · 다시 열지 않고 완료 코멘트만):"; sed 's/^/    /' "$TMP/c-other"; fi
+    if [ -s "$TMP/c-reclose" ]; then echo "  완료 코멘트는 있는데 열려 있어 닫기만 다시:"; sed 's/^/    /' "$TMP/c-reclose"; fi
     if [ -s "$TMP/c-skip" ]; then echo "  이미 완료 코멘트가 있어 건너뜀:"; sed 's/^/    /' "$TMP/c-skip"; fi
     [ "$YES" = 1 ] || { echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; }
     fail=0
-    while read -r n st; do
+    while read -r n st only; do
       [ -n "$n" ] || continue
-      if ! gh_ api "repos/$REPO/issues/$n/comments" -f "body=운영 반영 완료 · $mt · $TAG" >/dev/null; then echo "  #$n 실패 — 완료 코멘트를 남기지 못함" >&2; fail=$((fail+1)); break; fi
+      if [ "$only" != only ] && ! gh_ api "repos/$REPO/issues/$n/comments" -f "body=운영 반영 완료 · $mt · $TAG" >/dev/null; then echo "  #$n 실패 — 완료 코멘트를 남기지 못함" >&2; fail=$((fail+1)); break; fi
       if [ "$st" != closed ]; then
         if ! printf '{"state":"closed","state_reason":"completed"}' | gh_ api -X PATCH "repos/$REPO/issues/$n" --input - >/dev/null; then echo "  #$n 실패 — 코멘트는 남음 · 이슈를 닫지 못함" >&2; fail=$((fail+1)); break; fi
       fi
       echo "  #$n 완료 처리"
     done < "$TMP/c-todo"
-    if [ "$fail" != 0 ]; then echo "중간에 실패 — 마일스톤은 닫지 않음. 다시 실행하면 완료 코멘트가 있는 이슈는 건너뜀" >&2; exit 2; fi
+    if [ "$fail" != 0 ]; then echo "중간에 실패 — 마일스톤은 닫지 않음. 다시 실행하면 코멘트는 다시 남기지 않고 열려 있는 이슈만 닫음" >&2; exit 2; fi
     printf '{"state":"closed"}' | gh_ api -X PATCH "repos/$REPO/milestones/$mn" --input - >/dev/null || conn "이슈는 처리했지만 마일스톤을 닫지 못했습니다 ($mt)"
     echo "배포 완료 처리: $mt · $TAG · 이슈 $(grep -c . "$TMP/c-todo" || true)건 처리 · 마일스톤 닫음"
     # 이슈마다 작업 폴더 · 브랜치 · 작업지시서 파일 정리 (#243) — 건너뛴 이슈가 있어도 완료 처리는 그대로 (종료 0)
