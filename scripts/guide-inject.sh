@@ -24,6 +24,7 @@
 #       질문 창 검사(C6): 글에 @ask-block 의 낱말이 모두 있으면(예: 「릴리스」 · 「만들까요」) [block] 종료 2. 하나만 있으면 통과.
 #   --role 을 안 쓰면 이슈 브랜치(issue/…)에서 실행 중이면 issue, 아니면 origin. 줄의 역할(origin · issue · all)이 맞지 않으면 그 줄은 건너뛴다.
 #   본 기록은 레포 밖(GUIDE_INJECT_STATE · 없으면 ~/.local/state/sample-guide-inject)에 세션마다 한 파일로 둔다.
+#   판정은 awk 한 번(GNU awk · #704)으로 빠르게 하고, GNU awk 가 아니면 예전 줄별 grep 판정으로 돌아간다(같은 결과 · 느림). GUIDE_INJECT_SLOW=1 이면 일부러 그 느린 길(시험용).
 #   절 길이는 9500자까지 — 넘으면 줄여서 보이고 원문 위치를 붙인다(도구의 넣는 글 한도 10000자).
 # 막기를 푸는 길은 사람뿐이다: 사람이 터미널에서 직접 실행하거나, 도구 앱을 시작하는 환경에 GUIDE_INJECT_OFF=1 을 둔다(이 스크립트가 받은 환경에서만 읽는다 — 명령 줄 앞에 붙인 변수는 무효). AI 가 쓰는 한 번 통과는 없다.
 # 막지 않는다(실패는 통과): 목록 · 지침 파일 · 절 · 본 기록 · 판정이 오류이거나 읽지 못하면 조용히 종료 0 으로 통과한다 (종료 10 은 보여 줄 글을 실제로 만들고 본 기록을 남긴 뒤에만).
@@ -145,16 +146,38 @@ case "$sub" in
     role_of
     note=""
     frags="$(fragments <<< "$CMD" 2>/dev/null)" || exit 0
-    while IFS= read -r frag; do
-      [ -n "$frag" ] || continue
-      while IFS= read -r line || [ -n "$line" ]; do
-        line="${line%$'\r'}"
-        case "$line" in ''|'#'*|'@'*) continue ;; esac
-        pat="${line%% :: *}"; rest="${line#* :: }"
-        [ "$rest" != "$line" ] || continue
-        # 조각의 앞머리만 — 앞에 bash · sh · 경로가 붙을 수 있다
-        grep -Eq -- "^((bash|sh) +)?([^ ]*/)?($pat)" <<< "$frag" 2>/dev/null || continue
-        act="${rest%% :: *}"
+    # 판정은 awk 한 번(#704) — 조각마다 목록 줄마다 grep 을 띄우지 않는다. 맞은 줄만 조각 순서 · 목록 순서대로 뽑고(조각이 바뀌면 \001 한 줄), 동작 처리는 아래 셸이 그대로 한다.
+    matched=""
+    if [ "${GUIDE_INJECT_SLOW:-}" != 1 ]; then
+      matched="$(printf '%s\n' "$frags" | awk '
+        BEGIN { if (!("a b" ~ /\yb/)) { print "\002"; exit } }   # GNU awk 가 아니면(\y 를 모름) 신호만 — 아래에서 예전 판정으로
+        FNR == NR { sub(/\r$/, ""); if ($0 == "" || $0 ~ /^[#@]/) next
+                    i = index($0, " :: "); if (i == 0) next
+                    n++; raw[n] = $0; p = substr($0, 1, i - 1); gsub(/\\b/, "\\y", p); re[n] = "^((bash|sh) +)?([^ ]*/)?(" p ")"; next }
+        $0 == "" { next }
+        { print "\001"; for (k = 1; k <= n; k++) if ($0 ~ re[k]) print raw[k] }
+      ' "$LIST" - 2>/dev/null)" || matched=$'\002'
+    else matched=$'\002'; fi
+    if [ "${matched:0:1}" = $'\002' ]; then   # 느린 길(예전 판정) — 조각마다 목록 줄마다 grep. 막을 명령이 조용히 통과하지 않게 한다
+      matched=""
+      while IFS= read -r frag; do
+        [ -n "$frag" ] || continue
+        matched+=$'\001\n'
+        while IFS= read -r line || [ -n "$line" ]; do
+          line="${line%$'\r'}"
+          case "$line" in ''|'#'*|'@'*) continue ;; esac
+          pat="${line%% :: *}"; [ "${line#* :: }" != "$line" ] || continue
+          grep -Eq -- "^((bash|sh) +)?([^ ]*/)?($pat)" <<< "$frag" 2>/dev/null && matched+="$line"$'\n'
+        done < "$LIST"
+      done <<< "$frags"
+    fi
+    skip=0
+    while IFS= read -r line || [ -n "$line" ]; do
+      if [ "$line" = $'\001' ]; then skip=0; continue; fi
+      [ "$skip" = 0 ] || continue
+      line="${line%$'\r'}"
+      rest="${line#* :: }"
+      act="${rest%% :: *}"
         case "$act" in
           block|note|pass|need:*|record:*)   # 동작 줄 — 패턴 :: 동작 :: 역할 :: 대신 안내 :: 근거
             r2="${rest#* :: }"; who="${r2%% :: *}"; alt=""; why=""
@@ -162,11 +185,11 @@ case "$sub" in
             [ "$who" = all ] || [ "$who" = "$ROLE" ] || continue
             case "$act" in
               record:*) sf="$(state_file)" && printf 'rec:%s\n' "${act#record:}" >> "$sf" 2>/dev/null; continue ;;
-              pass) break ;;
-              note) [ -n "$note" ] || note="[note] $alt (근거: $why)"; break ;;
+              pass) skip=1; continue ;;
+              note) [ -n "$note" ] || note="[note] $alt (근거: $why)"; skip=1; continue ;;
               need:*)
-                sf="$(state_file)" || break
-                grep -qxF -- "rec:${act#need:}" "$sf" 2>/dev/null && break ;;
+                sf="$(state_file)" || { skip=1; continue; }
+                grep -qxF -- "rec:${act#need:}" "$sf" 2>/dev/null && { skip=1; continue; } ;;
             esac
             echo "[block] $alt"
             echo "근거: $why"
@@ -177,19 +200,18 @@ case "$sub" in
             file="$act"; rest="${rest#* :: }"
             sec="${rest%% :: *}"; who="${rest#* :: }"
             [ "$who" = all ] || [ "$who" = "$ROLE" ] || continue
-            sf="$(state_file)" || break
+            sf="$(state_file)" || { skip=1; continue; }
             key="$file#$sec"
-            ! grep -qxF -- "$key" "$sf" 2>/dev/null || break
+            ! grep -qxF -- "$key" "$sf" 2>/dev/null || { skip=1; continue; }
             body="$(cut_section "$file" "$sec")"
-            [ -n "$body" ] || break
-            printf '%s\n' "$key" >> "$sf" 2>/dev/null || break
-            grep -qxF -- "$key" "$sf" 2>/dev/null || break
+            [ -n "$body" ] || { skip=1; continue; }
+            printf '%s\n' "$key" >> "$sf" 2>/dev/null || { skip=1; continue; }
+            grep -qxF -- "$key" "$sf" 2>/dev/null || { skip=1; continue; }
             echo "[show] 지침 $sec (명령을 실행하기 직전에 볼 절 · 이 세션에서 한 번만 · 다시 실행하면 통과) — 원문 $file"
             printf '%s\n' "$body" | trim_text "$file $sec"
             exit 10 ;;
         esac
-      done < "$LIST"
-    done <<< "$frags"
+    done <<< "$matched"
     [ -n "$note" ] && { echo "$note"; exit 11; }
     exit 0 ;;
   msg-in|msg-out)
