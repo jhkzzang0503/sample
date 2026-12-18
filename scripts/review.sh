@@ -188,7 +188,6 @@ recheck() {
   elif [ "$CORE_RC" = 3 ]; then :
   elif [ "$CORE_RC" = 1 ]; then RECHECK_WHY="핵심 규칙 점검 실패 — 없음 $CORE_MISS · 읽는 파일 밖 $CORE_OUTS: $CORE_DETAIL (bash scripts/guide-check.sh core --ref $sha)"; return 1; fi
   [ "$CORE_RC" = 3 ] || [ "${CORE_CHG:-0}" = 0 ] || echo "#$iss 재확인 (PR #$n): 핵심 규칙 목록이 기준(prod)과 다름 — 바뀐 줄 $CORE_CHG (카드의 🟡 에서 확인한 것)"
-  size_recheck "$sha"; [ "$SZ_STATE" != big ] || echo "#$iss 재확인 (PR #$n): 큰 변경 — $SZ_TEXT (카드의 🟡 에서 확인한 것 · 승인을 막지 않음)"
   # prod — 최신 QAS 에 들어 있어야 함 (hotfix 는 해당 없음 · pr.sh 와 같음)
   [ "$base" = prod ] && [[ "$hr" == issue/* ]] || return 0
   refs="$(git ls-remote --tags --refs origin 'refs/tags/QAS-*' 2>/dev/null)" || { RECHECK_WHY="QAS- 태그를 조회하지 못함"; return 1; }
@@ -239,7 +238,7 @@ core_recheck() {
   CORE_DETAIL="$(LC_ALL=C awk '/^  (없음|읽는 파일 밖) /{m=1;next} /^  목록 변경/{m=0} m && /^    /{sub(/^    /, ""); i = index($0, " — "); if (i > 0) { id = $0; sub(/  .*$/, "", id); print id " — " substr($0, i + 5) } else print}' <<<"$out" | core_oneline 90)"
   CORE_CHGTXT="$(LC_ALL=C awk -F' :: ' '/^  목록 변경/{m=1;next} m && /^    [-+] /{sub(/^    /, ""); print $1 " " $4 " (" $3 ")"}' <<<"$out" | core_oneline 90)"
 }
-# 변경 크기 (#696 · 지침 3.10) — PR head 로 guide-check.sh change 를 직접 다시 센다(본문 「변경 크기:」 줄은 표시용 — 믿지 않음). 표시만 하고 승인을 막지 않는다.
+# 변경 크기 (#696 · 지침 3.10) — 카드(brief)에서만, AI 도구 파일을 건드린 PR 만. PR head 로 guide-check.sh change 를 직접 다시 센다(본문 「변경 크기:」 줄은 표시용 — 믿지 않음). 표시만 하고 승인을 막지 않는다.
 # size_recheck <SHA> → SZ_STATE(big · small · unknown) · SZ_TEXT(맞은 기준 · 못 센 이유)
 size_recheck() {
   local out line
@@ -646,7 +645,7 @@ if [ "$CMD" = brief ]; then
           commits=*) commits="${commits:-${l#commits=}}" ;; file=*) files="$files${files:+$'\n'}${l#file=}" ;;
         esac
       done < "$TMP/pr-$n.kv"
-      nfile=0 f_doc=0 f_fe=0 f_be=0 f_test=0 f_cfg=0 f_lib=0 f_yml=0 f_scr=0
+      nfile=0 f_doc=0 f_fe=0 f_be=0 f_test=0 f_cfg=0 f_lib=0 f_yml=0 f_scr=0 f_tool=0
       while IFS= read -r f; do
         [ -n "$f" ] || continue; nfile=$((nfile+1))
         [[ "$f" =~ ^(docs/|README|.*\.md$) ]] && f_doc=1
@@ -654,6 +653,7 @@ if [ "$CMD" = brief ]; then
         [[ "$f" == backend/src/main/* ]] && f_be=1
         [[ "$f" == backend/src/test/* ]] && f_test=1
         [[ "$f" == scripts/* ]] && f_scr=1
+        [[ "$f" =~ ^(AGENTS\.md|README\.md|docs/|scripts/) ]] && f_tool=1   # AI 도구 파일 (변경 크기 표시 대상 · #696)
         [[ "$f" =~ ^(scripts/|\.github/|AGENTS\.md|.*\.gradle$|.*package(-lock)?\.json$|.*application.*\.ya?ml$) ]] && f_cfg=1
         [[ "$f" =~ (^|/)build\.gradle$|(^|/)package(-lock)?\.json$ ]] && f_lib=1
         [[ "$f" =~ application.*\.ya?ml$ ]] && f_yml=1
@@ -788,7 +788,7 @@ if [ "$CMD" = brief ]; then
         [ "$CORE_CHG" = 0 ] || { add_chk "⚠ 핵심 규칙 목록 변경 ${CORE_CHG}줄 — 지운 · 더한 줄을 보고 일부러 바꾼 것인지 확인: ${CORE_CHGTXT}"; warn=1; }
       fi
       # 변경 크기 (#696) — 큰 변경이면 🟡 로 눈을 끈다(막지 않음). 못 세면 알리기만 하고 기존 판정은 그대로
-      size_recheck "$sha"
+      SZ_STATE=small; [ "$f_tool" != 1 ] || size_recheck "$sha"   # 앱 PR(도구 파일 0)은 세지 않음
       if [ "$SZ_STATE" = big ]; then add_chk "⚠ 큰 변경 — diff 직접 확인 ($SZ_TEXT)"; warn=1
       elif [ "$SZ_STATE" = unknown ]; then add_chk "❔ 변경 크기 확인 못 함 ($SZ_TEXT)"; fi
       # AI 도구 변경 짝 (#327) — qa 카드 한 장에 prod PR 도 묶는다 (prod PR 의 충돌 · 검사 · 시험 결과까지 이 카드의 의견에 반영). 일반 이슈는 PP 가 비어 그대로.

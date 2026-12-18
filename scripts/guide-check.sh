@@ -298,38 +298,50 @@ core_prepare() {
 }
 # core_eval <폴더> — CORE_FILE 의 규칙을 그 폴더의 파일로 본다. CORE_N · CORE_MISS(없음) · CORE_OUTS(읽는 파일 밖) · 세부는 $TMP/core.miss · core.outs (줄마다: 번호 <탭> 이름 <탭> 이유)
 core_eval() {
-  local dir="$1" line id name file ph sess t p rd bad s lab rset seen=" " arr=() A=$'\x01' B=$'\x02'
+  local dir="$1" r n1 n2
   CORE_N=0 CORE_MISS=0 CORE_OUTS=0; : > "$TMP/core.miss"; : > "$TMP/core.outs"
   [ -n "$CORE_FILE" ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
-    line="${line%$'\r'}"
-    case "$line" in ''|'#'*) continue ;; esac
-    CORE_N=$((CORE_N+1))
-    line="${line// :: /$A}"; id="" name="" file="" ph="" sess=""
-    IFS="$A" read -r id name file ph sess <<<"$line"
-    if [ -z "$id" ] || [ -z "$name" ] || [ -z "$file" ] || [ -z "$ph" ] || [ -z "$sess" ]; then
-      printf '%s\t%s\t%s\n' "${id:-줄 $CORE_N}" "${name:-?}" "목록 줄 모양이 아님 (번호 :: 이름 :: 파일 :: 문구 :: 세션)" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue
-    fi
-    case "$seen" in *" $id "*) printf '%s\t%s\t%s\n' "$id" "$name" "번호가 겹침" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue ;; esac
-    seen="$seen$id "
-    case "$sess" in issue|origin|all) ;; *) printf '%s\t%s\t%s\n' "$id" "$name" "세션 낱말이 issue · origin · all 이 아님: $sess" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue ;; esac
-    case "$file" in /*|*..*) printf '%s\t%s\t%s\n' "$id" "$name" "파일 경로가 맞지 않음: $file" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue ;; esac
-    if [ ! -f "$dir/$file" ]; then printf '%s\t%s\t%s\n' "$id" "$name" "파일 없음: $file" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue; fi
-    t="$(tr -d '\r' < "$dir/$file" | sed 's/\*\*//g')"
-    ph="${ph//" && "/$B}"; IFS="$B" read -ra arr <<<"$ph"; bad=""
-    for p in "${arr[@]}"; do
-      p="${p//\*\*/}"
-      grep -qF -- "$p" <<<"$t" || { bad="$p"; break; }
-    done
-    if [ -n "$bad" ]; then printf '%s\t%s\t%s\n' "$id" "$name" "$file 에 문구 「$bad」 없음" >> "$TMP/core.miss"; CORE_MISS=$((CORE_MISS+1)); continue; fi
-    rd=""
-    for s in issue origin; do
-      [ "$sess" = all ] || [ "$sess" = "$s" ] || continue
-      if [ "$s" = issue ]; then rset="$SET_S"; lab="이슈 세션"; else rset="$SET_O"; lab="원래 세션"; fi
-      case " $rset " in *" $file "*) ;; *) rd="$rd${rd:+ · }$lab" ;; esac
-    done
-    if [ -n "$rd" ]; then printf '%s\t%s\t%s\n' "$id" "$name" "$file 은 $rd 가 항상 읽는 파일이 아님" >> "$TMP/core.outs"; CORE_OUTS=$((CORE_OUTS+1)); fi
-  done < "$CORE_FILE"
+  # 규칙마다 프로세스(tr · sed · grep)를 띄우지 않고 awk 한 번으로 판정한다 (#696 · 효율) — 판정 순서 · 메시지는 그대로:
+  #   줄 모양 → 번호 겹침 → 세션 낱말 → 파일 경로 → 파일 있음 → 찾을 문구(굵은 글씨 ** 뺀 글에서 고정 글자) → 그 세션이 항상 읽는 파일
+  r="$(awk -v dir="$dir" -v sset="$SET_S" -v oset="$SET_O" -v missf="$TMP/core.miss" -v outsf="$TMP/core.outs" '
+    function miss(id, name, why) { printf "%s\t%s\t%s\n", id, name, why >> missf; nmiss++ }
+    function load(file,   path, r, l, t) {   # 파일 글(\r · ** 뺌) — 없으면 MISSING
+      if (file in TXT) return
+      path = dir "/" file; r = (getline l < path)
+      if (r < 0) { TXT[file] = "\001MISSING"; return }
+      t = ""
+      while (r > 0) { gsub(/\r/, "", l); gsub(/\*\*/, "", l); t = t l "\n"; r = (getline l < path) }
+      close(path); TXT[file] = t
+    }
+    BEGIN {
+      SEP = "\001"; SEP2 = "\002"
+      m = split(sset, A, " "); for (i = 1; i <= m; i++) inS[A[i]] = 1
+      m = split(oset, A, " "); for (i = 1; i <= m; i++) inO[A[i]] = 1
+    }
+    { line = $0; sub(/\r$/, "", line)
+      if (line == "" || substr(line, 1, 1) == "#") next
+      n++
+      gsub(/ :: /, SEP, line)
+      nf = split(line, F, SEP)
+      id = F[1]; name = F[2]; file = F[3]; ph = F[4]; sess = F[5]
+      for (i = 6; i <= nf; i++) sess = sess SEP F[i]
+      if (id == "" || name == "" || file == "" || ph == "" || sess == "") { miss((id == "" ? "줄 " n : id), (name == "" ? "?" : name), "목록 줄 모양이 아님 (번호 :: 이름 :: 파일 :: 문구 :: 세션)"); next }
+      if (id in seen) { miss(id, name, "번호가 겹침"); next }
+      seen[id] = 1
+      if (sess != "issue" && sess != "origin" && sess != "all") { miss(id, name, "세션 낱말이 issue · origin · all 이 아님: " sess); next }
+      if (substr(file, 1, 1) == "/" || index(file, "..") > 0) { miss(id, name, "파일 경로가 맞지 않음: " file); next }
+      load(file)
+      if (TXT[file] == "\001MISSING") { miss(id, name, "파일 없음: " file); next }
+      gsub(/ && /, SEP2, ph); np = split(ph, P, SEP2); bad = ""; found = 1
+      for (i = 1; i <= np; i++) { p = P[i]; gsub(/\*\*/, "", p); if (p != "" && index(TXT[file], p) == 0) { bad = p; found = 0; break } }
+      if (!found) { miss(id, name, file " 에 문구 「" bad "」 없음"); next }
+      rd = ""
+      if ((sess == "all" || sess == "issue") && !(file in inS)) rd = rd (rd != "" ? " · " : "") "이슈 세션"
+      if ((sess == "all" || sess == "origin") && !(file in inO)) rd = rd (rd != "" ? " · " : "") "원래 세션"
+      if (rd != "") { printf "%s\t%s\t%s\n", id, name, file " 은 " rd " 가 항상 읽는 파일이 아님" >> outsf; nouts++ }
+    }
+    END { printf "%d %d %d\n", n + 0, nmiss + 0, nouts + 0 }' "$CORE_FILE")" || die "핵심 규칙 목록을 읽지 못했습니다"
+  read -r CORE_N CORE_MISS CORE_OUTS <<<"$r"
   # 목록을 주석만 남기고 비웠는데 기준에는 규칙이 있으면 없음으로 센다 (M4)
   if [ "$CORE_N" = 0 ]; then
     n1="$(grep -cvE '^[[:space:]]*(#|$)' "$TMP/core.base" 2>/dev/null)"; n2="$(grep -cvE '^[[:space:]]*(#|$)' "$TMP/core.against" 2>/dev/null)"
@@ -435,11 +447,11 @@ if [ -n "$BASE" ]; then
 fi
 
 if [ "$WHAT" = change ]; then change_line "$AGAINST" "${REF:-HEAD}" detail; exit 0; fi
-tree "$REF" head
 if [ "$WHAT" = core ]; then
   echo "핵심 규칙 점검 — ${REF:-작업 폴더 $(git rev-parse --short=9 HEAD 2>/dev/null)} · 기준 $AGAINST"
   show_core "$AGAINST" "$REF"; exit "$CORE_RC"
 fi
+tree "$REF" head   # core 는 core_prepare 가 필요한 것만 꺼냄 — 전체를 미리 꺼내지 않음 (#696)
 SUM=()
 echo "지침 점검 — ${REF:-작업 폴더 $(git rev-parse --short=9 HEAD 2>/dev/null)} · 모두 후보이며 사람이 판단"
 case "$WHAT" in all|size) echo; show_size "$TREE" ;; esac
