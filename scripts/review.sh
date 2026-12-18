@@ -765,6 +765,7 @@ if [ "$CMD" = brief ]; then
     } >&2
   fi
   if [ "$DIALOG" = 1 ]; then
+    echo "[선택 창 — 아래 출력을 고치지 않고 그대로 질문 창에 넣는다 · 말로 묻지 않고 카드를 줄이거나 다듬지 않는다 (AGENTS 11 · 지침 3.10)]" >&2
     case "$DFMT" in schema) cat "$TMP/dlg-schema" 2>/dev/null ;; *) cat "$TMP/dlg" ;; esac
     exit 0
   fi
