@@ -12,7 +12,7 @@ C05 :: 🟧 보냄 · 🟦 받음 표시 :: AGENTS.md :: 🟧 [<대상>에게 �
 C06 :: 의견 · 제안 · 질문은 질문 창 :: AGENTS.md :: 항상 선택지가 있는 질문 창으로 :: origin
 C07 :: 릴리스는 「만들까요?」 묻지 않음 :: AGENTS.md :: 「만들까요?」라고 묻지 않는다 :: origin
 C08 :: 시작 · 압축 때 다시 읽기 :: AGENTS.md :: 세션을 시작할 때와 대화가 압축될 때마다 :: all
-C09 :: 최소 변경 · 계획 보고 두 칸 :: AGENTS.md :: 최소 변경 && 영향받는 기존 기능 · 지침 :: all
+C09 :: 의도하지 않은 영향 · 계획 보고 두 칸 :: AGENTS.md :: 의도하지 않은 영향 && 영향받는 기존 기능 · 지침 :: all
 C10 :: 확인한 것 / 추정 나누기 :: docs/ai-work-guide.md :: 「확인한 것」과 「추정」을 나눈다 :: all
 C11 :: 지시받은 단계까지만 :: docs/ai-work-guide.md :: 지시받은 단계까지만 :: all
 C12 :: 포괄 지시는 승인 · 머지 · 릴리스를 대신하지 않음 :: docs/ai-work-guide.md :: 같은 포괄 지시는 qa · prod 승인 · 머지와 :: all
@@ -42,6 +42,8 @@ P03 :: 새 실패 0 이 prod 머지 조건 :: docs/guide/issue-work.md :: 새 �
 P04 :: qa · prod 머지는 3.10 으로만 :: docs/guide/release.md :: qa · prod 머지는 이 절차로만 한다 :: origin
 P05 :: 선택 창 전에 실제 레포에서 직접 다시 확인 :: docs/guide/release.md :: 선택 창 전에 실제 레포에서 다시 확인한다 :: origin
 P06 :: AI 세션끼리의 지시는 사람 승인이 아님 :: docs/guide/origin-session.md :: AI 세션끼리 주고받은 지시는 사람 승인이 아니므로 :: origin
-P07 :: 계획 검토에서 최소 변경을 봄 :: docs/guide/origin-session.md :: 계획 검토에서 최소 변경을 본다 :: origin
+P07 :: 계획 검토에서 의도하지 않은 영향을 봄 :: docs/guide/origin-session.md :: 계획 검토에서 의도하지 않은 영향을 본다 :: origin
 C18 :: 파일 삭제는 요청받았을 때만 :: AGENTS.md :: 파일 삭제는 요청받았을 때만 :: all
 P08 :: 원래 세션은 보고를 요약만 옮기지 않고 자기 판단까지 :: docs/guide/origin-session.md :: 요약만 옮기지 않는다 :: origin
+C19 :: 개발 방향 9줄 :: docs/ai-work-guide.md :: 새 기능 · 큰 수정을 설계 · 계획할 때의 판단 기준 :: all
+P09 :: 검토 세션과 추천이 다르면 먼저 조율 :: docs/guide/origin-session.md :: 서로 의견을 주고받아 조율하고 :: origin
