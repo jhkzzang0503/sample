@@ -19,7 +19,7 @@ case "$*" in
   "api repos/"*" --jq"*) echo write ;;
   "api user "*) echo dev1 ;;
   "issue view "*"--json state,title,assignees,milestone,body"*) [ -e "$D/failbody" ] && exit 1; echo "$3" >> "$D/views.log"
-    echo OPEN; echo "인계 시험 이슈"
+    echo OPEN; if [ -e "$D/title" ]; then cat "$D/title"; else echo "인계 시험 이슈"; fi
     [ -e "$D/noassignee" ] && echo "" || echo "dev2,dev3"
     [ -e "$D/nomilestone" ] && echo "" || echo "배포-20261215"
     cat "$D/body.md"; echo . ;;
@@ -177,6 +177,13 @@ ISSUE_SESSION_MODEL=model-x
     sed -i 's/^# 작업지시서 — .*/# 작업지시서 — 이슈 #5 옛 제목/; s/^- 목적: .*/- 목적: #5 옛 제목/' "$H5"
     bash scripts/start.sh open 5 --new >/dev/null 2>&1
     grep -qx '# 작업지시서 — 이슈 #5 인계 시험 이슈' "$H5" && grep -qx -- '- 목적: #5 인계 시험 이슈 — A.java 의 검증을 고친다.' "$H5" && ok "(회귀 #434) open --new — 작업지시서 제목 · 목적 줄 갱신" || bad "(#434) 옛 제목이 남음" "$(head -20 "$H5")"
+    # 제목을 「 」 · & · \\ 가 든 긴 제목으로 바꾼 뒤 open --new — 작업지시서 제목 · 목적이 새 제목 · 세션 이름에 닫히지 않은 「 없음 (#621 · 재현 안 됨 확인용 회귀)
+    echo '숫자 자리에 다른 값이 오면 400 「요청 값이 & 숫자가 아님」 \1 으로' > "$stub/title"
+    o="$(bash scripts/start.sh open 5 --new 2>&1)"
+    grep -qxF '# 작업지시서 — 이슈 #5 숫자 자리에 다른 값이 오면 400 「요청 값이 & 숫자가 아님」 \1 으로' "$H5" && grep -qF -- '- 목적: #5 숫자 자리에 다른 값이 오면 400 「요청 값이 & 숫자가 아님」 \1 으로 — ' "$H5" && ok "(회귀 #621) 특수문자 든 새 제목 — open --new 가 작업지시서 제목 · 목적에 그대로" || bad "(#621) 새 제목이 작업지시서에 그대로 안 들어감" "$(head -3 "$H5"; grep -n '^- 목적' "$H5")"
+    grep -qF '세션 이름 「issue-5 숫자 자리에 다른 값이 오면 400」' <<< "$o" && ok "(정상 #621) 30자 넘는 제목 — 닫히지 않은 「 앞에서 잘라 세션 이름에 「 가 안 남음" || bad "(#621) 세션 이름에 닫히지 않은 「 가 남음" "$(grep '세션 이름' <<< "$o")"
+    rm -f "$stub/title"
+    bash scripts/start.sh open 5 --new >/dev/null 2>&1
     # 작업 폴더 위치에 다른 레포의 작업 폴더 (#434)
     git init -q "$W/handoff/wt/99" && git -C "$W/handoff/wt/99" remote add origin https://github.com/test/other.git
     check "다른 레포의 작업 폴더가 있으면 멈춤 (#434)" 1 "다른 레포의 작업 폴더" "" -- bash scripts/start.sh open 5
