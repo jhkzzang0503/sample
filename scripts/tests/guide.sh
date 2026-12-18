@@ -119,9 +119,27 @@ X
   git -C "$r" checkout -q -b old pre; echo y >> "$r/docs/pm-guide.md"; git -C "$r" commit -qam "옛 브랜치 — 분기점에 목록 없음"
   check "core — (경계) 분기점에도 목록이 없던 옛 브랜치는 기준의 목록으로 점검" 0 "핵심 규칙: 3개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 0" "" -- run core --ref old --against newb
   # 기준에 목록이 없던 때(이 점검을 처음 넣는 PR) — 전부 더한 줄
-  git -C "$r" checkout -q base; git -C "$r" checkout -q -b first2 base; git -C "$r" rm -q scripts/core-rules.list; git -C "$r" commit -qm "목록 없는 기준"; git -C "$r" tag nolist
+  git -C "$r" checkout -q -b nolist base; git -C "$r" rm -q scripts/core-rules.list; git -C "$r" commit -qm "목록 없는 기준"
+  git -C "$r" checkout -q -b addlist nolist; git -C "$r" checkout base -- scripts/core-rules.list; git -C "$r" commit -qm "목록을 처음 넣음"
+  check "core — (경계) 기준에 목록이 없고 이 PR 이 처음 넣으면 목록 변경은 전부 더한 줄 · 종료 0" 0 "목록 변경 3" "" -- run core --ref addlist --against nolist
+  check "core — (경계) 기준에도 이 PR 에도 목록이 없으면 목록 파일 없음 · 종료 1 (기준에는 없음)" 1 "핵심 규칙: 목록 파일 없음 (scripts/core-rules.list)" "기준에는 있음" -- run core --ref nolist --against nolist
+  # H1 — 지침을 안 건드린 옛 브랜치는 분기 뒤 prod 에 생긴 규칙 · 문구로 걸리지 않는다 · 규칙 문구를 지우면 걸린다
+  git -C "$r" checkout -q -b prodnew base
+  printf '# 규칙\n\n**이슈 세션은 묻는다** 가 핵심이다.\n둘째 줄\n새 규칙 문구가 생겼다.\n' > "$r/AGENTS.md"
+  printf 'C04 :: 새 규칙 :: AGENTS.md :: 새 규칙 문구 :: all\n' >> "$r/scripts/core-rules.list"; git -C "$r" commit -qam "분기 뒤 prod 에 새 규칙"
+  git -C "$r" checkout -q -b oldbr base; echo z >> "$r/docs/pm-guide.md"; git -C "$r" commit -qam "옛 브랜치 — 지침 안 건드림"
+  check "core — (H1) 지침을 안 건드린 옛 브랜치는 prod 의 새 규칙(4개)으로 통과 · 목록 변경 0" 0 "핵심 규칙: 4개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 0" "- C0" -- run core --ref oldbr --against prodnew
+  git -C "$r" checkout -q -b oldbr2 base; printf '# 규칙\n\n둘째 줄\n' > "$r/AGENTS.md"; git -C "$r" commit -qam "옛 브랜치 — 규칙 문구를 지움"
+  check "core — (H1) 옛 브랜치가 규칙 문구를 지우면 여전히 실패" 1 "C01  이슈 세션은 묻는다" "" -- run core --ref oldbr2 --against prodnew
+  check "core — (H1) 옛 브랜치의 지침 변경 줄은 그 PR 이 바꾼 것만" 0 "지침 변경: 지운 줄 1 · 더한 줄 0 · 파일 1 (AGENTS.md 1)" "" -- bash -c "cd '$r' && bash '$g' --diff prodnew --ref oldbr2 | tail -1"
+  git -C "$r" checkout -q -b oldlist base; printf '# 목록\nC01 :: 이슈 세션은 묻는다 :: AGENTS.md :: 이슈 세션은 묻는다 :: issue\n' > "$r/scripts/core-rules.list"; git -C "$r" commit -qam "옛 브랜치 — 목록에서 규칙을 지움"
+  check "core — (H1) 옛 브랜치가 목록을 고치면 분기점 판과 비교(지운 두 줄)" 0 "목록 변경 2" "" -- run core --ref oldlist --against prodnew
+  # M3 — 기준을 못 찾으면 주의 · 파일은 그 커밋 전체
+  check "core — (M3) 기준을 못 찾으면 「기준 … 를 찾지 못함」 주의" 0 "주의: 기준 nope 를 찾지 못함" "" -- run core --ref base --against nope
+  # M4 — 목록을 주석만 남기고 비움
+  git -C "$r" checkout -q -b empty base; printf '# 목록\n' > "$r/scripts/core-rules.list"; git -C "$r" commit -qam "목록을 비움"
+  check "core — (M4) 규칙 0개이고 기준에 규칙이 있으면 없음 1 · 종료 1" 1 "목록에 규칙이 하나도 없음 (기준에는 3개)" "" -- run core --ref empty --against base
   git -C "$r" checkout -q base
-  check "core — (경계) 기준에 목록이 없으면 목록 변경은 전부 더한 줄 · 종료 0" 0 "목록 변경 3" "" -- run core --against nolist
   check "core — 잘못된 인자(없는 커밋)는 종료 2" 2 "커밋을 찾을 수 없습니다" "" -- run core --ref nope
   # 줄 모양 · 세션 낱말 오류는 「없음」으로
   git -C "$r" checkout -q -b badline base

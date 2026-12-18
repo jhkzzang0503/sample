@@ -256,23 +256,44 @@ show_unused() {
 
 # ---- 6. 핵심 규칙 목록 (#678) — scripts/core-rules.list. 줄 모양 · 뜻은 그 파일 머리 ----
 CORE_LIST=scripts/core-rules.list
-# core_load <기준 커밋 · 비면 없음> <폴더> <볼 커밋 · 빈 값이면 HEAD> — 쓸 목록(CORE_FILE · 없으면 빈 값) · 기준 목록(CORE_BASE · 없으면 빈 값)을 정한다
-core_load() {
-  local against="$1" dir="$2" ref="${3:-HEAD}" mb
-  CORE_FILE="" CORE_BASE="" CORE_NOTE=""
-  : > "$TMP/core.base"
-  if [ -n "$against" ] && git -C "$ROOT" rev-parse --verify --quiet "$against^{commit}" >/dev/null; then
-    git -C "$ROOT" show "$against:$CORE_LIST" > "$TMP/core.base" 2>/dev/null || : > "$TMP/core.base"   # 기준에 목록이 없으면 빈 목록 — 전부 「더한 줄」
-    CORE_BASE="$TMP/core.base"
-  elif [ -n "$against" ]; then CORE_NOTE="기준 $against 를 찾지 못함 — 목록 변경은 세지 않음"
+# core_prepare <기준> <볼 커밋 · 빈 값이면 작업 폴더> — 점검할 폴더를 만든다 (H1 · #678 재작업).
+#   기준(prod)의 지침 파일을 바탕으로, 분기점(merge-base) 뒤에 그 PR 이 바꾼 파일만 볼 커밋의 것으로 덮는다 — 지침을 안 건드린 옛 브랜치가 분기 뒤 prod 에 생긴 문구 때문에 걸리지 않는다.
+#   CORE_DIR(점검할 폴더) · CORE_FILE(쓸 목록 · 없으면 빈 값) · CORE_BASE(분기점 판 목록 · 목록 변경 비교용) · CORE_LISTCHG(PR 이 목록을 바꿨나) · CORE_EXIST(기준 쪽에 목록이 있었나) · CORE_NOTE(「기준…」 으로 시작하면 기준을 못 찾은 것)
+core_prepare() {
+  local against="$1" ref="$2" mb d f st path paths=()
+  CORE_DIR="" CORE_FILE="" CORE_BASE="" CORE_NOTE="" CORE_LISTCHG=0 CORE_EXIST=0
+  : > "$TMP/core.base"; : > "$TMP/core.against"
+  if [ -n "$ref" ]; then git -C "$ROOT" rev-parse --verify --quiet "$ref^{commit}" >/dev/null || die "커밋을 찾을 수 없습니다: $ref"; fi
+  if [ -z "$against" ] || ! git -C "$ROOT" rev-parse --verify --quiet "$against^{commit}" >/dev/null; then
+    [ -z "$against" ] || CORE_NOTE="기준 $against 를 찾지 못함 — 목록 변경은 세지 않고 파일은 그 커밋 전체를 봄"
+    tree "$ref" head; CORE_DIR="$TREE"; [ ! -f "$CORE_DIR/$CORE_LIST" ] || { CORE_FILE="$CORE_DIR/$CORE_LIST"; CORE_EXIST=1; }
+    return 0
   fi
-  if [ -f "$dir/$CORE_LIST" ]; then CORE_FILE="$dir/$CORE_LIST"
-  elif [ -s "$TMP/core.base" ]; then
-    # 분기점에도 없던 목록이면 prod 를 아직 안 받은 옛 브랜치 — 기준의 목록으로 본다 · 분기점에 있던 목록이 사라졌으면 지운 것 — 목록 파일 없음으로 둠
-    mb="$(git -C "$ROOT" merge-base "$against" "$ref" 2>/dev/null)"
-    if [ -n "$mb" ] && git -C "$ROOT" cat-file -e "$mb:$CORE_LIST" 2>/dev/null; then CORE_NOTE="분기점에 있던 $CORE_LIST 가 이 커밋에는 없음 — 지운 것으로 봄"
-    else CORE_FILE="$TMP/core.base"; CORE_NOTE="이 커밋에 $CORE_LIST 가 없어 기준의 목록을 씀"; fi
+  mb="$(git -C "$ROOT" merge-base "$against" "${ref:-HEAD}" 2>/dev/null)" || mb=""
+  if [ -z "$mb" ]; then
+    CORE_NOTE="기준 $against 와 분기점을 찾지 못함 — 목록 변경은 세지 않고 파일은 그 커밋 전체를 봄"
+    tree "$ref" head; CORE_DIR="$TREE"; [ ! -f "$CORE_DIR/$CORE_LIST" ] || { CORE_FILE="$CORE_DIR/$CORE_LIST"; CORE_EXIST=1; }
+    return 0
   fi
+  d="$TMP/coretree"; rm -rf "$d"; mkdir -p "$d"
+  for f in AGENTS.md README.md docs "$CORE_LIST"; do git -C "$ROOT" cat-file -e "$against:$f" 2>/dev/null && paths+=("$f"); done
+  if [ "${#paths[@]}" -gt 0 ]; then git -C "$ROOT" archive "$against" -- "${paths[@]}" | tar -x -C "$d" || die "$against 의 파일을 꺼내지 못했습니다"; fi
+  git -C "$ROOT" show "$against:$CORE_LIST" > "$TMP/core.against" 2>/dev/null || : > "$TMP/core.against"
+  git -C "$ROOT" show "$mb:$CORE_LIST" > "$TMP/core.base" 2>/dev/null || : > "$TMP/core.base"
+  CORE_BASE="$TMP/core.base"
+  while IFS=$'\t' read -r st path; do
+    [ -n "$path" ] || continue
+    case "$path" in AGENTS.md|README.md|docs/*|"$CORE_LIST") ;; *) continue ;; esac
+    [ "$path" != "$CORE_LIST" ] || CORE_LISTCHG=1
+    if [ "$st" = D ]; then rm -f "$d/$path"; continue; fi
+    mkdir -p "$d/$(dirname "$path")"
+    if [ -n "$ref" ]; then git -C "$ROOT" show "$ref:$path" > "$d/$path" 2>/dev/null || die "$ref 의 $path 를 읽지 못했습니다"
+    else cp "$ROOT/$path" "$d/$path" 2>/dev/null || rm -f "$d/$path"; fi
+  done < <(git -C "$ROOT" -c core.quotepath=false diff --name-status --no-renames "$mb" ${ref:+"$ref"} -- AGENTS.md README.md docs "$CORE_LIST" 2>/dev/null)
+  CORE_DIR="$d"
+  { [ -s "$TMP/core.base" ] || [ -s "$TMP/core.against" ]; } && CORE_EXIST=1
+  [ ! -f "$d/$CORE_LIST" ] || { CORE_FILE="$d/$CORE_LIST"; CORE_EXIST=1; }
+  return 0
 }
 # core_eval <폴더> — CORE_FILE 의 규칙을 그 폴더의 파일로 본다. CORE_N · CORE_MISS(없음) · CORE_OUTS(읽는 파일 밖) · 세부는 $TMP/core.miss · core.outs (줄마다: 번호 <탭> 이름 <탭> 이유)
 core_eval() {
@@ -308,11 +329,17 @@ core_eval() {
     done
     if [ -n "$rd" ]; then printf '%s\t%s\t%s\n' "$id" "$name" "$file 은 $rd 가 항상 읽는 파일이 아님" >> "$TMP/core.outs"; CORE_OUTS=$((CORE_OUTS+1)); fi
   done < "$CORE_FILE"
+  # 목록을 주석만 남기고 비웠는데 기준에는 규칙이 있으면 없음으로 센다 (M4)
+  if [ "$CORE_N" = 0 ]; then
+    n1="$(grep -cvE '^[[:space:]]*(#|$)' "$TMP/core.base" 2>/dev/null)"; n2="$(grep -cvE '^[[:space:]]*(#|$)' "$TMP/core.against" 2>/dev/null)"
+    [ "${n1:-0}" -ge "${n2:-0}" ] || n1="$n2"
+    if [ "${n1:-0}" -gt 0 ]; then printf '%s\t%s\t%s\n' "목록" "규칙 0개" "목록에 규칙이 하나도 없음 (기준에는 ${n1}개)" >> "$TMP/core.miss"; CORE_MISS=1; fi
+  fi
 }
-# core_changes — 목록 변경: 기준 목록과 CORE_FILE 의 규칙 줄 비교 (기준이 없거나 같은 파일이면 0). CORE_CHG · 세부 $TMP/core.chg (「- 줄」 · 「+ 줄」)
+# core_changes — 목록 변경: 이 PR 이 목록을 바꿨을 때만 분기점 판 목록(CORE_BASE)과 CORE_FILE 의 규칙 줄 비교. CORE_CHG · 세부 $TMP/core.chg (「- 줄」 · 「+ 줄」)
 core_changes() {
   CORE_CHG=0; : > "$TMP/core.chg"
-  { [ -n "$CORE_BASE" ] && [ -n "$CORE_FILE" ] && [ "$CORE_FILE" != "$CORE_BASE" ]; } || return 0
+  { [ "$CORE_LISTCHG" = 1 ] && [ -n "$CORE_FILE" ] && [ -n "$CORE_BASE" ]; } || return 0
   tr -d '\r' < "$CORE_BASE" | grep -vE '^[[:space:]]*(#|$)' | sort -u > "$TMP/core.base.s"
   tr -d '\r' < "$CORE_FILE" | grep -vE '^[[:space:]]*(#|$)' | sort -u > "$TMP/core.head.s"
   { comm -23 "$TMP/core.base.s" "$TMP/core.head.s" | sed 's/^/- /'; comm -13 "$TMP/core.base.s" "$TMP/core.head.s" | sed 's/^/+ /'; } > "$TMP/core.chg"
@@ -322,19 +349,19 @@ core_changes() {
 core_line() {
   local sh=""
   [ -n "$1" ] && sh="$(git -C "$ROOT" rev-parse --short=9 "$1^{commit}" 2>/dev/null)"
-  if [ -z "$CORE_FILE" ]; then printf '핵심 규칙: 목록 파일 없음 (%s)%s\n' "$CORE_LIST" "$([ -s "$TMP/core.base" ] && echo ' · 기준에는 있음')"; return 0; fi
+  if [ -z "$CORE_FILE" ]; then printf '핵심 규칙: 목록 파일 없음 (%s)%s\n' "$CORE_LIST" "$([ "$CORE_EXIST" = 1 ] && echo ' · 기준에는 있음')"; return 0; fi
   printf '핵심 규칙: %d개 중 없음 %d · 읽는 파일 밖 %d · 목록 변경 %d%s\n' "$CORE_N" "$CORE_MISS" "$CORE_OUTS" "$CORE_CHG" "${sh:+ (기준 prod $sh)}"
 }
-show_core() {   # show_core <폴더> <기준> <볼 커밋> — 종료 코드를 CORE_RC 에 둔다
-  core_load "$2" "$1" "$3"; core_eval "$1"; core_changes
+show_core() {   # show_core <기준> <볼 커밋> — 종료 코드를 CORE_RC 에 둔다
+  core_prepare "$1" "$2"; core_eval "$CORE_DIR"; core_changes
   echo "== 6. 핵심 규칙 ($CORE_LIST) =="
   [ -z "$CORE_NOTE" ] || echo "  주의: $CORE_NOTE"
-  if [ -z "$CORE_FILE" ]; then echo "  목록 파일이 없음"; CORE_RC=1; core_line "$2"; return 0; fi
+  if [ -z "$CORE_FILE" ]; then echo "  목록 파일이 없음"; CORE_RC=1; core_line "$1"; return 0; fi
   echo "  없음 $CORE_MISS"; awk -F'\t' '{ printf "    %s  %s — %s\n", $1, $2, $3 }' "$TMP/core.miss"
   echo "  읽는 파일 밖 $CORE_OUTS"; awk -F'\t' '{ printf "    %s  %s — %s\n", $1, $2, $3 }' "$TMP/core.outs"
   echo "  목록 변경 $CORE_CHG"; sed 's/^/    /' "$TMP/core.chg"
   CORE_RC=0; [ $((CORE_MISS + CORE_OUTS)) = 0 ] || CORE_RC=1
-  echo; core_line "$2"
+  echo; core_line "$1"
 }
 # 지침 변경 줄 (#678) — 기준...후 의 지침 파일(AGENTS · README · docs/*.md · docs/guide/*.md) 변경 줄을 git 이 센 대로
 guide_change_line() {   # guide_change_line <기준> <후>
@@ -359,7 +386,7 @@ if [ -n "$BASE" ]; then
     END { printf "지침 크기: 이슈 세션 %s · 원래 세션 %s · 전체 %s · 400자 초과 %d → %d줄\n", kb("S"), kb("O"), kb("A"), w["A"], nw["A"] }' "$TMP/size.old" "$TMP/size.new"
   cmd_data "$TREE" > "$TMP/cmd" && refs_data "$TREE" > "$TMP/refs" || exit 2
   echo "지침 점검: 지침 → 스크립트 오류 후보 $(wc -l < "$TMP/cmd" | tr -d ' ')건 · 깨진 가리키기 $(wc -l < "$TMP/refs" | tr -d ' ')건"
-  core_load "$BASE" "$TREE" "$REF"; core_eval "$TREE"; core_changes; core_line "$BASE"
+  core_prepare "$BASE" "$REF"; core_eval "$CORE_DIR"; core_changes; core_line "$BASE"
   guide_change_line "$BASE" "${REF:-HEAD}"
   exit 0
 fi
@@ -367,7 +394,7 @@ fi
 tree "$REF" head
 if [ "$WHAT" = core ]; then
   echo "핵심 규칙 점검 — ${REF:-작업 폴더 $(git rev-parse --short=9 HEAD 2>/dev/null)} · 기준 $AGAINST"
-  show_core "$TREE" "$AGAINST" "$REF"; exit "$CORE_RC"
+  show_core "$AGAINST" "$REF"; exit "$CORE_RC"
 fi
 SUM=()
 echo "지침 점검 — ${REF:-작업 폴더 $(git rev-parse --short=9 HEAD 2>/dev/null)} · 모두 후보이며 사람이 판단"
