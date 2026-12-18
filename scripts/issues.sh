@@ -14,7 +14,7 @@
 #   bash scripts/issues.sh scope <번호> --body-file <파일> [--reason "사유"] [--yes]   범위 변경 한 번에 (#381 · 담당자 · 생성자 · 릴리스 담당)
 #        --yes 없으면 미리보기(종료 4) → 본문 수정 + 「범위 변경」 댓글(사유 · 바뀐 절 · 이전 내용) + 이슈 세션에 보낼 메시지 한 건 출력(보내기는 원래 세션)
 #   bash scripts/issues.sh can-work <번호>                 그 이슈의 작업(시작 · dev · qa · 핫픽스)을 요청자가 해도 되는지 — 담당자만 통과
-#   bash scripts/issues.sh status [<번호>…]               원래 세션 상황판(읽기 전용 · #290) — 이슈별 dev · qa · QAS · prod · PROD · 다음 할 일 + 열린 PR · 사람 결정 대기 · 닫을 세션
+#   bash scripts/issues.sh status [<번호>…]               원래 세션 상황판(읽기 전용 · #290) — 이슈별 dev · qa · QAS · prod · PROD · 다음 할 일 + prod 머지 · 완료 조건 미체크(#618) + 열린 PR · 사람 결정 대기 · 닫을 세션
 #        번호 없으면 열린 배포 마일스톤 전체(닫힌 이슈 포함 · 릴리스 담당 아니면 조회 범위 안만) · 번호를 주면 그 이슈만 · 읽지 못한 것은 「확인 못 함」으로 적고 0 으로 끝남
 #   bash scripts/issues.sh members [<검색어>]              담당자로 고를 수 있는 멤버
 #   bash scripts/issues.sh overlap <번호> [파일…]          같은 파일을 고치는 다른 이슈 (커밋한 파일 + 본문 「영향 범위」 · 머지 순서 안내 · 막지 않음 · #474)
@@ -499,6 +499,26 @@ status)
       elif [ "$prod_n" = "$open_n" ] && [ "$OWNER" = 1 ]; then echo "$mt 완료 처리 (이슈 ${open_n}건 모두 PROD 또는 작업 없이 닫힘)" >> "$TMP/w-done"; fi
     done < <(awk -F'\t' '$2 ~ /^배포-/ && $3 == "open"' "$TMP/ms.tsv" | sort -t$'\t' -k4,4)
     [ "$mscount" -gt 0 ] || { echo; echo "열린 배포 마일스톤 없음 — 번호를 주면 그 이슈만 봅니다 (issues.sh status <번호>)"; }
+  fi
+  if [ "${#ARGS[@]}" = 0 ]; then   # prod 머지 · 완료 조건 미체크 (#618) — 기준은 마일스톤이 아니라 마지막 PROD- 태그 뒤 origin/prod 의 앱 이슈 · AI 도구 변경 제외
+    echo; echo "[prod 머지 · 완료 조건 미체크 — 마지막 PROD- 태그 뒤 앱 이슈 (체크는 원래 세션 · 지침 9장 「진척」)]"
+    ptag="$(git tag -l 'PROD-*' 2>/dev/null | grep -E '^PROD-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
+    if ! git rev-parse --verify --quiet origin/prod >/dev/null; then echo "  확인 못 함 — origin/prod 없음"
+    elif [ -z "$ptag" ]; then echo "  PROD 태그 없음 — 확인 못 함"
+    else
+      unc=0
+      while read -r n; do
+        [ -n "$n" ] || continue
+        row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
+        [ -n "$row" ] && can_change "$row" || continue
+        ! issue_tool_only_in_prod "$n" "$ptag" || continue   # AI 도구 변경은 대상 아님(체크 시점이 다름 · 3.14-7)
+        if ! body="$(body_fetch "$n")"; then echo "  #$n $(col "$row" 12) — 확인 못 함 (이슈 본문을 읽지 못함)"; unc=$((unc+1)); continue; fi
+        k="$(printf '%s\n' "$body" | tr -d '\r' | awk '/^## /{ s = ($0 ~ /^## 완료 조건/) } s && /^[ \t]*[-*] \[ \]/{ c++ } END{ print c+0 }')"
+        [ "$k" -gt 0 ] || continue
+        echo "  #$n $(col "$row" 12) — 미체크 ${k}개$([ "$(col "$row" 2)" = closed ] && echo ' · 닫힘')"; unc=$((unc+1))
+      done < <(git log --no-merges --format=%s "$ptag..origin/prod" 2>/dev/null | grep -oE '^#[0-9]+' | tr -d '#' | sort -un)
+      [ "$unc" -gt 0 ] || echo "  없음"
+    fi
   fi
   echo; echo "[열린 PR] $(grep -c . "$TMP/w-prs" || true)건"; [ "$PRS_OK" = 1 ] || echo "  확인 못 함"; sed 's/^/  /' "$TMP/w-prs"
   echo "[사람 결정 대기]"
