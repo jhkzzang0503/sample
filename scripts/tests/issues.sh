@@ -1,7 +1,7 @@
 # 시험 묶음 issues — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh issues 로
 # shellcheck shell=bash
 # 묶음순서: 60
-# 설명: issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap · scope 범위 변경(#381) · status 상황판(#290) (가짜 gh)
+# 설명: issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap · scope 범위 변경(#381) · status 상황판(#290) · prod 머지 완료 조건 미체크 구역(#618) (가짜 gh)
 # ============================================================ issues
 # 가짜 gh — 이슈 · 마일스톤 · 댓글을 파일로 흉내 낸다 (PATCH · POST 는 파일을 바꾸고 log 에 남김)
 mkissues_stub() {   # mkissues_stub <폴더>
@@ -185,6 +185,32 @@ y
     check "status — (#559 회귀) 커밋 0 인 브랜치는 「커밋 없음」 · 반영 ✅ 아님 · 릴리스 대기 아님" 0 "dev ❌ | qa ❌ | QAS - | prod ❌ | PROD - | 다음: 커밋 없음" "릴리스 대기" -- $R $I status 4
     git update-ref -d refs/remotes/origin/issue/4-empty
     check "status — 개발자 dev1 은 조회 범위 안만 (#6 · #2 담당 아님 → #1 · #2 만 생성자)" 0 "요청자 dev1(개발자)" "#6 " -- env STUB_ME=dev1 $I status
+    # ---- (#618) prod 머지 · 완료 조건 미체크 구역 — 마지막 PROD- 태그 뒤 origin/prod 의 앱 이슈 · 마일스톤과 무관 · 시험 뒤 원래 ref 로 되돌림 ----
+    prod0="$(git rev-parse refs/remotes/origin/prod)"; tp="$(git rev-parse "$prod0^{tree}")"
+    ct() { git commit-tree "$tp" -p "$1" -m "$2"; }   # 파일 변화 없는 커밋 = 앱 변경으로 판정
+    u1="$(ct "$prod0" "#70 앱 · 미체크 2")"; u2="$(ct "$u1" "#71 앱 · 모두 체크")"; u3="$(ct "$u2" "#73 앱 · 닫힘 · 미체크")"
+    u4="$(ct "$u3" "#74 앱 · 본문 못 읽음")"; u5="$(ct "$u4" "#75 앱 · 완료 조건 절 없음")"
+    ix="$work/.git/idx-t618"; rm -f "$ix"; GIT_INDEX_FILE="$ix" git read-tree "$prod0" && GIT_INDEX_FILE="$ix" git update-index --add --cacheinfo "100644,$(echo t | git hash-object -w --stdin),docs/t618.md"
+    u6="$(git commit-tree "$(GIT_INDEX_FILE="$ix" git write-tree)" -p "$u5" -m "#72 AI 도구 변경 · 미체크")"; rm -f "$ix"
+    git update-ref refs/remotes/origin/prod "$u6"
+    row 70 open dev1 dev1 "$now" "$today" "" "미체크 앱 이슈(마일스톤 없음)" >> "$stub/issues.tsv"; row 71 open dev1 dev1 "$now" "$today" 배포-20261215 "모두 체크한 앱 이슈" >> "$stub/issues.tsv"
+    row 72 open dev1 dev1 "$now" "$today" "" "AI 도구 변경" >> "$stub/issues.tsv"; row 73 closed dev1 dev1 "$now" "$today" 배포-20261215 "닫힌 앱 이슈" >> "$stub/issues.tsv"
+    row 74 open dev1 dev1 "$now" "$today" "" "본문 없는 이슈" >> "$stub/issues.tsv"; row 75 open dev1 dev1 "$now" "$today" "" "완료 조건 절 없는 이슈" >> "$stub/issues.tsv"
+    printf '## 목적\n- [ ] 이건 완료 조건이 아님\n\n## 완료 조건\n\n- [ ] 정상\n- [x] 예외\n- [ ] 경계\n\n## 확인 방법\n- [ ] 이것도 아님\n' > "$stub/body-70.md"
+    printf '## 완료 조건\r\n- [x] 정상\r\n- [x] 경계\r\n' > "$stub/body-71.md"; printf '## 완료 조건\n- [ ] 정상\n' > "$stub/body-72.md"
+    printf '## 완료 조건\n- [ ] 정상\n' > "$stub/body-73.md"; printf '## 목적\n본문만\n' > "$stub/body-75.md"; printf '## 완료 조건\n- [ ] 정상\n' > "$stub/body-1.md"; rm -f "$stub/body-74.md"
+    check "status — (#618) prod 머지 · 마일스톤 없는 앱 이슈 #70 은 미체크 2개(완료 조건 절 안만 셈)로 나옴" 0 "#70 미체크 앱 이슈(마일스톤 없음) — 미체크 2개" "" -- $R $I status
+    check "status — (#618) 마일스톤 있는 닫힌 앱 이슈 #73 도 미체크면 「닫힘」으로 나옴" 0 "#73 닫힌 앱 이슈 — 미체크 1개 · 닫힘" "" -- $R $I status
+    check "status — (#618) 본문을 읽지 못한 #74 는 「확인 못 함」 (종료 0)" 0 "#74 본문 없는 이슈 — 확인 못 함" "" -- $R $I status
+    check "status — (#618) 모두 체크한 #71 · AI 도구 변경 #72 · 완료 조건 절 없는 #75 · PROD 태그에 이미 들어간 #1 은 구역에 안 나옴" 0 "[prod 머지 · 완료 조건 미체크" "#71 미체크" -- $R $I status
+    ! awk '/^\[prod 머지 · 완료 조건 미체크/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE '^  #(72|75|1) ' && ok "status — (#618) #72 · #75 · #1 은 미체크 구역에 없음" || bad "미체크 구역에 안 나와야 할 이슈가 나옴" "$OUT"
+    check "status — (#618) 번호를 지정하면 미체크 구역은 생략" 0 "#70 " "[prod 머지 · 완료 조건 미체크" -- $R $I status 70
+    : > "$stub/log"; $R $I status > /dev/null 2>&1; cmp -s "$stub/issues.tsv" "$stub/issues.bak" && ok "status — (#618) 쓰기 없음" || true
+    ptags="$(git for-each-ref --format='%(refname) %(objectname)' 'refs/tags/PROD-*')"
+    while read -r r _; do git update-ref -d "$r"; done <<< "$ptags"
+    check "status — (#618) PROD 태그가 없으면 「PROD 태그 없음 — 확인 못 함」 한 줄 · 종료 0" 0 "PROD 태그 없음 — 확인 못 함" "#70 미체크" -- $R $I status
+    while read -r r h; do git update-ref "$r" "$h"; done <<< "$ptags"
+    git update-ref refs/remotes/origin/prod "$prod0"; cp "$stub/issues.bak" "$stub/issues.tsv"; rm -f "$stub"/body-7[0-5].md "$stub/body-1.md"
     # ---- 담당자 · 조회 범위 (요청서 시험 1 ~ 18) ----
     check "B 「이슈 목록」 — 담당 #3 (dev 반영) · 운영 반영만 된 #1 도 열려 있으니 보임 · 남의 #6 은 안 보임" 0 "#3 개발 반영된 일 · dev 반영" "#6 " -- env STUB_ME=dev2 $I list
     check "C 「#1 보여줘」 — 조회 범위 밖 (종료 3)" 3 "조회 범위 밖" "본문-1" -- env STUB_ME=dev3 $I show 1
