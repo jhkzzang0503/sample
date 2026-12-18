@@ -11,7 +11,8 @@
 #   --ref <브랜치 · 태그 · 커밋>   작업 폴더 대신 그 커밋의 내용을 본다 (체크아웃하지 않음)
 #   bash scripts/guide-check.sh core                핵심 규칙 목록(scripts/core-rules.list · #678) — ① 문구가 그 파일에 있는가 ② 그 파일이 그 세션이 항상 읽는 파일인가 ③ 목록이 기준과 달라졌나. 없음 · 읽는 파일 밖이 1 이상이면 종료 1 (전부 · 다른 점검에는 넣지 않음)
 #   --against <기준>               core 의 ③ 비교 기준 (기본 origin/prod · 못 찾으면 목록 변경은 세지 않음)
-#   --diff <기준>                  PR 본문용 네 줄만 — 「지침 크기: 전 → 후」 · 「지침 점검: … N건」 · 「핵심 규칙: N개 중 …」 · 「지침 변경: 지운 줄 · 더한 줄 · 파일」 (pr.sh 가 씀 · 후 = --ref 또는 작업 폴더)
+#   bash scripts/guide-check.sh change              변경 크기(#696) — 큰 변경이면 「변경 크기: 큼 (맞은 기준)」 · 아니면 「작음」 · 못 세면 「확인 못 함」 (기준 --against · 후 --ref · 종료 0 · 막지 않음)
+#   --diff <기준>                  PR 본문용 줄만 — 「지침 크기: 전 → 후」 · 「지침 점검: … N건」 · 「핵심 규칙: N개 중 …」 · 「지침 변경: …」 · 큰 변경이면 「변경 크기: 큼 (…)」 (pr.sh 가 씀 · 후 = --ref 또는 작업 폴더)
 #
 # 보는 지침: AGENTS.md · README.md · docs/ 의 .md (docs/requests 제외). 크기의 「전체」는 AGENTS · 공통 · docs/guide.
 # 한계: 지침의 명령은 코드 표시(백틱 · 코드 블록) 안에서만, 스크립트의 안내문은 「bash scripts/…」 모양만 본다. <번호> · … · 변수 · 따옴표 안은 자리표시로 보고 건너뛴다.
@@ -19,7 +20,7 @@
 # 종료 코드: 0 점검함 (후보가 있어도) · 1 core 만 — 핵심 규칙이 없거나 읽는 파일 밖 · 2 인자 · git 오류
 set -uo pipefail
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
 
 WHAT=all REF="" BASE="" TOP=20 AGAINST=origin/prod
 while [ $# -gt 0 ]; do
@@ -33,7 +34,7 @@ while [ $# -gt 0 ]; do
     *) WHAT="$1"; shift ;;
   esac
 done
-case "$WHAT" in all|size|dup|cmd|refs|unused|core) ;; *) die "점검은 size · dup · cmd · refs · unused · core 중 하나: $WHAT" ;; esac
+case "$WHAT" in all|size|dup|cmd|refs|unused|core|change) ;; *) die "점검은 size · dup · cmd · refs · unused · core · change 중 하나: $WHAT" ;; esac
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git 레포 안에서 실행하세요"
 TMP="$(mktemp -d)" || exit 2
 trap 'rm -rf "$TMP"' EXIT
@@ -377,6 +378,47 @@ guide_change_line() {   # guide_change_line <기준> <후>
     }'
 }
 
+
+# ---- 7. 변경 크기 (#696 · #665 안전망 2) — 큰 변경이면 PR 본문 한 줄 · 승인 카드 🟡. 막지 않고 표시만 ----
+# 기준(하나라도 맞으면): 지침에서 지운 줄 40 이상 · 지침 파일 5개 이상 · 핵심 규칙 목록 변경 · start.sh 지시문 변경
+CS_DEL=40 CS_FILES=5
+# 지시문 구역 — start.sh 안 「# 지시문:begin」~「# 지시문:end」 쌍(여러 개 · 구역 글을 이어 붙임). 끝 줄은 쌍 수 · 쌍이 깨지면 「@@깨짐」
+instr_text() {   # instr_text <커밋>
+  git -C "$ROOT" show "$1:scripts/start.sh" 2>/dev/null | tr -d '\r' | awk '
+    /^[ \t]*# 지시문:begin[ \t]*$/ { if (inb) bad = 1; inb = 1; nb++; next }
+    /^[ \t]*# 지시문:end[ \t]*$/ { if (!inb) bad = 1; inb = 0; ne++; next }
+    inb { print }
+    END { if (bad || inb || nb != ne) print "@@깨짐"; print "@@쌍 " nb + 0 }'
+}
+# change_size <기준> <후 · 커밋> → CS_STATE(큼 · 작음 · 못함) · CS_TEXT(맞은 기준 · 숫자) · CS_WHY(못 센 이유)
+change_size() {
+  local out dn d n mb bt ht r=()
+  CS_STATE=작음 CS_TEXT="" CS_WHY=""
+  out="$(git -C "$ROOT" diff --numstat "$1...$2" -- AGENTS.md README.md docs 2>/dev/null)" || { CS_STATE=못함; CS_WHY="git diff 실패"; return 0; }
+  mb="$(git -C "$ROOT" merge-base "$1" "$2" 2>/dev/null)" || { CS_STATE=못함; CS_WHY="분기점을 찾지 못함"; return 0; }
+  dn="$(printf '%s\n' "$out" | awk -F'\t' '$1 ~ /^[0-9]+$/ && $3 ~ /^(AGENTS\.md|README\.md|docs\/[^\/]+\.md|docs\/guide\/[^\/]+\.md)$/ { d += $2; n++ } END { print d + 0, n + 0 }')"
+  d="${dn% *}" n="${dn#* }"
+  [ "$d" -lt "$CS_DEL" ] || r+=("지운 줄 $d")
+  [ "$n" -lt "$CS_FILES" ] || r+=("지침 파일 ${n}개")
+  core_prepare "$1" "$2"; core_changes
+  if [ "${CORE_CHG:-0}" -gt 0 ] || { [ "$CORE_LISTCHG" = 1 ] && [ -z "$CORE_FILE" ] && [ -s "$TMP/core.base" ]; }; then r+=("핵심 규칙 목록"); fi
+  bt="$(instr_text "$mb")"
+  if [[ "$bt" == *$'@@쌍 '[1-9]* ]]; then   # 기준에 마커가 없으면(처음 넣는 PR) 이 기준은 건너뜀
+    ht="$(instr_text "$2")"; [ "$bt" = "$ht" ] || r+=("start.sh 지시문")
+  fi
+  if [ "${#r[@]}" = 0 ]; then CS_TEXT="지운 줄 $d · 지침 파일 ${n}개"; return 0; fi
+  CS_STATE=큼; CS_TEXT="$(printf '%s · ' "${r[@]}")"; CS_TEXT="${CS_TEXT% · }"
+}
+# change_line <기준> <후> — PR 본문 · 카드가 읽는 줄. 작음이면 빈 출력(본문) · detail=1 이면 작음도 출력
+change_line() {
+  change_size "$1" "$2"
+  case "$CS_STATE" in
+    큼) echo "변경 크기: 큼 ($CS_TEXT)" ;;
+    못함) echo "변경 크기: 확인 못 함 ($CS_WHY)" ;;
+    *) [ "${3:-}" != detail ] || echo "변경 크기: 작음 ($CS_TEXT)" ;;
+  esac
+}
+
 # ---- PR 본문용 줄 (지침 크기 · 지침 점검 · 핵심 규칙 · 지침 변경) ----
 if [ -n "$BASE" ]; then
   tree "$BASE" base; size_data "$TREE" > "$TMP/size.old" || exit 2
@@ -388,9 +430,11 @@ if [ -n "$BASE" ]; then
   echo "지침 점검: 지침 → 스크립트 오류 후보 $(wc -l < "$TMP/cmd" | tr -d ' ')건 · 깨진 가리키기 $(wc -l < "$TMP/refs" | tr -d ' ')건"
   core_prepare "$BASE" "$REF"; core_eval "$CORE_DIR"; core_changes; core_line "$BASE"
   guide_change_line "$BASE" "${REF:-HEAD}"
+  change_line "$BASE" "${REF:-HEAD}"
   exit 0
 fi
 
+if [ "$WHAT" = change ]; then change_line "$AGAINST" "${REF:-HEAD}" detail; exit 0; fi
 tree "$REF" head
 if [ "$WHAT" = core ]; then
   echo "핵심 규칙 점검 — ${REF:-작업 폴더 $(git rev-parse --short=9 HEAD 2>/dev/null)} · 기준 $AGAINST"

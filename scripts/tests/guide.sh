@@ -148,4 +148,52 @@ X
   git -C "$r" checkout -q base
 }
 
-bundle_guide() { t_guide; t_core; }
+
+# 변경 크기 (#696) — guide-check.sh change · --diff 의 「변경 크기:」 줄 (임시 레포의 가짜 지침 · 목록 · start.sh 마커)
+t_size() {
+  echo "[guide] 변경 크기 — 지운 줄 40 · 파일 5 · 목록 변경 · 지시문 구역 · 못 셈"
+  local r="$W/size" g="$HERE/guide-check.sh" i
+  mkdir -p "$r/docs/guide" "$r/scripts"; git init -q "$r"; git -C "$r" config core.autocrlf false
+  printf '# 규칙\n' > "$r/AGENTS.md"
+  for i in 1 2 3 4 5; do seq 1 60 | sed "s/^/f$i 줄 /" > "$r/docs/guide/f$i.md"; done
+  printf 'C01 :: 규칙 :: AGENTS.md :: 규칙 :: all\n' > "$r/scripts/core-rules.list"
+  printf '#!/bin/bash\nfirst() {\n  # 지시문:begin\n  echo "첫 지시"\n  # 지시문:end\n  echo "구역 밖"\n}\nsecond() {\n  # 지시문:begin\n  echo "단계 지시"\n  # 지시문:end\n}\n' > "$r/scripts/start.sh"
+  git -C "$r" add -A; git -C "$r" commit -qm "기준"; git -C "$r" tag base
+  run() { ( cd "$r" && bash "$g" "$@" ); }
+  br() { git -C "$r" checkout -q -b "$1" base; }
+  br d39; sed -i '1,39d' "$r/docs/guide/f1.md"; git -C "$r" commit -qam "39줄 지움"
+  check "change — (경계) 지운 줄 39 는 작음 · 줄 없음 아님(detail)" 0 "변경 크기: 작음 (지운 줄 39 · 지침 파일 1개)" "큼" -- run change --ref d39 --against base
+  br d40; sed -i '1,40d' "$r/docs/guide/f1.md"; git -C "$r" commit -qam "40줄 지움"
+  check "change — (경계) 지운 줄 40 은 큼 · 맞은 기준이 보임" 0 "변경 크기: 큼 (지운 줄 40)" "" -- run change --ref d40 --against base
+  br f4; for i in 1 2 3 4; do echo x >> "$r/docs/guide/f$i.md"; done; git -C "$r" commit -qam "파일 4"
+  check "change — (경계) 파일 4 는 작음" 0 "변경 크기: 작음 (지운 줄 0 · 지침 파일 4개)" "" -- run change --ref f4 --against base
+  br f5; for i in 1 2 3 4 5; do echo x >> "$r/docs/guide/f$i.md"; done; git -C "$r" commit -qam "파일 5"
+  check "change — (경계) 파일 5 는 큼" 0 "변경 크기: 큼 (지침 파일 5개)" "" -- run change --ref f5 --against base
+  br lst; printf 'C02 :: 둘 :: AGENTS.md :: 규칙 :: all\n' >> "$r/scripts/core-rules.list"; git -C "$r" commit -qam "목록"
+  check "change — 핵심 규칙 목록 변경은 큼" 0 "변경 크기: 큼 (핵심 규칙 목록)" "" -- run change --ref lst --against base
+  br ins; sed -i 's/첫 지시/첫 지시 고침/' "$r/scripts/start.sh"; git -C "$r" commit -qam "지시문"
+  check "change — 지시문 구역 안을 바꾸면 큼" 0 "변경 크기: 큼 (start.sh 지시문)" "" -- run change --ref ins --against base
+  br out; sed -i 's/구역 밖/구역 밖 고침/' "$r/scripts/start.sh"; git -C "$r" commit -qam "구역 밖"
+  check "change — 지시문 구역 밖만 바꾸면 작음" 0 "변경 크기: 작음" "큼" -- run change --ref out --against base
+  br nom; sed -i '/지시문:/d' "$r/scripts/start.sh"; git -C "$r" commit -qam "마커 지움"
+  check "change — 마커를 지우면(구역 글이 비면) 큼" 0 "변경 크기: 큼 (start.sh 지시문)" "" -- run change --ref nom --against base
+  br brk; sed -i '0,/# 지시문:end/{/# 지시문:end/d}' "$r/scripts/start.sh"; git -C "$r" commit -qam "쌍 깨짐"
+  check "change — 쌍이 깨지면 큼" 0 "변경 크기: 큼 (start.sh 지시문)" "" -- run change --ref brk --against base
+  br two; sed -i 's/단계 지시/단계 지시 고침/' "$r/scripts/start.sh"; git -C "$r" commit -qam "둘째 구역"
+  check "change — 구역이 여러 쌍이어도 어느 쪽이든 바뀌면 큼" 0 "변경 크기: 큼 (start.sh 지시문)" "" -- run change --ref two --against base
+  # 기준 판에 마커가 없으면(이 점검을 처음 넣는 PR) 이 기준만 건너뜀
+  git -C "$r" checkout -q -b nomark base; sed -i '/지시문:/d' "$r/scripts/start.sh"; git -C "$r" commit -qam "마커 없는 기준"
+  git -C "$r" checkout -q -b first nomark; sed -i 's/첫 지시/첫 지시 고침/' "$r/scripts/start.sh"; git -C "$r" commit -qam "마커 없이 고침"
+  check "change — (경계) 기준에 마커가 없으면 지시문 기준은 건너뜀" 0 "변경 크기: 작음" "큼" -- run change --ref first --against nomark
+  # 두 기준이 함께 맞으면 둘 다 보임
+  br both; sed -i '1,40d' "$r/docs/guide/f1.md"; sed -i 's/첫 지시/첫 지시 고침/' "$r/scripts/start.sh"; git -C "$r" commit -qam "둘 다"
+  check "change — 둘 이상 맞으면 모두 나열" 0 "변경 크기: 큼 (지운 줄 40 · start.sh 지시문)" "" -- run change --ref both --against base
+  # PR 본문용 --diff — 큰 변경만 줄이 있고 작으면 없음
+  o="$(run --diff base --ref d40)"; grep -qF "변경 크기: 큼 (지운 줄 40)" <<< "$o" && ok "--diff — 큰 변경이면 본문 줄이 나옴" || bad "--diff 에 변경 크기 줄 없음" "$o"
+  o="$(run --diff base --ref d39)"; grep -qF "변경 크기:" <<< "$o" && bad "--diff — 작은 변경에 변경 크기 줄이 나옴" "$o" || ok "--diff — 작은 변경이면 변경 크기 줄 없음"
+  # 못 셈 — 기준을 못 찾으면 막지 않고 확인 못 함 (종료 0)
+  check "change — 기준을 못 찾으면 「확인 못 함」 · 종료 0 (막지 않음)" 0 "변경 크기: 확인 못 함 (" "큼" -- run change --ref d40 --against nope
+  git -C "$r" checkout -q base
+}
+
+bundle_guide() { t_guide; t_core; t_size; }

@@ -188,6 +188,7 @@ recheck() {
   elif [ "$CORE_RC" = 3 ]; then :
   elif [ "$CORE_RC" = 1 ]; then RECHECK_WHY="핵심 규칙 점검 실패 — 없음 $CORE_MISS · 읽는 파일 밖 $CORE_OUTS: $CORE_DETAIL (bash scripts/guide-check.sh core --ref $sha)"; return 1; fi
   [ "$CORE_RC" = 3 ] || [ "${CORE_CHG:-0}" = 0 ] || echo "#$iss 재확인 (PR #$n): 핵심 규칙 목록이 기준(prod)과 다름 — 바뀐 줄 $CORE_CHG (카드의 🟡 에서 확인한 것)"
+  size_recheck "$sha"; [ "$SZ_STATE" != big ] || echo "#$iss 재확인 (PR #$n): 큰 변경 — $SZ_TEXT (카드의 🟡 에서 확인한 것 · 승인을 막지 않음)"
   # prod — 최신 QAS 에 들어 있어야 함 (hotfix 는 해당 없음 · pr.sh 와 같음)
   [ "$base" = prod ] && [[ "$hr" == issue/* ]] || return 0
   refs="$(git ls-remote --tags --refs origin 'refs/tags/QAS-*' 2>/dev/null)" || { RECHECK_WHY="QAS- 태그를 조회하지 못함"; return 1; }
@@ -237,6 +238,19 @@ core_recheck() {
   # 카드 표시용 — 한 줄로 잇고 글자 단위로 자른다(cut · paste 는 한글 · 「¦」 를 바이트로 처리해 깨짐). 걸린 규칙은 번호 · 이유, 바뀐 목록 줄은 부호 · 번호 · 찾을 문구(파일)
   CORE_DETAIL="$(LC_ALL=C awk '/^  (없음|읽는 파일 밖) /{m=1;next} /^  목록 변경/{m=0} m && /^    /{sub(/^    /, ""); i = index($0, " — "); if (i > 0) { id = $0; sub(/  .*$/, "", id); print id " — " substr($0, i + 5) } else print}' <<<"$out" | core_oneline 90)"
   CORE_CHGTXT="$(LC_ALL=C awk -F' :: ' '/^  목록 변경/{m=1;next} m && /^    [-+] /{sub(/^    /, ""); print $1 " " $4 " (" $3 ")"}' <<<"$out" | core_oneline 90)"
+}
+# 변경 크기 (#696 · 지침 3.10) — PR head 로 guide-check.sh change 를 직접 다시 센다(본문 「변경 크기:」 줄은 표시용 — 믿지 않음). 표시만 하고 승인을 막지 않는다.
+# size_recheck <SHA> → SZ_STATE(big · small · unknown) · SZ_TEXT(맞은 기준 · 못 센 이유)
+size_recheck() {
+  local out line
+  SZ_STATE=unknown SZ_TEXT="점검 출력을 읽지 못함"
+  out="$(bash "$HERE/guide-check.sh" change --ref "$1" --against origin/prod 2>&1)" || { SZ_TEXT="$(grep -m1 '^ERROR' <<<"$out")"; SZ_TEXT="${SZ_TEXT:-점검 실행 실패}"; return 0; }
+  line="$(grep -m1 '^변경 크기: ' <<<"$out")"
+  case "$line" in
+    "변경 크기: 큼 ("*) SZ_STATE=big; SZ_TEXT="${line#*\(}"; SZ_TEXT="${SZ_TEXT%\)}" ;;
+    "변경 크기: 작음"*) SZ_STATE=small; SZ_TEXT="" ;;
+    "변경 크기: 확인 못 함 ("*) SZ_TEXT="${line#*\(}"; SZ_TEXT="${SZ_TEXT%\)}" ;;
+  esac
 }
 
 # ---- approve qa+prod (#327 · 지침 3.10) — AI 도구 변경 한 카드 승인: qa 머지 → prod 머지 (각각 이 스크립트의 approve 를 다시 실행) ----
@@ -773,6 +787,10 @@ if [ "$CMD" = brief ]; then
         if [ -n "$core" ] && ! [[ "$core" =~ ^핵심\ 규칙:\ [0-9]+개\ 중\ 없음\ ${CORE_MISS}\ ·\ 읽는\ 파일\ 밖\ ${CORE_OUTS}\ · ]]; then add_chk "❌ 핵심 규칙: PR 본문 줄이 기계가 다시 센 값(없음 ${CORE_MISS} · 읽는 파일 밖 ${CORE_OUTS})과 다름 — pr.sh 를 다시 실행"; bad=1; fi
         [ "$CORE_CHG" = 0 ] || { add_chk "⚠ 핵심 규칙 목록 변경 ${CORE_CHG}줄 — 지운 · 더한 줄을 보고 일부러 바꾼 것인지 확인: ${CORE_CHGTXT}"; warn=1; }
       fi
+      # 변경 크기 (#696) — 큰 변경이면 🟡 로 눈을 끈다(막지 않음). 못 세면 알리기만 하고 기존 판정은 그대로
+      size_recheck "$sha"
+      if [ "$SZ_STATE" = big ]; then add_chk "⚠ 큰 변경 — diff 직접 확인 ($SZ_TEXT)"; warn=1
+      elif [ "$SZ_STATE" = unknown ]; then add_chk "❔ 변경 크기 확인 못 함 ($SZ_TEXT)"; fi
       # AI 도구 변경 짝 (#327) — qa 카드 한 장에 prod PR 도 묶는다 (prod PR 의 충돌 · 검사 · 시험 결과까지 이 카드의 의견에 반영). 일반 이슈는 PP 가 비어 그대로.
       PP=""; tl="$t"; apline="$t · PR #$n · HEAD $sha"
       if [ "$t" = qa ] && [ -n "${PAIRQ[$n]:-}" ]; then
