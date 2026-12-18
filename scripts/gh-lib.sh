@@ -158,7 +158,7 @@ gh_wt_dirty_warn() {
 #   작업지시서 · 첫 지시 파일 = 작업 폴더 상위(gh_wt_base)의 handoff-<번호>.md · first-<번호>.txt · prompt-<번호>.txt · launch-<번호>.sh (있는 것만)
 #                                  + 스레드 파일 handoff-<번호>-t<k>.md (전부) · thread-<번호>/ 폴더 — 다른 번호 파일은 남김
 #   그 이슈만 건너뛰고 1 — 지우기 전에 판단하므로 아무것도 지우지 않음(작업 폴더 삭제 실패만 예외):
-#     브랜치(로컬 · 원격)에 origin/prod 에 없는 커밋(prod 에 머지 안 됨) · 원격 브랜치를 읽지 못함 · 원래 레포 폴더에 체크아웃 ·
+#     브랜치(로컬 · 원격)에 origin/prod 에 없는 커밋(prod 에 머지 안 됨 · 단 prod 대비 바뀐 내용이 없는 되돌림은 정리 · #620) · 원격 브랜치를 읽지 못함 · 원래 레포 폴더에 체크아웃 ·
 #     작업 폴더 안에 해결 폴더(worktree · .conflict/)가 남음 · 작업 폴더에 미커밋 변경 · 그 작업 폴더에서 실행 중 · git worktree remove 실패(잠김 · 열린 창) → 「이 폴더는 직접 지우세요: <경로>」
 #     (잠김은 「그 폴더를 연 창을 닫고 같은 명령을 다시 실행」을 먼저 안내 · #254)
 #   지울 것이 없으면 「정리할 것 없음」 · 0. 결과는 표준 출력 한 줄. origin/prod 는 부르는 쪽이 미리 받아 둔다.
@@ -173,14 +173,14 @@ gh_issue_cleanup() {
   mapfile -t lb < <(git for-each-ref --format='%(refname:short)' "refs/heads/issue/$n-*")
   remote="$(gh_ api "repos/$r/git/matching-refs/heads/issue/$n-" --jq '.[] | [(.ref | sub("^refs/heads/"; "")), .object.sha] | @tsv' 2>/dev/null)" \
     || { printf '  #%s 정리 건너뜀 — 원격 브랜치를 읽지 못함 (gh api)\n' "$n"; return 1; }
-  # prod 에 머지되지 않은 커밋이 있으면 정리하지 않음
+  # prod 에 머지되지 않은 커밋이 있으면 정리하지 않음 — 단 되돌림(커밋은 있는데 prod 대비 바뀐 내용 없음 · 지침 3.19)은 잃을 것이 없어 정리 (#620)
   for br in "${lb[@]}"; do
-    git merge-base --is-ancestor "refs/heads/$br" origin/prod 2>/dev/null \
+    git merge-base --is-ancestor "refs/heads/$br" origin/prod 2>/dev/null || git diff --quiet "origin/prod...refs/heads/$br" 2>/dev/null \
       || { printf '  #%s 정리 건너뜀 — %s 에 prod 에 머지되지 않은 커밋이 있음 (정리하지 않음)\n' "$n" "$br"; return 1; }
   done
   while IFS=$'\t' read -r br sha; do
     [ -n "$br" ] || continue
-    git merge-base --is-ancestor "$sha" origin/prod 2>/dev/null \
+    git merge-base --is-ancestor "$sha" origin/prod 2>/dev/null || { git cat-file -e "$sha^{commit}" 2>/dev/null && git diff --quiet "origin/prod...$sha" 2>/dev/null; } \
       || { printf '  #%s 정리 건너뜀 — 원격 %s 에 prod 에 머지되지 않은 커밋이 있음(또는 확인 못 함) (정리하지 않음)\n' "$n" "$br"; return 1; }
     rb+=("$br")
   done <<< "$remote"

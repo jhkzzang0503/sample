@@ -1,7 +1,7 @@
 # 시험 묶음 issues — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh issues 로
 # shellcheck shell=bash
 # 묶음순서: 60
-# 설명: issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap · scope 범위 변경(#381) · status 상황판(#290) · prod 머지 완료 조건 미체크 구역(#618) (가짜 gh)
+# 설명: issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap · scope 범위 변경(#381) · status 상황판(#290) · prod 머지 완료 조건 미체크 구역(#618) · 완료 처리 재실행 · 도구 변경 완료 표시 · 되돌린 이슈 정리(#620) (가짜 gh)
 # ============================================================ issues
 # 가짜 gh — 이슈 · 마일스톤 · 댓글을 파일로 흉내 낸다 (PATCH · POST 는 파일을 바꾸고 log 에 남김)
 mkissues_stub() {   # mkissues_stub <폴더>
@@ -105,7 +105,7 @@ t_issues() {
     AX="$W/issues/ax-wt"; git checkout -q prod
     git worktree add -q -b issue/9-prod "$AX/9" PROD-20261208-01 && git worktree add -q -b issue/10-auto "$AX/10" PROD-20261208-01 \
       && git worktree add -q -b issue/1-run "$AX/1" PROD-20261215-01 || exit 1
-    git branch -q issue/8-done "$(git commit-tree 'prod^{tree}' -p prod -m '#8 prod 에 없는 커밋')" || exit 1
+    git checkout -q -b issue/8-done prod && echo 8 > docs/p8.md && git add docs/p8.md && git commit -q -m '#8 prod 에 없는 커밋' && git checkout -q prod || exit 1   # 순 변경 있음(#620 — 순 변경 0 이면 되돌림으로 정리됨)
     echo wip > "$AX/10/wip.txt"
     for f in handoff-9.md first-9.txt prompt-9.txt launch-9.sh handoff-9-t1.md handoff-9-t2.md handoff-10.md handoff-1.md first-1.txt handoff-99.md handoff-99-t1.md handoff-90-t1.md; do echo x > "$AX/$f"; done
     mkdir -p "$AX/thread-9/snap" "$AX/thread-99" "$AX/thread-90" && echo x > "$AX/thread-9/snap/a.txt"
@@ -382,4 +382,59 @@ t_tooldone() {
   PASS="$(cat "$W/td/pass")"
 }
 
-bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_tooldone; }
+# 완료 처리 재실행 · 완료 표시 · 되돌린 이슈 정리 (#620) — 실제 git · 가짜 gh
+t_rerun() {
+  echo "[issues] 재실행 때 닫기 · 도구 변경 완료 표시 · 되돌린 이슈 정리 (#620)"
+  mkrepo rr || { bad "#620 시험 레포 준비 실패"; return; }
+  local work="$W/rr/work" stub="$W/rr/stub" now today AX="$W/rr/ax-wt" PF
+  mkissues_stub "$stub"
+  sed -i 's/case "\$body" in "운영 반영 완료 · 배포-"\*) echo Y/case "$body" in "운영 반영 완료 · 배포-"*|"운영 반영 완료 · AI 도구 변경"*) echo Y/' "$stub/gh"
+  now="$(date +%s)"; today="$(TZ=Asia/Seoul date +%Y-%m-%d)"
+  row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
+  { row 90 open dev1 dev2 "$now" "$today" "" "코멘트만 남은 도구 문서"; row 91 closed dev1 dev2 "$now" "$today" "" "닫힌 도구 문서"
+    row 92 closed dev1 dev2 "$now" "$today" "" "되돌린 일"; row 93 closed dev1 dev2 "$now" "$today" "" "머지 안 된 일"; row 94 open dev1 dev2 "$now" "$today" "" "다시 열린 되돌린 일"
+    row 95 open dev1 dev2 "$now" "$today" 배포-20261215 "코멘트만 남은 배포 이슈"; } > "$stub/issues.tsv"
+  printf '1\t배포-20261215\topen\t2026-12-15\n' > "$stub/ms.tsv"
+  echo Y > "$stub/comments-90"; echo Y > "$stub/comments-91"; echo Y > "$stub/comments-95"
+  (
+    cd "$work" || exit 1
+    git checkout -q prod
+    echo d90 >> docs/a.md; git commit -qam "#90 도구 문서"; echo d91 >> docs/a.md; git commit -qam "#91 닫힌 도구 문서"
+    echo d95 >> docs/a.md; git commit -qam "#95 배포 이슈"; git tag -a PROD-20261215-01 -m p
+    git push -q origin prod PROD-20261215-01 2>/dev/null || exit 1
+    # #92 되돌림 — 커밋 + 되돌림 커밋(순 변경 0) · #93 순 변경 있는 미머지 · #94 되돌림이지만 이슈가 다시 열림
+    for n in 92 93 94; do
+      git checkout -q -b "issue/$n-x" prod && echo "x$n" > "docs/r$n.md" && git add . && git commit -qm "#$n 추가"
+      if [ "$n" != 93 ]; then git rm -q "docs/r$n.md" && git commit -qm "#$n 되돌림: 추가"; fi
+      git checkout -q prod
+    done
+    git worktree add -q "$AX/92" issue/92-x && git worktree add -q "$AX/93" issue/93-x || exit 1
+    echo x > "$AX/handoff-92.md"
+    for b in issue/92-x issue/93-x issue/94-x; do printf '%s\t%s\n' "$b" "$(git rev-parse "$b")"; done > "$stub/refs.tsv"
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
+    git rev-parse --verify --quiet origin/prod >/dev/null || git update-ref refs/remotes/origin/prod prod
+    # ---- 1. 코멘트는 있는데 열려 있는 이슈 — 닫기만 다시 ----
+    git worktree add -q -b issue/90-x "$AX/90" prod 2>/dev/null; printf 'issue/90-x\t%s\n' "$(git rev-parse prod)" >> "$stub/refs.tsv"
+    : > "$stub/log"
+    check "tool-done 재실행 — 코멘트는 있고 열려 있으면 닫기만 다시" 0 "닫기만 다시 실행" "" -- $R $I tool-done 90 --yes
+    grep -q '^PATCH 90 .*"state":"closed".*completed' "$stub/log" && ! grep -q '^COMMENT' "$stub/log" && ok "tool-done 재실행 — 닫기만 하고 코멘트는 다시 남기지 않음" || bad "tool-done 재실행 기록이 다름" "$(cat "$stub/log")"
+    : > "$stub/log"
+    check "milestone close 재실행 — 코멘트만 있고 열린 이슈는 닫기만 다시" 0 "#95 완료 처리" "" -- $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    grep -q '^PATCH 95 .*"state":"closed"' "$stub/log" && ! grep -q '^COMMENT 95' "$stub/log" && ok "milestone close 재실행 — #95 닫기만 · 코멘트 없음" || bad "milestone close 재실행 기록이 다름" "$(cat "$stub/log")"
+    # ---- 2. 도구 변경으로 닫은 이슈의 완료 표시 ----
+    check "list --done — 마일스톤 없이 닫은 도구 변경은 「완료(릴리스 없음)」" 0 "완료(릴리스 없음)" "" -- $R $I list all --done
+    grep -E '#91 ' <<< "$OUT" | grep -q '완료(릴리스 없음)' && grep -E '#92 ' <<< "$OUT" | grep -q '닫힘' && ok "list --done — #91 완료 · 완료 코멘트 없는 #92 는 닫힘" || bad "완료 표시 이상" "$OUT"
+    # ---- 3. 되돌린 이슈 정리 ----
+    PF="$(git rev-parse --path-format=absolute --git-common-dir)/cleanup-pending"; rm -f "$PF"
+    check "cleanup <번호> — 기록 없이 번호만 줘도 순 변경 0 인 되돌린 #92 는 정리" 0 "#92 정리: 작업 폴더" "" -- $R $I cleanup 92 93 94 --yes
+    [ ! -d "$AX/92" ] && ! git rev-parse --verify --quiet refs/heads/issue/92-x >/dev/null && grep -qx "DELETE-REF issue/92-x" "$stub/log" && ok "되돌린 #92 — 작업 폴더 · 로컬 · 원격 브랜치 지움" || bad "#92 정리 이상" "$OUT"
+    grep -qF "#93 정리 건너뜀 — issue/93-x 에 prod 에 머지되지 않은 커밋이 있음" <<< "$OUT" && [ -d "$AX/93" ] && ok "순 변경 있는 미머지 #93 은 계속 건너뜀" || bad "#93 판단 이상" "$OUT"
+    grep -qF "#94 정리 건너뜀 — 이슈가 닫혀 있지 않음" <<< "$OUT" && git rev-parse --verify --quiet refs/heads/issue/94-x >/dev/null && ok "다시 열린 #94 는 되돌린 이슈여도 정리하지 않음" || bad "#94 판단 이상" "$OUT"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/rr/pass"
+  ) || { bad "#620 시험"; return; }
+  PASS="$(cat "$W/rr/pass")"
+}
+
+bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; }
