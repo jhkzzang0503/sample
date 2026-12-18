@@ -124,6 +124,10 @@ EOF
     git worktree remove "$W/pm/other-wt/41" || exit 1
     check "conflict/ 체크아웃 없음 — 브랜치 삭제 켜고 머지" 0 "소스 브랜치 conflict/41-qa 삭제" "" -- env STUB_HEAD="$csha" STUB_HR=conflict/41-qa STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$csha" --merge
     grep -q -- '--delete-branch' "$STUB_LOG" && ok "conflict/ 머지 — --delete-branch 켬" || bad "conflict/ 머지에 브랜치 삭제 없음" "$(cat "$STUB_LOG")"
+    # (#435) 되돌린 이슈 브랜치의 qa 머지 — 「다음:」 은 이슈 닫기
+    git -C "$W/pm/ax-wt/41" revert -n HEAD && git -C "$W/pm/ax-wt/41" commit -qm "#41 되돌림: 문서" && git -C "$W/pm/ax-wt/41" push -q origin issue/41-demo 2>/dev/null || exit 1
+    local rsha; rsha="$(git -C "$W/pm/ax-wt/41" rev-parse HEAD)"
+    check "(#435) 되돌림 qa 머지 — 다음: 이슈 닫기(not planned) · QAS 안내 없음" 0 'gh issue close 41 --reason "not planned"' "QAS 릴리스는" -- env STUB_HEAD="$rsha" STUB_BASE=qa bash scripts/review.sh approve qa pr:43 --head "$rsha" --merge
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/pm/pass"
   ) || { bad "prod 머지 — 작업 폴더 · 브랜치 남김"; return; }
   PASS="$(cat "$W/pm/pass")"
@@ -144,6 +148,10 @@ t_prodconf() {
   local s54 s55
   branch "$work" conflict/54-qa qa docs/a.md "#54 임시" && branch "$work" conflict/55-qa qa docs/a.md "#55 임시" || { bad "시험 브랜치 준비 실패"; return; }
   s54="$(git -C "$work" rev-parse origin/conflict/54-qa)"; s55="$(git -C "$work" rev-parse origin/conflict/55-qa)"
+  # 되돌림 (#435) — 커밋은 있는데 prod 대비 바뀐 내용 없음
+  local s58
+  branch "$work" issue/58-rv prod docs/a.md "#58 문서" && ( cd "$work" && git revert -n HEAD && git commit -qm "#58 되돌림: 문서" && git push -q origin issue/58-rv 2>/dev/null ) || { bad "시험 브랜치 준비 실패"; return; }
+  s58="$(git -C "$work" rev-parse origin/issue/58-rv)"
   # prod 가 먼저 앞서 나감 — 50 · 53 과 같은 파일의 같은 자리를 다르게 고침
   ( cd "$work" && git checkout -q prod && echo "// prod 먼저" >> docs/a.md && git add -A && git commit -qm "#49 prod 먼저" && git push -q origin prod ) || { bad "prod 앞서가기 실패"; return; }
   cat > "$stub/gh" <<STUBEOF
@@ -164,6 +172,7 @@ case "\$1 \$2" in
         pr qa 54 conflict/54-qa $s54 MERGEABLE
         pr qa 55 conflict/55-qa $s55 MERGEABLE
         pr prod 56 issue/56-w $sd CONFLICTING
+        pr qa 58 issue/58-rv $s58 MERGEABLE
         pr qa 57 conflict/57-qa $sd MERGEABLE "혼입 검사: 통과 (새 내용 1(🟡 확인: docs/b.md) · ⑥ 서명 0건)" ;;
     esac ;;
   "pr diff") exit 0 ;;
@@ -181,6 +190,8 @@ STUBEOF
     grep -qF "3.15-5" <<< "$OUT" && grep -qF "🔴 보류" <<< "$OUT" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
     check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog questions
     check "qa PR — 충돌 예고만(🟡) · 보류 아님" 0 "⚠ prod 충돌 예상" "🔴" -- bash scripts/review.sh brief qa pr:53 --dialog questions
+    check "(#435) 되돌린 qa PR 카드 — 「되돌림 — 승인해도 prod 로 안 감」" 0 "되돌림 — 승인해도 prod 로 안 감" "" -- bash scripts/review.sh brief qa pr:58
+    check "(#435) 되돌림 아닌 qa PR 카드에는 없음" 0 "" "되돌림 —" -- bash scripts/review.sh brief qa pr:53
     check "(#436) qa 임시 PR 끼리 같은 파일 — 순서 충돌 · --remake 안내" 0 "PR #54 이 먼저 머지되면 충돌" "" -- bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions
     grep -qF "PR #55 이 먼저 머지되면 충돌" <<< "$OUT" && grep -qF -- "--remake 로 다시" <<< "$OUT" && ok "(#436) 두 카드 모두 상대 PR · 다시 만들 명령" || bad "(#436) 순서 충돌 표시가 한쪽만" "$OUT"
     check "(#436) GitHub 충돌인 prod PR 카드 — 이슈 브랜치에 prod 머지 안내 · conflict/ 안내 없음" 0 "이슈 브랜치에 origin/prod 머지로" "conflict/ 임시 브랜치로" -- bash scripts/review.sh brief prod pr:56 --dialog questions

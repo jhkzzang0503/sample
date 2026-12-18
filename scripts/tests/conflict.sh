@@ -102,6 +102,18 @@ t_conflict() {
     [ "$rc" = 0 ] && [ ! -d "$IW8" ] && ok "해결 폴더를 치운 뒤에는 정리가 작업 폴더를 지움" || bad "해결 폴더 없는 정리 이상 (종료 $rc)" "$out"
     check "대상이 prod 면 거부 (이슈 브랜치에서 prod 머지)" 1 "대상은 dev · qa" "" -- $CM 3 prod
     check "이슈 브랜치가 없으면 멈춤" 1 "이슈 브랜치가 없습니다" "" -- $CM 99 dev
+    # #435 — 되돌림(prod 대비 바뀐 내용 없음)은 rerere 가 기억한 해결을 적용하지 않음
+    export CONFLICT_DIR="$W/conflict/cw"
+    git checkout -q -b issue/13-r prod && echo "line=r13" > docs/c.md && git commit -qam "#13 r" && git push -q origin issue/13-r:dev-r13 2>/dev/null
+    git checkout -q -b dev13 dev && git merge -q --no-edit -X theirs issue/13-r && echo "line=other13" > docs/c.md && git commit -qam "#1 뒤에 고침" && git push -qf origin dev13:dev 2>/dev/null
+    git checkout -q issue/13-r && git revert -n HEAD && git commit -qm "#13 되돌림: r" && git push -q origin issue/13-r 2>/dev/null
+    # 같은 충돌의 해결을 rerere 에 미리 기록 (옛 해결)
+    git checkout -q -b seed13 issue/13-r && git -c rerere.enabled=true merge -q --no-edit origin/dev >/dev/null 2>&1; echo "line=old" > docs/c.md && git -c rerere.enabled=true commit -qam "seed" && git checkout -q issue/2-a || bad "(#435) 준비 실패"
+    check "(#435) 되돌림 충돌 — rerere 끔 · 직접 풀 파일 (종료 3)" 3 "되돌림(prod 대비 바뀐 내용 없음) — rerere 끄고 머지" "" -- $CM 13 dev
+    grep -qF "docs/c.md" <<< "$(sed -n '/직접 풀 파일:/,/rerere 로 풀린/p' <<< "$OUT")" && grep -q '^<<<<<<< ' "$CONFLICT_DIR/13-dev/docs/c.md" && ok "(#435) 옛 해결이 적용되지 않음 · 충돌 표시 그대로" || bad "(#435) rerere 가 적용됨" "$OUT"
+    echo "line=other13" > "$CONFLICT_DIR/13-dev/docs/c.md"
+    check "(#435) 되돌림 --finish — rerere 목록 없이 push" 0 "push: conflict/13-dev" "" -- $CM 13 dev --finish --no-pr
+    unset CONFLICT_DIR
     # #286 — PR 뒤 GitHub 판정 확인 (가짜 gh · 사전 확인은 깨끗한 브랜치)
     git checkout -q -b issue/12-z prod && echo "z" > docs/z.md && git add -A && git commit -qm "#12 z" && git push -q origin issue/12-z 2>/dev/null
     mkdir -p "$W/conflict/stub"; cat > "$W/conflict/stub/gh" <<'GHEOF'
