@@ -141,6 +141,11 @@ FAKE
     git update-ref -d refs/remotes/origin/prod; git remote set-url origin "$W/handoff/없는-origin.git"
     check "open --new — (회귀 #254) prod 커밋을 못 읽으면 「지침 기준: prod 확인하지 못함」 · 멈추지 않음" 0 "- 지침 기준: prod 확인하지 못함 · 읽을 파일: AGENTS" "" -- first open 5 --new
     git remote set-url origin "$ourl"; git update-ref refs/remotes/origin/prod "$psha"
+    # 원래 레포 폴더가 prod 가 아니면 첫 지시 「지침 기준」에 실제 브랜치 · 경고 (#442 · #277) — prod 면 경고 없음
+    check "open --new — (#442) 원래 레포 폴더가 prod 면 「지침 기준」에 경고 없음" 0 "- 지침 기준: prod $(git rev-parse --short=7 origin/prod) · 읽을 파일" "⚠ 원래 레포 폴더는" -- first open 5 --new
+    git checkout -q issue/7-other
+    check "open --new — (#442) 원래 레포 폴더가 prod 가 아니면 「지침 기준」에 실제 브랜치 · 경고" 0 "⚠ 원래 레포 폴더는 issue/7-other @ $(git rev-parse --short=7 HEAD) — prod 최신이 아니라" "" -- first open 5 --new
+    git checkout -q prod
     touch "$stub/failbody"
     check "GitHub 조회 실패 — (회귀 #208) 멈추지 않고 「확인하지 못함」" 0 "## 이슈 본문 (원문) — 확인하지 못함" "" -- first open 5 --new
     rm -f "$stub/failbody"
