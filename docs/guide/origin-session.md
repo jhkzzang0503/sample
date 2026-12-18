@@ -131,7 +131,7 @@ bash scripts/start.sh open 3                                                   #
 **9. 명령 직전 지침 절 보이기 · 직접 명령 막기 (선택 · #560 · #644)**
 
 - 명령을 실행하려는 순간 그 명령에 맞는 동작을 정하는 장치다. 대응(명령 → 동작)은 `scripts/guide-inject.list`, 판정은 `scripts/guide-inject.sh`(`-h`). 지침 내용은 복사해 두지 않는다.
-- AI 도구의 「명령 실행 직전」 · 「압축 직후」 연결 설정은 **PC 쪽**에 둔다(레포에 도구 고유 설정을 쓰지 않음 · `docs/sample-ops.md` 11.4). 연결은 명령 직전에 `show`, 압축 직후에 `reset` 을 부르고 결과를 도구 모양으로 바꾼다. 출력 첫 줄이 동작 이름이다:
+- AI 도구의 「명령 실행 직전」 · 「압축 직후」 연결 설정은 **PC 쪽**에 둔다 — 작업 폴더로 옮긴 이슈 세션에도 걸리도록 레포 폴더 단위가 아니라 **사용자 단위**로 둔다(레포에 도구 고유 설정을 쓰지 않음 · `docs/sample-ops.md` 11.4). 연결은 명령 직전에 `show`, 압축 직후에 `reset` 을 부르고 결과를 도구 모양으로 바꾼다. 출력 첫 줄이 동작 이름이다:
   - 종료 10 `[show]` — 지침 절을 보이며 명령을 한 번 멈춘다(같은 명령을 다시 실행하면 통과). 한 절은 세션마다 한 번만 보이고(본 기록은 레포 밖) 압축 뒤에는 `reset` 이 지우고 다시 읽을 파일(AGENTS 17)을 알린다.
   - 종료 2 `[block]` — 직접 명령을 막고 대신 쓸 스크립트를 알린다. `gh pr merge` · `gh pr create` · `gh pr review --approve` · `gh release create|upload|delete` 직접 실행, 이슈 세션의 `review.sh approve` · `release.sh`(`--dry-run` 제외) · `issues.sh tool-done|milestone close` · `start.sh new|next` · 이슈 본문 고치기 · `git merge origin/dev|qa` 가 해당한다. 원래 세션의 `review.sh approve` 는 **같은 세션에서 `review.sh brief` 를 돌린 기록**이 없으면 막힌다(세션 단위 · 압축 뒤에도 남음).
   - 종료 11 `[note]` — 막지 않고 한 줄만 알린다(`gh issue close` · `gh issue list` · `issues.sh --yes` · `rebase` · `reset --hard` · `commit --amend` · 원래 레포 폴더의 브랜치 바꾸기 등). 연결이 그 줄을 맥락에 넣는다.
