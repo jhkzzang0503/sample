@@ -299,6 +299,14 @@ read_files() {
   printf '%s' "AGENTS · $(winpath "$MAIN/docs/ai-work-guide.md")(공통) · $(winpath "$g/issue-work.md") · $(winpath "$g/issue-session.md")" \
     " · 필요할 때만: $(winpath "$g/conflict.md")(충돌 안내를 받았을 때) · $(winpath "$g/script-test.md")(스크립트를 고칠 때) · $(winpath "$g/thread.md")(쪼갤 때) · $(winpath "$MAIN/docs/secure-coding.md")(코드를 고칠 때)"
 }
+# guide_base — 첫 지시 「지침 기준」 값. 이슈 세션은 원래 레포 폴더의 지침을 읽으므로, 그 폴더가 prod 최신이 아니면 실제 브랜치 · 커밋과 경고를 붙인다 (#442 · #277)
+guide_base() {
+  local p cur head
+  p="$(git -C "$MAIN" rev-parse --short=7 origin/prod 2>/dev/null)" || { echo "prod 확인하지 못함"; return 0; }
+  cur="$(git -C "$MAIN" branch --show-current 2>/dev/null)"; head="$(git -C "$MAIN" rev-parse --short=7 HEAD 2>/dev/null)"
+  if [ "$cur" = prod ] && [ "$head" = "$p" ]; then echo "prod $p"
+  else echo "prod $p · ⚠ 원래 레포 폴더는 ${cur:-브랜치 없음} @ ${head:-확인하지 못함} — prod 최신이 아니라 읽는 지침이 옛것일 수 있음(일을 시작하기 전에 원래 세션에 알릴 것)"; fi
+}
 # 첫 지시 본문 — 실행 인자로 넘길 첫 지시와 메시지용 재전송 지시문이 같은 내용을 쓴다(#254).
 # first_body <폴더> <이슈 번호> <할 일>
 first_body() {
@@ -307,7 +315,7 @@ first_body() {
   echo "[기억] AI 도구의 기억(메모)은 읽지 않는다 — 이 지시와 읽을 파일만 따른다 (지침 3.16-2)."
   echo "작업 폴더: $dirw (이슈 #$2)"
   echo "먼저 원래 레포 폴더 $inst 의 AGENTS.md 를 읽고 따를 것."
-  echo "- 지침 기준: prod $(git -C "$MAIN" rev-parse --short=7 origin/prod 2>/dev/null || echo '확인하지 못함') · 읽을 파일: $(read_files)"
+  echo "- 지침 기준: $(guide_base) · 읽을 파일: $(read_files)"
   echo "$3"
   prep_handoff "$2" "${B:-issue/$2-…}"   # 본문(ISSUE_BODY)이 이 셸에 남게 먼저
   echo; handoff_block "$2" "${B:-issue/$2-…}"; echo; print_issue_body "$2"; echo
@@ -514,6 +522,7 @@ $CLOSE3" ;;
   echo "#$N 이슈 세션 지시 — $T · 이 파일을 읽고 그대로 따를 것: $(winpath "$PF")"
   [ -z "$BODYNOTE" ] || echo "$BODYNOTE"
   echo "------------------------------------------------------------"
+  echo "확인 (AGENTS 11 · 12): 방금 받은 보고에 🟦 표시를 했는가 · 사람이 정할 것은 말이 아니라 질문 창으로 물었는가"
   echo "보낸 뒤 사람 창에 그대로:"
   echo "### 🟧 [#$N 이슈에게 보냄]"
   echo "$T 지시${NOTE:+ — $NOTE}"
