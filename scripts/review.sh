@@ -762,6 +762,7 @@ if [ "$CMD" = brief ]; then
         fetch_pr_commit "$n" "$sha"
         ! is_revert_head "$head" "$sha" || add_chk "되돌림 — 승인해도 prod 로 안 감"
       fi
+      if [ "$t" = prod ] || [ -n "$PP" ]; then add_chk "🔁 qa · dev 동기화 함께"; fi   # 승인하면 prod 머지 뒤 prod → qa · dev 동기화 PR 까지 머지 (#667)
       [ -n "$chk" ] || chk="없음 — 검사 통과 · 규칙상 확인할 항목 없음"
       # 의견 (규칙)
       if [ "$demo" = true ]; then op="🔴 보류 (시연용)"; cnt_demo=$((cnt_demo+1))
@@ -859,6 +860,43 @@ fi
 # ---- approve · reject · hold ----
 [ "${#NUMS[@]}" -gt 0 ] || die "이슈 번호를 적으세요 — review.sh $CMD <qa|prod> <이슈 번호…>"
 NOW="$(date '+%Y-%m-%d %H:%M')"; WHY="${REASON:+ — 사유: $REASON}"
+# prod 머지 뒤 qa · dev 동기화 (#667) — prod 승인에 포함. 방금 머지한 prod 커밋을 qa · dev 에 PR(head=prod)로 머지해 역사가 꼬이지 않게 한다(충돌 임시 PR 줄이기).
+# 머지는 「합친 결과 트리 == 대상의 현재 트리」(대상에 새로 들어오는 내용 0)일 때만 · 아니면 PR 을 만들지 않고 보고만 · 충돌 · 판정불가면 PR 을 닫고 보고.
+# 동기화가 실패해도 prod 머지는 이미 성공이라 경고만 한다(종료 코드를 바꾸지 않음). 이미 포함돼 있으면 PR 을 만들지 않는다. 브랜치 삭제는 하지 않는다(head 가 prod).
+sync_prod() {   # <prod PR 번호> <이슈 번호>
+  local pn="$1" is="$2" msha t rtree ttree url sn mg now i files
+  msha="$(gh_ pr view "$pn" --json mergeCommit --jq '.mergeCommit.oid' 2>/dev/null)" || msha=""
+  [[ "$msha" =~ ^[0-9a-f]{40}$ ]] || { echo "⚠ qa · dev 동기화: 머지 커밋을 읽지 못해 건너뜀 — 원래 세션에 보고" >&2; return 0; }
+  git fetch --quiet origin prod qa dev 2>/dev/null && git cat-file -e "$msha^{commit}" 2>/dev/null \
+    || { echo "⚠ qa · dev 동기화: origin 을 가져오지 못해 건너뜀 — 원래 세션에 보고" >&2; return 0; }
+  for t in qa dev; do
+    git rev-parse --verify --quiet "origin/$t" >/dev/null || { echo "⚠ 동기화 $t: origin/$t 없음 — 건너뜀" >&2; continue; }
+    if git merge-base --is-ancestor "$msha" "origin/$t" 2>/dev/null; then echo "  동기화 $t: 이미 prod 최신을 포함 — PR 만들지 않음"; continue; fi
+    if ! rtree="$(git merge-tree --write-tree "origin/$t" "$msha" 2>/dev/null)"; then
+      echo "⚠ 동기화 $t: prod 와 합치면 충돌 — PR 만들지 않음 · 원래 세션에 보고" >&2; continue; fi
+    ttree="$(git rev-parse "origin/$t^{tree}")"
+    if [ "$rtree" != "$ttree" ]; then
+      files="$(git diff --name-only "$ttree" "$rtree" 2>/dev/null | head -5 | paste -sd, -)"
+      echo "⚠ 동기화 $t: $t 의 내용이 바뀜(${files:-?}) — 내용 변경 0 이 아니라 PR 만들지 않음 · 원래 세션에 보고" >&2; continue; fi
+    url="$(gh_ pr create --base "$t" --head prod --title "동기화 prod → $t (#${is:-?} prod 머지 뒤)" \
+      --body "prod 머지 뒤 동기화 — 내용 변경 0 (합친 결과 == $t 현재 내용) · prod 커밋 $msha
+연결 이슈: #${is:-?}" 2>/dev/null | tail -1)" || url=""
+    sn="${url##*/}"
+    [[ "$sn" =~ ^[0-9]+$ ]] || { echo "⚠ 동기화 $t: PR 을 만들지 못함 — 원래 세션에 보고" >&2; continue; }
+    mg="" now=""
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      IFS=$'\t' read -r mg now <<<"$(gh_ pr view "$sn" --json mergeable,headRefOid --jq '[.mergeable,.headRefOid]|@tsv' 2>/dev/null)"
+      [ "$mg" = UNKNOWN ] || [ -z "$mg" ] || break; sleep 2
+    done
+    if [ "$mg" != MERGEABLE ] || [ "$now" != "$msha" ]; then
+      gh_ pr close "$sn" --comment "동기화 중단 — GitHub 판정 ${mg:-?} · head ${now:-?} (머지한 prod $msha 와 다르거나 판정불가)" >/dev/null 2>&1 || true
+      echo "⚠ 동기화 $t: PR #$sn 이 머지 가능으로 판정되지 않음(${mg:-?}) 또는 prod 가 그새 바뀜 — 머지하지 않고 PR 닫음 · 원래 세션에 보고" >&2; continue; fi
+    gh_ pr merge "$sn" --merge --match-head-commit "$msha" --subject "Merge PR #$sn → $t (동기화)" --body "연결 이슈: #${is:-?}" >/dev/null 2>"$TMP/sync.err" \
+      || { cat "$TMP/sync.err" >&2; gh_ pr close "$sn" --comment "동기화 머지 실패 — 닫음" >/dev/null 2>&1 || true; echo "⚠ 동기화 $t: PR #$sn 머지 실패 — PR 닫음 · 원래 세션에 보고" >&2; continue; }
+    echo "  동기화 $t: prod → $t PR #$sn 머지 완료 (내용 변경 0)"
+  done
+  return 0
+}
 issof() { local i; i="$(printf '%s' "$1" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
           [ -n "$i" ] || i="$(printf '%s' "$2" | grep -oE '#[0-9]+' | head -1 | tr -d '#')"; printf '%s' "$i"; }
 fail=0
@@ -982,6 +1020,7 @@ for n in "${PRS[@]}"; do
       || echo "주의: #$iss 댓글 실패" >&2
     echo "#${iss:-?} → $base (PR #$n): 머지 완료 → $base$(if [ "${#DEL[@]}" -gt 0 ]; then echo " · 소스 브랜치 $hr 삭제"
       elif [ "$base" = prod ]; then case "$hr" in issue/*) echo " · 이슈 브랜치 · 작업 폴더는 남김 (정리는 배포 완료 처리 — 지침 3.14)" ;; esac; fi)"
+    [ "$base" != prod ] || sync_prod "$n" "$iss"   # qa · dev 동기화 (#667) — 실패해도 prod 머지는 성공 · 경고만
     # 다음 안내 (#292) — 실행하지 않고 보여 주기만 · QAS · PROD 릴리스는 사람이 따로 요청할 때만(지침 0장)
     case "$base" in
       qa) if [ "$REVERT" = 1 ]; then echo "  다음: 되돌림 — prod PR 없음 · 끝 확인 뒤 이슈 닫기(not planned · 지침 3.19): gh issue close ${iss:-<번호>} --reason \"not planned\""
