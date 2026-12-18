@@ -15,6 +15,7 @@
 #   이슈 작업 폴더가 없으면 멈춘다. CONFLICT_DIR 를 주면 그 아래 <번호>-<대상> (시험 · 예외용). 이슈 세션이 자기 폴더 안에서 풀고 --finish 까지 한다(#260 · 지침 3.15-3 · 3.16-3)
 # rerere: 한 번 푼 충돌을 기억한다(git config rerere.enabled true — 이 스크립트가 레포 설정에만 켬 · autoupdate 는 켜지 않음). 재사용된 파일도 확인한 뒤 --finish.
 #   재사용분은 `git -C <작업 폴더> diff -- <파일>` 로 어떻게 풀었는지 본다 · 잘못 풀렸으면 `git rerere forget <파일>` 로 그 기록만 지우고 다시 푼다.
+# 되돌림(이슈 브랜치에 커밋은 있는데 prod 대비 바뀐 내용이 없음 · 지침 3.19)이면 rerere 를 끄고 머지 · 커밋한다 — 옛 해결이 거꾸로 적용되지 않게 (기록도 남기지 않음)
 # 같은 이름의 임시 브랜치나 작업 폴더가 이미 있으면 멈추고 알린다 — 지우거나 덮어쓰지 않는다. Git 2.38 이상 필요.
 # 종료 코드: 0 완료 · 1 사용법 · 입력 오류 · 2 git · 혼입 검사 · push · PR 실패 · 3 충돌 해결 필요
 set -uo pipefail
@@ -65,6 +66,9 @@ else
   DIR="$IWT/.conflict/$TGT"
 fi
 unmerged() { git -C "$DIR" diff --name-only --diff-filter=U; }
+# 되돌림 판정 (#435) — review.sh 에도 같은 두 줄
+REVERT=0; GM=(git -C "$DIR")
+if [ -n "$IB" ] && [ -n "$(git rev-list --no-merges "origin/prod..$IB" 2>/dev/null)" ] && git diff --quiet "origin/prod...$IB" 2>/dev/null; then REVERT=1; GM+=(-c rerere.enabled=false); fi
 
 if [ "$MODE" = abort ]; then
   [ -d "$DIR" ] || die "작업 폴더가 없습니다: $DIR — 취소할 것이 없음"
@@ -115,7 +119,8 @@ if [ "$MODE" = start ]; then
   fi
   git worktree add --quiet --no-track -b "$CB" "$DIR" "$IB" || die "작업 폴더 생성 실패" 2
   echo "임시 브랜치 $CB ← $IB · 작업 폴더 $DIR"
-  mout="$(git -C "$DIR" merge --no-ff --no-edit "origin/$TGT" 2>&1)"; mrc=$?
+  [ "$REVERT" = 0 ] || echo "되돌림(prod 대비 바뀐 내용 없음) — rerere 끄고 머지"
+  mout="$("${GM[@]}" merge --no-ff --no-edit "origin/$TGT" 2>&1)"; mrc=$?
   if [ "$mrc" = 0 ]; then
     echo "origin/$TGT 머지: 충돌 없음 — 바로 마무리합니다"
     MODE=finish
@@ -131,8 +136,8 @@ if [ "$MODE" = start ]; then
     fi
     exit 2
   else
-    remaining="$(git -C "$DIR" rerere remaining 2>/dev/null)"
     all="$(unmerged)"
+    remaining="$all"; [ "$REVERT" = 1 ] || remaining="$(git -C "$DIR" rerere remaining 2>/dev/null)"
     reused="$(comm -23 <(printf '%s\n' "$all" | sort) <(printf '%s\n' "$remaining" | sort))"
     echo "충돌: origin/$TGT 머지에서 충돌이 남았습니다 (작업 폴더 $DIR)"
     echo "직접 풀 파일:"; if [ -n "$remaining" ]; then printf '%s\n' "$remaining" | sed 's/^/  - /'; else echo "  (없음)"; fi
@@ -183,10 +188,10 @@ fi
 reused_list=""
 if git -C "$DIR" rev-parse --verify --quiet MERGE_HEAD >/dev/null; then
   all="$(unmerged)"
-  remaining="$(git -C "$DIR" rerere remaining 2>/dev/null)"
+  remaining="$all"; [ "$REVERT" = 1 ] || remaining="$(git -C "$DIR" rerere remaining 2>/dev/null)"
   reused_list="$(comm -23 <(printf '%s\n' "$all" | sort) <(printf '%s\n' "$remaining" | sort))"
   for f in $all; do git -C "$DIR" add -- "$f" || die "git add 실패: $f" 2; done
-  git -C "$DIR" commit --no-edit >/dev/null 2>&1 || die "머지 커밋을 만들지 못했습니다 — 작업 폴더 $DIR 에서 git status 확인" 2
+  "${GM[@]}" commit --no-edit >/dev/null 2>&1 || die "머지 커밋을 만들지 못했습니다 — 작업 폴더 $DIR 에서 git status 확인" 2
   echo "머지 커밋: $(git -C "$DIR" rev-parse --short HEAD) · 충돌 해결은 이 머지 커밋 안에만"
 fi
 [ -z "$(git -C "$DIR" status --porcelain)" ] || die "작업 폴더에 커밋하지 않은 변경이 있습니다 — 확인 후 다시: $DIR" 2
