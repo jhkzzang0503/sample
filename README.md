@@ -57,6 +57,8 @@ bash scripts/pc-check.sh
 
 gh 로그인 · git 사용자 · 작업 폴더 자리 · JDK 21 · Node 22 · 빌드 캐시 중 **빠진 것만** 출력한다(WSL 은 선택이라 「참고」). 설치 · 로그인은 사람이 한다.
 
+AI 도구 설정의 **명령 직전 훅 연결 · 금지 설정**도 본다(아래 「금지 목록」). 도구 설정 파일 자리는 레포에 없고 PC 의 `<작업 폴더 자리>/local.env` 키 `HOOK_CONFIG_FILE` · `DENY_CONFIG_FILE`(경로)로 받는다 — 키 · 파일이 없으면 「참고: 확인 못 함」(빠진 것으로 세지 않음 · 종료 코드 그대로). 파일 안의 글자만 보고(훅 연결은 `guide-inject` · 금지는 아래 세 가지), 설치 · 수정은 하지 않는다. 설정은 사람이 PC 에서 한다.
+
 작업 폴더 자리는 `WORKTREE_DIR` > `git config ax.worktreeDir` > 기존 이슈 작업 폴더 > 레포 옆 `ax-wt` 순으로 정한다. 한 PC 에서 여러 레포를 쓰면 처음 한 번 `git config ax.worktreeDir <자리>` 로 정한다.
 
 ### push 막기 (pre-push 훅)
@@ -70,12 +72,25 @@ gh 로그인 · git 사용자 · 작업 폴더 자리 · JDK 21 · Node 22 · �
 
 막힌 push 가 정말 필요하면 **사람이** 그 한 번만 `git push --no-verify …` 로 푼다(예: `docs/sample-ops.md` 11.2 시연 준비 동기화). AI 는 이 방법 · 훅 삭제 · `core.hooksPath` 변경을 쓰지 않는다 — 막히면 멈춰 보고한다.
 
+### 금지 목록 (AI 도구 설정에 둘 것)
+
+예외 없이 막을 세 가지다(지침 1장 3 · 4 · 5). 도구 설정의 「금지」 칸에 **어떤 명령 꼴**을 막는지 사람이 PC 에서 적는다 — 도구마다 문법이 달라 레포에는 말로만 둔다. 푸는 것은 사람만 한다(막히면 AI 는 멈춰 보고).
+
+| 번호 | 막을 명령 꼴 |
+|---|---|
+| A5 | `prod` · `qa` · `dev` 로 가는 `git push` (직접 push) |
+| A6 | force push — `git push` 에 `--force` · `--force-with-lease` · `-f` · `+<ref>` |
+| A7 | 태그 삭제 · 이동 — `git tag -d` · `git tag -f` · `git push --delete <태그>` · `git push :refs/tags/<태그>` |
+
+`pc-check.sh` 는 위 `DENY_CONFIG_FILE` 파일에서 줄 안에 `push` + 보호 브랜치 이름(A5) · `push` + `force` · `-f`(A6) · `tag` + `-d` · `-f` · `--delete`(A7) 글자가 있는지만 본다(글자 검사라 모양이 다르면 놓칠 수 있다).
+
 ### 명령 직전 지침 절 보이기 (선택)
 
 AI 도구가 명령을 실행하려는 순간 그 명령에 맞는 동작(지침 절 보이기 · 직접 명령 막기 · 알림)을 정하게 하려면 도구의 「명령 실행 직전」 · 「압축 직후」 연결(훅 등)에서 부른다. 연결 설정은 PC 의 도구 설정에 두고 레포에 넣지 않는다.
 
 - 연결 조각의 입력(인자): `bash scripts/guide-inject.sh show --session <세션 ID> --cmd "<명령 줄>" [--role origin|issue]` · 압축 직후 `reset --session <세션 ID>`. 도구가 주는 JSON 은 연결 조각이 풀어 이 인자로 넘긴다.
 - 출력 · 종료 코드(출력 첫 줄이 동작 이름): 10 `[show]` 절을 보이며 명령을 한 번 멈춤(같은 명령을 다시 실행하면 통과) · 2 `[block]` 명령을 막고 출력을 사유로 보임 · 11 `[note]` 막지 않고 출력 한 줄을 맥락에 넣음 · 0 통과(출력 없음). 스크립트가 실패하거나 알 수 없는 코드면 통과로 본다.
+- 이 연결이 PC 도구 설정에 있는지는 `pc-check.sh` 가 알린다(`HOOK_CONFIG_FILE` 의 파일에 `guide-inject` 호출이 있는지 · 위 「새 PC 점검」).
 - 막힘을 푸는 것은 사람만 한다 — 터미널에서 직접 실행하거나 도구 앱을 시작하는 환경에 `GUIDE_INJECT_OFF=1` 을 둔다.
 
 쓰지 않아도 지침은 그대로 따른다 — 사용법은 `bash scripts/guide-inject.sh -h` · 원래 세션 지침 3.16-9.
