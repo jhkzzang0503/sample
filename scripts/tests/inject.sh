@@ -117,6 +117,8 @@ X
   # 직접 명령 막기 — 어디에 붙어 있어도 조각의 앞머리면 걸린다
   check "gh pr merge — 막고 대신 쓸 것을 알림(2)"      2 "[block] scripts/review.sh approve" "" -- show h2 'gh pr merge 5 --squash' origin
   check "cd … && gh pr merge — 조각으로 나눠 막음"     2 "[block]" "" -- show h2 'cd /x && gh pr merge 5' origin
+  check "느린 길(GNU awk 아님) — 직접 명령은 그대로 막힘(2)"  2 "[block] scripts/review.sh approve" "" -- env GUIDE_INJECT_SLOW=1 bash "$g" show --session h3 --cmd 'cd /x && gh pr merge 5' --role origin
+  check "느린 길 — 목록에 없는 명령은 통과(0)"                  0 "" "[" -- env GUIDE_INJECT_SLOW=1 bash "$g" show --session h3 --cmd 'ls -la | wc -l' --role origin
   check "앞에 NAME=값 — 막음"                          2 "[block]" "" -- show h2 'GH_X=1 gh pr merge 5' issue
   check "\$(gh pr create …) — 막음"                    2 "[block] scripts/pr.sh" "" -- show h2 'echo $(gh pr create --title x)' origin
   check "막기는 같은 명령을 다시 실행해도 막힘"          2 "[block]" "" -- show h2 'gh pr merge 5' origin
