@@ -59,6 +59,17 @@ gh 로그인 · git 사용자 · 작업 폴더 자리 · JDK 21 · Node 22 · �
 
 작업 폴더 자리는 `WORKTREE_DIR` > `git config ax.worktreeDir` > 기존 이슈 작업 폴더 > 레포 옆 `ax-wt` 순으로 정한다. 한 PC 에서 여러 레포를 쓰면 처음 한 번 `git config ax.worktreeDir <자리>` 로 정한다.
 
+### push 막기 (pre-push 훅)
+
+`prod` · `qa` · `dev` 로 가는 push · force push · 원격 태그 삭제 · 태그 이동(지침 1장 3 · 4 · 5)을 git 이 push 직전에 막는다 — AI 도구와 상관없이, 사람이 터미널에서 하는 push 도 같다. 새 이슈 브랜치 · `conflict/` 브랜치 · 새 태그 push 와 보호 아닌 브랜치 삭제는 통과한다. 규칙은 `scripts/gh-lib.sh` 의 `gh_prepush_check` 한 곳이고, 규칙 파일을 못 읽으면 통과한다.
+
+- 이슈 작업 폴더: `start.sh` 가 설치한다(그 폴더만).
+- 원래 레포 폴더: 처음 한 번 `bash scripts/install-hooks.sh` (`pc-check.sh` 가 설치 여부를 알린다). 사람 PC 전역 git 설정은 건드리지 않고, 다른 pre-push 훅이 이미 있으면 덮어쓰지 않는다.
+
+#### push 막기 풀기 (사람만)
+
+막힌 push 가 정말 필요하면 **사람이** 그 한 번만 `git push --no-verify …` 로 푼다(예: `docs/sample-ops.md` 11.2 시연 준비 동기화). AI 는 이 방법 · 훅 삭제 · `core.hooksPath` 변경을 쓰지 않는다 — 막히면 멈춰 보고한다.
+
 ### 명령 직전 지침 절 보이기 (선택)
 
 AI 도구가 명령을 실행하려는 순간 그 명령의 지침 절을 한 번 보여 주게 하려면 도구의 「명령 실행 직전」 · 「압축 직후」 연결(훅 등)에서 `bash scripts/guide-inject.sh show --session <세션 ID> --cmd "<명령 줄>"`(종료 10 이면 출력을 보이고 명령을 한 번 멈춤) · `reset --session <세션 ID>` 를 부르게 한다. 연결 설정은 PC 의 도구 설정에 두고 레포에 넣지 않는다. 쓰지 않아도 지침은 그대로 따른다 — 사용법은 `bash scripts/guide-inject.sh -h` · 원래 세션 지침 3.16-9.

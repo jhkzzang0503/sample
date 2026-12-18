@@ -2,7 +2,7 @@
 # 새 PC 점검 (#471) — 작업 전에 빠진 것만 출력한다. 설치 · 로그인 · 설정은 사람이 한다(아무것도 설치하지 않음).
 #
 #   bash scripts/pc-check.sh
-#   보는 것: gh(설치 · 로그인) · git 사용자 · 작업 폴더 자리 · JDK 21 · Node 22 (tools/ 또는 PC 설치) · WSL(선택 · 「참고」) · 빌드 캐시(Gradle · npm)
+#   보는 것: gh(설치 · 로그인) · git 사용자 · push 막기 훅(원래 레포 폴더) · 작업 폴더 자리 · JDK 21 · Node 22 (tools/ 또는 PC 설치) · WSL(선택 · 「참고」) · 빌드 캐시(Gradle · npm)
 #   빠진 것이 없으면 「빠진 것 없음」 한 줄. WSL 점검 저장 파일이 없으면 wsl-run.sh 가 한 번 점검해 저장한다.
 # 종료 코드: 0 빠진 것 없음(「참고」만 있어도) · 1 빠진 것 있음 · 2 실행 오류
 set -uo pipefail
@@ -32,6 +32,9 @@ fi
 for k in user.name user.email; do
   [ -n "$(git -C "$MAIN" config --get "$k")" ] || miss "git $k — 사람이 직접: git config --global $k \"<값>\""
 done
+
+# push 막기 훅 (#645) — 원래 레포 폴더에 설치돼 있어야 사람이 터미널에서 하는 push 실수도 막힌다
+( . "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_prepush_installed "$MAIN" ) || miss "push 막기(pre-push) 훅 — 설치: bash scripts/install-hooks.sh"
 
 # 작업 폴더 자리 — 아직 없는 것은 정상(start.sh 가 만듦) · 정할 수 없거나 잘못 가리키는 것만
 if BASE="$(. "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_wt_base "$MAIN" 2>&1)"; then

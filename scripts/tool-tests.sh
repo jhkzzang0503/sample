@@ -49,7 +49,8 @@ bundles_for() {
     check-build.sh) echo "judge check" ;;
     check-mix.sh|check-security.sh) echo "check thread" ;;
     conflict-merge.sh) echo "conflict" ;;
-    gh-lib.sh) echo "release brief wiki issues" ;;
+    gh-lib.sh) echo "release brief wiki issues prepush" ;;
+    install-hooks.sh) echo "prepush pccheck" ;;
     issues.sh) echo "issues handoff brief" ;;
     next-tag.sh|release.sh) echo "release" ;;
     pr.sh) echo "brief conflict handoff" ;;
