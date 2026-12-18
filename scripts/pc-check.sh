@@ -2,7 +2,8 @@
 # 새 PC 점검 (#471) — 작업 전에 빠진 것만 출력한다. 설치 · 로그인 · 설정은 사람이 한다(아무것도 설치하지 않음).
 #
 #   bash scripts/pc-check.sh
-#   보는 것: gh(설치 · 로그인) · git 사용자 · push 막기 훅(원래 레포 폴더) · 작업 폴더 자리 · JDK 21 · Node 22 (tools/ 또는 PC 설치) · WSL(선택 · 「참고」) · 빌드 캐시(Gradle · npm)
+#   보는 것: gh(설치 · 로그인) · git 사용자 · push 막기 훅(원래 레포 폴더) · 도구 설정의 명령 직전 훅 연결 · 금지 설정(#680) · 작업 폴더 자리 · JDK 21 · Node 22 (tools/ 또는 PC 설치) · WSL(선택 · 「참고」) · 빌드 캐시(Gradle · npm)
+#   도구 설정 파일 자리는 레포에 박지 않는다 — <작업 폴더 자리>/local.env 의 HOOK_CONFIG_FILE · DENY_CONFIG_FILE(경로) 로 받고, 키 · 파일이 없으면 「참고: 확인 못 함」(빠진 것으로 세지 않음).
 #   빠진 것이 없으면 「빠진 것 없음」 한 줄. WSL 점검 저장 파일이 없으면 wsl-run.sh 가 한 번 점검해 저장한다.
 # 종료 코드: 0 빠진 것 없음(「참고」만 있어도) · 1 빠진 것 있음 · 2 실행 오류
 set -uo pipefail
@@ -45,6 +46,32 @@ if BASE="$(. "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_wt_base "$MAIN" 2>&1)"; then
   fi
 else
   miss "작업 폴더 자리 — ${BASE#ERROR: }"
+fi
+
+# 도구 설정 점검 (#680) — 명령 직전 훅 연결 · 금지 설정. 설정 파일 자리는 PC 의 <작업 폴더 자리>/local.env 키(경로)로 받는다.
+# 파일 안의 글자만 본다(도구 문법은 모름) · 키 · 파일이 없으면 「참고」(빠진 것으로 세지 않음) · 알리기만 한다.
+cfg_file() {   # cfg_file <KEY> — local.env 의 값(경로)을 출력. 없으면 실패
+  local le="${WTB:-}/local.env" line v
+  [ -n "${WTB:-}" ] && [ -f "$le" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in "$1="*) v="${line#*=}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; v="${v#\"}"; v="${v%\"}"; v="${v#\'}"; v="${v%\'}"; [ -n "$v" ] && { printf '%s\n' "${v//\\//}"; return 0; } ;; esac
+  done < "$le"
+  return 1
+}
+cfg_has() { grep -Ei -- "$2" "$1" 2>/dev/null | grep -Eqi -- "$3"; }   # cfg_has <파일> <줄 패턴> <같은 줄의 둘째 패턴>
+WTB=""; [ -n "${BASE:-}" ] && [ "${BASE#ERROR}" = "$BASE" ] && WTB="$BASE"
+if f="$(cfg_file HOOK_CONFIG_FILE)" && [ -f "$f" ]; then
+  grep -qi 'guide-inject' "$f" 2>/dev/null || miss "명령 직전 훅 연결 — 도구 설정($f)에 guide-inject 를 부르는 연결이 없음. 연결은 사람이 도구 설정에 (README 「명령 직전 지침 절 보이기」)"
+else
+  echo "참고: 명령 직전 훅 연결 확인 못 함 — local.env 의 HOOK_CONFIG_FILE 키(도구 설정 파일 경로)가 없거나 파일이 없음(선택)"
+fi
+if f="$(cfg_file DENY_CONFIG_FILE)" && [ -f "$f" ]; then
+  cfg_has "$f" 'push' '(^|[^a-z0-9_/.-])(prod|qa|dev)([^a-z0-9_-]|$)' || miss "금지 설정 A5 — 보호 브랜치(prod · qa · dev)로 push 막기가 도구 설정($f)에 없음 (README 「금지 목록」)"
+  cfg_has "$f" 'push' 'force|(^|[[:space:]"'"'"'(])-f([^a-z0-9]|$)' || miss "금지 설정 A6 — force push 막기가 도구 설정($f)에 없음 (README 「금지 목록」)"
+  cfg_has "$f" 'tag|:refs/tags' 'tag +(-d|-f|--delete|--force)|--delete|:refs/tags' || miss "금지 설정 A7 — 태그 삭제 · 이동 막기가 도구 설정($f)에 없음 (README 「금지 목록」)"
+else
+  echo "참고: 금지 설정 확인 못 함 — local.env 의 DENY_CONFIG_FILE 키(도구 설정 파일 경로)가 없거나 파일이 없음(선택)"
 fi
 
 # JDK 21 · Node 22 — tools/ 먼저(use-tools.sh) · 없으면 PC 설치. PATH 변경은 이 하위 셸에서만
