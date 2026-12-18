@@ -14,7 +14,7 @@
 #   --decided-file <파일> · --removed-file <파일>   긴 글은 파일로 · 다시 실행할 때 안 주면 앞의 내용을 남김 · 「<!--」 · 닫는 키워드 + #번호는 거부
 #   (본문 확인 #381) 이슈 세션을 연 뒤 이슈 본문(댓글 제외)이 바뀌었으면 PR 을 만들지 않고 멈춤 → 다시 읽고 bash scripts/start.sh ack <번호> 후 다시. 기록이 없거나 조회 실패면 경고만 하고 진행
 #   (스크립트 시험) scripts/ 를 바꾼 AI 도구 변경의 prod · qa+prod 는 tool-tests.sh 를 직접 돌려 PR 본문에 「스크립트 시험: <묶음> 통과 N · 실패 M · 새 실패 K (기준 prod <커밋>)」 줄을 쓴다 — 손으로 쓴 결과는 받지 않음(--tests 없음) · 새 실패 0 이 prod 머지 조건 (#334 · 지침 3.18)
-#   (지침 점검) AI 도구 변경의 prod · qa+prod 는 guide-check.sh --diff 의 네 줄 「지침 크기: 전 → 후」 · 「지침 점검: … N건」 · 「핵심 규칙: N개 중 없음 · 읽는 파일 밖 · 목록 변경」 · 「지침 변경: 지운 줄 · 더한 줄 · 파일」 을 PR 본문에 쓴다(큰 변경이면 「변경 크기: 큼 (맞은 기준)」 한 줄이 더 — #696 · 작으면 줄 없음 · 막지 않음) — pr.sh 는 경고만 하고 막지 않음(핵심 규칙은 승인 카드가 PR head 로 다시 돌려 🔴 · #678) · 점검이 안 되면 빼고 진행 (#379)
+#   (지침 점검) AI 도구 변경의 prod · qa+prod 는 guide-check.sh --diff 의 네 줄 「지침 크기: 전 → 후」 · 「지침 점검: … N건」 · 「핵심 규칙: N개 중 없음 · 읽는 파일 밖 · 목록 변경」 · 「지침 변경: 지운 줄 · 더한 줄 · 파일」 을 PR 본문에 쓴다 — pr.sh 는 경고만 하고 막지 않음(핵심 규칙은 승인 카드가 PR head 로 다시 돌려 🔴 · #678) · 점검이 안 되면 빼고 진행 (#379)
 #   대상 qa+prod     AI 도구 변경(지침 3.4-7 · 파일이 모두 AGENTS.md · README.md · docs · scripts — build.sh 제외)만: qa PR · prod PR 을 차례로 올린다.
 #                    일반 이슈에 주면 이유를 출력하고 거부. 승인은 브리핑 카드 한 장 → review.sh approve qa+prod (지침 3.10)
 #   예) bash scripts/pr.sh issue/3-title-limit 3 dev --merge
@@ -222,6 +222,25 @@ else
   SECLINE="보안 검사: 생략 (check-security.sh 없음)"; echo "$SECLINE"
 fi
 
+# ---- 1-3. 핵심 규칙 먼저 멈춤 (#696 · #678) — 지침 · 목록을 건드린 이슈 브랜치만 · 없음 · 읽는 파일 밖이 있으면 PR 을 만들지 않고 종료 1 (카드 · 승인의 재검사는 마지막 확인으로 그대로) ----
+# 분기점 이후 AGENTS.md · README.md · docs · scripts/core-rules.list 를 안 건드렸으면 prod 와 같은 결과라 돌리지 않는다. prod 판 guide-check.sh 로 돌린다(이슈 브랜치가 고친 검사로 피하지 못하게).
+case "$B" in
+  issue/*)
+    R_STAGE="핵심 규칙 검사"
+    CG="$(prod_script guide-check.sh)"; CBASE="${BASE:-origin/prod}"; cmb="$(git merge-base "$CBASE" "origin/$B" 2>/dev/null)" || cmb=""
+    if [ -f "$CG" ] && { [ -z "$cmb" ] || ! git diff --quiet "$cmb" "origin/$B" -- AGENTS.md README.md docs scripts/core-rules.list 2>/dev/null; }; then
+      bash "$CG" core --ref "origin/$B" --against "$CBASE" > "$TMP/core.txt" 2>&1; rc=$?
+      csum="$(grep -m1 '^핵심 규칙: ' "$TMP/core.txt")"
+      if [ "$rc" = 1 ] && [[ "$csum" == "핵심 규칙: 목록 파일 없음"* ]] && [[ "$csum" != *"기준에는 있음"* ]]; then echo "핵심 규칙 검사: 이 레포는 목록(scripts/core-rules.list)이 없어 건너뜀"
+      elif [ "$rc" = 1 ]; then
+        grep -E '^    [A-Za-z0-9]+  |^핵심 규칙: ' "$TMP/core.txt" | grep -v '^    [-+] ' >&2
+        R_WHY="핵심 규칙 검사 실패 — 없음 · 읽는 파일 밖 (위 규칙 번호)"
+        echo "핵심 규칙 검사 실패 — PR 을 만들지 않고 멈춤. 걸린 규칙 번호의 문구를 되살리거나 읽는 파일로 옮기고 다시 (bash scripts/guide-check.sh core --ref origin/$B · 지침 3.10-4)" >&2; exit 1
+      elif [ "$rc" != 0 ]; then sed 's/^/  /' "$TMP/core.txt" >&2; die "핵심 규칙 검사를 실행하지 못했습니다 (종료 코드 $rc)"
+      else echo "핵심 규칙 검사: ${csum:-통과}"; fi
+    fi ;;
+esac
+
 # ---- 2. qa 빌드 확인 — PR 을 초안으로 올린 뒤 GitHub 가 계산한 머지 결과(refs/pull/N/merge)를 빌드 (#56) ----
 # 이슈 브랜치만 빌드하거나 로컬에서 머지해 빌드하면, 서버가 실제로 만드는 머지 결과의 깨짐을 못 본다
 # (#53: 같은 변경이 prod 를 거쳐 다시 들어와 GitHub 머지에서 테스트가 두 번 들어감 — 로컬 git 머지는 멀쩡했음).
@@ -362,21 +381,19 @@ body_merge() {   # body_merge <새 줄 파일> <옛 본문 파일>
       if (index(l, "- 지침 점검:") == 1) return "g"
       if (index(l, "- 핵심 규칙:") == 1) return "c"
       if (index(l, "- 지침 변경:") == 1) return "w"
-      if (index(l, "- 변경 크기:") == 1) return "x"
       return ""
     }
-    function missing(   i, k) { for (i = 1; i <= 9; i++) { k = substr("msbtzgcwx", i, 1); if ((k in new) && !(k in seen)) print new[k] } }
+    function missing(   i, k) { for (i = 1; i <= 8; i++) { k = substr("msbtzgcw", i, 1); if ((k in new) && !(k in seen)) print new[k] } }
     NR == FNR { k = kind($0); new[k] = (k in new) ? new[k] "\n" $0 : $0; next }
     { line[++n] = $0; l = $0; sub(/\r$/, "", l)
       if (index(l, "## ") == 1) { sec = (l == "## 검사 결과"); if (sec) anchor = n }
       k = kind(l); if (k == "") next
       if (sec) anchor = n
       if ((k in new) && (sec || k == "t")) { hit[n] = k; seen[k] = 1 }
-      if (k == "x" && sec && !("x" in new) && ("w" in new)) drop[n] = 1   # 이번에 작아졌으면 옛 「변경 크기」 줄을 지움
     }
     END {
       for (i = 1; i <= n; i++) {
-        if (i in drop) { } else if (i in hit) { k = hit[i]; if (!(k in done)) { print new[k]; done[k] = 1 } } else print line[i]
+        if (i in hit) { k = hit[i]; if (!(k in done)) { print new[k]; done[k] = 1 } } else print line[i]
         if (i == anchor) missing()
       }
       if (!anchor) { print ""; print "## 검사 결과"; missing() }

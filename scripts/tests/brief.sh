@@ -809,10 +809,10 @@ t_prodsync() {
 t_corerules() {
   echo "[brief] 핵심 규칙 (#678) — 규칙 지움 · 읽는 파일 밖 · 본문 줄 조작 · 목록과 지침을 함께 고침"
   mkrepo cr || { bad "핵심 규칙 시험 레포 준비 실패"; return; }
-  local work="$W/cr/work" stub="$W/cr/stub" sa sd sm sb sl sz ss sp
+  local work="$W/cr/work" stub="$W/cr/stub" sa sd sm sb sl sp sx
   mkdir -p "$stub"
   ( cd "$work" && git checkout -q prod && mkdir -p docs/guide \
-      && printf '# 규칙\n\n핵심문구하나 가 있다.\n' > AGENTS.md && printf '# 지침\n\n핵심문구둘 이 있다.\n' > docs/ai-work-guide.md && printf '# pm\n' > docs/pm-guide.md && seq 1 60 > docs/big.md \
+      && printf '# 규칙\n\n핵심문구하나 가 있다.\n' > AGENTS.md && printf '# 지침\n\n핵심문구둘 이 있다.\n' > docs/ai-work-guide.md && printf '# pm\n' > docs/pm-guide.md \
       && printf '# 목록\nC01 :: 규칙 하나 :: AGENTS.md :: 핵심문구하나 :: all\nC02 :: 규칙 둘 :: docs/ai-work-guide.md :: 핵심문구둘 :: all\n' > scripts/core-rules.list \
       && git add -A && git commit -qm "#1 기준" && git push -q origin prod ) || { bad "핵심 규칙 시험 기준 준비 실패"; return; }
   mk() { ( cd "$work" && git checkout -q -b "$1" prod && eval "$2" && git add -A && git commit -qm "$3" && git push -q origin "$1" 2>/dev/null && git checkout -q prod ); }
@@ -822,9 +822,8 @@ t_corerules() {
     && mk issue/83-both "sed -i 's/핵심문구하나/핵심문구셋/' AGENTS.md && sed -i 's/핵심문구하나/핵심문구셋/' scripts/core-rules.list" "#83 목록과 지침을 함께 고침" \
     && mk issue/84-gone "git rm -q scripts/core-rules.list" "#84 목록 지움" \
     && mk issue/85-long "L='가나다라마바사아자차카타파하 매우 긴 핵심 문구를 일부러 길게 적어서 구십 글자를 훨씬 넘기게 만든다 한글이 중간에서 끊기는지 보려는 시험 문장이다 끝'; printf '%s\n' \"\$L\" >> AGENTS.md; printf 'C05 :: 긴 규칙 :: AGENTS.md :: %s :: all\nC06 :: 둘째 :: AGENTS.md :: 핵심문구하나 :: all\nC07 :: 셋째 :: AGENTS.md :: 핵심문구하나 :: all\n' \"\$L\" >> scripts/core-rules.list" "#85 긴 한글 문구" \
-    && mk issue/86-big "sed -i '1,40d' docs/big.md" "#86 지운 줄 40" \
-    && mk issue/87-small "sed -i '1,39d' docs/big.md" "#87 지운 줄 39" \
-    && mk issue/88-app "mkdir -p backend/src/main && echo x > backend/src/main/B.java" "#88 앱만" || { bad "핵심 규칙 시험 브랜치 준비 실패"; return; }
+    && mk issue/88-app "mkdir -p backend/src/main && echo x > backend/src/main/B.java" "#88 앱만" \
+    && mk issue/89-mix "mkdir -p backend/src/main && echo x > backend/src/main/C.java && echo y >> docs/a.md" "#89 앱 + 지침" || { bad "핵심 규칙 시험 브랜치 준비 실패"; return; }
   cat > "$stub/gh" <<'STUBEOF'
 #!/usr/bin/env bash
 case "$1 $2" in
@@ -856,11 +855,10 @@ STUBEOF
   (
     cd "$work" || exit 1
     export PATH="$stub:$PATH" STUB_PRS="$W/cr/prs.txt" STUB_LOG="$W/cr/log"; : > "$STUB_LOG"
-    sa="$(git rev-parse origin/issue/80-ok)"; sd="$(git rev-parse origin/issue/81-del)"; sm="$(git rev-parse origin/issue/82-move)"; sb="$(git rev-parse origin/issue/83-both)"; sl="$(git rev-parse origin/issue/84-gone)"; sg="$(git rev-parse origin/issue/85-long)"
+    sa="$(git rev-parse origin/issue/80-ok)"; sd="$(git rev-parse origin/issue/81-del)"; sm="$(git rev-parse origin/issue/82-move)"; sb="$(git rev-parse origin/issue/83-both)"; sl="$(git rev-parse origin/issue/84-gone)"; sg="$(git rev-parse origin/issue/85-long)"; sp="$(git rev-parse origin/issue/88-app)"; sx="$(git rev-parse origin/issue/89-mix)"
     # prod 가 분기 뒤에 새 규칙 C03 을 들임 (H1) — 위 브랜치들은 그 전에 갈라진 옛 브랜치
     git checkout -q prod && printf '핵심문구셋째 가 있다.\n' >> docs/ai-work-guide.md && printf 'C03 :: 규칙 셋 :: docs/ai-work-guide.md :: 핵심문구셋째 :: all\n' >> scripts/core-rules.list \
       && git commit -qam "#2 prod 에 새 규칙" && git push -q origin prod && git fetch -q origin || exit 1
-    sz="$(git rev-parse origin/issue/86-big)"; ss="$(git rev-parse origin/issue/87-small)"; sp="$(git rev-parse origin/issue/88-app)"
     ln="핵심 규칙: 2개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 0 (기준 prod abcdef123)"
     pr_kv2 issue/80-ok "$sa" "$ln" > "$STUB_PRS"
     check "카드 — (정상 · H1) 지침을 안 건드린 옛 브랜치는 prod 의 새 규칙이 없어도 걸리지 않음 · 본문 줄 규칙 수가 달라도 됨" 0 "🟢 승인 권장" "핵심 규칙" -- bash scripts/review.sh brief qa
@@ -868,15 +866,15 @@ STUBEOF
     check "카드 — (M5) 본문에 핵심 규칙 줄이 없어도 다시 센 값이 맞으면 🔴 아님 (qa 만 올린 PR)" 0 "🟢 승인 권장" "「핵심 규칙:」 줄이 없음" -- bash scripts/review.sh brief qa
     pr_kv2 issue/80-ok "$sa" "핵심 규칙: 2개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 0" > "$STUB_PRS"
     check "카드 — (정상) 본문 줄에 기준 커밋이 없어도 숫자가 맞으면 통과" 0 "🟢 승인 권장" "핵심 규칙" -- bash scripts/review.sh brief qa
-    # 변경 크기 (#696) — 지운 줄 40 이면 🟡 큰 변경 · 39 는 표시 없음 · 승인은 막지 않음 · 본문 줄은 표시용(없어도 다시 셈)
-    pr_kv2 issue/86-big "$sz" "" > "$STUB_PRS"
-    check "카드 — (경계) 지운 줄 40 이면 🟡 큰 변경 · 맞은 기준이 보임" 0 "큰 변경 — diff 직접 확인 (지운 줄 40)" "" -- bash scripts/review.sh brief qa
-    grep -qF "🟡 확인 후" <<< "$OUT" && ! grep -qF "🔴 보류" <<< "$OUT" && ok "카드 — 큰 변경은 🟡 확인 후 (🔴 아님 · 막지 않음)" || bad "큰 변경 카드 판정이 이상함" "$OUT"
-    pr_kv2 issue/87-small "$ss" "" > "$STUB_PRS"
-    check "카드 — (경계) 지운 줄 39 는 표시 없음 · 🟢 승인 권장" 0 "🟢 승인 권장" "큰 변경" -- bash scripts/review.sh brief qa
-    pr_kv2 issue/88-app "$sp" "" > "$STUB_PRS"
-    check "카드 — 앱 PR(도구 파일 0)은 변경 크기를 세지 않음 · 표시 없음" 0 "이슈 #88" "큰 변경" -- bash scripts/review.sh brief qa
-    check "승인 — 큰 변경이어도 승인은 막지 않고 다시 세지도 않음" 0 "혼입 검사 통과" "큰 변경" -- env STUB_HR=issue/86-big STUB_SHA="$sz" bash scripts/review.sh approve qa pr:43 --head "$sz" --merge --dry-run
+    # 건드린 PR 만 · 먼저 멈춤 (#696) — 지침 · 목록을 안 건드린 PR 은 core 를 부르지 않고(본문 줄이 틀려도 안 걸림) · 앱 + 지침이 섞이면 돈다 · pr.sh 는 규칙을 지운 브랜치에서 PR 을 만들지 않는다
+    bl="핵심 규칙: 2개 중 없음 5 · 읽는 파일 밖 5 · 목록 변경 0"
+    pr_kv2 issue/88-app "$sp" "$bl" > "$STUB_PRS"
+    check "카드 — 지침 · 목록을 안 건드린 앱 PR 은 핵심 규칙을 돌리지 않음(틀린 본문 줄도 안 걸림)" 0 "이슈 #88" "핵심 규칙" -- bash scripts/review.sh brief qa
+    pr_kv2 issue/89-mix "$sx" "$bl" > "$STUB_PRS"
+    check "카드 — 앱 + 지침이 섞인 PR 은 핵심 규칙이 돌아 틀린 본문 줄을 잡음" 0 "PR 본문 줄이 기계가 다시 센 값" "" -- bash scripts/review.sh brief qa
+    check "pr.sh — 규칙 문구를 지운 브랜치는 PR 을 만들지 않고 종료 1 · 걸린 규칙 번호" 1 "C01" "[--dry-run] PR:" -- bash scripts/pr.sh issue/81-del 81 qa --dry-run
+    check "pr.sh — 지침을 건드린 정상 브랜치는 핵심 규칙 검사를 돌려 통과" 0 "핵심 규칙 검사: 핵심 규칙: 3개 중 없음 0" "" -- bash scripts/pr.sh issue/80-ok 80 prod --dry-run
+    check "pr.sh — 지침 · 목록을 안 건드린 앱 브랜치는 핵심 규칙 검사를 돌리지 않음" 0 "[--dry-run] PR:" "핵심 규칙 검사" -- bash scripts/pr.sh issue/88-app 88 qa --dry-run
     # 규칙 문구를 지운 브랜치 — 본문 줄을 「없음 0」으로 손봐도 통과하지 못한다
     pr_kv2 issue/81-del "$sd" "$ln" > "$STUB_PRS"
     check "카드 — 규칙 문구를 지우면 🔴 보류 · 번호 · 본문 줄을 손으로 고쳐도 통과 못 함" 0 "핵심 규칙 — 없음 1 · 읽는 파일 밖 0: C01" "" -- bash scripts/review.sh brief qa
