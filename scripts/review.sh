@@ -175,6 +175,13 @@ recheck() {
   RECHECK_WHY="$([ -n "$lastq" ] && echo "최신 검수 $lastq 에 없음" || echo "원격에 QAS- 태그가 없음") — 검수 먼저"
   return 1
 }
+# 되돌림 판정 (#435 · 지침 3.19) — 이슈 브랜치에 커밋은 있는데 prod 대비 바뀐 내용이 없음 (conflict-merge.sh 에도 같은 두 줄)
+# is_revert_head <머리 브랜치> <SHA> — issue/ 는 그 SHA · conflict/<번호>-qa 는 첫 부모(이슈 HEAD) · origin/prod 는 부르기 전에 fetch
+is_revert_head() {
+  local r="$2"
+  case "$1" in issue/*) ;; conflict/*-qa) r="$2^1" ;; *) return 1 ;; esac
+  [ -n "$(git rev-list --no-merges "origin/prod..$r" 2>/dev/null)" ] && git diff --quiet "origin/prod...$r" 2>/dev/null
+}
 fetch_pr_commit() { git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true; }   # <PR> <SHA>
 
 # ---- approve qa+prod (#327 · 지침 3.10) — AI 도구 변경 한 카드 승인: qa 머지 → prod 머지 (각각 이 스크립트의 approve 를 다시 실행) ----
@@ -687,6 +694,10 @@ if [ "$CMD" = brief ]; then
           else [ -z "$tsum" ] || add_chk "$tsum"; add_chk "❌ scripts/ 를 바꿨는데 prod PR 본문의 스크립트 시험이 형식 · 새 실패 0 이 아님${TOOL_TESTS_WHY:+ ($TOOL_TESTS_WHY)} — prod 머지 조건(지침 3.18)"; bad=1; fi
         fi
       fi
+      if [ "$t" = qa ] && [ "$local_ok" = 1 ]; then
+        fetch_pr_commit "$n" "$sha"
+        ! is_revert_head "$head" "$sha" || add_chk "되돌림 — 승인해도 prod 로 안 감"
+      fi
       [ -n "$chk" ] || chk="없음 — 검사 통과 · 규칙상 확인할 항목 없음"
       # 의견 (규칙)
       if [ "$demo" = true ]; then op="🔴 보류 (시연용)"; cnt_demo=$((cnt_demo+1))
@@ -814,7 +825,7 @@ for n in "${PRS[@]}"; do
     echo "#${iss:-?} → $base (PR #$n): 시연용 라벨 PR — 승인 · 머지하지 않음. 정말 반영하려면 사람이 시연용 라벨을 뗀 뒤 다시 브리핑 (지침 3.10)" >&2; fail=1; continue
   fi
   # AI 도구 변경 판정 (#327 · 지침 3.4-7) — 머지 전 PR HEAD 기준(머지 뒤엔 prod 와 차이가 없어짐). 일반 이슈는 TOOLCHG=0 이라 아래 동작이 그대로다
-  TOOLCHG=0
+  TOOLCHG=0; REVERT=0
   if [ "$CMD" = approve ]; then
     case "$hr" in issue/*)
       git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true
@@ -826,6 +837,9 @@ for n in "${PRS[@]}"; do
       fetch_pr_commit "$n" "$sha"; git fetch --quiet origin prod qa 2>/dev/null || true
       p1="$(git rev-parse --verify --quiet "$sha^1")" && temp_pair_ok "$sha" "$p1" && is_tool_only_ref "$p1" origin/prod && TOOLCHG=1 ;;
     esac
+    if [ "$base" = qa ]; then
+      fetch_pr_commit "$n" "$sha"; git fetch --quiet origin prod 2>/dev/null && is_revert_head "$hr" "$sha" && REVERT=1
+    fi
   fi
   # scripts/ 를 바꾼 AI 도구 변경은 바꾼 묶음 시험 통과가 prod 머지 조건 (지침 3.18) — PR 본문의 「스크립트 시험: …」 줄
   src=1; if [ "$TOOLCHG" = 1 ] && [ "$base" = prod ]; then tool_scripts_changed_ref "$sha" origin/prod; src=$?; fi
@@ -905,7 +919,8 @@ for n in "${PRS[@]}"; do
       elif [ "$base" = prod ]; then case "$hr" in issue/*) echo " · 이슈 브랜치 · 작업 폴더는 남김 (정리는 배포 완료 처리 — 지침 3.14)" ;; esac; fi)"
     # 다음 안내 (#292) — 실행하지 않고 보여 주기만 · QAS · PROD 릴리스는 사람이 따로 요청할 때만(지침 0장)
     case "$base" in
-      qa) if [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — QAS 릴리스 없음 · prod PR 은 qa+prod 로 함께 올렸으면 이어서 승인(지침 3.4-7)"
+      qa) if [ "$REVERT" = 1 ]; then echo "  다음: 되돌림 — prod PR 없음 · 끝 확인 뒤 이슈 닫기(not planned · 지침 3.19): gh issue close ${iss:-<번호>} --reason \"not planned\""
+          elif [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — QAS 릴리스 없음 · prod PR 은 qa+prod 로 함께 올렸으면 이어서 승인(지침 3.4-7)"
           else echo "  다음: QAS 릴리스는 「검수 릴리스 만들어줘」 요청 시 (release.sh QAS) · QAS 에 들어간 뒤 이슈 세션에 prod PR 지시: bash scripts/start.sh next ${iss:-<번호>} prod-pr"; fi ;;
       prod) if [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — PROD 릴리스 없음 · 이 이슈의 마지막 PR 이면(지침 3.14-9) 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close → 보고를 받고 완료 조건 체크 → 완료 처리: bash scripts/issues.sh tool-done ${iss:-<번호>} → 이슈 세션 닫기"
           else echo "  다음: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시 (release.sh PROD ${iss:-<번호>}) · 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close → 보고를 받고 완료 조건 체크 → 이슈 세션 닫기 (작업 폴더 · 브랜치는 배포 완료 처리 때 정리 · 지침 3.14-9)"; fi ;;

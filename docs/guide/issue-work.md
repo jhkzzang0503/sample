@@ -1,4 +1,4 @@
-# AI 작업 지침 — 이슈 작업 (3.2 · 3.3 · 3.4)
+# AI 작업 지침 — 이슈 작업 (3.2 · 3.3 · 3.4 · 3.19)
 
 > 절 번호는 나누기 전 그대로다 · 이 파일에 없는 절은 `docs/ai-work-guide.md` 의 목차표에서 찾는다.
 
@@ -47,3 +47,18 @@ bash scripts/pr.sh issue/3-title-limit 3 dev --dry-run                         #
    - **qa · prod PR 을 함께** 올린다: `bash scripts/pr.sh <이슈 브랜치> <번호> qa+prod`. 일반 이슈면 거부한다. prod 확인에서는 「최신 QAS 포함」만 건너뛰고 혼입 · 보안 · 충돌 확인은 그대로 한다.
    - **QAS · PROD 릴리스가 없다.** 승인은 **카드 한 장**(3.10), 완료 처리는 **prod 머지 직후**(3.14-7)이고 마일스톤에 넣지 않는다.
    - **`scripts/` 를 바꿨으면** `pr.sh` 가 바꾼 스크립트를 부르는 시험 묶음을 직접 돌려 PR 본문에 `- 스크립트 시험: <묶음> 통과 N · 실패 M · 새 실패 K (기준 prod <커밋>)` 을 쓴다. 손으로 쓴 결과는 받지 않는다. **새 실패 K = 0 이 prod 머지 조건**이다. 기준에서도 실패하던 것은 허용하되 카드에 보인다(3.18).
+
+### 3.19 되돌림 — dev · qa 에서 이슈 변경 빼기 — 「#<번호> 되돌려」
+
+prod 에 가지 않기로 한 이슈의 변경을 dev · qa 에서 뺀다. **prod 에 들어간 것은 대상이 아니다**(3.9). 아래 1~4 는 그 이슈의 이슈 세션, 5 는 원래 세션이 한다.
+
+1. **기존 이슈 브랜치 · 작업 폴더에서** 그 이슈의 커밋(머지 커밋 제외)을 **최신 것부터 하나씩** 되돌린다. 목록은 `git log --no-merges --format='%h %s' origin/prod..HEAD`.
+   - `git -c rerere.enabled=false revert --no-commit <커밋>` → `git commit -m "#<번호> 되돌림: <그 커밋 요약>"`
+   - rerere 를 끄는 이유: 옛 충돌 해결이 거꾸로 적용될 수 있다. 충돌이 나면 직접 풀고 `git add` 한 뒤 위 `git commit` 을 한다.
+   - 확인: `git diff --stat origin/prod...HEAD` 에 아무것도 없어야 한다. 남으면(prod 를 머지하며 푼 부분 등) 그 부분도 고쳐 `#<번호>` 커밋으로 남긴다. 스크립트는 이 상태(커밋은 있고 바뀐 내용 없음)를 되돌림으로 본다.
+2. push → `bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge`.
+3. 그 이슈가 qa 에 들어가 있으면 `bash scripts/pr.sh <이슈 브랜치> <번호> qa` — 승인 · 머지는 릴리스 담당(3.10 · 카드에 「되돌림 — 승인해도 prod 로 안 감」). 충돌은 3.15 대로(`conflict-merge.sh` 가 되돌림이면 rerere 를 끈다). 이미 열려 있고 머지 전인 그 이슈의 qa PR 만 있으면 새로 머지하지 말고 그 PR 의 취소를 원래 세션에 알린다.
+4. **끝 확인 — 그 이슈가 바꾼 파일만** prod 와 비교한다(qa 에만 있는 다른 이슈 때문에 전체 diff 는 쓰지 않는다). 그 이슈의 줄이 dev · qa 에서 사라졌는지 본다 — 남은 차이가 있으면 누구 것인지 확인한다.
+   - 파일 목록: `git log --no-merges --format= --name-only origin/prod..HEAD | sort -u`
+   - 비교: `git fetch origin` → `git diff origin/prod origin/dev -- <파일…>` · qa 에 넣었던 것이면 `origin/qa` 도
+5. 원래 세션이 이슈를 닫는다 — `gh issue close <번호> --reason "not planned"`. 이슈 브랜치 · 작업 폴더는 **남긴다** — 삭제는 사람이 요청할 때만.
