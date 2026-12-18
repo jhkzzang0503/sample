@@ -4,6 +4,7 @@
 # 설명: review 브리핑 참고 줄 — prod 머지 · PROD 태그 없음 (해당 있을 때만) · 카드의 prod 충돌 표시 · 배경 다듬기
 # 설명: 브리핑의 PR · HEAD에 승인과 머지가 연결되는지 확인
 # 설명: approve --merge 뒤 「다음:」 안내 — qa: QAS 릴리스(요청 시) · next prod-pr / prod: PROD 릴리스(요청 시) · 배포 완료 처리 · next close (#292)
+# 설명: prod 머지 뒤 qa · dev 동기화(#667) — 내용 변경 0 만 머지 · 이미 포함이면 PR 없음 · 내용 변경 · 충돌 판정은 보고만 (실제 git · 가짜 gh)
 # 설명: prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
 # ============================================================ brief
 t_brief() {
@@ -748,4 +749,60 @@ STUBEOF
   PASS="$(cat "$W/rc/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; }
+
+t_prodsync() {
+  echo "[brief] prod 머지 뒤 qa · dev 동기화 (#667) — 내용 변경 0 만 머지 · 이미 포함 · 내용 변경 · 충돌 판정 (실제 git · 가짜 gh)"
+  mkrepo ps || { bad "동기화 시험 레포 준비 실패"; return; }
+  local work="$W/ps/work" M
+  (
+    cd "$work" || exit 1
+    git fetch -q origin; git checkout -q -B dev prod && git push -q origin dev || exit 1
+    for t in qa dev; do   # qa · dev 에는 prod 와 내용이 같은 변경이 다른 커밋으로 먼저 들어가 있음 (실제로 qa · dev 로 따로 머지된 모양)
+      git checkout -q "$t" && echo b > docs/b.md && git add -A && git commit -qm "#5 b ($t)" && git push -q origin "$t" || exit 1
+    done
+    git checkout -q prod && echo b > docs/b.md && git add -A && git commit -qm "#5 b (prod)" && git push -q origin prod || exit 1
+    M="$(git rev-parse HEAD)"; export STUB_M="$M" STUB_LOG="$W/ps/log"
+    export GH_LIB_TEST=1; TMP="$W/ps/tmp"; mkdir -p "$TMP"
+    # shellcheck disable=SC1091
+    eval "$(sed -n '/^sync_prod() {/,/^}/p' "$HERE/review.sh")"
+    gh_() {
+      case "$1 $2" in
+        "pr view") case "$*" in
+            *mergeCommit*) echo "$STUB_M" ;;
+            *mergeable,headRefOid*) printf '%s	%s
+' "${STUB_MG:-MERGEABLE}" "${STUB_NOW:-$STUB_M}" ;; esac ;;
+        "pr create") local b a p=""; for a in "$@"; do [ "$p" = --base ] && b="$a"; p="$a"; done; echo "CREATE $b" >> "$STUB_LOG"
+          [ "$b" = qa ] && echo "https://github.com/test/sample/pull/90" || echo "https://github.com/test/sample/pull/91" ;;
+        "pr merge") [[ " $* " == *" --match-head-commit $STUB_M "* ]] || return 1
+          local b=qa; [ "$3" = 91 ] && b=dev; echo "MERGE $b" >> "$STUB_LOG"   # 실제 GitHub 처럼 대상이 앞으로 감
+          git fetch -q origin "$b" && local c; c="$(git commit-tree "$(git merge-tree --write-tree "origin/$b" "$STUB_M")" -p "origin/$b" -p "$STUB_M" -m sync)"             && git push -q origin "$c:refs/heads/$b" 2>/dev/null ;;
+        "pr close") echo "CLOSE $3" >> "$STUB_LOG" ;;
+        *) return 1 ;;
+      esac
+    }
+    : > "$STUB_LOG"
+    check "내용 변경 0 — qa · dev 동기화 PR 을 만들어 머지 (--match-head-commit 으로 머지한 prod 커밋 고정)" 0 "동기화 dev: prod → dev PR #91 머지 완료" "⚠" -- sync_prod 44 5
+    [ "$(grep -c '^CREATE ' "$STUB_LOG")" = 2 ] && [ "$(grep -c '^MERGE ' "$STUB_LOG")" = 2 ] && ok "PR 2건 생성 · 머지 2건 (qa · dev)" || bad "생성 · 머지 횟수 이상" "$(cat "$STUB_LOG")"
+    git fetch -q origin
+    git checkout -q -b issue/9-next origin/prod && git commit -q --allow-empty -m "#9 다음 이슈"       && [ "$(git merge-base --all HEAD origin/qa | wc -l)" = 1 ] && [ "$(git merge-base --all HEAD origin/dev | wc -l)" = 1 ]       && ok "동기화 뒤 새 이슈 브랜치와 qa · dev 의 공통 조상이 하나" || bad "공통 조상이 여럿" "$(git merge-base --all HEAD origin/qa)"
+    : > "$STUB_LOG"
+    check "이미 prod 최신을 포함 — PR 을 만들지 않음 (경계)" 0 "이미 prod 최신을 포함" "⚠" -- sync_prod 44 5
+    [ ! -s "$STUB_LOG" ] && ok "이미 포함이면 gh 호출 없음" || bad "불필요한 PR 호출" "$(cat "$STUB_LOG")"
+    # 내용 변경 있음 — qa 에 없는 파일이 prod 에서 들어옴
+    git checkout -q prod && echo c > docs/c.md && git add -A && git commit -qm "#6 c" && git push -q origin prod || exit 1
+    export STUB_M="$(git rev-parse HEAD)"; : > "$STUB_LOG"
+    check "qa · dev 내용이 바뀌는 동기화 — PR 도 머지도 하지 않고 보고만 (종료 0 · prod 머지는 성공 유지)" 0 "docs/c.md" "머지 완료" -- sync_prod 44 6
+    [ ! -s "$STUB_LOG" ] && ok "내용 변경이면 PR 을 만들지 않음" || bad "내용이 바뀌는데 PR 호출" "$(cat "$STUB_LOG")"
+    # 충돌 판정 — 내용은 같지만 GitHub 이 충돌로 봄 → 머지하지 않고 PR 닫음
+    git fetch -q origin; for t in qa dev; do git checkout -q -B "$t" "origin/$t" && git merge -q --no-edit origin/prod 2>/dev/null; git push -q origin "$t" 2>/dev/null; done
+    git checkout -q prod && echo d > docs/d.md && git add -A && git commit -qm "#7 d" && git push -q origin prod || exit 1
+    for t in qa dev; do git checkout -q -B "$t" "origin/$t" && echo d > docs/d.md && git add -A && git commit -qm "#7 d ($t)" && git push -q origin "$t" || exit 1; done
+    export STUB_M="$(git rev-parse prod)"; : > "$STUB_LOG"
+    STUB_MG=CONFLICTING check "GitHub 충돌 판정 — 닫음 · 머지 없음" 0 "머지하지 않고 PR 닫음" "머지 완료" -- sync_prod 44 7
+    grep -q '^CLOSE 90' "$STUB_LOG" && ! grep -q '^MERGE ' "$STUB_LOG" && ok "PR 닫음 · 머지 호출 없음" || bad "닫기 · 머지 호출 이상" "$(cat "$STUB_LOG")"
+    echo "$PASS $FAIL" > "$W/ps/cnt"
+  ) || { bad "동기화 시험"; return; }
+  read -r PASS FAIL < "$W/ps/cnt"
+}
+
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; }
