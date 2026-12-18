@@ -14,12 +14,20 @@
 #       본 절 기록을 지우고 다시 읽을 파일 안내(AGENTS 17)를 출력 — 압축 직후에 부른다. 종료 0 (선행 기록 rec: 은 남긴다)
 #   bash scripts/guide-inject.sh check
 #       목록의 줄 모양 · 근거 파일 · 절이 지침에 실제 있는지 점검 — 없는 줄을 출력하고 종료 1 (없으면 0). 연결과 무관한 점검용
+#   bash scripts/guide-inject.sh msg-in  [--session <ID>] [--role origin|issue]
+#   bash scripts/guide-inject.sh msg-out [--session <ID>] [--role origin|issue]
+#       세션 간 메시지를 받았을 때(msg-in · 🟦) · 보낸 직후(msg-out · 🟧) 목록의 @msg-in · @msg-out 줄 안내를 출력하고 종료 11 (#679).
+#       연결이 「세션 간 메시지가 들어올 때만」 · 「메시지를 보낸 뒤」에 부른다 — 사람 입력에는 부르지 않는다(이 스크립트는 입력을 가리지 않음).
+#   bash scripts/guide-inject.sh send-check --role issue (--text-file <파일> | --text "<보내려는 글>")
+#       보내기 전 검사(C3): 글에 @report-shape 의 낱말이 모두 있으면 보고 모양 — 이때 @report-need 의 낱말(「스스로 정한 것」 · 「지우거나 합친 것」 등)이 하나라도 없으면 [block] 종료 2. 「없음」만 적어도 칸 이름이 있으면 통과.
+#   bash scripts/guide-inject.sh ask-check --role origin (--text-file <파일> | --text "<질문 글>")
+#       질문 창 검사(C6): 글에 @ask-block 의 낱말이 모두 있으면(예: 「릴리스」 · 「만들까요」) [block] 종료 2. 하나만 있으면 통과.
 #   --role 을 안 쓰면 이슈 브랜치(issue/…)에서 실행 중이면 issue, 아니면 origin. 줄의 역할(origin · issue · all)이 맞지 않으면 그 줄은 건너뛴다.
 #   본 기록은 레포 밖(GUIDE_INJECT_STATE · 없으면 ~/.local/state/sample-guide-inject)에 세션마다 한 파일로 둔다.
 #   절 길이는 9500자까지 — 넘으면 줄여서 보이고 원문 위치를 붙인다(도구의 넣는 글 한도 10000자).
 # 막기를 푸는 길은 사람뿐이다: 사람이 터미널에서 직접 실행하거나, 도구 앱을 시작하는 환경에 GUIDE_INJECT_OFF=1 을 둔다(이 스크립트가 받은 환경에서만 읽는다 — 명령 줄 앞에 붙인 변수는 무효). AI 가 쓰는 한 번 통과는 없다.
 # 막지 않는다(실패는 통과): 목록 · 지침 파일 · 절 · 본 기록 · 판정이 오류이거나 읽지 못하면 조용히 종료 0 으로 통과한다 (종료 10 은 보여 줄 글을 실제로 만들고 본 기록을 남긴 뒤에만).
-# 종료 코드: show 0 · 2 · 10 · 11 / check 0 · 1 / 그 밖 0 (오류도 0)
+# 종료 코드: show 0 · 2 · 10 · 11 / msg-in · msg-out 0 · 11 / send-check · ask-check 0 · 2 / check 0 · 1 / 그 밖 0 (오류도 0)
 set -u
 HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || exit 0
 ROOT="$(cd "$HERE/.." 2>/dev/null && pwd)" || exit 0
@@ -27,12 +35,14 @@ LIST="${GUIDE_INJECT_LIST:-$HERE/guide-inject.list}"
 MAXC=9500
 
 sub="${1:-}"; [ $# -gt 0 ] && shift
-SESSION="" CMD="" ROLE=""
+SESSION="" CMD="" ROLE="" TEXT="" TEXTFILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --session) SESSION="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
     --cmd)     CMD="${2:-}";     shift; [ $# -gt 0 ] && shift ;;
     --role)    ROLE="${2:-}";    shift; [ $# -gt 0 ] && shift ;;
+    --text)      TEXT="${2:-}";     shift; [ $# -gt 0 ] && shift ;;
+    --text-file) TEXTFILE="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
     *) shift ;;
   esac
 done
@@ -97,6 +107,37 @@ fragments() {   # 명령 줄(표준 입력) → 조각마다 한 줄. 따옴표 
 }
 issue_no() { git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null | sed -n 's|^issue/\([0-9][0-9]*\).*|\1|p'; }
 
+at_line() {   # at_line <@종류> → 쓰는 세션이 맞는 첫 줄의 칸을 A_WORDS · A_ALT · A_WHY 에 담음(없으면 1) — 줄 모양: @종류 :: 역할 :: 낱말(' · ' 로 나눔 · 없으면 -) :: 안내 :: 근거
+  local kind="$1" line rest who r2 r3
+  [ -r "$LIST" ] || return 1
+  A_WORDS="" A_ALT="" A_WHY=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in "$kind :: "*) ;; *) continue ;; esac
+    rest="${line#* :: }"; who="${rest%% :: *}"; r2="${rest#* :: }"
+    [ "$r2" != "$rest" ] || continue
+    [ "$who" = all ] || [ "$who" = "$ROLE" ] || continue
+    A_WORDS="${r2%% :: *}"; r3="${r2#* :: }"
+    [ "$r3" != "$r2" ] || { A_ALT=""; return 0; }
+    A_ALT="${r3%% :: *}"; [ "$r3" = "$A_ALT" ] || A_WHY="${r3#* :: }"
+    [ "$A_WORDS" != "-" ] || A_WORDS=""
+    return 0
+  done < "$LIST"
+  return 1
+}
+words_all() {   # words_all <글> <낱말들> — 낱말(' · ' 로 나눔)이 글에 모두 있으면 0 · 낱말이 비었으면 1
+  local text="$1" words="$2" w n=0
+  [ -n "$words" ] || return 1
+  while IFS= read -r w; do
+    [ -n "$w" ] || continue; n=$((n+1))
+    grep -qF -- "$w" <<< "$text" 2>/dev/null || return 1
+  done <<< "${words// · /$'\n'}"
+  [ "$n" -gt 0 ]
+}
+text_in() {   # 글 가져오기 — --text-file 이 먼저
+  if [ -n "$TEXTFILE" ] && [ -r "$TEXTFILE" ]; then cat "$TEXTFILE" 2>/dev/null; else printf '%s' "$TEXT"; fi
+}
+
 case "$sub" in
   show)
     [ -n "$CMD" ] && [ -r "$LIST" ] || exit 0
@@ -151,6 +192,31 @@ case "$sub" in
     done <<< "$frags"
     [ -n "$note" ] && { echo "$note"; exit 11; }
     exit 0 ;;
+  msg-in|msg-out)
+    [ "${GUIDE_INJECT_OFF:-}" = 1 ] && exit 0
+    role_of
+    at_line "@$sub" && [ -n "$A_ALT" ] || exit 0
+    echo "[note] $A_ALT${A_WHY:+ (근거: $A_WHY)}"
+    exit 11 ;;
+  send-check|ask-check)
+    [ "${GUIDE_INJECT_OFF:-}" = 1 ] && exit 0
+    role_of
+    txt="$(text_in)" || exit 0
+    [ -n "$txt" ] || exit 0
+    if [ "$sub" = send-check ]; then
+      at_line "@report-shape" && words_all "$txt" "$A_WORDS" || exit 0   # 보고 모양이 아니면 통과
+      at_line "@report-need" && [ -n "$A_WORDS" ] || exit 0
+      words_all "$txt" "$A_WORDS" && exit 0
+      missing=""
+      while IFS= read -r w; do [ -n "$w" ] && ! grep -qF -- "$w" <<< "$txt" && missing="$missing 「$w」"; done <<< "${A_WORDS// · /$'\n'}"
+      echo "[block] $A_ALT — 빠진 칸:$missing"
+    else
+      at_line "@ask-block" && words_all "$txt" "$A_WORDS" || exit 0
+      echo "[block] $A_ALT"
+    fi
+    [ -z "$A_WHY" ] || echo "근거: $A_WHY"
+    echo "막힘을 푸는 것은 사람만 한다 — 다른 길로 피하지 않고 글을 고쳐 다시 보낸다."
+    exit 2 ;;
   reset)
     [ -n "$SESSION" ] || exit 0
     if sf="$(state_file)"; then   # 본 절 기록만 지운다 — 선행 기록(rec:)은 남긴다
@@ -175,7 +241,17 @@ case "$sub" in
     [ -r "$LIST" ] || { echo "목록을 읽을 수 없음: $LIST"; exit 1; }
     while IFS= read -r line || [ -n "$line" ]; do
       line="${line%$'\r'}"
-      case "$line" in ''|'#'*|'@'*) continue ;; esac
+      case "$line" in
+        ''|'#'*|'@compact :: '*) continue ;;
+        '@msg-in :: '*|'@msg-out :: '*|'@report-shape :: '*|'@report-need :: '*|'@ask-block :: '*)
+          rest="${line#* :: }"; who="${rest%% :: *}"; r2="${rest#* :: }"; words="${r2%% :: *}"; r3="${r2#* :: }"; alt="${r3%% :: *}"; why=""; [ "$r3" = "$alt" ] || why="${r3#* :: }"
+          case "$who" in all|origin|issue) ;; *) echo "역할 칸 오류: $line"; bad=$((bad+1)) ;; esac
+          case "${line%% :: *}" in @report-*|@ask-block) [ -n "$words" ] && [ "$words" != "-" ] || { echo "낱말 칸 없음: $line"; bad=$((bad+1)); } ;; esac
+          if [ -z "$alt" ] || [ -z "$why" ]; then echo "안내 · 근거 칸 없음: $line"; bad=$((bad+1))
+          elif [ ! -f "$ROOT/${why%% *}" ]; then echo "없는 근거 파일: ${why%% *}  ← $line"; bad=$((bad+1)); fi
+          continue ;;
+        '@'*) continue ;;
+      esac
       pat="${line%% :: *}"; rest="${line#* :: }"; act="${rest%% :: *}"
       if [ "$rest" = "$line" ]; then echo "줄 모양 오류: $line"; bad=$((bad+1)); continue; fi
       case "$act" in
@@ -196,6 +272,6 @@ case "$sub" in
     done < "$LIST"
     [ "$bad" = 0 ] && { echo "목록 점검: 이상 없음"; exit 0; }
     echo "목록 점검: ${bad}건 — 고치기 전까지 그 줄은 지침 없이 통과한다"; exit 1 ;;
-  -h|--help|'') sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help|'') sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) exit 0 ;;
 esac
