@@ -5,6 +5,7 @@
 # 설명: 혼입 검사 ⑥ 서명 줄 — 공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄이면 실패 · 기준에 있던 커밋 · 본문 중간 언급은 통과 · 임시 브랜치 머지 커밋도 봄
 # 설명: 보안 검사 비밀값 — GitHub 토큰 · yml · properties 의 따옴표 없는 값 · 기본값 자리 · 자리표시 · 키 이름만은 통과 (#505)
 # 설명: 보안 검사 남은 빈틈 — 넣었다 지운 값(토큰 · 키 실패 · password 류 확인 · 머지 충돌에서 넣은 값) · 걸린 값만 자리표시 제외 · 검사 파일도 비밀값 검사 · 공백 든 password · 옛 git 이면 커밋별 검사만 건너뜀 (#531)
+# 설명: 보안 검사 키 파일 이력 — 넣었다 지운 .env · pem 실패 · .example · 키 파일 없는 브랜치 · 머지로 들어온 기준 쪽 파일은 통과 · 충돌 해결 중 넣었다 지운 키 파일 실패 · 옛 git 에서도 검사 (#619)
 # 설명: 작업 폴더 commit-msg 훅(서명 줄 거부 · 없는 커밋은 통과 · 원래 레포 폴더는 그대로) · start.sh 요약 끝 닫는 키워드 거부 (#343)
 # ============================================================ check
 t_check() {
@@ -159,10 +160,39 @@ t_secret() {
     && { git merge -q "other-$n" >/dev/null 2>&1; echo "ghp_$body" > m.txt; git add -A && git commit -qm "#$n 머지"; } \
     && echo done > m.txt && git commit -qam "#$n 지움" || bad "머지 시험 준비 실패"
   check "머지에서 넣었다 지운 토큰 → 실패" 1 "[실패] SEC-010 커밋 이력" "$body" -- bash scripts/check-security.sh HEAD --base "other-$n"
+  # 넣었다 지운 키 파일 (#619) — kf <사례 이름> <파일> <종료 코드> <나와야 할 출력>
+  kf() {
+    n=$((n + 1))
+    git checkout -q -b "issue/$n-sec" prod && mkdir -p "$(dirname "$2")" && printf 'x\n' > "$2" && git add -A && git commit -qm "#$n 넣음" \
+      && git rm -q "$2" && git commit -qm "#$n 지움" || { bad "$1 — 시험 브랜치 준비 실패"; return; }
+    check "$1" "$3" "$4" "" -- bash scripts/check-security.sh HEAD --base prod
+    git checkout -q prod
+  }
+  kf "넣었다 지운 .env → 실패"            .env 1 "[실패] SEC-010 커밋 이력에만 남은 키"
+  kf "넣었다 지운 pem → 실패"             keys/a.pem 1 "[실패] SEC-010 커밋 이력에만 남은 키"
+  kf "넣었다 지운 .env.example → 통과"    .env.example 0 "걸린 항목 없음"
+  n=$((n + 1))
+  git checkout -q -b "issue/$n-sec" prod && echo ok > ok.txt && git add -A && git commit -qm "#$n 키 파일 없음" || bad "준비 실패"
+  check "키 파일 없이 바뀐 브랜치 → 통과" 0 "걸린 항목 없음" "" -- bash scripts/check-security.sh HEAD --base prod
+  # 머지로 들어온 기준 쪽 .env 는 통과 · 충돌 해결 중 넣었다 지운 키 파일은 실패
+  n=$((n + 1))
+  git checkout -q -b "issue/$n-sec" prod && echo mine > m.txt && git add -A && git commit -qm "#$n 내 것" \
+    && git checkout -q -b "other-$n" prod && echo theirs > m.txt && echo k > .env && git add -A && git commit -qm "#$n 기준" && git checkout -q "issue/$n-sec" \
+    && { git merge -q "other-$n" >/dev/null 2>&1; echo both > m.txt; git add -A && git commit -qm "#$n 머지"; } || bad "머지 시험 준비 실패"
+  check "머지로 들어온 기준 쪽 .env → 통과" 0 "걸린 항목 없음" "" -- bash scripts/check-security.sh HEAD --base "other-$n"
+  n=$((n + 1))
+  git checkout -q -b "issue/$n-sec" prod && echo mine > m.txt && git add -A && git commit -qm "#$n 내 것" \
+    && git checkout -q -b "other-$n" prod && echo theirs > m.txt && git add -A && git commit -qm "#$n 기준" && git checkout -q "issue/$n-sec" \
+    && { git merge -q "other-$n" >/dev/null 2>&1; echo both > m.txt; echo k > .env; git add -A && git commit -qm "#$n 머지"; } \
+    && git rm -q .env && git commit -qm "#$n 지움" || bad "머지 시험 준비 실패"
+  check "충돌 해결 중 넣었다 지운 .env → 실패" 1 "[실패] SEC-010 커밋 이력에만 남은 키" "" -- bash scripts/check-security.sh HEAD --base "other-$n"
   # 옛 git — remerge 만 거부하는 가짜 git
   local SHIM="$W/sc/shim"; mkdir -p "$SHIM"
   printf '#!/usr/bin/env bash\ncase "$*" in *--diff-merges=remerge*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$SHIM/git"; chmod +x "$SHIM/git"
   PATH="$SHIM:$PATH" check "remerge 를 못 쓰는 git → 멈추지 않고 확인 1건" 0 "커밋별 검사 건너뜀" "" -- bash scripts/check-security.sh HEAD --base "other-$n"
+  n=$((n + 1))
+  git checkout -q -b "issue/$n-sec" prod && echo k > .env && git add -A && git commit -qm "#$n 넣음" && git rm -q .env && git commit -qm "#$n 지움" || bad "준비 실패"
+  PATH="$SHIM:$PATH" check "remerge 를 못 쓰는 git → 키 파일 이력 검사는 계속(머지만 제외)" 1 "[실패] SEC-010 커밋 이력에만 남은 키" "" -- bash scripts/check-security.sh HEAD --base prod
   git checkout -q prod
   unset NO_FETCH
   cd "$HERE" || true

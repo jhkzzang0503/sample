@@ -8,6 +8,7 @@
 #
 # 실패: 비밀값 · 키 파일 · 로그에 비밀값 · printStackTrace → 머지하지 않는다
 #   비밀값(SEC-010)은 커밋마다 추가된 줄도 본다 — 넣었다 지운 값은 토큰 · 키 형식이면 실패, password 류면 확인
+#   키 파일(SEC-010)도 커밋마다 추가된 파일 이름을 본다 — 넣었다 지운 키 파일은 실패
 # 확인: 사람이 보고 판단해 PR 본문에 적는다 (실패 아님)
 # 비밀값으로 잡힌 줄은 내용을 출력하지 않는다 (파일:줄만).
 # 브랜치는 origin 기준으로 본다 (시작할 때 git fetch). NO_FETCH=1 이면 fetch 생략.
@@ -20,7 +21,7 @@ die()  { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   die "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용"
 fi
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" BASE="origin/prod"
 while [ $# -gt 0 ]; do
@@ -177,11 +178,21 @@ if [ -n "$HIST_SKIP" ]; then
   NCHK=$((NCHK + 1)); note_scc SEC-010
   printf '  ? [확인] SEC-010 커밋별 검사 건너뜀 — git 2.36 이상 필요 (지금 %s) · 넣었다 지운 비밀값은 직접 확인 — 1건\n' "$HIST_SKIP"
 fi
-# SEC-010 키 · 비밀 파일 추가
-KEYF="$(printf '%s\n' "$NEWFILES" | grep -E '(^|/)(\.env(\.[a-z]+)?|id_rsa[^/]*|[^/]*\.(pem|key|p12|pfx|jks|keystore))$' | grep -vE '\.example$' || true)"
+# SEC-010 키 · 비밀 파일 추가 — 최종 diff 뿐 아니라 커밋마다 추가된 파일 이름도 본다 (넣었다 지운 키 파일 · #619)
+#   머지 커밋은 remerge 로 손으로 푼 부분만 · git 2.36 미만은 머지 커밋만 빼고 본다 (파일 이름 검사는 remerge 없이도 됨)
+KEYRE='(^|/)(\.env(\.[a-z]+)?|id_rsa[^/]*|[^/]*\.(pem|key|p12|pfx|jks|keystore))$'
+KEYF="$(printf '%s\n' "$NEWFILES" | grep -E "$KEYRE" | grep -vE '\.example$' || true)"
+if [ -n "$HIST_SKIP" ]; then KEYLOG=(--no-merges); else KEYLOG=(--diff-merges=remerge); fi
+KEYH="$(git -c core.quotePath=false log --diff-filter=A --name-only --no-color --no-ext-diff "${KEYLOG[@]}" --format= "$BASE..$REF" \
+  | grep -E "$KEYRE" | grep -vE '\.example$' | sort -u || true)"
+if [ -n "$KEYH" ] && [ -n "$KEYF" ]; then KEYH="$(printf '%s\n' "$KEYH" | grep -vxFf <(printf '%s\n' "$KEYF") || true)"; fi
 if [ -n "$KEYF" ]; then
   n="$(printf '%s\n' "$KEYF" | wc -l | tr -d ' ')"; NFAIL=$((NFAIL + n))
   printf '  ✗ [실패] SEC-010 키 · 비밀 파일 추가 — %s건\n' "$n"; printf '%s\n' "$KEYF" | sed 's/^/      /'
+fi
+if [ -n "$KEYH" ]; then
+  n="$(printf '%s\n' "$KEYH" | wc -l | tr -d ' ')"; NFAIL=$((NFAIL + n))
+  printf '  ✗ [실패] SEC-010 커밋 이력에만 남은 키 · 비밀 파일 (값을 바꾸고 새 브랜치로) — %s건\n' "$n"; printf '%s\n' "$KEYH" | sed 's/^/      /'
 fi
 # SEC-021 로그에 비밀값
 scan 실패 SEC-021 "로그에 비밀번호 · 토큰" '\.(java|kt|ts|tsx|js)$' "" \
