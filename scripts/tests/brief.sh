@@ -609,6 +609,56 @@ STUBEOF
   PASS="$(cat "$d/pass")"
 }
 
+# DB 변경 표시 · 선행 이슈 경고 (#637) — 패턴은 origin/prod 의 scripts/db-patterns.conf · 가짜 gh · 실제 git
+t_dbpre() {
+  echo "[brief] qa 카드 — DB 변경 표시 (패턴 파일) · 선행 이슈 경고 (#637)"
+  mkrepo dbp || { bad "DB 시험 레포 준비 실패"; return; }
+  local d="$W/dbp" work="$W/dbp/work" stub="$W/dbp/stub" sha81 sha82 sha83
+  mkdir -p "$stub"
+  ( cd "$work" || exit 1
+    git checkout -q -b issue/81-ent prod && printf '@Entity\nclass E {}\n' > backend/src/main/java/E.java && git add -A && git commit -qm "#81 엔티티" && git push -q origin issue/81-ent
+    git checkout -q -b issue/82-doc prod && echo x >> docs/a.md && git add -A && git commit -qm "#82 문서" && git push -q origin issue/82-doc
+    git checkout -q -b issue/83-foo prod && echo x > docs/data.foo && git add -A && git commit -qm "#83 foo" && git push -q origin issue/83-foo
+    git checkout -q prod ) || { bad "DB 시험 브랜치 준비 실패"; return; }
+  sha81="$(git -C "$work" rev-parse origin/issue/81-ent)"; sha82="$(git -C "$work" rev-parse origin/issue/82-doc)"; sha83="$(git -C "$work" rev-parse origin/issue/83-foo)"
+  cat > "$stub/gh" <<STUBEOF
+#!/usr/bin/env bash
+pr() { printf '@@@@PR qa %s\ntitle=#%s 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=%s\n' "\$1" "\$1" "\$2" "\$3" "\$1" "\$4"; }
+case "\$1 \$2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api graphql")
+    case "\$*" in
+      *issueOrPullRequest*) printf '@@@@ISS 82\nititle=문서\n@@\n## 목적\n문서\n선행: #7\n' ;;
+      *pullRequests*) case "\$STUB_ONLY" in 81) pr 81 issue/81-ent $sha81 backend/src/main/java/E.java ;; 82) pr 82 issue/82-doc $sha82 docs/a.md ;; 83) pr 83 issue/83-foo $sha83 docs/data.foo ;; esac ;;
+    esac ;;
+  "pr diff") : ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+  chmod +x "$stub/gh"
+  (
+    cd "$work" || exit 1
+    git config url."$d/origin.git".insteadOf https://github.com/test/sample.git
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    check "DB — (예외) 패턴 설정이 없으면 판정하지 않고 알림" 0 "DB 변경 판정 안 함(설정 없음)" "⚠ DB 변경:" -- env STUB_ONLY=81 bash scripts/review.sh brief qa
+    git checkout -q prod && cp "$HERE/db-patterns.conf" scripts/db-patterns.conf && git add scripts/db-patterns.conf && git commit -qm "패턴" && git push -q origin prod 2>/dev/null || exit 1
+    check "DB — (정상) 엔티티(@Entity) 파일이 바뀐 PR 에 🟡 DB 변경 줄 · 설정 없음 알림은 없음" 0 "⚠ DB 변경: backend/src/main/java/E.java" "판정 안 함" -- env STUB_ONLY=81 bash scripts/review.sh brief qa
+    grep -qF '🟡 확인 후' <<< "$OUT" && ok "DB — 의견이 🟡 확인 후" || bad "DB — 의견이 🟡 이 아님" "$OUT"
+    check "DB — (경계) DB 파일이 안 바뀐 PR 에는 DB 변경 줄이 없음" 0 "📄 문서" "⚠ DB 변경:" -- env STUB_ONLY=82 bash scripts/review.sh brief qa
+    check "DB — (경계) 패턴 밖 경로(.foo)는 아직 판정 안 됨" 0 "📄 문서" "⚠ DB 변경:" -- env STUB_ONLY=83 bash scripts/review.sh brief qa
+    printf '경로 \\.foo$\n' >> scripts/db-patterns.conf && git commit -qam "패턴 .foo" && git push -q origin prod 2>/dev/null || exit 1
+    check "DB — (정상) 패턴 파일만 바꾸면(스크립트 그대로) 다른 경로도 판정" 0 "⚠ DB 변경: docs/data.foo" "" -- env STUB_ONLY=83 bash scripts/review.sh brief qa
+    check "선행 — (정상) 본문 「선행: #7」 인데 qa 에 #7 이 없으면 경고" 0 "⚠ 선행 #7 이 qa 에 아직 없음" "" -- env STUB_ONLY=82 bash scripts/review.sh brief qa
+    git checkout -q qa && git commit -q --allow-empty -m "#7 선행 변경" && git push -q origin qa 2>/dev/null || exit 1
+    check "선행 — (경계) 선행 이슈가 이미 qa 에 있으면 경고 없음" 0 "문서" "선행 #7" -- env STUB_ONLY=82 bash scripts/review.sh brief qa
+    check "선행 — (경계) 본문에 「선행:」 줄이 없으면 경고 없음" 0 "제목" "선행 #" -- env STUB_ONLY=81 bash scripts/review.sh brief qa
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
+  ) || { bad "DB 변경 · 선행 경고"; return; }
+  PASS="$(cat "$d/pass")"
+}
+
 # 승인 직전 재확인 (#502) — 검토 보고서의 재현 사례 · 지금 정상 경로 (실제 git · 가짜 gh)
 t_recheck() {
   echo "[brief] 승인 직전 재확인 (#502)"
@@ -689,4 +739,4 @@ STUBEOF
   PASS="$(cat "$W/rc/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; }
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; }

@@ -390,6 +390,17 @@ if [ "$CMD" = brief ]; then
     git fetch --quiet origin "refs/tags/$LASTQ:refs/tags/$LASTQ" 2>/dev/null || true
   fi
   wait
+  # DB · 스키마 변경 판정 패턴 (#637) — origin/prod 판 scripts/db-patterns.conf (브랜치가 패턴을 바꿔 자기 DB 변경을 숨기지 못하게) · 규칙이 없으면 DBP_N=0
+  DBP_PATH=() DBP_CONT_P=() DBP_CONT_C=(); DBP_N=0
+  if conf="$(git show origin/prod:scripts/db-patterns.conf 2>/dev/null)"; then
+    while IFS= read -r l; do
+      l="${l%$'\r'}"
+      case "$l" in
+        "경로 "*) DBP_PATH+=("${l#경로 }"); DBP_N=$((DBP_N+1)) ;;
+        "내용 "*" :: "*) DBP_CONT_P+=("$(x="${l#내용 }"; printf '%s' "${x%% :: *}")"); DBP_CONT_C+=("$(x="${l#내용 }"; printf '%s' "${x#* :: }")"); DBP_N=$((DBP_N+1)) ;;
+      esac
+    done <<<"$conf"
+  fi
   # 충돌 임시 PR (#496) — 같은 이슈의 conflict/<번호>-qa PR 도 temp_pair_ok 를 통과하면 qa 쪽이 된다 (TEMPP[qa PR]=1)
   # AI 도구 변경 짝 (#327 · 지침 3.10) — 같은 이슈 브랜치의 qa PR · prod PR 이 하나씩 열려 있고 두 PR 의 파일이 모두 AI 도구 파일이면 카드 한 장(qa + prod)으로 묶는다.
   # PAIRQ[qa PR]=prod PR · PAIRP[prod PR]=qa PR. 한쪽 대상만 보는 브리핑 · 일반 이슈는 비어 있어 아래 동작이 그대로다.
@@ -654,6 +665,32 @@ if [ "$CMD" = brief ]; then
       fi
       [ "$f_lib" = 1 ] && { add_chk "⚠ 라이브러리 변경"; warn=1; }
       [ "$f_yml" = 1 ] && { add_chk "⚠ 설정 변경"; warn=1; }
+      # DB · 스키마 변경 (#637) — 패턴은 scripts/db-patterns.conf · 설정이 없으면 판정하지 않고 알림
+      if [ "$DBP_N" = 0 ]; then add_chk "DB 변경 판정 안 함(설정 없음)"
+      else
+        dbf=""
+        while IFS= read -r f; do
+          [ -n "$f" ] || continue; hit=0
+          for re in "${DBP_PATH[@]+"${DBP_PATH[@]}"}"; do [[ "$f" =~ $re ]] && { hit=1; break; }; done
+          if [ "$hit" = 0 ]; then
+            for i in "${!DBP_CONT_P[@]}"; do
+              [[ "$f" =~ ${DBP_CONT_P[$i]} ]] || continue
+              git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true
+              git show "$sha:$f" 2>/dev/null | grep -qE -- "${DBP_CONT_C[$i]}" && { hit=1; break; }
+            done
+          fi
+          [ "$hit" = 0 ] || dbf="$dbf${dbf:+, }$f"
+        done <<<"$files"
+        [ -z "$dbf" ] || { add_chk "⚠ DB 변경: $dbf — 스키마 · 데이터 영향 확인"; warn=1; }
+      fi
+      # 선행 이슈 (#637) — 이슈 본문 「선행: #n」 이 이 대상(origin/<대상>)에 아직 없으면 알림 (막지 않음)
+      if [ -n "$iss" ] && [ -e "$TMP/iss-$iss.txt" ]; then
+        pre="$(sed -n '/^@@$/,$p' "$TMP/iss-$iss.txt" | tr -d '\r' | grep -m1 -E '^[[:space:]]*선행[[:space:]]*:' | grep -oE '#[0-9]+' | tr -d '#' | sort -un | grep -vx "$iss" | paste -sd' ' -)"
+        for m in $pre; do
+          if ! git rev-parse --verify --quiet "origin/$t" >/dev/null; then add_chk "❔ 선행 #$m 반영 확인 못 함 (origin/$t 없음)"; warn=1
+          elif [ -z "$(git log --no-merges -1 --format=%h -E --grep="^#$m( |\$)" "origin/$t" 2>/dev/null)" ]; then add_chk "⚠ 선행 #$m 이 $t 에 아직 없음 — 먼저 반영돼야 하는지 확인"; warn=1; fi
+        done
+      fi
       if [ "$f_be" = 1 ]; then
         ep="$(cat "$TMP/diff-$n" 2>/dev/null | grep -E '^\+.*@(Get|Post|Put|Delete|Patch)Mapping' | grep -oE '"[^"]*"' | tr -d '"' | paste -sd, -)"
         [ -z "$ep" ] || { add_chk "⚠ 새 API 주소: $ep — 외부 공개해도 되는지"; warn=1; }
