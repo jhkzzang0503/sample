@@ -18,6 +18,9 @@
 #                         · rework(재작업) · close(prod 머지 뒤 마무리 · 세션 닫기)
 #                   작업지시서가 없거나 4장 제목을 못 찾으면 바꾸지 않고 멈춤 · 같은 단계를 두 번 하면 같은 결과
 #                   --note 가 있으면 메시지 첫 줄과 4장 첫 줄에 「원래 세션 확인(오늘): <범위>」를 만들어 넣음 — 사람에게 물었으면 --by human (「· 사람 확인 · 질문 창」) · 기본 origin (#382)
+#                   --msg-only        보낼 메시지(구분선 안의 줄)만 출력 — 손으로 자르지 않게 (#668 · 지시 파일 · 4장 · 댓글은 그대로 갱신 · 경고는 stderr)
+#                   --note-file <파일>  --note 를 파일로 받음(--note 와 같이 못 씀). 공백을 줄여 400자 이하면 --note 와 같고, 넘으면 파일의 첫 비어 있지 않은 줄(요약 · 400자 이하여야 함)만
+#                                     메시지 · 4장에 넣고 전문은 이슈 댓글 「원래 세션 결정」에 남김 (#668)
 #   bash scripts/start.sh ack <번호>    이슈 본문을 다시 읽었음을 기록 — 지금 본문을 출력하고 그 해시를 기준으로 삼는다 (#381 · pr.sh 가 본문 바뀜으로 멈췄을 때)
 #                   본문 해시는 start · open --new 때 첫 지시에 넣은 본문으로, next 는 기록이 없을 때만 남긴다(바뀌었으면 기준은 그대로 두고 메시지에 안내).
 #                   기록 위치: <git 공용 폴더>/issue-body/<번호> (git 에 올라가지 않음)
@@ -46,9 +49,9 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; }
 
-N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY=""
+N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY="" MSGONLY=0 NOTEFILE="" LONGNOTE=""
 ARGS=() PASS_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -59,6 +62,8 @@ while [ $# -gt 0 ]; do
     --no-open|--auto) die "$1 은 없앤 옵션입니다 — 스크립트는 창 · AI 도구를 열지 않고 첫 지시만 출력합니다 (지침 3.16)" ;;
     --dry-run) DRY=1; shift ;;
     --note) [ $# -ge 2 ] || die "--note 뒤에 결정 내용을 적으세요"; NOTE="$2"; shift 2 ;;
+    --msg-only) MSGONLY=1; shift ;;
+    --note-file) [ $# -ge 2 ] || die "--note-file 뒤에 파일을 적으세요"; NOTEFILE="$2"; shift 2 ;;
     --by) [ $# -ge 2 ] || die "--by 뒤에 human · origin 중 하나를 적으세요"; BY="$2"; shift 2 ;;
     --title) [ $# -ge 2 ] || die "--title 뒤에 제목을 적으세요"; TITLE="$2"; shift 2 ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODY="$2"; shift 2 ;;
@@ -78,13 +83,26 @@ case "$N" in
 esac
 [ -z "$FROM" ] || [[ "$FROM" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] || die "--from 은 원래 세션 ID(영문 · 숫자 · . _ : - · 4~128자)만: $FROM"
 MODE=start
-[ "$N" = next ] || [ -z "$NOTE$BY" ] || die "--note · --by 는 next 에만 씁니다"
+[ "$N" = next ] || [ -z "$NOTE$BY$NOTEFILE" ] || die "--note · --note-file · --by 는 next 에만 씁니다"
+[ "$N" = next ] || [ "$MSGONLY" = 0 ] || die "--msg-only 는 next 에만 씁니다"
 case "$BY" in ""|human|origin) ;; *) die "--by 는 human · origin 중 하나: $BY" ;; esac
 if [ "$N" = next ]; then
   [[ "$SLUG" =~ ^[0-9]+$ ]] || die "next 뒤에 이슈 번호를 적으세요: ${SLUG:-없음}"
   case "$STEP" in plan-ok|dev|prod-pr|rework|close) ;; "") die "next <번호> <단계> — 단계: plan-ok · dev · prod-pr · rework · close" ;; *) die "모르는 단계: $STEP (plan-ok · dev · prod-pr · rework · close)" ;; esac
+  if [ -n "$NOTEFILE" ]; then
+    [ -z "$NOTE" ] || die "--note 와 --note-file 은 같이 쓰지 않습니다"
+    [ -s "$NOTEFILE" ] || die "--note-file 이 없거나 비어 있습니다: $NOTEFILE"
+    LONGNOTE="$(tr -d '\r' < "$NOTEFILE")"
+    NOTE="$(printf '%s' "$LONGNOTE" | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//')"
+    if [ "${#NOTE}" -le 400 ]; then LONGNOTE=""   # 짧으면 --note 와 같다
+    else
+      NOTE="$(printf '%s\n' "$LONGNOTE" | tr '\t' ' ' | sed 's/  */ /g; s/^ //; s/ $//' | awk 'NF { print; exit }')"
+      [ "${#NOTE}" -le 400 ] || die "--note-file 이 400자를 넘고 첫 줄 요약도 400자를 넘습니다(첫 줄 ${#NOTE}자) — 첫 줄을 짧은 요약으로 쓰세요"
+      NOTE="$NOTE (전문은 이슈 #$SLUG 댓글 「원래 세션 결정」)"
+    fi
+  fi
   NOTE="$(printf '%s' "$NOTE" | tr '\r\n\t' '   ' | sed 's/  */ /g; s/^ //; s/ $//')"
-  [ "${#NOTE}" -le 400 ] || die "--note 는 400자 이하로 (지금 ${#NOTE}자)"
+  [ "${#NOTE}" -le 400 ] || [ -n "$LONGNOTE" ] || die "--note 는 400자 이하로 (지금 ${#NOTE}자) — 긴 글은 --note-file <파일> (첫 줄 요약 + 전문은 이슈 댓글)"
   [ -z "$BY" ] || [ -n "$NOTE" ] || die "--by 는 --note 와 함께 씁니다"
   MODE=next; N="$SLUG"
 elif [ "$BATCH" = 1 ]; then
@@ -497,7 +515,7 @@ $CLOSE3" ;;
       if ($0 ~ /^## 3\. 현재 상태/) { skip = 1; next }
       if ($0 ~ /^## 4\. 다음 할 일/) { print; print ENVIRON["S4"]; print ""; skip = 1; next } }
     !skip { print }' "$HF" > "$TMPHF" && [ -s "$TMPHF" ] && mv -f "$TMPHF" "$HF" || { rm -f "$TMPHF"; die "작업지시서를 바꾸지 못했습니다: $(winpath "$HF")"; }
-  echo "작업지시서 4장 갱신: $(winpath "$HF") (단계 $STEP)"
+  [ "$MSGONLY" = 1 ] || echo "작업지시서 4장 갱신: $(winpath "$HF") (단계 $STEP)"
   # 본문 기록 (#381) — 기록이 없으면 남기고, 바뀌었으면 기준을 덮지 않는다(이슈 세션이 읽었다는 확인은 ack 로만)
   BODYNOTE=""
   if gh_ready && cur="$(body_fetch "$N")" && [ -n "$cur" ]; then
@@ -507,10 +525,10 @@ $CLOSE3" ;;
     fi
   fi
   if [ -n "$NOTE" ]; then
-    if gh_ready && gh_ issue comment "$N" --body "원래 세션 결정 ($(date +%F) · $STEP): $NOTE" >/dev/null 2>&1; then echo "이슈 #$N 댓글 남김 (원래 세션 결정 · $STEP)"
+    if gh_ready && gh_ issue comment "$N" --body "원래 세션 결정 ($(date +%F) · $STEP): ${LONGNOTE:+$'\n\n'}${LONGNOTE:-$NOTE}" >/dev/null 2>&1; then [ "$MSGONLY" = 1 ] || echo "이슈 #$N 댓글 남김 (원래 세션 결정 · $STEP)"
     else echo "주의: 이슈 #$N 댓글을 남기지 못했습니다 — 4장 갱신 · 메시지는 그대로 진행합니다. 결정은 직접 이슈 댓글로 남기세요" >&2; fi
   fi
-  echo
+  [ "$MSGONLY" = 1 ] || echo
   PF="$WTBASE/prompt-$N.txt"
   {
   [ -z "$CONFIRM" ] || echo "$CONFIRM"
@@ -522,6 +540,12 @@ $CLOSE3" ;;
   echo "## 4. 다음 할 일"; printf '%s\n' "$S4"; echo
   echo "공통: 커밋 · PR 에 서명 줄(공동 작성자 · 생성 도구 표시) · AI 제품명 · 개인 이름을 넣지 않는다(AGENTS 8). 보고는 한 일 · 확인한 것(명령과 결과) · 못 한 것 · 사람이 할 일(「원래 세션의 지시 대기」) · 스스로 정한 것 · 지우거나 합친 것(전 · 후 문장)으로 나눠 쓰고, 확인하지 않은 것을 확인했다고 쓰지 않는다(AGENTS 9). 가짜 저장소 시험만 돌리고 「완료」라고 보고하지 않는다 — 실제 레포에서 돌릴 수 있는 확인이면 그 명령의 출력을 보고에 붙인다(지침 3.18). qa · prod 승인 · 머지와 QAS · PROD 릴리스는 하지 않는다."
   } > "$PF" && [ -s "$PF" ] || die "지시 파일을 저장하지 못했습니다: $(winpath "$PF")"
+  if [ "$MSGONLY" = 1 ]; then   # 보낼 메시지만 (#668)
+    [ -z "$CONFIRM" ] || echo "$CONFIRM"
+    echo "#$N 이슈 세션 지시 — $T · 이 파일을 읽고 그대로 따를 것: $(winpath "$PF")"
+    [ -z "$BODYNOTE" ] || echo "$BODYNOTE"
+    exit 0
+  fi
   echo "이슈 세션 지시 파일 (원문 · 정본): $(winpath "$PF")"
   echo "이슈 세션에 보낼 메시지 (#$N · $T — 아래 짧은 지시를 그대로 세션 간 메시지로 · 이 스크립트는 보내지 않음):"
   echo "------------------------------------------------------------"

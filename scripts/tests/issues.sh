@@ -445,4 +445,80 @@ t_rerun() {
   PASS="$(cat "$W/rr/pass")"
 }
 
-bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; }
+# 완료 조건 체크 (#668 · 지침 9장) — issues.sh check (가짜 gh)
+t_check() {
+  echo "[issues] 완료 조건 체크 check (#668) — 고른 조건만 · 근거 댓글 · 잘못된 번호는 바꾸지 않음"
+  mkrepo ck || { bad "check 시험 레포 준비 실패"; return; }
+  local work="$W/ck/work" stub="$W/ck/stub" now today
+  mkissues_stub "$stub"
+  now="$(date +%s)"; today="$(TZ=Asia/Seoul date +%Y-%m-%d)"
+  row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
+  { row 80 open dev1 dev2 "$now" "$today" "" "체크 시험"; } > "$stub/issues.tsv"
+  printf '## 목적\n\n- [ ] 목적 안의 체크박스는 세지 않음\n\n## 완료 조건\n- [ ] 정상 : 가\n- [x] 예외 : 나\n- [ ] 경계 : 다\n- [ ] 정상 : 라\n\n## 확인 방법\n- [ ] 절 밖 체크박스도 세지 않음\n' > "$stub/body-80.md"
+  cp "$stub/body-80.md" "$W/ck/body0.md"
+  (
+    cd "$work" || exit 1
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    I="bash scripts/issues.sh"; R="env STUB_PERM=write STUB_ME=dev2"
+    check "check — 근거 없으면 거부" 1 "--evidence 는 필수" "" -- $R $I check 80 1
+    check "check — (예외) 없는 조건 번호는 바꾸지 않고 알림" 1 "없는 조건 번호: 9" "" -- $R $I check 80 1 9 --evidence "PR" --yes
+    check "check — (예외) 이미 체크된 조건은 바꾸지 않고 알림" 1 "이미 체크된 조건: 2" "" -- $R $I check 80 2 --evidence "PR" --yes
+    [ ! -s "$stub/log" ] && cmp -s "$W/ck/body0.md" "$stub/body-80.md" && ok "잘못된 번호 — 본문 · 댓글 그대로" || bad "잘못된 번호인데 바뀜" "$(cat "$stub/log")"
+    check "check — 미리보기(종료 4) · 바뀌지 않음" 4 "체크 1. 정상 : 가" "" -- $R $I check 80 1 3 --evidence "PR #1" --unchecked "4: 아직 시험 못 함"
+    [ ! -s "$stub/log" ] && cmp -s "$W/ck/body0.md" "$stub/body-80.md" && ok "미리보기 — GitHub 을 바꾸지 않음" || bad "미리보기인데 바뀜" "$(cat "$stub/log")"
+    check "check --yes — 고른 조건만 체크 · 근거 · 미체크 이유 댓글" 0 "완료 조건 2개 체크" "" -- $R $I check 80 1 3 --evidence "PR #1 · 시험 통과" --unchecked "4: 아직 시험 못 함" --yes
+    grep -qxF -- '- [x] 정상 : 가' "$stub/body-80.md" && grep -qxF -- '- [x] 경계 : 다' "$stub/body-80.md" && grep -qxF -- '- [ ] 정상 : 라' "$stub/body-80.md" && grep -qxF -- '- [ ] 목적 안의 체크박스는 세지 않음' "$stub/body-80.md" && grep -qxF -- '- [ ] 절 밖 체크박스도 세지 않음' "$stub/body-80.md" && ok "본문 — 1 · 3 만 체크 · 4 와 절 밖은 그대로" || bad "본문이 다름" "$(cat "$stub/body-80.md")"
+    [ "$(grep -c '^COMMENT 80 ' "$stub/log")" = 1 ] && grep -qF "$today 완료 조건 체크" "$stub/log" && grep -qF "근거: PR #1 · 시험 통과" "$stub/log" && grep -qF "아직 시험 못 함" "$stub/log" && ok "댓글 한 건 — 날짜 · 근거 · 미체크 이유" || bad "댓글이 다름" "$(cat "$stub/log")"
+    : > "$stub/log"
+    check "check all — 남은 것 전부 체크" 0 "완료 조건 1개 체크" "" -- $R $I check 80 all --evidence "후속 PR" --yes
+    grep -qxF -- '- [x] 정상 : 라' "$stub/body-80.md" && ok "all — 아직 안 한 4 만 체크" || bad "all 결과" "$(cat "$stub/body-80.md")"
+    check "check all — 더 체크할 것이 없으면 알리고 0" 0 "체크할 조건 없음" "" -- $R $I check 80 all --evidence "x" --yes
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/ck/pass"
+  ) || { bad "check 시험"; return; }
+  PASS="$(cat "$W/ck/pass")"
+}
+
+# AI 도구 변경 마무리 한 번에 (#668) — issues.sh finish (실제 git · 가짜 gh)
+t_finish() {
+  echo "[issues] finish (#668) — 완료 처리 · 정리 · 빈 작업 폴더 지움 · 세션이 폴더를 잡으면 정리만 건너뜀"
+  mkrepo fn || { bad "finish 시험 레포 준비 실패"; return; }
+  local work="$W/fn/work" stub="$W/fn/stub" now today AX="$W/fn/ax-wt"
+  mkissues_stub "$stub"
+  sed -i 's/case "\$body" in "운영 반영 완료 · 배포-"\*) echo Y/case "$body" in "운영 반영 완료 · 배포-"*|"운영 반영 완료 · AI 도구 변경"*) echo Y/' "$stub/gh"
+  now="$(date +%s)"; today="$(TZ=Asia/Seoul date +%Y-%m-%d)"
+  row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
+  { row 90 open dev1 dev2 "$now" "$today" "" "도구 문서"; row 91 open dev1 dev2 "$now" "$today" "" "세션이 잡은 도구 문서"; row 92 open dev1 dev2 "$now" "$today" "" "남은 파일이 있는 도구 문서"; } > "$stub/issues.tsv"
+  (
+    cd "$work" || exit 1
+    git checkout -q prod
+    for n in 90 91 92; do echo "d$n" >> docs/a.md; git commit -qam "#$n 도구 문서"; done
+    git push -q origin prod 2>/dev/null || exit 1
+    git worktree add -q -b issue/90-doc "$AX/90" prod || exit 1
+    git worktree add -q -b issue/91-doc "$AX/91" prod || exit 1
+    echo x > "$AX/handoff-90.md"
+    echo dirty > "$AX/91/dirty.txt"   # 세션이 폴더를 잡고 있는 것과 같은 효과 — 미커밋 변경이 있어 정리를 건너뜀
+    mkdir -p "$AX/92"; echo keep > "$AX/92/note.txt"
+    printf 'issue/90-doc\t%s\nissue/91-doc\t%s\n' "$(git rev-parse prod)" "$(git rev-parse prod)" > "$stub/refs.tsv"
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
+    check "finish — 릴리스 담당이 아니면 거부(종료 3)" 3 "릴리스 담당만" "" -- env STUB_PERM=write STUB_ME=dev1 $I finish 90 --yes
+    check "finish — --yes 없으면 미리보기(종료 4) · 빈 폴더 지움 안내" 4 "비어 있는 작업 폴더" "" -- $R $I finish 90
+    [ ! -s "$stub/log" ] && [ -d "$AX/90" ] && ok "미리보기 — 아무것도 바꾸지 않음" || bad "미리보기인데 바뀜" "$(cat "$stub/log")"
+    check "finish --yes — 완료 처리 · 정리" 0 "#90 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod " "" -- $R $I finish 90 --yes
+    grep -q '^COMMENT 90 운영 반영 완료 · AI 도구 변경' "$stub/log" && grep -q '^PATCH 90 .*"state":"closed"' "$stub/log" && [ ! -e "$AX/90" ] && [ ! -e "$AX/handoff-90.md" ] && ok "코멘트 · 닫기 · 작업 폴더 · 작업지시서 정리 · 폴더 없음" || bad "finish 결과가 다름" "$OUT"
+    check "finish — 세션이 폴더를 잡고 있어(미커밋 변경) 정리가 건너뛰어져도 완료 처리는 끝나고 알림" 0 "정리 건너뜀" "" -- $R $I finish 91 --yes
+    grep -qF "작업 폴더가 비어 있지 않아 지우지 않음" <<< "$OUT" && grep -qF "finish 91 --yes" <<< "$OUT" && [ -d "$AX/91" ] && grep -qx 91 "$(git rev-parse --path-format=absolute --git-common-dir)/cleanup-pending" && ok "건너뜀 — 폴더 그대로 · 다시 실행 안내 · 기록 남김" || bad "건너뜀 처리가 다름" "$OUT"
+    check "finish — 비어 있지 않은 작업 폴더는 지우지 않고 알림만" 0 "비어 있지 않아 지우지 않음" "" -- $R $I finish 92 --yes
+    [ -f "$AX/92/note.txt" ] && ok "남은 파일 그대로" || bad "파일이 지워짐"
+    rm -f "$AX/92/note.txt"
+    : > "$stub/log"
+    check "finish 다시 — 완료 코멘트가 있으면 코멘트 없이 정리 + 빈 폴더 지움" 0 "빈 작업 폴더 지움" "" -- $R $I finish 92 --yes
+    [ ! -e "$AX/92" ] && ! grep -q '^COMMENT' "$stub/log" && ok "빈 폴더만 지움 · 코멘트를 또 남기지 않음" || bad "다시 실행 결과" "$OUT"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/fn/pass"
+  ) || { bad "finish 시험"; return; }
+  PASS="$(cat "$W/fn/pass")"
+}
+
+bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; }
