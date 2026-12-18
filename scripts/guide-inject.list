@@ -1,15 +1,40 @@
-# 명령 → 지침 절 목록 (#560) — scripts/guide-inject.sh 가 읽는다. 지침 내용은 여기 복사하지 않고 파일 · 절 번호만 가리킨다.
-# 한 줄 = 명령 패턴 :: 지침 파일 :: 절 :: 쓰는 세션   (구분은 「 :: 」 · # 로 시작하는 줄 · 빈 줄은 건너뜀)
-#   명령 패턴 = 실행하려는 명령 줄에서 찾는 확장 정규식 — 위에서부터 처음 맞는 줄 하나만 쓴다
+# 명령 → 동작 목록 (#560 · #644) — scripts/guide-inject.sh 가 읽는다. 지침 내용은 여기 복사하지 않고 파일 · 절 번호만 가리킨다.
+# 줄 모양 둘 (구분은 「 :: 」 · # 로 시작하는 줄 · 빈 줄은 건너뜀):
+#   ① 절 보이기(show · #560)  명령 패턴 :: 지침 파일 :: 절 :: 쓰는 세션
+#   ② 동작 줄(#644)           명령 패턴 :: 동작 :: 쓰는 세션 :: 대신 쓸 안내 한 줄 :: 근거(「파일 절 설명」 — 첫 낱말이 레포의 파일)
+#      동작 = block(항상 막음 · 종료 2) · need:<기록>(같은 세션에 그 기록이 없으면 막음) · note(막지 않고 한 줄 · 종료 11) · pass(여기서 통과)
+#             · record:<기록>(그 기록을 남기고 다음 줄을 계속 봄 — 한 번 남기면 압축 뒤에도 유지)
+#   명령 패턴 = 명령 한 조각(&& ; | 줄바꿈으로 나눈 것)의 앞머리에서 찾는 확장 정규식 — 앞에 bash · sh · 경로가 붙어도 된다 · 따옴표 · heredoc 안 글은 보지 않는다
+#   조각마다 위에서부터 처음 맞는 줄 하나를 쓴다(쓰는 세션이 맞지 않는 줄은 건너뜀) — 역할이 갈리는 줄은 같은 패턴을 줄마다 둔다
 #   절 = 「3.10」 처럼 ### 절 번호 · 「3.16-1」 처럼 그 절 안의 **1. …** 항목
 #   쓰는 세션 = origin(원래 세션만) · all(모두) — 이슈 세션에는 origin 줄이 나오지 않는다
 #   「@compact」 줄 = 압축 뒤 다시 읽을 파일 안내(AGENTS 17) — 파일 자리의 <번호> 는 이슈 브랜치 번호로 바뀐다
 scripts/start\.sh +next :: docs/guide/origin-session.md :: 3.16-3 :: origin
 scripts/start\.sh :: docs/guide/origin-session.md :: 3.16-1 :: origin
-scripts/review\.sh +(brief|approve) :: docs/guide/release.md :: 3.10 :: origin
+scripts/review\.sh +approve :: block :: issue :: 이슈 세션은 승인하지 않는다 — 원래 세션에 보고한다 :: docs/ai-work-guide.md 1장 11
+scripts/review\.sh +approve :: need:brief :: origin :: 같은 세션에서 bash scripts/review.sh brief --dialog 로 브리핑을 띄우고 릴리스 담당이 고른 PR 만 승인한다 :: docs/guide/release.md 3.10
+scripts/review\.sh +brief :: record:brief :: origin
+scripts/review\.sh +brief :: docs/guide/release.md :: 3.10 :: origin
 scripts/release\.sh +QAS :: docs/guide/release.md :: 3.5 :: origin
 scripts/release\.sh +PROD :: docs/guide/release.md :: 3.7 :: origin
 scripts/issues\.sh +(tool-done|milestone +close) :: docs/guide/issue-admin.md :: 3.14 :: origin
 scripts/conflict-merge\.sh :: docs/guide/conflict.md :: 3.15 :: all
+scripts/release\.sh +.*--dry-run :: pass :: issue
+scripts/release\.sh +(QAS|PROD) :: block :: issue :: 이슈 세션은 릴리스하지 않는다 — 원래 세션에 보고한다 :: docs/guide/issue-session.md 3.16-3 하지 않는 일
+scripts/issues\.sh +(tool-done|milestone +close) :: block :: issue :: 완료 처리는 원래 세션이 한다 — 보고만 한다 :: docs/guide/issue-session.md 3.16-3 하지 않는 일
+scripts/start\.sh +(new|next) :: block :: issue :: 이슈를 열거나 단계를 지시하는 것은 원래 세션이다 :: docs/guide/issue-session.md 3.16-3 하지 않는 일
+gh +pr +merge :: block :: all :: qa · prod 는 bash scripts/review.sh approve <qa|prod> pr:<PR 번호> --head <SHA> --merge (릴리스 담당이 고른 것만) · dev 는 bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge :: docs/ai-work-guide.md 1장 11
+gh +api +.*pulls/[0-9]+/merge :: block :: all :: qa · prod 는 bash scripts/review.sh approve … --merge · dev 는 bash scripts/pr.sh <이슈 브랜치> <번호> dev --merge :: docs/ai-work-guide.md 1장 11
+gh +pr +create :: block :: all :: bash scripts/pr.sh <이슈 브랜치> <번호> <dev|qa|prod> (PR 본문 · 검사는 pr.sh 가 한다) :: docs/guide/issue-work.md 3.3
+gh +pr +review +.*--approve :: block :: all :: 승인은 bash scripts/review.sh approve … 로만 :: docs/ai-work-guide.md 1장 11
+gh +release +(create|upload|delete) :: block :: all :: 릴리스는 따로 요청받았을 때만 bash scripts/release.sh QAS 또는 PROD <번호…> 로 :: docs/ai-work-guide.md 0장
+git +(-C +[^ ]+ +)?merge +.*origin/(dev|qa)\b :: block :: issue :: 이슈 브랜치에 dev · qa 를 머지하지 않는다 — 충돌은 bash scripts/conflict-merge.sh <번호> <dev|qa> :: docs/ai-work-guide.md 1장 2
+gh +issue +edit +.*--body :: block :: issue :: 이슈 본문은 고치지 않는다 — 원래 세션에 알린다(범위 변경은 issues.sh scope) :: docs/ai-work-guide.md 9장
+gh +issue +edit +.*--body :: note :: origin :: 본문 범위 변경은 bash scripts/issues.sh scope 로 한다(체크 표시만 바꾸는 것은 예외) :: docs/ai-work-guide.md 9장
+gh +issue +close :: note :: origin :: 닫기는 완료 처리(issues.sh milestone close · tool-done)로 한다 — 되돌림 · 합치기는 예외 :: docs/guide/issue-admin.md 3.14
+gh +issue +list :: note :: all :: 이슈 조회는 손으로 치지 않고 bash scripts/issues.sh list 로 :: docs/guide/issue-admin.md 3.11
+scripts/issues\.sh +.*--yes :: note :: all :: --yes 는 같은 명령의 미리보기를 본 뒤에만 :: docs/guide/issue-admin.md 3.11
+git +(-C +[^ ]+ +)?(rebase|reset +--hard)|git +(-C +[^ ]+ +)?commit +.*--amend :: note :: all :: push 된 커밋이면 금지(히스토리 재작성) :: docs/ai-work-guide.md 1장 4
+git +(-C +[^ ]+ +)?(switch|checkout) +[^- ] :: note :: origin :: 원래 레포 폴더에서는 브랜치를 바꾸지 않는다 — 작업은 이슈 작업 폴더에서 :: docs/guide/origin-session.md 3.16-1
 @compact :: origin :: docs/ai-work-guide.md docs/guide/origin-session.md docs/guide/release.md docs/guide/issue-admin.md
 @compact :: issue :: first-<번호>.txt · prompt-<번호>.txt 와 거기 적힌 「읽을 파일」

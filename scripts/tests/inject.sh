@@ -1,7 +1,7 @@
 # 시험 묶음 inject — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh inject 로
 # shellcheck shell=bash
 # 묶음순서: 120
-# 설명: guide-inject.sh — 명령 직전 지침 절 보이기 (한 번만 · 압축 뒤 다시 · 이슈 세션 제외 · 깨진 목록 · 지침은 막지 않고 통과 · #560)
+# 설명: guide-inject.sh — 명령 직전 지침 절 보이기 (#560) · 직접 명령 막기 · 알림 · 조각 앞머리 판정 · 승인 선행 기록 · 끄기 (#644)
 # ============================================================ inject — guide-inject.sh (#560)
 t_inject() {
   echo "[inject] 명령 직전 지침 절 — 처음 한 번 · 다시 보임 · 역할 · 깨져도 통과"
@@ -85,4 +85,71 @@ X
   check "check — 없는 파일 · 절을 알림(종료 1)"      1  "없는 절: docs/guide/none.md 3.1" "" -- bash "$g" check
 }
 
-bundle_inject() { t_inject; }
+# ============================================================ inject2 — 막기 · 알림 · 조각 판정 (#644)
+t_inject2() {
+  echo "[inject] 직접 명령 막기 · 알림 · 조각 앞머리 판정 · 승인 선행 · 끄기"
+  local r="$W/inject2" g
+  mkdir -p "$r/scripts" "$r/docs/guide" "$W/inject2-state"
+  cp "$HERE/guide-inject.sh" "$r/scripts/guide-inject.sh"; g="$r/scripts/guide-inject.sh"
+  git init -q "$r"; git -C "$r" checkout -q -b prod 2>/dev/null; git -C "$r" commit -q --allow-empty -m 초기
+  printf '### 3.10 브리핑\n\n브리핑 본문\n' > "$r/docs/guide/rel.md"
+  printf '# 근거\n' > "$r/docs/g.md"
+  cat > "$r/scripts/guide-inject.list" <<'X'
+scripts/review\.sh +approve :: block :: issue :: 이슈 세션은 승인 못 함 :: docs/g.md 1장
+scripts/review\.sh +approve :: need:brief :: origin :: 먼저 브리핑 :: docs/g.md 3.10
+scripts/review\.sh +brief :: record:brief :: origin
+scripts/review\.sh +brief :: docs/guide/rel.md :: 3.10 :: origin
+scripts/release\.sh +.*--dry-run :: pass :: issue
+scripts/release\.sh +QAS :: block :: issue :: 이슈 세션은 릴리스 못 함 :: docs/g.md 3.16
+gh +pr +merge :: block :: all :: scripts/review.sh approve 로 :: docs/g.md 1장 11
+gh +pr +create :: block :: all :: scripts/pr.sh 로 :: docs/g.md 3.3
+gh +issue +list :: note :: all :: scripts/issues.sh list 로 :: docs/g.md 3.11
+scripts/start\.sh :: docs/guide/rel.md :: 3.10 :: all
+X
+  export GUIDE_INJECT_STATE="$W/inject2-state"
+  show() { bash "$g" show --session "$1" --cmd "$2" ${3:+--role "$3"}; }
+
+  # 오탐 — 글자만 있고 명령이 아닌 것은 걸리지 않는다 (#560 실제 사용 오탐 재현)
+  check "heredoc 안의 스크립트 · gh 이름 — 통과"      0 "" "[" -- show h1 $'cat <<\'EOF\'\nscripts/start.sh gh pr merge 5\nEOF\nls' origin
+  check "따옴표 안의 글 — 통과"                       0 "" "[" -- show h1 'gh issue comment 5 --body "gh pr merge 와 scripts/start.sh 설명"' origin
+  check "인자로 쓴 이름 — 통과"                       0 "" "[" -- show h1 'git commit -m x && grep -n gh-pr-merge docs' origin
+  check "bash scripts/… 조각 — 스크립트 안 gh 는 안 봄" 0 "" "[" -- show h1 'bash scripts/pr.sh issue/1-x 1 dev --merge' issue
+  # 직접 명령 막기 — 어디에 붙어 있어도 조각의 앞머리면 걸린다
+  check "gh pr merge — 막고 대신 쓸 것을 알림(2)"      2 "[block] scripts/review.sh approve" "" -- show h2 'gh pr merge 5 --squash' origin
+  check "cd … && gh pr merge — 조각으로 나눠 막음"     2 "[block]" "" -- show h2 'cd /x && gh pr merge 5' origin
+  check "앞에 NAME=값 — 막음"                          2 "[block]" "" -- show h2 'GH_X=1 gh pr merge 5' issue
+  check "\$(gh pr create …) — 막음"                    2 "[block] scripts/pr.sh" "" -- show h2 'echo $(gh pr create --title x)' origin
+  check "막기는 같은 명령을 다시 실행해도 막힘"          2 "[block]" "" -- show h2 'gh pr merge 5' origin
+  # 역할
+  check "이슈 세션 release.sh QAS — 막음"              2 "[block] 이슈 세션은 릴리스" "" -- show h3 'bash scripts/release.sh QAS' issue
+  check "이슈 세션 release.sh --dry-run — 통과"         0 "" "[" -- show h3 'bash scripts/release.sh QAS --dry-run' issue
+  # 승인 선행 기록
+  check "원래 세션 approve — brief 기록 없으면 막음"     2 "[block] 먼저 브리핑" "" -- show a1 'bash scripts/review.sh approve qa pr:1' origin
+  check "이슈 세션 approve — 항상 막음"                 2 "[block] 이슈 세션은 승인" "" -- show a1 'bash scripts/review.sh approve qa pr:1' issue
+  check "brief — 절 보임(10) · 기록도 남김"             10 "[show]" "" -- show a1 'bash scripts/review.sh brief --dialog' origin
+  check "같은 세션 approve — brief 기록 있어 통과"        0 "" "[" -- show a1 'bash scripts/review.sh approve qa pr:1' origin
+  check "다른 세션 approve — 기록 없어 막음"             2 "[block]" "" -- show a2 'bash scripts/review.sh approve qa pr:1' origin
+  bash "$g" reset --session a1 --role origin >/dev/null
+  check "압축 뒤에도 brief 기록은 남음"                  0 "" "[" -- show a1 'bash scripts/review.sh approve qa pr:1' origin
+  # 알림
+  check "알림 줄 — 막지 않고 한 줄 · 종료 11"            11 "[note] scripts/issues.sh list 로" "" -- show n1 'gh issue list --limit 3' origin
+  check "알림과 막기가 함께면 막기가 이김"               2 "[block]" "" -- show n1 'gh issue list && gh pr merge 5' origin
+  # #560 show 동작 그대로 — 조각 판정으로도 처음 한 번 · 다시 통과
+  check "show — 처음 한 번 보이고 10"                   10 "브리핑 본문" "" -- show s1 'cd /x && bash scripts/start.sh 5 x' origin
+  check "show — 다시 실행하면 통과"                      0 "" "브리핑" -- show s1 'bash scripts/start.sh 5 x' origin
+  # 끄기 · 오류는 통과
+  check "끄는 변수(환경) — 통과"                         0 "" "[" -- env GUIDE_INJECT_OFF=1 bash "$g" show --session o1 --cmd 'gh pr merge 5' --role origin
+  check "명령 줄 앞에 붙인 끄는 변수 — 무효(막음)"       2 "[block]" "" -- show o1 'GUIDE_INJECT_OFF=1 gh pr merge 5' origin
+  check "세션 ID 없어도 막기는 동작"                     2 "[block]" "" -- bash "$g" show --cmd 'gh pr merge 5' --role origin
+  check "세션 ID 없으면 선행 조건은 통과"                0 "" "[" -- bash "$g" show --cmd 'bash scripts/review.sh approve qa pr:1' --role origin
+  printf '깨진 줄\n(( :: block :: all :: x :: y\nscripts/x :: block\n' > "$r/깨진"
+  check "깨진 목록 — 통과"                               0 "" "[block]" -- env GUIDE_INJECT_LIST="$r/깨진" bash "$g" show --session o2 --cmd 'gh pr merge 5' --role origin
+  # 목록 점검
+  check "check — 새 목록 이상 없음"                      0 "이상 없음" "" -- env GUIDE_INJECT_LIST="$r/scripts/guide-inject.list" bash "$g" check
+  printf 'gh +x :: block :: all :: 안내만\ngh +y :: block :: 아무나 :: 안내 :: docs/g.md 1\ngh +z :: note :: all :: 안내 :: docs/없는.md 1\n' > "$r/나쁜목록"
+  check "check — 칸 · 역할 · 근거 파일 오류를 알림(1)"    1 "안내 · 근거 칸 없음" "" -- env GUIDE_INJECT_LIST="$r/나쁜목록" bash "$g" check
+  check "check — 역할 오류"                              1 "역할 칸 오류" "" -- env GUIDE_INJECT_LIST="$r/나쁜목록" bash "$g" check
+  check "check — 없는 근거 파일"                         1 "없는 근거 파일: docs/없는.md" "" -- env GUIDE_INJECT_LIST="$r/나쁜목록" bash "$g" check
+}
+
+bundle_inject() { t_inject; t_inject2; }
