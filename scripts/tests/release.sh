@@ -11,6 +11,7 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "api repos/"*) echo maintain ;;
   "issue view") echo "제목-$3" ;;
+  "pr list") cat "$STUB_PRS" ;;
   "release view") n="$(printf '%s ' "$@" | grep -oE 'board-demo-[a-z.-]+\.(jar|tar\.gz)' | head -1)"; wc -c < "$STUB_OUT/$n" | tr -d ' ' ;;
   *) exit 0 ;;
 esac
@@ -39,12 +40,28 @@ t_release() {
   grep -q "commit=$(git rev-parse origin/qa)" build/qas/build-info.txt && ok "빌드한 커밋 = 태그 커밋(qa 최신)" || bad "빌드 커밋이 다름"
   grep -q 'ref=QAS-20261204-01' build/qas/build-info.txt && ok "build-info 의 ref = 태그 이름" || bad "build-info ref 가 태그와 다름"
   # 둘째 QAS — 직전 검수 뒤 새 커밋이 있는 이슈만 「이번 신규」 (#476)
-  echo '// more' >> frontend/src/main.ts; git commit -qam "#11 새 변경"; git push -q origin qa
+  echo '// more' >> frontend/src/main.ts; git commit -qam "#11 새 변경"; git push -q origin qa; local s11 s7; s11="$(git rev-parse HEAD)"; s7="$(git log --format=%H --grep='^#7 ' -1)"
   check "QAS 포함 — 이번 신규 · qa 에만 있음(이전부터) 두 갈래" 0 "qa 에만 있음(이전부터): #7 #8 #9" "" -- bash scripts/release.sh QAS 20261205 --dry-run
   check "QAS 포함 — 직전 검수 뒤 이슈만 신규" 0 "이번 신규: #11 " "이번 신규: #7" -- bash scripts/release.sh QAS 20261205 --dry-run
   # next-tag --commit: 빌드 뒤 qa 가 움직이면 태그하지 않음
   local old; old="$(git rev-parse origin/qa)"; git commit -q --allow-empty -m "#10 더"; git push -q origin qa
-  check "빌드 뒤 qa 가 움직이면 태그하지 않음" 1 "움직였습니다" "" -- bash scripts/next-tag.sh QAS 20261205 --create --commit "$old" -m x
+  check "빌드 뒤 qa 가 움직이면 태그하지 않음(--tip)" 1 "움직였습니다" "" -- bash scripts/next-tag.sh QAS 20261205 --create --commit "$old" --tip -m x
+  check "next-tag --commit 은 qa 에 들어 있는 지난 커밋에도 태그할 수 있음(--tip 없이)" 0 "태그 생성: QAS-20261205-01" "" -- bash scripts/next-tag.sh QAS 20261205 --create --commit "$old" -m x
+  git tag -d QAS-20261205-01 >/dev/null
+  # 시점 방식 (#829) — QAS <번호> = 그 이슈가 qa 에 마지막으로 머지된 시점
+  export STUB_PRS="$W/rl/prs.tsv"
+  printf '3\tissue/11-n\t%s\tMERGED\t%s\n1\tissue/7-g\t%s\tMERGED\t%s\n' "$s11" "$s11" "$s7" "$s7" > "$STUB_PRS"
+  check "QAS 11 — 그 시점까지 자동 포함 · 뒤(#10)는 다음 릴리스로 남음" 0 "다음 릴리스로 남음: #10 " "" -- bash scripts/release.sh QAS 11 20261205 --dry-run
+  check "QAS 11 — 기준 커밋 = #11 머지 커밋 · 자동 포함" 0 "기준 origin/qa @ ${s11:0:8}" "" -- bash scripts/release.sh QAS 11 20261205 --dry-run
+  check "QAS 7 — 기준이 직전 검수보다 앞이면 멈춤" 1 "앞이거나 같습니다" "" -- bash scripts/release.sh QAS 7 20261205 --dry-run
+  check "QAS 99 — qa 에 머지된 적 없으면 멈춤" 1 "머지된 적이 없습니다" "" -- bash scripts/release.sh QAS 99 20261205 --dry-run
+  printf '3\tconflict/11-qa\t%s\tOPEN\t\n' "$s11" > "$STUB_PRS"
+  check "QAS — 열린 conflict/n-qa PR 이 있으면 멈춤" 1 "머지 전" "" -- bash scripts/release.sh QAS 11 20261205 --dry-run
+  printf '3\tissue/11-n\t%s\tMERGED\t%s\n' "$s11" "$s11" > "$STUB_PRS"
+  check "QAS 11 실제 — 태그는 기준 커밋(#11 머지)에 달리고 #10 은 빠짐" 0 "완료: QAS-20261205-01" "" -- bash scripts/release.sh QAS 11 20261205
+  [ "$(git rev-parse 'QAS-20261205-01^{commit}')" = "$s11" ] && ok "태그 = 기준 커밋(qa 최신 아님)" || bad "태그가 기준 커밋이 아님"
+  grep -q "commit=$s11" build/qas/build-info.txt && ok "빌드 커밋 = 기준 커밋" || bad "빌드 커밋이 기준과 다름"
+  unset STUB_PRS
   export PATH="$PATHBAK"; unset STUB_OUT
   cd "$HERE" || true
 }
@@ -53,7 +70,7 @@ t_release() {
 t_releasetool() {
   echo "[release] PROD 범위 확인 — AI 도구 변경은 범위 밖으로 보지 않음 (#327)"
   mkrepo rt || { bad "시험 레포 준비 실패"; return; }
-  local R="$W/rt/work" stub="$W/rt/stub" s71 s73 PATHBAK="$PATH"
+  local R="$W/rt/work" stub="$W/rt/stub" s71 s73 s72 s74 PATHBAK="$PATH"
   mkdir -p "$stub"
   cat > "$stub/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -75,15 +92,21 @@ EOF
     echo d73 >> docs/a.md; git commit -qam "#73 도구 문서 둘"; s73="$(git rev-parse HEAD)"
     git push -q origin prod || exit 1
     export PATH="$stub:$PATH" STUB_PRS="$W/rt/prs.tsv"
-    printf '5\tissue/71-app\t%s\tMERGED\n' "$s71" > "$STUB_PRS"
-    check "PROD — #70 · #73(AI 도구 변경)이 prod 에 있어도 범위 밖 오류 없음 · 따로 표시" 0 "AI 도구 변경 · 릴리스 없이 반영: #70 #73" "범위 밖 이슈" -- bash scripts/release.sh PROD 71 20261215 --dry-run
-    printf '5\tissue/71-app\t%s\tMERGED\n6\tissue/73-doc\t%s\tMERGED\n' "$s71" "$s73" > "$STUB_PRS"
-    check "PROD — 범위에 넣은 AI 도구 변경은 최신 검수 포함 확인 생략" 0 "#73: AI 도구 변경 — 최신 검수 포함 확인 생략" "들어 있지 않았습니다" -- bash scripts/release.sh PROD 71 73 20261215 --dry-run
-    echo a72 >> backend/src/main/java/A.java; git commit -qam "#72 앱 변경(범위 밖)"; git push -q origin prod
-    printf '5\tissue/71-app\t%s\tMERGED\n' "$s71" > "$STUB_PRS"
-    check "PROD — 앱 변경 이슈(#72)가 범위 밖이면 지금처럼 멈춤" 1 "범위 밖 이슈 #72" "" -- bash scripts/release.sh PROD 71 20261215 --dry-run
-    echo a74 >> backend/src/main/java/A.java; git commit -qam "#74 앱 변경(범위 밖)"; git push -q origin prod
-    check "PROD — 범위 밖을 모두 모아 다시 실행 명령 (#476)" 1 "다시 실행: bash scripts/release.sh PROD 71 72 74 20261215 --dry-run" "" -- bash scripts/release.sh PROD 71 20261215 --dry-run
+    prs() { local o="" r; for r in "$@"; do o="$o$(printf '%s\tissue/%s-x\t%s\tMERGED\t%s' "${r%%:*}" "${r%%:*}" "${r##*:}" "${r##*:}")"$'\n'; done; printf '%s' "$o" > "$STUB_PRS"; }
+    prs 71:"$s71"
+    check "PROD 71 — 뒤에 들어간 AI 도구 변경(#70 #73)은 남음으로 세지 않음 · 기준 = #71 머지 커밋" 0 "기준 origin/prod @ ${s71:0:8}" "범위 밖 이슈" -- bash scripts/release.sh PROD 71 20261215 --dry-run
+    prs 71:"$s71" 73:"$s73"
+    check "PROD(번호 없음) — prod 최신 · AI 도구 변경은 따로 표시" 0 "AI 도구 변경 · 릴리스 없이 반영: #70 #73" "범위 밖 이슈" -- bash scripts/release.sh PROD 20261215 --dry-run
+    check "PROD 73 — AI 도구 변경이 기준이어도 검수 확인 생략 · #71 자동 포함" 0 "자동 포함: #71 " "들어 있지 않았습니다" -- bash scripts/release.sh PROD 73 20261215 --dry-run
+    check "PROD 71 73 — 여러 번호는 가장 늦은 #73 하나로 처리하고 알림" 0 "가장 늦은 #73 하나로 처리" "" -- bash scripts/release.sh PROD 71 73 20261215 --dry-run
+    echo a72 >> backend/src/main/java/A.java; git commit -qam "#72 앱 변경"; s72="$(git rev-parse HEAD)"
+    echo a74 >> backend/src/main/java/A.java; git commit -qam "#74 앱 변경"; s74="$(git rev-parse HEAD)"; git push -q origin prod
+    prs 71:"$s71" 72:"$s72" 74:"$s74" 73:"$s73"
+    check "PROD 71 — 뒤에 들어간 앱 변경 이슈는 다음 릴리스로 남음 (멈추지 않음)" 0 "다음 릴리스로 남음: #72 #74 " "범위 밖 이슈" -- bash scripts/release.sh PROD 71 20261215 --dry-run
+    check "PROD 72 — 어느 QAS- 태그에도 없는 이슈가 포함되면 멈춤" 1 "어느 QAS- 태그에도" "" -- bash scripts/release.sh PROD 72 20261215 --dry-run
+    check "PROD 99 — prod 에 머지된 적 없으면 멈춤" 1 "머지된 적이 없습니다" "" -- bash scripts/release.sh PROD 99 20261215 --dry-run
+    git tag -a PROD-20261216-01 -m p "$s71"; git push -q origin PROD-20261216-01
+    check "PROD 71 — 기준이 직전 PROD 태그와 같거나 앞이면 멈춤" 1 "앞이거나 같습니다" "" -- bash scripts/release.sh PROD 71 20261217 --dry-run
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/rt/pass"
   ) || { bad "release PROD AI 도구 변경 시험"; return; }
   PASS="$(cat "$W/rt/pass")"
