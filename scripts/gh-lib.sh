@@ -74,6 +74,10 @@ fi
 # gh 가 붙이는 안내(hint) 문구는 걸러 낸다 (오류 메시지는 그대로)
 gh_() { "$GH" "$@" 2> >(grep -vE '^hint:|gh event listen|^  - (It prints|Add `--timeout|Events carry|It misses|See `gh event|Event subscriptions)' >&2); }
 
+# 한국 날짜 · 시각 (#828) — `date` 와 같은 인자를 받는다(예: kst_date +%F · kst_date -d "…" +%u).
+# `TZ=Asia/Seoul` 은 시간대 자료가 없는 환경(Windows Git Bash)에서 UTC 로 계산돼 한국 00~09시에 하루가 밀리므로 POSIX 형식(KST-9)을 쓴다 — 자료가 있는 환경과 결과가 같다.
+kst_date() { TZ=KST-9 date "$@"; }
+
 gh_auth_check() {
   gh_ auth status >/dev/null 2>&1 || { printf 'ERROR: GitHub 로그인이 필요합니다 — 사람이 직접 실행: gh auth login\n' >&2; return 2; }
 }
@@ -598,7 +602,7 @@ gh_board_move() {
 gh_board_date() {
   local num="$1" fld="$2" mode="${3:-채움}" repo own nm out err rc today item proj field cur
   repo="$(gh_repo 2>/dev/null)" || { echo "보드 날짜 건너뜀(origin 주소를 읽지 못함)"; return 0; }
-  own="${repo%%/*}"; nm="${repo#*/}"; today="$(TZ=Asia/Seoul date +%F)"
+  own="${repo%%/*}"; nm="${repo#*/}"; today="$(kst_date +%F)"
   err="$(mktemp 2>/dev/null)" || { echo "보드 날짜 건너뜀(임시 파일 실패)"; return 0; }
   out="$("$GH" api graphql -f own="$own" -f nm="$nm" -F num="$num" -f fld="$fld" -f query='
     query($own:String!,$nm:String!,$num:Int!,$fld:String!){repository(owner:$own,name:$nm){issue(number:$num){projectItems(first:20){nodes{id project{id field(name:$fld){... on ProjectV2Field{id dataType}}} fieldValueByName(name:$fld){... on ProjectV2ItemFieldDateValue{date}}}}}}}' \
