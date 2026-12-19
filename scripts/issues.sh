@@ -38,7 +38,7 @@
 #   bash scripts/issues.sh check <번호> <조건 번호…|all> --evidence "근거" [--unchecked "번호: 이유"]… [--yes]   완료 조건 체크 한 번에 (#668 · 지침 9장 진척)
 #        본문 「## 완료 조건」 절의 체크박스를 1부터 센다. 고른 조건만 체크(all = 아직 안 한 것 전부 · --unchecked 로 적은 번호는 뺌) + 댓글 「YYYY-MM-DD 완료 조건 체크 > 진행 공유」(근거 · 미체크 이유)를 한 번에
 #        없는 번호 · 중복 · 이미 체크된 번호면 아무것도 바꾸지 않고 알림(종료 1). --yes 없으면 미리보기(종료 4). 체크 표시만 바꾸므로 범위 변경이 아님 · 근거 판단은 호출한 쪽 몫(자동 판정 없음)
-#   bash scripts/issues.sh cleanup [<번호>…] [--yes]        정리를 건너뛴 이슈(번호를 주면 그 이슈만 · 닫힌 이슈 · 되돌린 이슈 포함 #620)를 한 번에 다시 정리 (릴리스 담당만 · --yes 없으면 미리보기 · 종료 4)
+#   bash scripts/issues.sh cleanup [<번호>…] [--yes]        정리를 건너뛴 이슈(번호를 주면 그 이슈만 · 닫힌 이슈 · 되돌린 이슈 포함 #620)를 한 번에 다시 정리 (릴리스 담당 · 개발자는 닫힌 내 이슈의 내 PC 것만 · 원격 브랜치는 릴리스 담당 #816 · --yes 없으면 미리보기 · 종료 4)
 #        milestone close · tool-done 이 건너뛴 번호는 git 공용 폴더 cleanup-pending 에 남는다 · 다시 건너뛰면 그대로 남김 · 다시 열린 이슈는 정리하지 않음
 # 환경: ISSUES_PER_PAGE(기본 100 · 시험용으로 줄임)
 #
@@ -619,6 +619,21 @@ status)
   [ "$none" = 0 ] || echo "  없음"
   echo "[세션 닫기 대상 — 작업 폴더 남음 · 일반 이슈는 prod 머지 · AI 도구 변경은 이슈 닫힘] $(grep -c . "$TMP/w-close" || true)건"; sed 's/^/  /' "$TMP/w-close"
   [ ! -s "$TMP/w-close" ] || echo "  (일반 이슈: 마무리 보고를 받았으면 닫기 · 폴더는 완료 처리 때 정리 — 이미 닫은 세션도 그때까지 남음)"
+  if [ "${#ARGS[@]}" = 0 ]; then   # 내가 담당한 이슈 중 머지돼 이어서 할 것 (#816) — 닫힌 이슈도 · 이 PC 에 작업 폴더가 남은 것만 · 읽기만
+    : > "$TMP/w-mine"
+    while IFS=$'\t' read -r n w; do
+      [ -n "$n" ] && [ -d "$w" ] && [ "$w" != "$main_wt" ] && [ -n "${INPROD[$n]:-}" ] || continue
+      row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
+      [ -n "$row" ] || continue
+      [ "$(col "$row" 3)" = "$ME" ] || [[ ",$(col "$row" 4)," == *",$ME,"* ]] || continue
+      if [ "$(col "$row" 2)" = closed ]; then
+        printf '#%s %s — 닫힘(완료 처리됨) · 세션을 닫은 뒤: bash scripts/issues.sh cleanup %s (내 PC 것만)\n' "$n" "$(col "$row" 12)" "$n" >> "$TMP/w-mine"
+      else
+        printf '#%s %s — prod 머지 · 열림 → 마무리 지시(start.sh next %s close) · 보고 · 완료 조건 체크 · 세션 닫기 (완료 처리는 릴리스 담당)\n' "$n" "$(col "$row" 12)" "$n" >> "$TMP/w-mine"
+      fi
+    done < <(cat "$TMP/wts.tsv")
+    echo "[내 이슈 중 머지돼 내가 이어서 할 것 — 담당 · 생성한 이슈 · 이 PC 에 작업 폴더가 남은 것] $(grep -c . "$TMP/w-mine" || true)건"; sed 's/^/  /' "$TMP/w-mine"
+  fi
   [ "$shown" -gt 0 ] || echo "(보이는 이슈 없음)"
   if [ "${#ARGS[@]}" = 0 ]; then   # 에픽 구역 (#726) — 열린 에픽마다 「남은 일」 줄과 지금 단계 · 읽기만. 기존 구역은 그대로 두고 끝에 더한다
     noep="$(awk -F'\t' '$2 == "open" && ("," $5 ",") !~ /,에픽,/ && ("," $5 ",") !~ /,시험,/ && $13 == "" { c++ } END { print c + 0 }' "$TMP/issues.tsv")"
@@ -996,18 +1011,24 @@ check)
 
 cleanup)
   # 정리를 건너뛴 이슈를 한 번에 다시 정리 (#398) — 판단은 gh_issue_cleanup 그대로
-  [ "$OWNER" = 1 ] || deny "릴리스 담당만 할 수 있음 — 이슈 정리 (지금 계정 $ME · $PERM)"
+  # 릴리스 담당이 아닌 개발자(#816): 완료 처리로 닫힌 이슈 중 내가 담당 · 생성한 것의 「내 PC 것」(작업 폴더 · 로컬 브랜치 · 번호 파일)만 · 원격 브랜치는 지우지 않음
+  if [ "$OWNER" = 1 ]; then LOCALONLY=0; else LOCALONLY=1; fi
   if [ "${#ARGS[@]}" -gt 0 ]; then mapfile -t PEND < <(printf '%s\n' "${ARGS[@]#\#}" | sort -un); else mapfile -t PEND < <(pending_list); fi
   [ "${#PEND[@]}" -gt 0 ] || { echo "정리할 것 없음 — 건너뛴 이슈 기록이 없음"; exit 0; }
   echo "[다시 정리 미리보기] ${#PEND[@]}건: $(printf '#%s ' "${PEND[@]}")"
-  echo "  이슈마다 작업 폴더 · 로컬 브랜치 · 원격 브랜치 · 작업지시서 · 첫 지시 파일 (prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더 · 다시 열린 이슈는 건너뜀)"
+  if [ "$LOCALONLY" = 1 ]; then
+    echo "  개발자 정리(지금 계정 $ME · $PERM) — 닫힌 이슈 중 내가 담당 · 생성한 것만 · 이 PC 의 작업 폴더 · 로컬 브랜치 · 작업지시서 · 첫 지시 파일만 (원격 브랜치는 릴리스 담당이 지움 · prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더 · 다시 열린 이슈는 건너뜀)"
+  else
+    echo "  이슈마다 작업 폴더 · 로컬 브랜치 · 원격 브랜치 · 작업지시서 · 첫 지시 파일 (prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더 · 다시 열린 이슈는 건너뜀)"
+  fi
   [ "$YES" = 1 ] || { echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; }
   git fetch --quiet origin prod 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 origin/prod 기준" >&2
   cskip=0
   for n in "${PEND[@]}"; do
     row="$(gh_ api "repos/$REPO/issues/$n" --jq "$ROW" 2>/dev/null)" || row=""
     if [ "$(col "$row" 2)" != closed ]; then echo "  #$n 정리 건너뜀 — 이슈가 닫혀 있지 않음(다시 열림 · 확인 못 함)"; cskip=$((cskip+1)); continue; fi
-    cleanup_one "$n" || cskip=$((cskip+1))
+    if [ "$LOCALONLY" = 1 ] && ! can_change "$row"; then echo "  #$n 정리 건너뜀 — 내가 담당 · 생성한 이슈가 아님 (담당 $(col "$row" 4) · 생성 $(col "$row" 3) · 릴리스 담당이 정리)"; cskip=$((cskip+1)); continue; fi
+    if [ "$LOCALONLY" = 1 ]; then GH_CLEANUP_LOCAL_ONLY=1 cleanup_one "$n" || cskip=$((cskip+1)); else cleanup_one "$n" || cskip=$((cskip+1)); fi
   done
   [ "$cskip" = 0 ] || echo "정리 건너뜀 ${cskip}건 — 기록에 남김. 안내대로 정리한 뒤 다시 실행"
   ;;

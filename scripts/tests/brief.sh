@@ -78,6 +78,7 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
   "api repos/"*"/pulls/43/reviews") exit 0 ;;
+  "api repos/"*"/issues/41") echo "${STUB_ASSIGNEE-reviewer}" ;;   # (#816) 이슈 담당자
   "api repos/"*) echo maintain ;;
   "pr view")
     case "$*" in
@@ -114,6 +115,15 @@ EOF
     check "미커밋 변경 — 경고만 하고 머지 (종료 0)" 0 "주의: issue/41-demo 의 작업 폴더에 미커밋 변경이 있음" "" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     grep -qF "머지 완료 → prod" <<< "$OUT" && grep -q '^MERGE ' "$STUB_LOG" && [ -f "$W/pm/ax-wt/41/wip.txt" ] \
       && ok "미커밋 변경 — 머지됨 · 파일 그대로" || bad "미커밋 경고 뒤 머지 안 됨" "$OUT"
+    # (#816) 팀 사용 — 「다음:」 줄: 담당자 = 승인한 계정 · 작업지시서 있음이면 지금 문구 그대로 · 아니면 「담당 개발자 쪽」 (이 시험의 변경은 docs 뿐이라 AI 도구 변경 문구)
+    echo x > "$W/pm/ax-wt/handoff-41.md"
+    check "(#816) 릴리스 담당이 자기 이슈를 prod 머지 — 다음: 줄이 지금과 같음 (담당 개발자 쪽 없음)" 0 "다음: AI 도구 변경 — PROD 릴리스 없음 · 이 이슈의 마지막 PR 이면(지침 3.14-9) 이슈 세션 마무리 지시: bash scripts/start.sh next 41 close → 보고를 받고 완료 조건 체크 → 완료 처리: bash scripts/issues.sh tool-done 41 → 이슈 세션 닫기" "담당 개발자 쪽" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    check "(#816) 남의 이슈(담당 dev1)를 prod 머지 — 담당 개발자 쪽: 마무리 지시 · 릴리스 담당 쪽: tool-done · 개발자: cleanup" 0 "담당 개발자 쪽(담당 dev1): 이슈 세션 마무리 지시 bash scripts/start.sh next 41 close" "" -- env STUB_ASSIGNEE=dev1 bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    grep -qF "릴리스 담당 쪽: 그 뒤 완료 처리 bash scripts/issues.sh tool-done 41" <<< "$OUT" && grep -qF "bash scripts/issues.sh cleanup 41" <<< "$OUT" && ok "(#816) 릴리스 담당 쪽 tool-done · 개발자 cleanup 안내" || bad "역할별 안내가 다름" "$OUT"
+    rm -f "$W/pm/ax-wt/handoff-41.md"
+    check "(#816) 담당자 = 승인한 계정이어도 이 PC 에 작업지시서가 없으면 담당 개발자 쪽" 0 "담당 개발자 쪽(담당 reviewer" "" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    check "(#816) 담당자를 읽지 못하면(미지정) 지금 문구 그대로" 0 "이슈 세션 마무리 지시: bash scripts/start.sh next 41 close → 보고를 받고 완료 조건 체크 → 완료 처리" "담당 개발자 쪽" -- env STUB_ASSIGNEE= bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    : > "$STUB_LOG"
     # conflict/ 는 #100 그대로 — 체크아웃돼 있으면 멈춤 · 없으면 브랜치 삭제 켬
     git worktree add -q -b conflict/41-qa "$W/pm/ax-wt/c41" prod || exit 1
     : > "$STUB_LOG"
