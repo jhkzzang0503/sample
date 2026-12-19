@@ -1,5 +1,6 @@
 package demo.board;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -47,14 +48,30 @@ class ApiExceptionHandlerTest {
     }
 
     @Test
-    void 없는_글_번호는_404() throws Exception {
-        mvc.perform(get("/api/posts/999999")).andExpect(status().isNotFound());
+    void 없는_글_조회는_404와_문구() throws Exception {
+        mvc.perform(get("/api/posts/999999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("글이 없습니다"));
     }
 
     @Test
-    void 음수_page_는_지금처럼_400이고_이_문구가_아니다() throws Exception {
+    void 없는_글_삭제는_404와_문구() throws Exception {
+        mvc.perform(delete("/api/posts/999999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("글이 없습니다"));
+    }
+
+    @Test
+    void 음수_page_는_400과_코드에_적힌_문구() throws Exception {
         mvc.perform(get("/api/posts?page=-1"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").doesNotExist());
+                .andExpect(jsonPath("$.message").value("page 는 0 이상이어야 합니다"));
+    }
+
+    @Test
+    void size_범위_밖은_400과_코드에_적힌_문구() throws Exception {
+        mvc.perform(get("/api/posts?size=0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("size 는 1~50 이어야 합니다"));
     }
 }
