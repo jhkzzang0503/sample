@@ -57,7 +57,7 @@ bundles_for() {
     review.sh) echo "brief" ;;
     start.sh) echo "handoff brief" ;;
     thread.sh) echo "thread" ;;
-    tool-tests.sh) echo "brief" ;;
+    tool-tests.sh|test-change.sh) echo "brief" ;;
     wsl-run.sh) echo "runner" ;;
     pc-check.sh) echo "pccheck" ;;
     guide-check.sh) echo "guide" ;;
