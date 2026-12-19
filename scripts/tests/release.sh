@@ -99,6 +99,13 @@ EOF
     check "PROD(번호 없음) — prod 최신 · AI 도구 변경은 따로 표시" 0 "AI 도구 변경 · 릴리스 없이 반영: #70 #73" "범위 밖 이슈" -- bash scripts/release.sh PROD 20261215 --dry-run
     check "PROD 73 — AI 도구 변경이 기준이어도 검수 확인 생략 · #71 자동 포함" 0 "자동 포함: #71 " "들어 있지 않았습니다" -- bash scripts/release.sh PROD 73 20261215 --dry-run
     check "PROD 71 73 — 여러 번호는 가장 늦은 #73 하나로 처리하고 알림" 0 "가장 늦은 #73 하나로 처리" "" -- bash scripts/release.sh PROD 71 73 20261215 --dry-run
+    # 되돌려져 빠짐 (#842) — 커밋은 있으나 prod 에서 순 변경 0 인 이슈는 prod PR · 검수 확인 없이 건너뜀 · 일부 남으면 멈춤
+    local mj=backend/src/main/java
+    echo "int reverted75 = 75;" > $mj/B.java; git add -A; git commit -qm "#75 앱 변경"; git rm -q $mj/B.java; git commit -qm "닫힌 이슈 #75 코드 되돌림"; git push -q origin prod
+    prs 71:"$s71"
+    check "PROD — 커밋은 있으나 prod 에서 내용 변경 없는 #75 는 「되돌려져 빠짐」(prod PR · 검수 확인 없음)" 0 "되돌려져 빠짐: #75" "#75 prod PR 이 없습니다" -- bash scripts/release.sh PROD 20261215 --dry-run
+    echo "int kept76 = 76;" > $mj/C.java; echo "int dropped76 = 76;" > $mj/D.java; git add -A; git commit -qm "#76 앱 변경 둘"; git rm -q $mj/D.java; git commit -qm "#76 일부만 되돌림"; git push -q origin prod
+    check "PROD — 일부만 되돌려 내용이 남은 #76 은 지금처럼 멈춤" 1 "#76 prod PR 이 없습니다" "" -- bash scripts/release.sh PROD 20261215 --dry-run
     echo a72 >> backend/src/main/java/A.java; git commit -qam "#72 앱 변경"; s72="$(git rev-parse HEAD)"
     echo a74 >> backend/src/main/java/A.java; git commit -qam "#74 앱 변경"; s74="$(git rev-parse HEAD)"; git push -q origin prod
     prs 71:"$s71" 72:"$s72" 74:"$s74" 73:"$s73"
