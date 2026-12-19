@@ -322,7 +322,7 @@ y
     PF="$work/.git/cleanup-pending"
     grep -qx 1 "$PF" && ! grep -qx 9 "$PF" && ok "건너뛴 이슈만 기록" || bad "정리 기록 이상" "$(cat "$PF" 2>/dev/null)"
     check "cleanup — --yes 없으면 미리보기만 (종료 4)" 4 "[다시 정리 미리보기]" "" -- $R $I cleanup
-    check "cleanup — 릴리스 담당이 아니면 거부 (종료 3)" 3 "릴리스 담당만" "" -- env STUB_ME=dev1 $I cleanup --yes
+    check "cleanup — (#816 고침) 담당 · 생성자가 아닌 개발자는 남의 이슈를 정리하지 않음" 0 "내가 담당 · 생성한 이슈가 아님" "정리: 작업 폴더" -- env STUB_ME=dev3 $I cleanup --yes
     check "cleanup --yes — 잠긴 #1 은 다시 건너뜀" 0 "#1 정리 건너뜀 — 작업 폴더를 지우지 못함" "" -- $R $I cleanup --yes
     [ -d "$AX/1" ] && grep -qx 1 "$PF" && grep -qx 8 "$PF" && git rev-parse --verify --quiet refs/heads/issue/8-done >/dev/null && ok "cleanup — 잠긴 #1 · 미머지 #8 은 남고 기록 유지" || bad "cleanup 건너뜀 이상" "$OUT"
     git worktree unlock "$AX/1" || exit 1
@@ -486,6 +486,27 @@ t_rerun() {
     [ ! -d "$AX/92" ] && ! git rev-parse --verify --quiet refs/heads/issue/92-x >/dev/null && grep -qx "DELETE-REF issue/92-x" "$stub/log" && ok "되돌린 #92 — 작업 폴더 · 로컬 · 원격 브랜치 지움" || bad "#92 정리 이상" "$OUT"
     grep -qF "#93 정리 건너뜀 — issue/93-x 에 prod 에 머지되지 않은 커밋이 있음" <<< "$OUT" && [ -d "$AX/93" ] && ok "순 변경 있는 미머지 #93 은 계속 건너뜀" || bad "#93 판단 이상" "$OUT"
     grep -qF "#94 정리 건너뜀 — 이슈가 닫혀 있지 않음" <<< "$OUT" && git rev-parse --verify --quiet refs/heads/issue/94-x >/dev/null && ok "다시 열린 #94 는 되돌린 이슈여도 정리하지 않음" || bad "#94 판단 이상" "$OUT"
+    # ---- 4. 개발자 PC 정리 · 상황판 (#816) ----
+    git worktree add -q "$AX/94" issue/94-x 2>/dev/null
+    for n in 97 98; do
+      git checkout -q -b "issue/$n-x" prod && echo "m$n" > "docs/m$n.md" && git add . && git commit -qm "#$n 추가" && git checkout -q prod && git merge -q --no-ff -m "Merge #$n" "issue/$n-x" || exit 1
+      git worktree add -q "$AX/$n" "issue/$n-x" || exit 1
+      printf 'issue/%s-x\t%s\n' "$n" "$(git rev-parse "issue/$n-x")" >> "$stub/refs.tsv"; echo y > "$AX/handoff-$n.md"
+    done
+    git update-ref refs/remotes/origin/prod prod
+    row 97 closed dev1 dev2 "$now" "$today" "" "완료 처리된 일" >> "$stub/issues.tsv"; row 98 open dev1 dev2 "$now" "$today" "" "머지돼 열려 있는 일" >> "$stub/issues.tsv"
+    check "status — (#816) 담당 개발자는 머지돼 이어서 할 이슈를 봄 · 닫힌 #97 은 cleanup 안내 · 열린 #98 은 마무리 지시 안내" 0 "[내 이슈 중 머지돼 내가 이어서 할 것" "" -- env STUB_ME=dev2 $I status
+    grep -qF "#97 완료 처리된 일 — 닫힘(완료 처리됨) · 세션을 닫은 뒤: bash scripts/issues.sh cleanup 97" <<< "$OUT" && grep -qF "#98 머지돼 열려 있는 일 — prod 머지 · 열림 → 마무리 지시(start.sh next 98 close)" <<< "$OUT" && ok "status — #97 · #98 안내가 보임" || bad "status 안내가 다름" "$OUT"
+    ! grep -F "내 이슈 중 머지돼" -A6 <<< "$(env STUB_ME=dev3 $I status 2>&1)" | grep -qE '#9[78] ' && ok "status — 담당 · 생성자가 아닌 개발자 dev3 에게는 안 보임" || bad "dev3 에게 보임" ""
+    : > "$stub/log"
+    check "cleanup — (#816) 닫힌 이슈 중 내가 담당인 #97 은 개발자도 내 PC 것만 정리" 0 "#97 정리: 작업 폴더" "" -- env STUB_ME=dev2 $I cleanup 97 --yes
+    [ ! -d "$AX/97" ] && ! git rev-parse --verify --quiet refs/heads/issue/97-x >/dev/null && [ ! -e "$AX/handoff-97.md" ] && ! grep -q "DELETE-REF" "$stub/log" && grep -q '^issue/97-x' "$stub/refs.tsv" \
+      && ok "개발자 정리 — 작업 폴더 · 로컬 브랜치 · 작업지시서 지움 · 원격 브랜치는 그대로(DELETE 호출 없음)" || bad "개발자 정리가 다름" "$(cat "$stub/log")"
+    check "cleanup — (#816 예외) 닫히지 않은 #98 은 개발자 정리도 건너뜀" 0 "#98 정리 건너뜀 — 이슈가 닫혀 있지 않음" "" -- env STUB_ME=dev2 $I cleanup 98 --yes
+    [ -d "$AX/98" ] && ok "열린 #98 폴더 그대로" || bad "열린 이슈를 지움" "$OUT"
+    check "cleanup — (#816 예외) prod 에 머지 안 된 커밋이 있는 #93 은 개발자 정리도 건너뜀" 0 "#93 정리 건너뜀 — issue/93-x 에 prod 에 머지되지 않은 커밋이 있음" "" -- env STUB_ME=dev2 $I cleanup 93 --yes
+    [ -d "$AX/93" ] && ok "미머지 #93 폴더 그대로" || bad "미머지 이슈를 지움" "$OUT"
+    check "cleanup — (#816 예외) 담당 · 생성자가 아닌 개발자 dev3 는 #98 · #93 을 정리하지 않음" 0 "내가 담당 · 생성한 이슈가 아님" "정리:" -- env STUB_ME=dev3 $I cleanup 93 --yes
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/rr/pass"
   ) || { bad "#620 시험"; return; }
   PASS="$(cat "$W/rr/pass")"

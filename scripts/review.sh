@@ -1080,11 +1080,24 @@ for n in "${PRS[@]}"; do
       elif [ "$base" = prod ]; then case "$hr" in issue/*) echo " · 이슈 브랜치 · 작업 폴더는 남김 (정리는 배포 완료 처리 — 지침 3.14)" ;; esac; fi)"
     [ "$base" != prod ] || sync_prod "$n" "$iss"   # qa · dev 동기화 (#667) — 실패해도 prod 머지는 성공 · 경고만
     # 다음 안내 (#292) — 실행하지 않고 보여 주기만 · QAS · PROD 릴리스는 사람이 따로 요청할 때만(지침 0장)
+    # 팀 사용(#816): 승인한 계정이 이슈 담당자가 아니거나(담당자를 읽었을 때) 이 PC 에 작업지시서가 없으면 마무리 · 이슈 세션 일은 「담당 개발자 쪽」 — 담당자를 못 읽으면 지금 문구 그대로
+    DEVSIDE=0; asg=""
+    if [ -n "$iss" ] && r="$(gh_repo 2>/dev/null)" && asg="$(gh_ api "repos/$r/issues/$iss" --jq '[.assignees[]?.login] | join(",")' 2>/dev/null)" && [ -n "$asg" ]; then
+      if [[ ",$asg," != *",$ME,"* ]]; then DEVSIDE=1
+      else
+        mw="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+        hb="$(gh_wt_base "$mw" 2>/dev/null)" || hb=""
+        [ -z "$hb" ] || [ -f "$hb/handoff-$iss.md" ] || DEVSIDE=1
+      fi
+    fi
     case "$base" in
       qa) if [ "$REVERT" = 1 ]; then echo "  다음: 되돌림 — prod PR 없음 · 끝 확인 뒤 이슈 닫기(not planned · 지침 3.19): gh issue close ${iss:-<번호>} --reason \"not planned\""
           elif [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — QAS 릴리스 없음 · prod PR 은 qa+prod 로 함께 올렸으면 이어서 승인(지침 3.4-7)"
+          elif [ "$DEVSIDE" = 1 ]; then echo "  다음: 릴리스 담당 쪽: QAS 릴리스는 「검수 릴리스 만들어줘」 요청 시 (release.sh QAS) · 담당 개발자 쪽(담당 $asg): QAS 에 들어간 뒤 이슈 세션에 prod PR 지시: bash scripts/start.sh next ${iss:-<번호>} prod-pr"
           else echo "  다음: QAS 릴리스는 「검수 릴리스 만들어줘」 요청 시 (release.sh QAS) · QAS 에 들어간 뒤 이슈 세션에 prod PR 지시: bash scripts/start.sh next ${iss:-<번호>} prod-pr"; fi ;;
-      prod) if [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — PROD 릴리스 없음 · 이 이슈의 마지막 PR 이면(지침 3.14-9) 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close → 보고를 받고 완료 조건 체크 → 완료 처리: bash scripts/issues.sh tool-done ${iss:-<번호>} → 이슈 세션 닫기"
+      prod) if [ "$TOOLCHG" = 1 ] && [ "$DEVSIDE" = 1 ]; then echo "  다음: AI 도구 변경 — PROD 릴리스 없음 · 이 이슈의 마지막 PR 이면(지침 3.14-9) 담당 개발자 쪽(담당 $asg): 이슈 세션 마무리 지시 bash scripts/start.sh next ${iss:-<번호>} close → 보고를 받고 완료 조건 체크 · 릴리스 담당 쪽: 그 뒤 완료 처리 bash scripts/issues.sh tool-done ${iss:-<번호>} · 담당 개발자 쪽: 이슈 세션 닫기 → bash scripts/issues.sh cleanup ${iss:-<번호>} (닫힌 이슈의 내 PC 정리)"
+          elif [ "$TOOLCHG" = 1 ]; then echo "  다음: AI 도구 변경 — PROD 릴리스 없음 · 이 이슈의 마지막 PR 이면(지침 3.14-9) 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close → 보고를 받고 완료 조건 체크 → 완료 처리: bash scripts/issues.sh tool-done ${iss:-<번호>} → 이슈 세션 닫기"
+          elif [ "$DEVSIDE" = 1 ]; then echo "  다음: 릴리스 담당 쪽: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시 (release.sh PROD ${iss:-<번호>}) · 담당 개발자 쪽(담당 $asg · 상황판 issues.sh status 에 보임): 이슈 세션 마무리 지시 bash scripts/start.sh next ${iss:-<번호>} close → 보고를 받고 완료 조건 체크 → 이슈 세션 닫기 → 완료 처리(릴리스 담당)가 끝나 이슈가 닫히면 bash scripts/issues.sh cleanup ${iss:-<번호>} (내 PC 정리 · 지침 3.14-9)"
           else echo "  다음: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시 (release.sh PROD ${iss:-<번호>}) · 이슈 세션 마무리 지시: bash scripts/start.sh next ${iss:-<번호>} close → 보고를 받고 완료 조건 체크 → 이슈 세션 닫기 (작업 폴더 · 브랜치는 배포 완료 처리 때 정리 · 지침 3.14-9)"; fi ;;
     esac
   fi

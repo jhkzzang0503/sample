@@ -157,6 +157,7 @@ gh_wt_dirty_warn() {
 #   issue/<번호>-… 의 작업 폴더(git worktree remove) → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일 순으로 지운다.
 #   작업지시서 · 첫 지시 파일 = 작업 폴더 상위(gh_wt_base)의 handoff-<번호>.md · first-<번호>.txt · prompt-<번호>.txt · launch-<번호>.sh (있는 것만)
 #                                  + 스레드 파일 handoff-<번호>-t<k>.md (전부) · thread-<번호>/ 폴더 — 다른 번호 파일은 남김
+#   GH_CLEANUP_LOCAL_ONLY=1 이면 내 PC 것(작업 폴더 · 로컬 브랜치 · 번호 파일)만 지우고 원격 브랜치는 그대로(#816 · 개발자 정리)
 #   그 이슈만 건너뛰고 1 — 지우기 전에 판단하므로 아무것도 지우지 않음(작업 폴더 삭제 실패만 예외):
 #     브랜치(로컬 · 원격)에 origin/prod 에 없는 커밋(prod 에 머지 안 됨 · 단 prod 대비 바뀐 내용이 없는 되돌림은 정리 · #620) · 원격 브랜치를 읽지 못함 · 원래 레포 폴더에 체크아웃 ·
 #     작업 폴더 안에 해결 폴더(worktree · .conflict/)가 남음 · 작업 폴더에 미커밋 변경 · 그 작업 폴더에서 실행 중 · git worktree remove 실패(잠김 · 열린 창) → 「이 폴더는 직접 지우세요: <경로>」
@@ -182,7 +183,7 @@ gh_issue_cleanup() {
     [ -n "$br" ] || continue
     git merge-base --is-ancestor "$sha" origin/prod 2>/dev/null || { git cat-file -e "$sha^{commit}" 2>/dev/null && git diff --quiet "origin/prod...$sha" 2>/dev/null; } \
       || { printf '  #%s 정리 건너뜀 — 원격 %s 에 prod 에 머지되지 않은 커밋이 있음(또는 확인 못 함) (정리하지 않음)\n' "$n" "$br"; return 1; }
-    rb+=("$br")
+    [ "${GH_CLEANUP_LOCAL_ONLY:-0}" = 1 ] || rb+=("$br")   # 내 PC 것만(#816 · 개발자) — 원격 브랜치는 지우지 않음 · prod 머지 판정은 위와 같음
   done <<< "$remote"
   # 작업 폴더 — 원래 레포 폴더 · 실행 중인 폴더 · 미커밋 변경이면 건너뜀
   while IFS=$'\t' read -r wt b; do
@@ -217,7 +218,7 @@ gh_issue_cleanup() {
     done_+=("원격 브랜치 $br")
   done
   # 원격에서 지운(또는 이미 없는) 브랜치의 추적 ref 도 지움
-  while read -r f; do [ -z "$f" ] || git update-ref -d "$f" 2>/dev/null || true; done < <(git for-each-ref --format='%(refname)' "refs/remotes/origin/issue/$n-*")
+  [ "${GH_CLEANUP_LOCAL_ONLY:-0}" = 1 ] || while read -r f; do [ -z "$f" ] || git update-ref -d "$f" 2>/dev/null || true; done < <(git for-each-ref --format='%(refname)' "refs/remotes/origin/issue/$n-*")
   for f in "handoff-$n.md" "first-$n.txt" "prompt-$n.txt" "launch-$n.sh"; do
     [ -f "$base/$f" ] || continue
     rm -f "$base/$f" && done_+=("$f")
