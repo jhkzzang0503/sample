@@ -438,7 +438,10 @@ HOOK
 #   body_fetch <번호>                지금 본문 (조회 실패 1)
 #   body_check <번호>                0 그대로 · 기록 없음 · 조회 실패(둘 다 경고만) · 1 바뀜
 body_hash_file() { printf '%s/issue-body/%s' "$(git rev-parse --path-format=absolute --git-common-dir)" "$1"; }
-body_hash() { printf '%s' "$(printf '%s' "$1" | tr -d '\r' | sed 's/^\([[:space:]]*[-*+] \)\[[xX]\]/\1[ ]/')" | git hash-object --stdin; }
+# 「에픽: #n」 줄(에픽 도구 #724 가 하위 본문 맨 위에 더함)은 해시에서 뺀다 — 그 줄이 생겨도 「이슈 본문이 바뀜」으로 멈추지 않게. 줄 바로 뒤의 빈 줄 하나도 뺀다.
+body_hash_text() { printf '%s' "$1" | tr -d '\r' | sed 's/^\([[:space:]]*[-*+] \)\[[xX]\]/\1[ ]/'; }
+body_hash() { printf '%s' "$(body_hash_text "$1" | awk '/^에픽:[[:space:]]*#[0-9]+[[:space:]]*$/ { sk = 1; next } sk && /^[[:space:]]*$/ { sk = 0; next } { sk = 0; print }')" | git hash-object --stdin; }
+body_hash_legacy() { printf '%s' "$(body_hash_text "$1")" | git hash-object --stdin; }   # 에픽 줄을 빼기 전 방식 — 이미 기록된 해시와 맞춰 보는 용
 body_hash_save() { local f; f="$(body_hash_file "$1")"; mkdir -p "$(dirname "$f")" && body_hash "$2" > "$f"; }
 body_fetch() { gh_ issue view "$1" --json body --jq '.body // ""' 2>/dev/null; }
 body_check() {
@@ -446,5 +449,18 @@ body_check() {
   f="$(body_hash_file "$n")"
   if [ ! -f "$f" ]; then echo "주의: #$n 이슈 본문 기록이 없어 본문이 바뀌었는지 보지 않고 진행 (이 기능 전에 연 작업 폴더 등 — bash scripts/start.sh ack $n 으로 기록)" >&2; return 0; fi
   if ! cur="$(body_fetch "$n")"; then echo "주의: #$n 이슈 본문을 확인하지 못함 — 바뀌었는지 모른 채 진행" >&2; return 0; fi
-  [ "$(body_hash "$cur")" = "$(cat "$f")" ]
+  local rec; rec="$(cat "$f")"
+  [ "$(body_hash "$cur")" = "$rec" ] || [ "$(body_hash_legacy "$cur")" = "$rec" ]
+}
+
+# ---------------------------------------------------------------- 에픽 (#724)
+#   epic_of_body <본문>                    본문 줄 「에픽: #n」 의 n (없으면 빈 값 · 1)
+#   gh_sub_link <owner/repo> <에픽> <하위>  서비스의 하위 이슈 연결 — 보이기 전용이라 실패해도 일을 멈추지 않는다(0 연결됨 · 1 못 함 — 부르는 쪽이 알림)
+epic_of_body() { local n; n="$(printf '%s\n' "$1" | tr -d '\r' | sed -n 's/^에픽:[[:space:]]*#\([0-9][0-9]*\)[[:space:]]*$/\1/p' | head -1)"; [ -n "$n" ] && printf '%s' "$n"; }
+gh_sub_link() {
+  local r="$1" e="$2" c="$3" id out
+  id="$(gh_ api "repos/$r/issues/$c" --jq .id 2>/dev/null)" && [ -n "$id" ] || return 1
+  out="$(gh_ api -X POST "repos/$r/issues/$e/sub_issues" -F "sub_issue_id=$id" 2>&1)" && return 0
+  case "$out" in *"already"*) return 0 ;; esac
+  return 1
 }
