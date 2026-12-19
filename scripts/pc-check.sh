@@ -5,6 +5,8 @@
 #   보는 것: gh(설치 · 로그인) · git 사용자 · push 막기 훅(원래 레포 폴더) · 도구 설정의 명령 직전 훅 연결 · 금지 설정(#680) · 작업 폴더 자리 · JDK 21 · Node 22 (tools/ 또는 PC 설치) · WSL(선택 · 「참고」) · 빌드 캐시(Gradle · npm)
 #   도구 설정 파일 자리는 레포에 박지 않는다 — <작업 폴더 자리>/local.env 의 HOOK_CONFIG_FILE · DENY_CONFIG_FILE(경로) 로 받고, 키 · 파일이 없으면 「참고: 확인 못 함」(빠진 것으로 세지 않음).
 #   빠진 것이 없으면 「빠진 것 없음」 한 줄. WSL 점검 저장 파일이 없으면 wsl-run.sh 가 한 번 점검해 저장한다.
+#   권한 묶음(#728) — 묶음마다 「정한 것(씀 · 안 씀 · 미정) · 사실(있음 · 없음 · 확인 못 함) · 켜는 법」 한 장. 정한 것은 local.env 의 USE_RELEASE · USE_BOARD · USE_WIKI · USE_TOOLS(0 안 씀 · 1 씀 · 없음 미정) — 사실은 적지 않고 볼 때마다 읽는다.
+#   「안 씀」은 빠진 것으로 세지 않고, 「씀」인데 없으면 빠진 것 · 「미정」인데 없으면 「참고」. 보드는 로그인 상태 출력에서 범위 이름 project 만 본다(토큰 줄은 출력하지 않음).
 # 종료 코드: 0 빠진 것 없음(「참고」만 있어도) · 1 빠진 것 있음 · 2 실행 오류
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
@@ -13,7 +15,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 case "${1:-}" in
   "") ;;
-  -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "ERROR: 알 수 없는 인자: $1 (-h)" >&2; exit 2 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -61,18 +63,55 @@ cfg_file() {   # cfg_file <KEY> — local.env 의 값(경로)을 출력. 없으�
 }
 cfg_has() { grep -Ei -- "$2" "$1" 2>/dev/null | grep -Eqi -- "$3"; }   # cfg_has <파일> <줄 패턴> <같은 줄의 둘째 패턴>
 WTB=""; [ -n "${BASE:-}" ] && [ "${BASE#ERROR}" = "$BASE" ] && WTB="$BASE"
+# 권한 묶음의 정한 것(#728) — local.env 의 USE_<묶음>: 0 안 씀 · 1 씀 · 그 밖 · 없음 미정 (사람 결정만 · 사실은 적지 않음)
+decide() { case "$(cfg_file "USE_$1" 2>/dev/null)" in 0) echo "안 씀" ;; 1) echo "씀" ;; *) echo "미정" ;; esac; }
+D_TOOLS="$(decide TOOLS)"; T_MISS=0; T_UNK=0
+tmiss() { [ "$D_TOOLS" = "안 씀" ] && return 0; T_MISS=1; miss "$1"; }
+tnote() { [ "$D_TOOLS" = "안 씀" ] && return 0; T_UNK=1; echo "$1"; }
 if f="$(cfg_file HOOK_CONFIG_FILE)" && [ -f "$f" ]; then
-  grep -qi 'guide-inject' "$f" 2>/dev/null || miss "명령 직전 훅 연결 — 도구 설정($f)에 guide-inject 를 부르는 연결이 없음. 연결은 사람이 도구 설정에 (README 「명령 직전 지침 절 보이기」)"
+  grep -qi 'guide-inject' "$f" 2>/dev/null || tmiss "명령 직전 훅 연결 — 도구 설정($f)에 guide-inject 를 부르는 연결이 없음. 연결은 사람이 도구 설정에 (README 「명령 직전 지침 절 보이기」)"
 else
-  echo "참고: 명령 직전 훅 연결 확인 못 함 — local.env 의 HOOK_CONFIG_FILE 키(도구 설정 파일 경로)가 없거나 파일이 없음(선택)"
+  tnote "참고: 명령 직전 훅 연결 확인 못 함 — local.env 의 HOOK_CONFIG_FILE 키(도구 설정 파일 경로)가 없거나 파일이 없음(선택)"
 fi
 if f="$(cfg_file DENY_CONFIG_FILE)" && [ -f "$f" ]; then
-  cfg_has "$f" 'push' '(^|[^a-z0-9_/.-])(prod|qa|dev)([^a-z0-9_-]|$)' || miss "금지 설정 A5 — 보호 브랜치(prod · qa · dev)로 push 막기가 도구 설정($f)에 없음 (README 「금지 목록」)"
-  cfg_has "$f" 'push' 'force|(^|[[:space:]"'"'"'(])-f([^a-z0-9]|$)' || miss "금지 설정 A6 — force push 막기가 도구 설정($f)에 없음 (README 「금지 목록」)"
-  cfg_has "$f" 'tag|:refs/tags' 'tag +(-d|-f|--delete|--force)|--delete|:refs/tags' || miss "금지 설정 A7 — 태그 삭제 · 이동 막기가 도구 설정($f)에 없음 (README 「금지 목록」)"
+  cfg_has "$f" 'push' '(^|[^a-z0-9_/.-])(prod|qa|dev)([^a-z0-9_-]|$)' || tmiss "금지 설정 A5 — 보호 브랜치(prod · qa · dev)로 push 막기가 도구 설정($f)에 없음 (README 「금지 목록」)"
+  cfg_has "$f" 'push' 'force|(^|[[:space:]"'"'"'(])-f([^a-z0-9]|$)' || tmiss "금지 설정 A6 — force push 막기가 도구 설정($f)에 없음 (README 「금지 목록」)"
+  cfg_has "$f" 'tag|:refs/tags' 'tag +(-d|-f|--delete|--force)|--delete|:refs/tags' || tmiss "금지 설정 A7 — 태그 삭제 · 이동 막기가 도구 설정($f)에 없음 (README 「금지 목록」)"
 else
-  echo "참고: 금지 설정 확인 못 함 — local.env 의 DENY_CONFIG_FILE 키(도구 설정 파일 경로)가 없거나 파일이 없음(선택)"
+  tnote "참고: 금지 설정 확인 못 함 — local.env 의 DENY_CONFIG_FILE 키(도구 설정 파일 경로)가 없거나 파일이 없음(선택)"
 fi
+
+# 권한 묶음 한 장 (#728) — 정한 것 · 사실 · 켜는 법. 알리기만 한다(권한을 주거나 설정을 바꾸지 않음). 조회가 안 되면 「확인 못 함」(빠진 것으로 세지 않음)
+GHX=""; if command -v gh >/dev/null 2>&1; then GHX=gh; elif [ -x "/c/Program Files/GitHub CLI/gh.exe" ]; then GHX="/c/Program Files/GitHub CLI/gh.exe"; fi
+F_ROLE="확인 못 함"; F_BOARD="확인 못 함"; F_WIKI="확인 못 함"
+if [ -n "$GHX" ] && ( . "$HERE/gh-lib.sh" && gh_auth_check ) >/dev/null 2>&1; then
+  case "$("$GHX" repo view --json viewerPermission --jq .viewerPermission 2>/dev/null)" in
+    ADMIN|MAINTAIN) F_ROLE="maintain" ;; WRITE) F_ROLE="write" ;; TRIAGE|READ) F_ROLE="read" ;;
+  esac
+  case "$("$GHX" repo view --json hasWikiEnabled --jq .hasWikiEnabled 2>/dev/null)" in true) F_WIKI="있음" ;; false) F_WIKI="없음" ;; esac
+  # 로그인 상태 출력에는 가려진 토큰 줄이 섞인다 — 범위 이름 줄만 뽑아 project 가 있는지만 남기고 출력하지 않는다(지침 1장 8)
+  SC="$("$GHX" auth status 2>&1 | awk '/Logged in to/{a=0} /Active account: true/{a=1} /Token scopes:/{ if(a){print; f=1} else last=$0 } END{ if(!f && last!="") print last }' | sed -n 's/.*Token scopes: *//p' | head -1 | tr -d "',")"
+  if [ -n "$SC" ]; then case " $SC " in *" project "*) F_BOARD="있음" ;; *) F_BOARD="없음" ;; esac; fi
+  SC=""
+fi
+F_BASIC="확인 못 함"; F_REL="확인 못 함"
+case "$F_ROLE" in write) F_BASIC="있음"; F_REL="없음" ;; maintain) F_BASIC="있음"; F_REL="있음" ;; read) F_BASIC="없음"; F_REL="없음" ;; esac
+F_TOOLS="있음"; [ "$T_UNK" = 1 ] && F_TOOLS="확인 못 함"; [ "$T_MISS" = 1 ] && F_TOOLS="없음"
+echo "권한 묶음 (정한 것 · 사실 · 켜는 법) — 자세히: README 「권한 묶음」"
+sheet() {   # sheet <묶음> <정한 것> <사실> <켜는 법> <빠진 것 문구>
+  local line="  $1 — 정한 것 $2 · 사실 $3"
+  [ "$2" != "안 씀" ] && [ "$3" != "있음" ] && line="$line · 켜는 법: $4"
+  echo "$line"
+  [ "$1" = "도구 연결" ] && return 0    # 도구 연결의 빠진 것은 위의 도구 설정 점검이 이미 센다
+  if [ "$3" = "없음" ]; then
+    case "$2" in 씀|필수) miss "$5" ;; 미정) echo "참고: $5(정하지 않은 묶음이라 빠진 것으로 세지 않음)" ;; esac
+  fi
+}
+sheet "기본" "필수" "$F_BASIC" "계정에 레포 쓰기(write) 역할 — 레포 관리자에게 요청" "기본 묶음 권한(write) — 워크플로를 쓸 수 없음"
+sheet "릴리스" "$(decide RELEASE)" "$F_REL" "계정에 maintain 역할 — 레포 관리자에게 요청 · 안 쓰면 local.env 에 USE_RELEASE=0" "릴리스 묶음 권한(maintain) — qa · prod 는 릴리스 담당 승인 대기로 보고됨"
+sheet "보드" "$(decide BOARD)" "$F_BOARD" "사람이 로그인 범위에 project 를 더함(README 「권한 묶음」) · 안 쓰면 USE_BOARD=0" "보드 묶음 권한(project 범위) — 보드 일정 칸은 건너뜀"
+sheet "위키" "$(decide WIKI)" "$F_WIKI" "레포 설정에서 위키를 켬 · 안 쓰면 USE_WIKI=0" "위키 묶음 — 위키가 꺼져 있음, 사람이 문안을 붙임"
+sheet "도구 연결" "$D_TOOLS" "$F_TOOLS" "README 「새 PC 점검」 · 안 쓰면 USE_TOOLS=0" ""
 
 # JDK 21 · Node 22 — tools/ 먼저(use-tools.sh) · 없으면 PC 설치. PATH 변경은 이 하위 셸에서만
 major() { "$@" 2>&1 | sed -nE 's/^(.*version ")?v?([0-9]+)\..*/\2/p' | head -1; }
