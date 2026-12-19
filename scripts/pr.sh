@@ -148,6 +148,14 @@ tool_test_lines() {   # tool_test_lines <이슈 브랜치>
   printf '%s\n' "$TESTLINES" | sed 's/^/  /'
 }
 
+# 기존 시험 지움 · 고침 줄 (#698) — scripts/tests 를 건드린 AI 도구 변경이면 test-change.sh 가 글만 비교해 한 줄을 만든다(막지 않음 · 시험을 돌리지 않음). 결과는 TESTCHG · 바뀐 것이 없으면 비움.
+#   TEST_CHANGE_LINES 가 있으면(qa+prod 가 하위 실행에 넘김) 그대로 쓴다.
+test_change_lines() {   # test_change_lines <이슈 브랜치>
+  TESTCHG="${TEST_CHANGE_LINES:-}"; [ -z "$TESTCHG" ] || return 0
+  TESTCHG="$(bash "$HERE/test-change.sh" "origin/$1" --base "${BASE:-origin/prod}" 2>/dev/null)" || { TESTCHG=""; echo "주의: 기존 시험 지움 · 고침 점검을 하지 못함 — PR 본문에서 빼고 진행 (test-change.sh)" >&2; return 0; }
+  [ -z "$TESTCHG" ] || echo "주의: $TESTCHG (막지 않음 · 승인 카드 🟡 에서 확인)" >&2
+}
+
 # 지침 점검 줄 (#379) — AI 도구 변경이면 기준(prod)과 이슈 브랜치의 지침 크기 · 오류 후보 수. 결과는 GUIDELINES · 못 만들면 비우고 진행(막지 않음).
 #   GUIDE_CHECK_LINES 가 있으면(qa+prod 가 하위 실행에 넘김) 그대로 쓴다.
 guide_lines() {   # guide_lines <이슈 브랜치>
@@ -181,6 +189,7 @@ if [ "$TGT" = qa+prod ]; then
   echo "AI 도구 변경 — qa · prod PR 을 함께 올림 (QAS · PROD 릴리스 없음 · 승인은 카드 한 장 · 지침 3.4-7)"
   R_STAGE="스크립트 시험"; tool_test_lines "$B"; export TOOL_TEST_LINES="$TESTLINES"
   guide_lines "$B"; export GUIDE_CHECK_LINES="$GUIDELINES"
+  test_change_lines "$B"; export TEST_CHANGE_LINES="$TESTCHG"
   SUBA=(); [ "$DRY" = 0 ] || SUBA+=(--dry-run); [ -z "$BASE" ] || SUBA+=(--base "$BASE"); [ -z "$TITLE" ] || SUBA+=(--title "$TITLE")
   [ -z "$DECIDED" ] || SUBA+=(--decided "$DECIDED"); [ -z "$REMOVED" ] || SUBA+=(--removed "$REMOVED")
   R_STAGE="qa PR"
@@ -336,8 +345,9 @@ fi
 R_STAGE="스크립트 시험"
 TESTLINES=""; { [ "$TGT" = prod ] || [ -n "${TOOL_TEST_LINES:-}" ]; } && case "$B" in issue/*) tool_test_lines "$B" ;; esac
 GUIDELINES=""; { [ "$TGT" = prod ] || [ -n "${GUIDE_CHECK_LINES:-}" ]; } && case "$B" in issue/*) guide_lines "$B" ;; esac
+TESTCHG=""; { [ "$TGT" = prod ] || [ -n "${GUIDE_CHECK_LINES:-}" ]; } && case "$B" in issue/*) test_change_lines "$B" ;; esac
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
-DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${TESTLINES:+$'\n'$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')}${GUIDELINES:+$'\n'$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
+DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${TESTLINES:+$'\n'$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')}${GUIDELINES:+$'\n'$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')}${TESTCHG:+$'\n'- $TESTCHG}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
 REPSEC="$(rep_section "$(rep_quote "$DECIDED")" "$(rep_quote "$REMOVED")")"
 [ -z "$REPSEC" ] || DESC="$DESC"$'\n\n'"$REPSEC"
 
@@ -381,9 +391,10 @@ body_merge() {   # body_merge <새 줄 파일> <옛 본문 파일>
       if (index(l, "- 지침 점검:") == 1) return "g"
       if (index(l, "- 핵심 규칙:") == 1) return "c"
       if (index(l, "- 지침 변경:") == 1) return "w"
+      if (index(l, "- 기존 시험:") == 1) return "x"
       return ""
     }
-    function missing(   i, k) { for (i = 1; i <= 8; i++) { k = substr("msbtzgcw", i, 1); if ((k in new) && !(k in seen)) print new[k] } }
+    function missing(   i, k) { for (i = 1; i <= 9; i++) { k = substr("msbtzgcwx", i, 1); if ((k in new) && !(k in seen)) print new[k] } }
     NR == FNR { k = kind($0); new[k] = (k in new) ? new[k] "\n" $0 : $0; next }
     { line[++n] = $0; l = $0; sub(/\r$/, "", l)
       if (index(l, "## ") == 1) { sec = (l == "## 검사 결과"); if (sec) anchor = n }
@@ -430,6 +441,7 @@ if [ -n "$PRN" ]; then
   [ "$TGT" != qa ] || LINES_NOW="$LINES_NOW"$'\n'"- 빌드 확인: qa 머지 결과 · 확인 전"   # 옛 커밋의 빌드 결과를 남기지 않음 — 아래 빌드 확인이 다시 씀
   [ -z "$TESTLINES" ] || LINES_NOW="$LINES_NOW"$'\n'"$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')"
   [ -z "$GUIDELINES" ] || LINES_NOW="$LINES_NOW"$'\n'"$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')"
+  [ -z "$TESTCHG" ] || LINES_NOW="$LINES_NOW"$'\n'"- $TESTCHG"
   body_refresh "$LINES_NOW" || die "PR #$PRN 본문의 검사 · 시험 줄을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
   report_refresh || die "PR #$PRN 본문의 「이슈 세션 보고」 절을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
 else

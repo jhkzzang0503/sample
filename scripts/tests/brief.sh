@@ -6,6 +6,7 @@
 # 설명: approve --merge 뒤 「다음:」 안내 — qa: QAS 릴리스(요청 시) · next prod-pr / prod: PROD 릴리스(요청 시) · 배포 완료 처리 · next close (#292)
 # 설명: prod 머지 뒤 qa · dev 동기화(#667) — 내용 변경 0 만 머지 · 이미 포함이면 PR 없음 · 내용 변경 · 충돌 판정은 보고만 (실제 git · 가짜 gh)
 # 설명: prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
+# 설명: 기존 시험 지움 · 고침(#698) — test-change.sh 글 비교(지움 · 고침 · 더하기만 · 안 건드림 · 분기 뒤 prod 사례) · 카드 🟡 · 건드린 PR 에서만 부름 · pr.sh 안내 · 막지 않음 (실제 git · 가짜 gh)
 # ============================================================ brief
 t_brief() {
   echo "[brief] 브리핑 참고 줄 — prod 머지 · PROD 태그 없음"
@@ -910,4 +911,84 @@ STUBEOF
   PASS="$(cat "$W/cr/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_corerules; }
+
+# 기존 시험 지움 · 고침 (#698 · 지침 3.18) — test-change.sh 는 글만 비교 · 카드는 scripts/tests 를 건드린 PR 에서만 부르고 🟡 만 한다(막지 않음) (실제 git · 가짜 gh)
+t_testchange() {
+  echo "[brief] 기존 시험 지움 · 고침 (#698) — 지움 · 고침 · 더하기만 · 안 건드림 · 카드 🟡 · 막지 않음"
+  mkrepo tcg || { bad "기존 시험 시험 레포 준비 실패"; return; }
+  local work="$W/tcg/work" stub="$W/tcg/stub" s0 s1 s2 s3 s4
+  mkdir -p "$stub"
+  ( cd "$work" && git checkout -q prod \
+      && printf 'check "사례 하나" 0 "나옴" "" -- true\ncheck "사례 둘" 0 "기대 A" "" -- true\nfcheck "사례 셋" 1 "" "" -- false\n  ok "사례 넷"\n# check "주석 사례" 0\n' > scripts/tests/zz.sh \
+      && git add -A && git commit -qm "#1 기준" && git push -q origin prod ) || { bad "기존 시험 기준 준비 실패"; return; }
+  mk() { ( cd "$work" && git checkout -q -b "$1" prod && eval "$2" && git add -A && git commit -qm "$3" && git push -q origin "$1" 2>/dev/null && git checkout -q prod ); }
+  mk issue/90-del "sed -i '/사례 하나/d' scripts/tests/zz.sh" "#90 사례 지움" \
+    && mk issue/91-edit "sed -i 's/기대 A/기대 B/' scripts/tests/zz.sh" "#91 기대값 고침" \
+    && mk issue/92-add "echo 'check \"사례 다섯\" 0 \"\" \"\" -- true' >> scripts/tests/zz.sh" "#92 더하기만" \
+    && mk issue/93-doc "echo '// 93' >> docs/a.md" "#93 문서만" \
+    && mk issue/94-many "sed -i '/^check\\|^fcheck\\|^  ok/d' scripts/tests/zz.sh" "#94 모두 지움" || { bad "기존 시험 브랜치 준비 실패"; return; }
+  cat > "$stub/gh" <<'STUBEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api graphql")
+    case "$*" in
+      *pullRequests*) cat "$STUB_PRS" ;;
+      *issueOrPullRequest*) printf '@@@@ISS 80\ntitle=문서\n@@\n## 배경\n시험을 정리한다.\n' ;;
+    esac ;;
+  "api repos/"*"/pulls/"*"/reviews") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "pr view")
+    case "$*" in
+      *"--json body"*) printf '%s\n' "${STUB_BODY:-}" ;;
+      *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_SHA" ;;
+      *) printf 'OPEN\tqa\t%s\t%s\tfalse\n' "$STUB_HR" "$STUB_SHA" ;;
+    esac ;;
+  "pr merge") echo "MERGE $3" >> "$STUB_LOG" ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+  chmod +x "$stub/gh"
+  pr_kv3() {   # pr_kv3 <브랜치> <SHA> — qa PR #43
+    printf '@@@@PR qa 43\ntitle=#80 제목\nauthor=dev\ndate=12/18\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/43\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=\ncore=\ntests=\nhold=\ncommits=변경\nfile=scripts/tests/zz.sh\n' "$1" "$2"
+  }
+  (
+    cd "$work" || exit 1
+    export PATH="$stub:$PATH" STUB_PRS="$W/tcg/prs.txt" STUB_LOG="$W/tcg/log"; : > "$STUB_LOG"
+    s0="$(git rev-parse origin/issue/90-del)"; s1="$(git rev-parse origin/issue/91-edit)"; s2="$(git rev-parse origin/issue/92-add)"; s3="$(git rev-parse origin/issue/93-doc)"; s4="$(git rev-parse origin/issue/94-many)"
+    check "test-change — 사례를 지우면 지움 1 · 이름" 0 "기존 시험: 지움 1 · 고침 0줄 — 지움: 「사례 하나」" "" -- bash scripts/test-change.sh origin/issue/90-del
+    check "test-change — 기대값 줄을 고치면 고침 1줄 · 이름 · 지움 0" 0 "기존 시험: 지움 0 · 고침 1줄 — 고침: 「사례 둘」" "" -- bash scripts/test-change.sh origin/issue/91-edit
+    check "test-change — 더하기만 하면 출력 없음" 0 "" "기존 시험" -- bash scripts/test-change.sh origin/issue/92-add
+    [ -z "$OUT" ] && ok "test-change — 더하기만: 출력이 비어 있음" || bad "더하기만 했는데 출력이 있음" "$OUT"
+    check "test-change — 시험을 안 건드리면 출력 없음" 0 "" "기존 시험" -- bash scripts/test-change.sh origin/issue/93-doc
+    check "test-change — 주석 줄의 check 는 사례로 세지 않음 · 사례 여럿을 지우면 이름이 나열됨" 0 "지움 4" "주석 사례" -- bash scripts/test-change.sh origin/issue/94-many
+    # prod 가 분기 뒤에 사례를 더해도(분기점 기준) 지운 것으로 세지 않는다
+    git checkout -q prod && echo 'check "prod 새 사례" 0 "" "" -- true' >> scripts/tests/zz.sh && git commit -qam "#2 prod 새 사례" && git push -q origin prod && git fetch -q origin || exit 1
+    check "test-change — (경계) prod 가 앞서가도 prod 의 새 사례를 지운 것으로 보지 않음" 0 "" "prod 새 사례" -- bash scripts/test-change.sh origin/issue/92-add
+    check "test-change — 없는 ref 는 오류 2" 2 "" "" -- bash scripts/test-change.sh origin/없음
+    # 카드 — 🟡 만 하고 막지 않는다
+    pr_kv3 issue/90-del "$s0" > "$STUB_PRS"
+    check "카드 — 사례를 지우면 🟡 · 이름 · 막지 않음(🔴 아님)" 0 "기존 시험: 지움 1 · 고침 0줄 — 지움: 「사례 하나」" "" -- bash scripts/review.sh brief qa
+    grep -qF "🟡 확인 후" <<< "$OUT" && ! grep -qF "🔴 보류" <<< "$OUT" && ok "카드 — 지움 → 🟡 확인 후 · 🔴 아님" || bad "지움 카드의 의견이 이상함" "$OUT"
+    pr_kv3 issue/91-edit "$s1" > "$STUB_PRS"
+    check "카드 — 기대값을 고치면 🟡 · 고친 줄 수" 0 "고침 1줄 — 고침: 「사례 둘」" "" -- bash scripts/review.sh brief qa
+    pr_kv3 issue/92-add "$s2" > "$STUB_PRS"
+    check "카드 — 더하기만 한 PR 은 표시 없음" 0 "이슈 #" "기존 시험" -- bash scripts/review.sh brief qa
+    pr_kv3 issue/93-doc "$s3" > "$STUB_PRS"
+    check "카드 — 시험을 안 건드린 PR 은 표시 없음" 0 "이슈 #" "기존 시험" -- bash scripts/review.sh brief qa
+    # pr.sh — 본문에 쓸 줄이 안내로 나오고 막지 않는다
+    check "pr.sh — 사례를 지운 브랜치도 PR 단계에서 막히지 않음 · 본문 줄 안내" 0 "기존 시험: 지움 1" "" -- bash scripts/pr.sh issue/90-del 90 prod --dry-run
+    check "pr.sh — 시험을 안 건드린 브랜치는 안내 없음" 0 "[--dry-run] PR:" "기존 시험" -- bash scripts/pr.sh issue/93-doc 93 prod --dry-run
+    # 카드는 scripts/tests 를 안 건드린 PR 에서 test-change.sh 를 부르지 않는다
+    printf '#!/usr/bin/env bash\necho called >> "%s"\n' "$W/tcg/called" > scripts/test-change.sh
+    pr_kv3 issue/93-doc "$s3" > "$STUB_PRS"; bash scripts/review.sh brief qa >/dev/null 2>&1
+    [ ! -e "$W/tcg/called" ] && ok "카드 — (정상) 시험을 안 건드린 PR 은 test-change.sh 를 부르지 않음" || bad "시험을 안 건드린 PR 에서 test-change.sh 를 불렀음"
+    pr_kv3 issue/90-del "$s0" > "$STUB_PRS"; bash scripts/review.sh brief qa >/dev/null 2>&1
+    [ -e "$W/tcg/called" ] && ok "카드 — 시험을 건드린 PR 은 test-change.sh 를 부름" || bad "시험을 건드린 PR 에서 test-change.sh 를 안 불렀음"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tcg/pass"
+  ) || { bad "기존 시험 카드 · pr.sh 시험"; return; }
+  PASS="$(cat "$W/tcg/pass")"
+}
+
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_corerules; before=$FAIL; t_testchange; }
