@@ -28,7 +28,7 @@
 #        --yes 로 닫은 뒤 이슈마다 issue/<번호>-… 작업 폴더 → 로컬 브랜치 → 원격 브랜치 → ax-wt 의 작업지시서 · 첫 지시 · 스레드 파일 정리 (#243)
 #        prod 에 머지 안 된 커밋 · 미커밋 변경 · 잠긴 폴더면 그 이슈만 건너뛰고 「이 폴더는 직접 지우세요: <경로>」 (완료 처리는 막지 않음)
 #   bash scripts/issues.sh tool-done <번호> [--yes]          AI 도구 변경(지침 3.4-7)의 완료 처리 — prod 머지 직후 · 릴리스 · 마일스톤 없이 (릴리스 담당만 · 지침 3.14-7)
-#        파일이 모두 AGENTS.md · README.md · docs · scripts(build.sh 제외)인 이슈만. --yes 없으면 미리보기(종료 4) → 댓글 「운영 반영 완료 · AI 도구 변경 · 릴리스 없음 · prod <SHA>」 · 닫기(completed) · 3.14 와 같은 정리
+#        파일이 모두 AGENTS.md · README.md · docs · scripts(build.sh 제외) · .github/ISSUE_TEMPLATE · .github/pull_request_template.md 인 이슈만. --yes 없으면 미리보기(종료 4) → 댓글 「운영 반영 완료 · AI 도구 변경 · 릴리스 없음 · prod <SHA>」 · 닫기(completed) · 3.14 와 같은 정리
 #   bash scripts/issues.sh finish <번호> [--yes]             AI 도구 변경 마무리 한 번에 (#668) — tool-done(완료 처리 · 정리) + 정리를 건너뛴 이슈의 다시 정리 + 비어 있는 작업 폴더 <자리>/<번호> 지움 (릴리스 담당만)
 #        세션이 폴더를 잡고 있어 정리가 건너뛰어지면 기록 · 알림만 하고 끝남 — 세션을 닫은 뒤 같은 명령을 다시 실행. 작업 폴더는 비어 있을 때만 지우고 아니면 알림만. --yes 없으면 미리보기(종료 4)
 #   bash scripts/issues.sh check <번호> <조건 번호…|all> --evidence "근거" [--unchecked "번호: 이유"]… [--yes]   완료 조건 체크 한 번에 (#668 · 지침 9장 진척)
