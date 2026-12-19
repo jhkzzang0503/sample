@@ -780,6 +780,7 @@ echo "브랜치 $B ← origin/prod @ $BASE_SHA · push 완료"
 gh_ issue comment "$N" --body "작업 시작 — 브랜치 \`$B\` (origin/prod @ $BASE_SHA)" >/dev/null || echo "주의: 이슈 댓글 실패" >&2
 # 보드 Status 칸 → In Progress (#642 · 막지 않음 — 권한 없음 · 보드에 없음이면 한 줄 건너뜀)
 [ "$DRY" = 1 ] || gh_board_move "$N" "In Progress" || true
+[ "$DRY" = 1 ] || gh_board_date "$N" "시작일" || true   # 보드 시작일 → 오늘 (#809 · 값이 있으면 그대로)
 
 # ---- 4. 작업지시서 ----
 HF="$WTBASE/handoff-$N.md"; mkdir -p "$WTBASE"

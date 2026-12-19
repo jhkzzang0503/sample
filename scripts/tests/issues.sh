@@ -578,6 +578,14 @@ t_board() {
 #!/bin/sh
 case "\$*" in
   *updateProjectV2ItemFieldValue*) echo "mutation \$*" >> "$d/log"; exit 0 ;;
+  *fieldValueByName*)
+    case "\$(cat "$d/mode")" in
+      noscope) echo "error: your token has not been granted the required scopes (read:project)" >&2; exit 1 ;;
+      none) exit 0 ;;
+      nofield) printf 'ITEM1\tPROJ1\t\t\n'; exit 0 ;;
+      filled) printf 'ITEM1\tPROJ1\tDATE1\t2026-01-02\n'; exit 0 ;;
+      ok) printf 'ITEM1\tPROJ1\tDATE1\t\n'; exit 0 ;;
+    esac ;;
   *projectItems*)
     case "\$(cat "$d/mode")" in
       noscope) echo "error: your token has not been granted the required scopes (read:project)" >&2; exit 1 ;;
@@ -601,6 +609,17 @@ STUB
     [ ! -s "$d/log" ] && ok "보드 — 건너뛴 경우 보드를 바꾸지 않음" || bad "보드 — 건너뛰었는데 변경 호출이 있음" "$(cat "$d/log" 2>/dev/null)"
     echo ok > "$d/mode";      check "보드 — 정상이면 Status 칸을 옮김" 0 "보드: #7 → Done" "" -- mv_
     grep -q 'opt=OPT1' "$d/log" && ok "보드 — 고른 칸(OPT1)으로 변경 호출" || bad "보드 — 변경 호출에 칸 id 가 없음" "$(cat "$d/log" 2>/dev/null)"
+    # 날짜 칸 (#809) — gh_board_date: 막지 않음 · 시작일은 값이 있으면 그대로 · 종료일은 늘 오늘
+    dt_() { bash -c ". scripts/gh-lib.sh; gh_board_date 7 $1 $2"; }
+    : > "$d/log"
+    echo noscope > "$d/mode"; check "보드 날짜 — 권한 없으면 막지 않고 「건너뜀(권한 없음)」(종료 0)" 0 "보드 날짜 건너뜀(권한 없음)" "" -- dt_ 시작일
+    echo none > "$d/mode";    check "보드 날짜 — 보드에 없으면 「보드에 없음」(종료 0)" 0 "보드에 없음 — 건너뜀" "" -- dt_ 시작일
+    echo nofield > "$d/mode"; check "보드 날짜 — 날짜 칸이 없으면 건너뜀(종료 0)" 0 "「시작일」 칸 없음 — 건너뜀" "" -- dt_ 시작일
+    echo filled > "$d/mode";  check "보드 날짜 — 시작일에 값이 있으면 그대로 둠" 0 "이미 2026-01-02 — 그대로" "" -- dt_ 시작일
+    [ ! -s "$d/log" ] && ok "보드 날짜 — 건너뛴 경우 · 값이 있는 시작일은 바꾸지 않음" || bad "보드 날짜 — 건너뛰었는데 변경 호출이 있음" "$(cat "$d/log" 2>/dev/null)"
+    echo ok > "$d/mode";      check "보드 날짜 — 시작일이 비었으면 오늘로 씀" 0 "보드: #7 시작일 → $(TZ=Asia/Seoul date +%F)" "" -- dt_ 시작일
+    grep -q "field=DATE1" "$d/log" && grep -q "d=$(TZ=Asia/Seoul date +%F)" "$d/log" && ok "보드 날짜 — 날짜 칸(DATE1)에 오늘 날짜로 변경 호출" || bad "보드 날짜 — 변경 호출이 다름" "$(cat "$d/log" 2>/dev/null)"
+    echo filled > "$d/mode";  check "보드 날짜 — 종료일은 값이 있어도 오늘로 덮어씀" 0 "보드: #7 종료일 → $(TZ=Asia/Seoul date +%F)" "" -- dt_ 종료일 덮어씀
   )
 }
 bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; }
