@@ -8,7 +8,7 @@
 
 ```bash
 bash scripts/start.sh 3 title-limit --from <원래 세션 ID>                       # 있는 이슈 #3 · 첫 지시 출력
-bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file <파일> --assignee <로그인|none>   # 이슈를 만들고 시작
+bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file <파일> --assignee <로그인|none> --epic <번호|none>   # 이슈를 만들고 시작 (에픽의 줄에서는 epic.sh start)
 bash scripts/start.sh 3 title-limit 4 list-sort --from <원래 세션 ID>          # 있는 이슈 여러 건 동시에 (하나가 실패해도 나머지 진행)
 bash scripts/start.sh open 3                                                   # #3 이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
 ```
@@ -122,7 +122,7 @@ bash scripts/start.sh open 3                                                   #
 
 **7. 범위 밖 일**
 
-- 위키 · 대시보드 반영, 다른 레포 동기화처럼 이슈 범위 밖의 일은 원래 세션이 한다. 이슈 세션이 보고에 붙인 문안을 받아 반영한다.
+- 위키 반영, 다른 레포 동기화처럼 이슈 범위 밖의 일은 원래 세션이 한다. 이슈 세션이 보고에 붙인 문안을 받아 반영한다.
 
 **8. 복구**
 
