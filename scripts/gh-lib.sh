@@ -340,6 +340,30 @@ issue_tool_only_in_prod() {
   tool_only_files < <(for c in "${cs[@]}"; do git show --no-renames --name-only --format= "$c"; done)
 }
 
+# prod 에 커밋은 있으나 되돌려져 내용이 빠진 이슈인지 (#842 · 지침 3.19 되돌림 판정과 같은 뜻 — prod 안에서 본다)
+#   issue_reverted_in_prod <번호> [<범위 시작 — 이 태그 뒤만>] [<범위 끝 · 기본 origin/prod>]   0 되돌려짐 · 1 아님(커밋 없음 · 내용 남음 · 일부만 되돌림 · 판정 불가 — 멈추는 쪽)
+#   둘 다 맞아야 한다 — ① 범위 안에 제목에 「#<번호>」와 「되돌」이 함께 적힌 커밋이 있다(되돌렸다는 기록)
+#   ② 「#<번호> 」로 시작하는 비머지 커밋들이 더하거나 지운 줄(비어 있지 않고 글자가 있는 줄)이 하나도, 범위 시작 → 끝의 같은 파일 변경에 같은 방향으로 남아 있지 않다.
+#   일부라도 남았거나 · 줄이 없어 판단할 수 없으면 1. (파일을 통째로 비교하면 같은 파일을 고친 다른 이슈 때문에 되돌려져도 차이가 남아 줄 단위로 본다)
+_diff_lines() {   # 표준입력 = git diff -U0 → 「<+|->\t<파일>\t<줄>」 (공백 정리 · 6자 이상 · 글자가 있는 줄만)
+  awk 'BEGIN{h=0} /^diff --git /{h=0; f=$0; sub(/^diff --git a\/.* b\//,"",f); next} /^@@/{h=1; next}
+       h && /^[+-]/ { s=substr($0,1,1); l=substr($0,2); gsub(/^[ \t]+|[ \t\r]+$/,"",l); if (length(l)>=6 && l ~ /[[:alnum:]가-힣]/) print s "\t" f "\t" l }'
+}
+issue_reverted_in_prod() {
+  local n="$1" from="${2:-}" to="${3:-origin/prod}" rng="${2:+$2..}${3:-origin/prod}" base c fs=() cs=() own dif
+  git log --no-merges --format='%s' "$rng" 2>/dev/null | grep -E "(^|[^0-9])#$n([^0-9]|$)" | grep -q '되돌' || return 1
+  while IFS= read -r c; do [ -n "$c" ] && cs+=("$c"); done < <(git log --no-merges --format='%H %s' "$rng" 2>/dev/null | awk -v p="#$n " 'index($0, " " p) == 41 { print $1 }')
+  [ "${#cs[@]}" -gt 0 ] || return 1
+  while IFS= read -r c; do [ -n "$c" ] && fs+=("$c"); done < <(for c in "${cs[@]}"; do git show --no-renames --name-only --format= "$c"; done | sort -u)
+  [ "${#fs[@]}" -gt 0 ] || return 1
+  if [ -n "$from" ]; then base="$(git rev-parse --verify --quiet "$from^{commit}")" || return 1
+  else base="$(git hash-object -t tree /dev/null)"; git cat-file -e "$base" 2>/dev/null || base="$(git mktree </dev/null)"; fi
+  own="$(for c in "${cs[@]}"; do git diff -U0 --no-renames "$c^" "$c" 2>/dev/null; done | _diff_lines | sort -u)"
+  [ -n "$own" ] || return 1
+  dif="$(git diff -U0 --no-renames "$base" "$to" -- "${fs[@]}" 2>/dev/null | _diff_lines | sort -u)"
+  [ -z "$(comm -12 <(printf '%s\n' "$own") <(printf '%s\n' "$dif"))" ]
+}
+
 # ---------------------------------------------------------------- 커밋 · 머지 단계 막기 (#343)
 
 # gh_merge_msg <PR 번호> <대상 브랜치> <이슈 번호> — gh pr merge 에 줄 --subject · --body (배열 GH_MERGE_MSG 에 담음)

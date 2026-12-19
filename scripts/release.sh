@@ -116,12 +116,14 @@ fi
 LIMIT="${PREV:+$PREV..}$POINT"; [ "$KIND" = QAS ] && LIMIT="origin/prod..$POINT"
 INC="$(issues "$LIMIT")"
 [ -n "$INC" ] || die "$BR 의 기준 시점까지 ${PREVWORD:+$PREVWORD 이후 }새로 들어간 이슈가 없습니다" 1
-TOOLRL=""
+TOOLRL="" REVL=""
 if [ "$KIND" = PROD ]; then
   # 검수 포함 확인 — 포함 이슈의 이슈 브랜치 PR 이 어느 QAS- 태그에든 들어 있어야 한다 (최신 QAS 만이 아니라)
   git fetch --quiet origin '+refs/tags/QAS-*:refs/tags/QAS-*' 2>/dev/null || true
   NEWINC=""
   for x in $INC; do
+    # 되돌려져 빠짐(#842 · 지침 3.19) — prod 에 커밋은 있으나 직전 운영 대비 내용 변경이 없는 이슈(일부만 되돌림 · 내용 남음은 아래 확인에서 그대로 멈춤) · 지정한 번호는 건너뛰지 않음
+    if case " ${NUMS[*]} " in *" $x "*) false ;; *) true ;; esac && issue_reverted_in_prod "$x" "${PREV:-}" "$POINT"; then REVL="$REVL${REVL:+ }#$x"; continue; fi
     # AI 도구 변경(#327 · 지침 3.4-7)은 QAS 없이 prod 에 들어간다 — 검수 포함 확인 제외 · 지정한 번호는 그대로 포함
     if case " ${NUMS[*]} " in *" $x "*) false ;; *) true ;; esac && issue_tool_only_in_prod "$x" "${PREV:-}"; then TOOLRL="$TOOLRL${TOOLRL:+ }#$x"; continue; fi
     NEWINC="$NEWINC${NEWINC:+ }$x"
@@ -137,6 +139,7 @@ if [ "$KIND" = PROD ]; then
   done
   INC="$NEWINC"
   [ -z "$TOOLRL" ] || echo "AI 도구 변경 · 릴리스 없이 반영: $TOOLRL (범위 밖으로 보지 않음)"
+  [ -z "$REVL" ] || echo "되돌려져 빠짐: $REVL (prod 에 커밋은 있으나 직전 운영 대비 내용 변경 없음 — prod PR · 검수 확인 건너뜀)"
   [ -n "$INC" ] || die "포함할 이슈가 없습니다 (AI 도구 변경만 있음 — 릴리스 없이 반영됨)" 1
 fi
 if [ "$KIND" = QAS ]; then
@@ -153,6 +156,7 @@ if [ "$NUMMODE" = 1 ]; then
   for x in $AFTER; do
     case " $INC " in *" $x "*) continue ;; esac
     [ "$KIND" = PROD ] && issue_tool_only_in_prod "$x" "${PREV:-}" && continue   # AI 도구 변경은 릴리스 없이 반영됨
+    [ "$KIND" = PROD ] && issue_reverted_in_prod "$x" "${PREV:-}" "origin/$BR" && continue   # 되돌려져 빠짐 — 다음 릴리스로 남지 않음
     NEXTL="$NEXTL${NEXTL:+ }$x"
   done
 fi
@@ -241,6 +245,7 @@ else CHG="  - (원격 첫 $KIND 태그)"; fi
   fi
   [ "$KIND" = PROD ] && echo "- 빠짐:${LEFT:- 없음}"
   [ "$KIND" = PROD ] && [ -n "${TOOLRL:-}" ] && echo "- AI 도구 변경 · 릴리스 없이 반영: $TOOLRL"
+  [ "$KIND" = PROD ] && [ -n "${REVL:-}" ] && echo "- 되돌려져 빠짐: $REVL"
   echo "- 혼입 검사: 통과 · 보안 검사: 통과 · 빌드: 성공"
   echo "- 변경 내역:"; echo "$CHG"
   echo "- 산출물"; echo "  - $A1"; echo "  - $A2"
