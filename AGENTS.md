@@ -71,7 +71,7 @@ AI 도구가 이 레포에서 작업을 시작할 때 읽는 안내다. 어떤 A
 | PR — dev 는 머지까지 · qa · prod 는 올리기만 | `pr.sh <이슈 브랜치> <번호> dev --merge` · `qa` · `prod` · AI 도구 변경은 `qa+prod` | 3.3 · 3.4 · 3.7 |
 | 충돌 해결 | `conflict-merge.sh <번호> <dev 또는 qa>` | 3.15 |
 | PR 브리핑 · 승인 (릴리스 담당이 고른 것만) | `review.sh brief --dialog` 출력을 그대로 질문 창에 → `review.sh approve` | 3.10 |
-| 검수 · 운영 릴리스 (**따로 요청받았을 때만**) | `release.sh QAS` · `release.sh PROD <번호…>` | 3.5 · 3.7 |
+| 검수 · 운영 릴리스 (**따로 요청받았을 때만**) | `release.sh QAS [번호]` · `release.sh PROD [번호]` (번호 = 그 이슈가 머지된 시점으로) | 3.5 · 3.7 |
 | 핫픽스 · 원복 기록 | 핫픽스 PR `pr.sh … --base <분기한 PROD- 태그>` | 3.8 · 3.9 |
 | 빌드 · 태그 번호 | `build.sh <브랜치 또는 태그>` · `next-tag.sh` | 3.6 · 3.5 |
 | 검사만 | `check-mix.sh <이슈 브랜치> <번호>` · `check-security.sh <브랜치>` | 4장 · 보안 개발 지침 |
