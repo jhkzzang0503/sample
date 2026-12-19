@@ -31,6 +31,7 @@ p="$1"; shift
 case "$m $p" in
   "GET repos/test/sample") case "$*" in *default_branch*) cat "$S/default" ;; *permissions*) cat "$S/perm" ;; esac ;;
   "GET repos/test/sample/branches"*) cat "$S/branches" ;;
+  "GET repos/test/sample/issues/"*) echo "NODE_${p##*/}" ;;
   "POST users/test/projectsV2/"*"/views")
     n=""; l=""; f=""; pr=""; for a in "$@"; do case "$pr" in -f) case "$a" in name=*) n="${a#name=}" ;; layout=*) l="${a#layout=}" ;; filter=*) f="${a#filter=}" ;; esac ;; esac; pr="$a"; done
     case "$l" in table) L=TABLE_LAYOUT ;; board) L=BOARD_LAYOUT ;; roadmap) L=ROADMAP_LAYOUT ;; esac
@@ -40,6 +41,9 @@ case "$m $p" in
 esac
 if [ "$p" = graphql ]; then
   case "$*" in
+    *addProjectV2ItemById*) pid=""; pr=""; for a in "$@"; do [ "$pr" = -f ] && case "$a" in p=*) pid="${a#p=}" ;; esac; pr="$a"; done
+                            echo "$pid" >> "$S/items"; echo "ADD $pid" >> "$S/log" ;;
+    *projectItems*) cat "$S/items" ;;
     *"repository(owner"*) [ -z "${STUB_BOARD_ERR:-}" ] || { echo "$STUB_BOARD_ERR" >&2; exit 1; }; cat "$S/boards" ;;
     *createProjectV2Field*) n=""; pr=""; for a in "$@"; do [ "$pr" = -f ] && case "$a" in n=*) n="${a#n=}" ;; esac; pr="$a"; done
                             printf 'F\t%s\tDATE\n' "$n" >> "$S/pf"; echo "FIELD $n" >> "$S/log" ;;
@@ -60,7 +64,7 @@ t_init() {
   git -C "$R" remote set-url origin https://github.com/test/sample.git
   run() { ( cd "$R" && env WORKTREE_DIR="$d/ax-wt" PATH="$S:$PATH" NO_WSL=1 bash scripts/init.sh "$@" ); }
   reset() {   # reset — 아무것도 없는 레포(브랜치 · 권한은 정상)
-    rm -f "$S/log" "$S/calls" "$S/nologin" "$S/epic.md"; : > "$S/labels.tsv"; : > "$S/pf"; : > "$S/records"
+    rm -f "$S/log" "$S/calls" "$S/nologin" "$S/epic.md"; : > "$S/items"; : > "$S/labels.tsv"; : > "$S/pf"; : > "$S/records"
     printf 'prod\nqa\ndev\n' > "$S/branches"; echo prod > "$S/default"; echo maintain > "$S/perm"
     printf 'R\tREPOID\tOWNID\ttest\tUser\n' > "$S/boards"
   }
@@ -73,6 +77,7 @@ t_init() {
     echo 7 > "$S/records"
   }
   nolog() { [ ! -s "$S/log" ]; }
+  addlog() { grep -c '^ADD ' "$S/log"; }
 
   # ---- 인자 · 준비 점검 ----
   check "(예외) 인자가 없으면 설명만 · 종료 1" 1 "init.sh project" "" -- run
@@ -104,6 +109,8 @@ t_init() {
   grep -qF "VIEW 로드맵 roadmap is:open -label:에픽" "$S/log" && grep -q '^ICREATE .*--label 에픽' "$S/log" && grep -q '^ILABEL .*개선기록' "$S/log" \
     && ok "(정상) 로드맵 보기 필터 · 개선 기록 에픽(라벨 에픽 + 개선기록)" || bad "(정상) 보기 · 에픽 이상" "$(cat "$S/log")"
   head -1 "$S/epic.md" | grep -qxF "종류: 계속 가는 묶음" && ok "(정상) 개선 기록 본문 첫 줄 = 종류: 계속 가는 묶음(틀 검사 통과)" || bad "(정상) 에픽 본문 이상" "$(head -3 "$S/epic.md")"
+  grep -qF "보드: #50 넣음" <<< "$OUT" && [ "$(addlog)" = 1 ] && ok "(정상) 새 개선 기록 에픽(#50)이 진척 보드에 들어감" || bad "(정상) 새 에픽이 보드에 안 들어감" "$OUT $(cat "$S/log")"
+  cp "$S/epic.md" "$d/epic-body.md"
   : > "$S/log"
   check "(정상) 다시 돌리면 「모두 있음」 · 종료 0 · 새로 만든 것 없음" 0 "모두 있음" "만듦:" -- run project --yes
   nolog && ok "(정상) 두 번째 실행 — log 변화 없음" || bad "(정상) 두 번째 실행에 또 만듦" "$(cat "$S/log")"
@@ -120,6 +127,9 @@ t_init() {
   full; : > "$S/records"
   check "(정상) 개선 기록이 0건이면 하나 만든다 — 라벨 에픽 + 개선기록" 0 "만듦: 개선 기록 에픽 #50" "" -- run project --yes
   grep -q '^ICREATE ' "$S/log" && grep -q '^ILABEL ' "$S/log" && ok "(정상) 에픽 만들기 + 라벨 더하기 호출" || bad "(정상) 에픽 호출 없음" "$(cat "$S/log" 2>/dev/null)"
+  full; echo PID1 > "$S/items"; : > "$S/records"
+  check "(정상) 에픽이 이미 보드에 있으면 그대로 — 넣지 않음" 0 "보드: #50 이미 있음 — 그대로" "" -- run project --yes
+  [ "$(addlog)" = 0 ] && ok "(정상) 이미 있음 — 넣기 호출 없음" || bad "(정상) 이미 있는데 또 넣음" "$(cat "$S/log")"
   full
   check "(정상) 1건이면 만들지 않고 「있음 #7」" 0 "있음: 개선 기록 #7" "" -- run project --yes
   nolog && ok "(정상) 1건 — 만든 것 없음" || bad "(정상) 1건인데 만듦" "$(cat "$S/log")"
@@ -141,9 +151,11 @@ t_init() {
   reset; export STUB_BOARD_ERR="GraphQL: INSUFFICIENT_SCOPES (token needs project)"
   check "(예외) 보드 범위가 없으면 보드만 건너뛰고 라벨 · 개선 기록은 만든다 · 종료 0" 0 "토큰 범위 project" "" -- run project --yes
   unset STUB_BOARD_ERR
+  grep -qF "보드에 넣기 건너뜀(권한 없음)" <<< "$OUT" && ok "(예외) 보드 권한이 없으면 에픽은 만들고 보드에 넣기만 한 줄 건너뜀" || bad "(예외) 넣기 건너뜀 한 줄 없음" "$OUT"
   [ "$(grep -c '^LABEL ' "$S/log")" = 7 ] && grep -q '^ICREATE ' "$S/log" && ! grep -qE '^(BOARD|FIELD|VIEW)' "$S/log" && ok "(예외) 라벨 7 · 개선 기록 만듦 · 보드 건너뜀" || bad "(예외) 보드 건너뜀 이상" "$(cat "$S/log")"
   reset; printf '# 시험용 묶음 결정\nuse :: board :: 0\n' >> "$R/scripts/init.list"
   check "(예외) 보드가 「안 씀」으로 정해지면 보드만 건너뜀" 0 "「안 씀」으로 정해져 있음" "" -- run project --yes
+  grep -qF "보드에 넣기 건너뜀(보드는 「안 씀」" <<< "$OUT" && ok "(예외) 안 씀 — 에픽은 만들고 보드에 넣기는 건너뜀" || bad "(예외) 안 씀 넣기 건너뜀 한 줄 없음" "$OUT"
   ! grep -qE '^(BOARD|FIELD|VIEW)' "$S/log" && grep -q '^LABEL ' "$S/log" && ok "(예외) 안 씀 — 보드 호출 없음 · 라벨은 만듦" || bad "(예외) 안 씀인데 보드를 건드림" "$(cat "$S/log")"
   cp "$HERE/init.list" "$R/scripts/"
   full; printf 'R\tREPOID\tOWNID\ttest\tUser\nP\tPID1\t1\thttps://github.com/users/test/projects/1\ttest\tUser\nP\tPID2\t2\thttps://github.com/users/test/projects/2\ttest\tUser\n' > "$S/boards"
@@ -151,6 +163,21 @@ t_init() {
   nolog && ok "(예외) 보드 둘 — 만든 것 없음" || bad "(예외) 보드 둘인데 만듦" "$(cat "$S/log")"
   check "(정상) --board 로 고르면 진행" 0 "모두 있음" "" -- run project --board 2
   check "(예외) --board 가 연결된 보드가 아니면 멈춤 · 종료 1" 1 "연결된 보드가 아님" "" -- run project --board 5
+
+  # ---- 에픽을 보드에 넣기 (#815) — epic.sh new 와 에픽으로 바꾼 이슈(gh_board_add) ----
+  full; : > "$S/records"
+  check "(정상) epic.sh new 로 만든 에픽이 보드에 들어감" 0 "보드: #50 넣음" "" -- bash -c "cd '$R' && env PATH='$S:$PATH' WORKTREE_DIR='$d/ax-wt' NO_WSL=1 bash scripts/epic.sh new --title 시험 --body-file '$d/epic-body.md' --yes"
+  [ "$(addlog)" = 1 ] && ok "(정상) 넣기 호출 1건" || bad "(정상) 넣기 호출 수 이상" "$(cat "$S/log")"
+  gadd() { ( cd "$R" && . scripts/gh-lib.sh && WORKTREE_DIR="$d/ax-wt" PATH="$S:$PATH" gh_board_add "$1" ); }
+  : > "$S/log"; : > "$S/items"
+  check "(정상) 에픽으로 바꾼 이슈(#42)도 같은 함수로 보드에 넣음" 0 "보드: #42 넣음" "" -- gadd 42
+  check "(정상) 이미 보드에 있으면 한 줄만 · 바꾸지 않음" 0 "보드: #42 이미 있음" "" -- gadd 42
+  [ "$(addlog)" = 1 ] && ok "(정상) 두 번째는 넣지 않음" || bad "(정상) 두 번 넣음" "$(cat "$S/log")"
+  printf 'R\tREPOID\tOWNID\ttest\tUser\n' > "$S/boards"; : > "$S/log"
+  check "(예외) 연결된 보드가 없으면 건너뜀 · 종료 0(본 작업은 계속)" 0 "보드에 넣기 건너뜀(연결된 보드 없음)" "" -- gadd 42
+  printf 'R\tREPOID\tOWNID\ttest\tUser\nP\tPID1\t1\tu\ttest\tUser\nP\tPID2\t2\tu\ttest\tUser\n' > "$S/boards"; : > "$S/items"
+  check "(예외) 보드가 둘 이상이면 고르지 않고 건너뜀 · 종료 0" 0 "둘 이상 — 고르지 않음" "" -- gadd 42
+  nolog && ok "(예외) 건너뜀 — 넣은 것 없음" || bad "(예외) 건너뛰어야 하는데 넣음" "$(cat "$S/log")"
 
   # ---- 중간 실패 ----
   reset; export STUB_FAIL_LABEL=결함

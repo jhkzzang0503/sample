@@ -620,3 +620,45 @@ gh_board_date() {
   done <<<"$out"
   return 0
 }
+
+# ---------------------------------------------------------------- 보드 찾기 · 에픽 넣기 (#815)
+#   init.sh · epic.sh · issues.sh 가 같이 쓴다. 위의 gh_board_move · gh_board_date 와 별개다(건드리지 않음).
+#   gh_board_linked   레포에 연결된 열린 진척 보드를 탭 줄로 출력한다
+#                     「R<TAB>레포 id<TAB>소유자 id<TAB>소유자 로그인<TAB>소유자 종류」 한 줄 + 「P<TAB>보드 id<TAB>번호<TAB>주소<TAB>소유자 로그인<TAB>소유자 종류」 보드마다. 읽지 못하면 1(오류는 stderr)
+gh_board_linked() {
+  local repo own nm out
+  repo="$(gh_repo 2>/dev/null)" || { echo "origin 주소를 읽지 못했습니다" >&2; return 1; }
+  own="${repo%%/*}"; nm="${repo#*/}"
+  out="$("$GH" api graphql -f own="$own" -f nm="$nm" -f query='query($own:String!,$nm:String!){repository(owner:$own,name:$nm){id owner{id login __typename} projectsV2(first:20){nodes{id number title closed url owner{__typename ... on User{login} ... on Organization{login}}}}}}' \
+    --jq '.data.repository | "R\t\(.id)\t\(.owner.id)\t\(.owner.login)\t\(.owner.__typename)", (.projectsV2.nodes[] | select(.closed | not) | "P\t\(.id)\t\(.number)\t\(.url)\t\(.owner.login)\t\(.owner.__typename)")')" || return 1
+  printf '%s\n' "$out" | tr -d '\r'
+}
+#   gh_board_add <이슈 번호>   그 이슈를 레포에 연결된 진척 보드에 넣는다(새 에픽 · 에픽으로 바꾼 이슈 — 사람 결정 2026-12-19). 이미 있으면 그대로.
+#   막지 않는다 — 항상 0 · 결과 한 줄: 「보드: #n 넣음」 · 「보드: #n 이미 있음 — 그대로」 · 「보드에 넣기 건너뜀(<이유>)」(안 씀 · 권한 없음 · 연결된 보드 없음 · 둘 이상) · 「보드에 넣기 실패 — 건너뜀: …」
+gh_board_add() {
+  local num="$1" here dec err out repo own nm n pid have nid
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  dec="$(bash "$here/pc-check.sh" --decide BOARD 2>/dev/null)"
+  [ "$dec" != "안 씀" ] || { echo "보드에 넣기 건너뜀(보드는 「안 씀」으로 정해져 있음)"; return 0; }
+  err="$(mktemp 2>/dev/null)" || { echo "보드에 넣기 건너뜀(임시 파일 실패)"; return 0; }
+  if ! out="$(gh_board_linked 2>"$err")"; then
+    if grep -qiE 'scope|INSUFFICIENT|FORBIDDEN|403|resource not accessible|permission' "$err"; then echo "보드에 넣기 건너뜀(권한 없음)"
+    else echo "보드에 넣기 건너뜀(보드를 읽지 못함: $(head -1 "$err" | cut -c1-100))"; fi
+    rm -f "$err"; return 0
+  fi
+  n="$(printf '%s\n' "$out" | grep -c '^P')"
+  if [ "$n" = 0 ]; then echo "보드에 넣기 건너뜀(연결된 보드 없음)"; rm -f "$err"; return 0; fi
+  if [ "$n" != 1 ]; then echo "보드에 넣기 건너뜀(연결된 보드가 둘 이상 — 고르지 않음)"; rm -f "$err"; return 0; fi
+  pid="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "P" { print $2; exit }')"
+  repo="$(gh_repo 2>/dev/null)"; own="${repo%%/*}"; nm="${repo#*/}"
+  if ! have="$("$GH" api graphql -f own="$own" -f nm="$nm" -F num="$num" -f query='query($own:String!,$nm:String!,$num:Int!){repository(owner:$own,name:$nm){issue(number:$num){projectItems(first:20){nodes{project{id}}}}}}' \
+      --jq '.data.repository.issue.projectItems.nodes[].project.id' 2>"$err")"; then
+    echo "보드에 넣기 실패 — 건너뜀: $(head -1 "$err" | cut -c1-100)"; rm -f "$err"; return 0
+  fi
+  if printf '%s\n' "$have" | tr -d '\r' | grep -qxF -- "$pid"; then echo "보드: #$num 이미 있음 — 그대로"; rm -f "$err"; return 0; fi
+  nid="$("$GH" api "repos/$repo/issues/$num" --jq .node_id 2>"$err")" && [ -n "$nid" ] || { echo "보드에 넣기 실패 — 건너뜀(이슈 #$num 을 읽지 못함)"; rm -f "$err"; return 0; }
+  if "$GH" api graphql -f p="$pid" -f c="$(printf '%s' "$nid" | tr -d '\r')" -f query='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}' >/dev/null 2>"$err"; then
+    echo "보드: #$num 넣음"
+  else echo "보드에 넣기 실패 — 건너뜀(#$num: $(head -1 "$err" | cut -c1-100))"; fi
+  rm -f "$err"; return 0
+}

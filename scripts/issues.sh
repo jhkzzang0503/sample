@@ -774,6 +774,8 @@ scope)
     fi; } > "$TMP/comment.md"
   gh_ api "repos/$REPO/issues/$NUM/comments" -f "body=$(cat "$TMP/comment.md")" >/dev/null || echo "주의: 이슈 댓글 실패 — 본문은 바뀜 · 「범위 변경」 댓글을 직접 남길 것" >&2
   echo "#$NUM 본문 수정 · 「범위 변경」 댓글"
+  # 이슈를 에픽으로 바꾼 것(--full + 라벨 에픽)이면 진척 보드에 넣는다 (#815 · 막지 않음 · 이미 있으면 그대로)
+  if [ "$FULL" = 1 ] && [ "$(gh_ api "repos/$REPO/issues/$NUM" --jq '[.labels[].name] | index("에픽") != null' 2>/dev/null | tr -d '\r')" = true ]; then gh_board_add "$NUM" || true; fi
   echo
   echo "이슈 세션에 보낼 메시지 (#$NUM — 이 한 건만 그대로 세션 간 메시지로 · 이 스크립트는 보내지 않음):"
   echo "------------------------------------------------------------"

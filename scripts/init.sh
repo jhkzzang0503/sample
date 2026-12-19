@@ -171,9 +171,7 @@ cmd_project() {
   if [ "$dec" = "안 씀" ]; then
     say "  건너뜀: 보드는 「안 씀」으로 정해져 있음(local.env USE_BOARD 또는 init.list)"
   else
-    if "$GH" api graphql -f own="$OWNER" -f nm="${R#*/}" -f query='query($own:String!,$nm:String!){repository(owner:$own,name:$nm){id owner{id login __typename} projectsV2(first:20){nodes{id number title closed url owner{__typename ... on User{login} ... on Organization{login}}}}}}' \
-        --jq '.data.repository | "R\t\(.id)\t\(.owner.id)\t\(.owner.login)\t\(.owner.__typename)", (.projectsV2.nodes[] | select(.closed | not) | "P\t\(.id)\t\(.number)\t\(.url)\t\(.owner.login)\t\(.owner.__typename)")' >"$TMP/boards" 2>"$TMP/err"; then
-      tr -d '\r' < "$TMP/boards" > "$TMP/boards.t"
+    if gh_board_linked >"$TMP/boards.t" 2>"$TMP/err"; then   # 보드 찾기는 gh-lib.sh 의 함수 — epic.sh · issues.sh 와 같이 씀
       IFS=$'\t' read -r _ REPOID OWNID ROWN ROWNT < <(grep '^R' "$TMP/boards.t" | head -1)
       while IFS=$'\t' read -r _ i nm u ol ot; do ids+=("$i"); nums+=("$nm"); urls+=("$u"); owns+=("$ol"); ownts+=("$ot"); nb=$((nb + 1)); done < <(grep '^P' "$TMP/boards.t")
       if [ -n "$BOARDN" ]; then
@@ -305,6 +303,7 @@ EOF
   if ! out="$(bash "$HERE/epic.sh" new --title "워크플로 개선 기록" --body-file "$TMP/record.md" --yes 2>"$TMP/err")"; then
     failed "개선 기록 에픽 만들기 — $(errline "$TMP/err")"; return 1
   fi
+  printf '%s\n' "$out" | grep '^보드' | sed 's/^/  /'
   num="$(printf '%s\n' "$out" | sed -n 's/.*\/issues\/\([0-9][0-9]*\).*/\1/p' | tail -1)"
   [ -n "$num" ] || { failed "개선 기록 에픽은 만들어졌으나 번호를 읽지 못함 — 사람이 할 일: 그 이슈에 라벨 개선기록 을 붙임(다시 실행하면 하나 더 생김)"; return 1; }
   if "$GH" issue edit "$num" --add-label 개선기록 >/dev/null 2>"$TMP/err"; then MADE=$((MADE + 1)); say "  만듦: 개선 기록 에픽 #$num (라벨 에픽 + 개선기록)"
