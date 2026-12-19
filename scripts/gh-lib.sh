@@ -589,3 +589,34 @@ gh_board_move() {
   done <<<"$out"
   return 0
 }
+
+# 보드 날짜 칸 (#809 · 로드맵 막대) — 상태 칸을 옮기는 자리에서 함께 부른다
+#   gh_board_date <이슈 번호> <시작일|종료일> [채움|덮어씀]   이슈의 날짜 칸을 오늘(KST)로 쓴다
+#   채움(기본)은 이미 값이 있으면 그대로 둔다(시작일) · 덮어씀은 늘 오늘로(종료일). 에픽 칸은 건드리지 않는다(로드맵 묶음 기간은 하위 이슈 날짜에서 나옴).
+#   gh_board_move 와 같은 규칙 — 항상 0 · 결과 한 줄: 「보드 날짜 건너뜀(권한 없음)」 · 「보드에 없음 — 건너뜀」 · 「보드에 「<칸>」 칸 없음 — 건너뜀」 · 「보드 날짜 실패 — 건너뜀: …」
+gh_board_date() {
+  local num="$1" fld="$2" mode="${3:-채움}" repo own nm out err rc today item proj field cur
+  repo="$(gh_repo 2>/dev/null)" || { echo "보드 날짜 건너뜀(origin 주소를 읽지 못함)"; return 0; }
+  own="${repo%%/*}"; nm="${repo#*/}"; today="$(TZ=Asia/Seoul date +%F)"
+  err="$(mktemp 2>/dev/null)" || { echo "보드 날짜 건너뜀(임시 파일 실패)"; return 0; }
+  out="$("$GH" api graphql -f own="$own" -f nm="$nm" -F num="$num" -f fld="$fld" -f query='
+    query($own:String!,$nm:String!,$num:Int!,$fld:String!){repository(owner:$own,name:$nm){issue(number:$num){projectItems(first:20){nodes{id project{id field(name:$fld){... on ProjectV2Field{id dataType}}} fieldValueByName(name:$fld){... on ProjectV2ItemFieldDateValue{date}}}}}}}' \
+    --jq '.data.repository.issue.projectItems.nodes[] | [.id, .project.id, (if .project.field.dataType == "DATE" then .project.field.id else "" end), (.fieldValueByName.date // "")] | @tsv' 2>"$err")"; rc=$?
+  if [ "$rc" != 0 ]; then
+    if grep -qiE 'scope|INSUFFICIENT|FORBIDDEN|403|resource not accessible|permission' "$err"; then echo "보드 날짜 건너뜀(권한 없음)"
+    else echo "보드 날짜 실패 — 건너뜀: $(head -1 "$err" | cut -c1-120)"; fi
+    rm -f "$err"; return 0
+  fi
+  rm -f "$err"
+  [ -n "$out" ] || { echo "보드에 없음 — 건너뜀"; return 0; }
+  while IFS=$'\t' read -r item proj field cur; do
+    [ -n "$item" ] || continue
+    if [ -z "$field" ]; then echo "보드에 「$fld」 칸 없음 — 건너뜀"; continue; fi
+    if [ "$mode" = 채움 ] && [ -n "$cur" ]; then echo "보드: #$num $fld 이미 $cur — 그대로"; continue; fi
+    if "$GH" api graphql -f proj="$proj" -f item="$item" -f field="$field" -f d="$today" -f query='
+      mutation($proj:ID!,$item:ID!,$field:ID!,$d:Date!){updateProjectV2ItemFieldValue(input:{projectId:$proj,itemId:$item,fieldId:$field,value:{date:$d}}){projectV2Item{id}}}' >/dev/null 2>&1; then
+      echo "보드: #$num $fld → $today"
+    else echo "보드 날짜 실패 — 건너뜀(#$num $fld)"; fi
+  done <<<"$out"
+  return 0
+}
