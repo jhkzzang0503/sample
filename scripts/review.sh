@@ -1072,6 +1072,8 @@ for n in "${PRS[@]}"; do
       || { cat "$TMP/merge.err" >&2; echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤" >&2; fail=1; continue; }
     [ -z "$iss" ] || gh_ issue comment "$iss" --body "#$iss → $base 머지 (PR #$n · $hr) — 릴리스 담당 승인 ($ME · $NOW)$WHY$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
       || echo "주의: #$iss 댓글 실패" >&2
+    # 보드 Status 칸 → 검수 (#642 · qa 머지 때만 · 「검수」 칸이 없으면 건너뜀 한 줄 · 막지 않음)
+    [ "$base" != qa ] || [ -z "$iss" ] || gh_board_move "$iss" "검수" || true
     echo "#${iss:-?} → $base (PR #$n): 머지 완료 → $base$(if [ "${#DEL[@]}" -gt 0 ]; then echo " · 소스 브랜치 $hr 삭제"
       elif [ "$base" = prod ]; then case "$hr" in issue/*) echo " · 이슈 브랜치 · 작업 폴더는 남김 (정리는 배포 완료 처리 — 지침 3.14)" ;; esac; fi)"
     [ "$base" != prod ] || sync_prod "$n" "$iss"   # qa · dev 동기화 (#667) — 실패해도 prod 머지는 성공 · 경고만
