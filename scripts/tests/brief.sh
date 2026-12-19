@@ -391,6 +391,19 @@ STUBEOF
     bgiss '1. 첫 항목 글' '2) 둘째 항목' '3. 셋째 항목'
     check "카드 배경 — (회귀 #376) 「## 배경」 없는 번호 목록 → 「1.」 이 아니라 첫 항목 글(앞 2줄)" 0 '| ↳ 배경 | 첫 항목 글 둘째 항목 | | |' "" -- bash scripts/review.sh brief
     check "카드 배경 — (회귀 #376) 선택 창의 첫 문장이 「1.」 만이 아님" 0 "↳ 배경   첫 항목 글 둘째 항목" "" -- bash scripts/review.sh brief --dialog questions
+    # 새 댓글 (#727) — 시작 때 기록한 기준 뒤의 사람 댓글을 카드 한 줄로 · 판정(🟡 확인 후)은 바꾸지 않음 · 같은 묶음 조회에 얹어 호출이 늘지 않음
+    seen60="$(git rev-parse --path-format=absolute --git-common-dir)/issue-seen/60"; mkdir -p "$(dirname "$seen60")"
+    cm727() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(printf '%s' "$4" | base64 | tr -d '\n')"; }
+    { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k1 2099-01-01T00:00:00Z pm '이건 빼 주세요'; cm727 k2 2099-01-01T01:00:00Z dev1 'PR #43 → qa'; } > "$STUB_ISS"
+    check "카드 — (예외 #727) 기준 기록이 없는 이슈는 새 댓글을 알리지 않음" 0 "" "새 댓글" -- bash scripts/review.sh brief
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
+    check "카드 — (정상 #727) 새 댓글 N건 한 줄(스크립트 댓글은 뺌)" 0 "🟡 새 댓글 1건 — 승인 전에 확인" "새 댓글 2건" -- bash scripts/review.sh brief
+    OUT727="$(bash scripts/review.sh brief 2>&1)"; rm -f "$seen60"; OUT727B="$(bash scripts/review.sh brief 2>&1)"
+    [ "$(grep -o '🟢 승인 권장\|🟡 확인 후' <<< "$OUT727" | sort | uniq -c | tr -s ' ')" = "$(grep -o '🟢 승인 권장\|🟡 확인 후' <<< "$OUT727B" | sort | uniq -c | tr -s ' ')" ] && ok "카드 — (경계 #727) 새 댓글이 있어도 의견 판정은 그대로(줄만 더함)" || bad "(#727) 판정이 바뀜" "$OUT727"
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
+    { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k2 2099-01-01T01:00:00Z dev1 'PR #43 → qa'; } > "$STUB_ISS"
+    check "카드 — (정상 #727) 스크립트가 남긴 댓글만 있으면 알리지 않음" 0 "" "새 댓글" -- bash scripts/review.sh brief
+    rm -f "$seen60"
     unset STUB_ISS
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass3"
   ) || { bad "브리핑 카드 시험"; return; }
