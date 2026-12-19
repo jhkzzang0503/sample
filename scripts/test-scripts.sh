@@ -16,7 +16,11 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WHAT=all FULL=0
-for a in "$@"; do case "$a" in --full) FULL=1 ;; *) WHAT="$a" ;; esac; done
+NAMES=0
+for a in "$@"; do case "$a" in --full) FULL=1 ;; -h|--help) HELP=1 ;; *) WHAT="$a"; NAMES=$((NAMES+1)) ;; esac; done
+[ "${HELP:-0}" = 1 ] && WHAT=-h     # -h 가 있으면 도움말 우선
+# 묶음 이름이 둘 이상이면 아무것도 돌리지 않는다 — 앞 이름을 덮어써 마지막 묶음만 돌고 통과로 읽히는 일을 막는다(#764)
+if [ "$NAMES" -gt 1 ] && [ "$WHAT" != -h ]; then echo "ERROR: 묶음은 하나만 — 여럿은 한 번에 하나씩 또는 전체" >&2; exit 2; fi
 bundles() {   # tests/ 의 묶음 이름 — 「묶음순서」 작은 것부터 · 같거나 없으면 이름순
   local f b n
   for f in "$HERE"/tests/*.sh; do
