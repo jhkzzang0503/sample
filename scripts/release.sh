@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 # 릴리스 한 번에 — QAS: 빌드 → (성공하면) 태그 → Release 기록 → 포함 이슈 댓글
-#                  PROD: 범위 이슈가 prod 에 머지됐는지 확인 → 빌드 → (성공하면) 태그 → Release 기록 → 이슈 댓글 (닫기는 배포 완료 처리 3.14)
+#                  PROD: 포함 이슈가 prod 에 머지됐는지 확인 → 빌드 → (성공하면) 태그 → Release 기록 → 이슈 댓글 (닫기는 배포 완료 처리 3.14)
 #   빌드가 실패하면 태그를 만들지 않고, 오류가 난 파일을 바꾼 이슈 번호를 보여 준다 (#165).
 #                        (prod PR · 머지는 하지 않는다 — 릴리스 담당이 「PR 브리핑해」 → review.sh approve --merge 로 먼저)
 # AI 작업 지침(docs/ai-work-guide.md) 3.5 · 3.7 · 6장을 그대로 실행한다.
 #
-#   bash scripts/release.sh QAS [YYYYMMDD]                     qa 최신 커밋으로 검수 릴리스
-#   bash scripts/release.sh PROD <번호> [<번호> …] [YYYYMMDD]   릴리스 담당이 지정한 운영 범위(이슈 번호)로 운영 릴리스
-#   --dry-run   GitHub · git · 빌드를 바꾸지 않음 — 태그 이름 · 포함 · 빠짐 · 확인 결과만 출력
+#   bash scripts/release.sh QAS [<번호>] [YYYYMMDD]    번호 없음 = qa 최신 · 번호 = 그 이슈가 qa 에 마지막으로 머지된 시점으로 검수 릴리스
+#   bash scripts/release.sh PROD [<번호>] [YYYYMMDD]   번호 없음 = prod 최신 · 번호 = 그 이슈가 prod 에 마지막으로 머지된 시점으로 운영 릴리스
+#   --dry-run   GitHub · git · 빌드를 바꾸지 않음 — 기준 커밋 · 포함 · 자동 포함 · 다음 릴리스로 남음 · 태그 이름만 출력
 #   YYYYMMDD    배포일 (기본: 오늘)
 #   예) bash scripts/release.sh QAS 20261204
-#       bash scripts/release.sh PROD 3 5 20261221
+#       bash scripts/release.sh PROD 5 20261221        (#5 가 prod 에 들어간 시점의 소스 · 그 뒤 머지는 「다음 릴리스로 남음」)
 #
-# PROD 는 시작 전에 모두 확인하고, 하나라도 안 맞으면 아무것도 바꾸지 않고 멈춘다:
-#   범위의 각 이슈 prod PR 이 머지됐는지(열려 있으면 멈춤) · 이슈 브랜치 PR 은 최신 QAS- 태그에 들어 있었는지 ·
-#   직전 PROD- 이후 prod 에 범위 밖 이슈가 머지돼 있지 않은지.
+# 시점 방식(#829): 번호의 이슈 PR(issue/ · hotfix/ · conflict/ <번호>-) 중 그 브랜치에 가장 늦게 머지된 것의 머지 커밋이 기준 커밋이다.
+#   그 커밋까지(직전 같은 종류 태그 이후) 들어간 이슈는 「자동 포함」 · 뒤에 들어간 이슈는 「다음 릴리스로 남음」. 번호를 여러 개 주면 가장 늦은 하나로 처리한다.
+# 시작 전에 모두 확인하고, 하나라도 안 맞으면 아무것도 바꾸지 않고 멈춘다:
+#   그 이슈가 그 브랜치에 머지된 적이 있는지(열린 PR 이 있으면 멈춤) · 기준 커밋이 직전 같은 종류 태그보다 뒤인지 ·
+#   (PROD) 포함 이슈의 이슈 브랜치 PR 이 어느 QAS- 태그에든 들어 있었는지.
 # 빌드 결과는 원래 레포 폴더의 build/qas · build/prod.
 # 반영 · 결과 칸은 비워 둔다 (릴리스 담당).
 # Release 는 초안으로 만들고 산출물을 하나씩 올린 뒤(실패하면 3번까지 다시) 크기를 확인하고 공개한다.
@@ -27,7 +29,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 
 KIND="" DAY="" DRY=0 NUMS=()
 while [ $# -gt 0 ]; do
@@ -41,8 +43,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$KIND" ] || { usage; die "QAS 또는 PROD 를 적으세요"; }
-if [ "$KIND" = PROD ]; then [ "${#NUMS[@]}" -gt 0 ] || die "PROD 는 릴리스 담당이 지정한 운영 범위(이슈 번호)가 필요합니다" 1
-else [ "${#NUMS[@]}" = 0 ] || die "QAS 에는 이슈 번호를 적지 않습니다 (qa 최신 커밋 전체)"; fi
 DAY="${DAY:-$(date +%Y%m%d)}"
 
 git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
@@ -76,65 +76,95 @@ blame_issues() {
   return 0
 }
 
-# ---- 1. 확인 (아무것도 바꾸기 전) ----
-BRANCHES=()
+# ---- 1. 확인 (아무것도 바꾸기 전) — 기준 커밋(시점) 정하기 (#829) ----
 declare -A PRNO=()
-if [ "$KIND" = QAS ]; then
-  if [ -n "$PREV" ] && [ "$(git rev-parse "$PREV^{commit}")" = "$(git rev-parse origin/qa)" ]; then
-    die "qa 가 직전 검수 $PREV 이후 바뀌지 않았습니다 — 새 QAS 를 만들 필요 없음" 1
-  fi
-  INC="$(issues origin/prod..origin/qa)"
-  [ -n "$INC" ] || die "qa 에 prod 에 없는 이슈가 없습니다" 1
-  # 표시용 (#476) — 직전 QAS 에 없는 커밋이 있는 이슈 = 이번 신규(재작업 포함) · 나머지 = 이전부터 qa 에만 있음. 포함 · 판정은 그대로 INC
-  FRESH="$(issues origin/prod..origin/qa ${PREV:+"^$PREV"})"
-  NEW="" OLD=""
-  for x in $INC; do case " $FRESH " in *" $x "*) NEW="$NEW${NEW:+ }$x" ;; *) OLD="$OLD${OLD:+ }$x" ;; esac; done
-else
-  LASTQ="$(lasttag QAS)"; [ -n "$LASTQ" ] || die "원격에 QAS- 태그가 없습니다 — 검수 릴리스 먼저" 1
-  fetchtag "$LASTQ"
-  # shellcheck disable=SC1091
+NUMMODE=0; [ "${#NUMS[@]}" -gt 0 ] && NUMMODE=1
+# shellcheck disable=SC1091
+if [ "$KIND" = PROD ] || [ "$NUMMODE" = 1 ]; then
   . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
   gh_auth_check || exit 2
-  gh_ pr list --base prod --state all --limit 300 --json number,headRefName,headRefOid,state \
-    --jq '.[] | [(.number|tostring), .headRefName, .headRefOid, .state] | @tsv' > "$TMP/prodprs.tsv" || die "prod PR 목록을 읽지 못했습니다"
-  for n in "${NUMS[@]}"; do
-    hits="$(awk -F'\t' -v n="$n" '$2 ~ "^(issue|hotfix)/" n "-" && $4 != "CLOSED"' "$TMP/prodprs.tsv")"
-    open="$(printf '%s\n' "$hits" | awk -F'\t' '$4=="OPEN"{print "#"$1}' | tr '\n' ' ')"
-    [ -z "$open" ] || die "#$n prod PR ${open% }이 아직 머지 전입니다 — 릴리스 담당이 「PR 브리핑해」 → 승인 · 머지 먼저 (지침 3.10)" 1
-    row="$(printf '%s\n' "$hits" | awk -F'\t' '$4=="MERGED"' | sort -n | tail -1)"
-    [ -n "$row" ] || die "#$n prod PR 이 없습니다 — pr.sh <이슈 브랜치> $n prod 로 올리고 브리핑 · 승인 · 머지 먼저" 1
-    IFS=$'\t' read -r prn hr hsha _ <<<"$row"
-    git merge-base --is-ancestor "$hsha" origin/prod 2>/dev/null || die "#$n PR #$prn 커밋이 origin/prod 에 없습니다" 1
+  gh_ pr list --base "$BR" --state all --limit 300 --json number,headRefName,headRefOid,state,mergeCommit \
+    --jq '.[] | [(.number|tostring), .headRefName, .headRefOid, .state, (.mergeCommit.oid // "")] | @tsv' > "$TMP/brprs.tsv" || die "$BR PR 목록을 읽지 못했습니다"
+fi
+# 이슈 n 의 기준 커밋 = 그 이슈 PR(issue · hotfix · conflict) 중 $BR 에 가장 늦게 머지된 것의 머지 커밋 → PT_C · PT_PR
+point_of() {
+  local n="$1" hits open merged best="" bestpr prn hr hsha st mc
+  hits="$(awk -F'\t' -v n="$n" '$2 ~ "^(issue|hotfix|conflict)/" n "-" && $4 != "CLOSED"' "$TMP/brprs.tsv")"
+  open="$(printf '%s\n' "$hits" | awk -F'\t' '$4=="OPEN"{print "#"$1}' | tr '\n' ' ')"
+  [ -z "$open" ] || die "#$n $BR PR ${open% }이 아직 머지 전입니다 — 릴리스 담당이 「PR 브리핑해」 → 승인 · 머지 먼저 (지침 3.10)" 1
+  merged="$(printf '%s\n' "$hits" | awk -F'\t' '$4=="MERGED"')"
+  while IFS=$'\t' read -r prn hr hsha st mc; do
+    [ -n "$mc" ] || continue
+    git merge-base --is-ancestor "$mc" "origin/$BR" 2>/dev/null || continue
+    if [ -z "$best" ] || git merge-base --is-ancestor "$best" "$mc"; then best="$mc"; bestpr="$prn"; fi
+  done <<<"$merged"
+  [ -n "$best" ] || die "#$n 은 $BR 에 머지된 적이 없습니다 (머지된 PR 이 없거나 그 커밋이 origin/$BR 에 없음) — pr.sh <이슈 브랜치> $n $BR 로 올리고 브리핑 · 승인 · 머지 먼저" 1
+  PT_C="$best"; PT_PR="$bestpr"
+}
+POINT="" POINTN=""
+for n in "${NUMS[@]}"; do
+  point_of "$n"; PRNO[$n]="$PT_PR"
+  if [ -z "$POINT" ] || git merge-base --is-ancestor "$POINT" "$PT_C"; then POINT="$PT_C"; POINTN="$n"
+  elif ! git merge-base --is-ancestor "$PT_C" "$POINT"; then die "#$n 과 #$POINTN 의 기준 커밋이 한 줄로 이어지지 않습니다 (origin/$BR 이력 확인)" 1; fi
+done
+[ "${#NUMS[@]}" -le 1 ] || echo "번호를 여러 개 주셨습니다 — 가장 늦은 #$POINTN 하나로 처리합니다 (나머지 ${NUMS[*]/$POINTN/} 는 그 시점까지에 들어 있거나 자동 포함)"
+[ -n "$POINT" ] || POINT="$(git rev-parse "origin/$BR")"
+if [ -n "$PREV" ] && git merge-base --is-ancestor "$POINT" "$(git rev-parse "$PREV^{commit}")"; then
+  if [ "$NUMMODE" = 1 ]; then die "기준 시점 ${POINT:0:8}(#$POINTN)이 $PREVWORD $PREV 보다 앞이거나 같습니다 — 아무것도 바꾸지 않음 (이미 그 릴리스에 들어 있음)" 1
+  else die "$BR 가 $PREVWORD $PREV 이후 바뀌지 않았습니다 — 새 $KIND 를 만들 필요 없음" 1; fi
+fi
+LIMIT="${PREV:+$PREV..}$POINT"; [ "$KIND" = QAS ] && LIMIT="origin/prod..$POINT"
+INC="$(issues "$LIMIT")"
+[ -n "$INC" ] || die "$BR 의 기준 시점까지 ${PREVWORD:+$PREVWORD 이후 }새로 들어간 이슈가 없습니다" 1
+TOOLRL=""
+if [ "$KIND" = PROD ]; then
+  # 검수 포함 확인 — 포함 이슈의 이슈 브랜치 PR 이 어느 QAS- 태그에든 들어 있어야 한다 (최신 QAS 만이 아니라)
+  git fetch --quiet origin '+refs/tags/QAS-*:refs/tags/QAS-*' 2>/dev/null || true
+  NEWINC=""
+  for x in $INC; do
+    # AI 도구 변경(#327 · 지침 3.4-7)은 QAS 없이 prod 에 들어간다 — 검수 포함 확인 제외 · 지정한 번호는 그대로 포함
+    if case " ${NUMS[*]} " in *" $x "*) false ;; *) true ;; esac && issue_tool_only_in_prod "$x" "${PREV:-}"; then TOOLRL="$TOOLRL${TOOLRL:+ }#$x"; continue; fi
+    NEWINC="$NEWINC${NEWINC:+ }$x"
+    row="$(awk -F'\t' -v n="$x" '$2 ~ "^(issue|hotfix)/" n "-" && $4=="MERGED"' "$TMP/brprs.tsv" | sort -n | tail -1)"
+    [ -n "$row" ] || die "#$x prod PR 이 없습니다 — pr.sh <이슈 브랜치> $x prod 로 올리고 브리핑 · 승인 · 머지 먼저" 1
+    IFS=$'\t' read -r prn hr hsha _ _ <<<"$row"
+    git merge-base --is-ancestor "$hsha" origin/prod 2>/dev/null || die "#$x PR #$prn 커밋이 origin/prod 에 없습니다" 1
+    PRNO[$x]="$prn"
     case "$hr" in issue/*)
-      # AI 도구 변경(#327 · 지침 3.4-7)은 QAS 없이 prod 에 들어간다 — 최신 검수 포함 확인 제외
-      if issue_tool_only_in_prod "$n" "${PREV:-}"; then echo "#$n: AI 도구 변경 — 최신 검수 포함 확인 생략 (릴리스 없이 반영)"
-      else git merge-base --is-ancestor "$hsha" "$LASTQ" || die "#$n PR #$prn ($hr) 이 최신 검수 $LASTQ 에 들어 있지 않았습니다 — 검수 없이 prod 에 머지됨, 보고" 1; fi ;;
+      if issue_tool_only_in_prod "$x" "${PREV:-}"; then echo "#$x: AI 도구 변경 — 검수 포함 확인 생략 (릴리스 없이 반영)"
+      elif [ -z "$(git tag --list 'QAS-*' --contains "$hsha")" ]; then die "#$x PR #$prn ($hr) 이 어느 QAS- 태그에도 들어 있지 않았습니다 — 검수 없이 prod 에 머지됨, 보고" 1; fi ;;
     esac
-    PRNO[$n]="$prn"
   done
-  # 직전 운영 이후 prod 에 들어온 이슈 = 범위와 같아야 한다
-  INPROD="$(issues "${PREV:+$PREV..}origin/prod")"
-  # AI 도구 변경(#327 · 지침 3.4-7)은 릴리스 없이 prod 에 들어가므로 범위 밖으로 보지 않는다 — Release 기록에 따로 적는다
-  TOOLRL="" OUTSIDE=""
-  for x in $INPROD; do case " ${NUMS[*]} " in *" $x "*) ;; *)
-    if issue_tool_only_in_prod "$x" "${PREV:-}"; then TOOLRL="$TOOLRL${TOOLRL:+ }#$x"; else OUTSIDE="$OUTSIDE${OUTSIDE:+ }$x"; fi ;; esac; done
+  INC="$NEWINC"
   [ -z "$TOOLRL" ] || echo "AI 도구 변경 · 릴리스 없이 반영: $TOOLRL (범위 밖으로 보지 않음)"
-  for n in "${NUMS[@]}"; do case " $INPROD " in *" $n "*) ;; *) die "#$n 은 직전 운영 $PREV 에 이미 들어 있습니다 — 범위 확인" 1 ;; esac; done
-  if [ -n "$OUTSIDE" ]; then   # 범위 밖을 모두 모아 다시 실행할 명령과 함께 멈춤 (#476)
-    printf '다시 실행: bash scripts/release.sh PROD %s %s %s%s\n' "${NUMS[*]}" "$OUTSIDE" "$DAY" "$([ "$DRY" = 1 ] && echo ' --dry-run')" >&2
-    echo "  (범위에 넣은 이슈도 같은 확인을 거침 — prod PR 머지 · 최신 검수 포함)" >&2
-    die "prod 에 범위 밖 이슈 $(printf '#%s ' $OUTSIDE)가 머지돼 있습니다 (직전 운영 ${PREV:-없음} 이후) — 범위를 다시 지정하거나 보고" 1
-  fi
-  INC="${NUMS[*]}"
+  [ -n "$INC" ] || die "포함할 이슈가 없습니다 (AI 도구 변경만 있음 — 릴리스 없이 반영됨)" 1
+fi
+if [ "$KIND" = QAS ]; then
+  # 표시용 (#476) — 직전 QAS 에 없는 커밋이 있는 이슈 = 이번 신규(재작업 포함) · 나머지 = 이전부터 qa 에만 있음. 포함 · 판정은 그대로 INC
+  FRESH="$(issues "origin/prod..$POINT" ${PREV:+"^$PREV"})"
+  NEW="" OLD=""
+  for x in $INC; do case " $FRESH " in *" $x "*) NEW="$NEW${NEW:+ }$x" ;; *) OLD="$OLD${OLD:+ }$x" ;; esac; done
+fi
+# 시점 방식 표시 — 자동 포함(번호의 이슈 말고 그 시점까지 들어간 것) · 다음 릴리스로 남음(기준 뒤에 들어간 것)
+AUTO="" NEXTL=""
+if [ "$NUMMODE" = 1 ]; then
+  for x in $INC; do case " ${NUMS[*]} " in *" $x "*) ;; *) AUTO="$AUTO${AUTO:+ }$x" ;; esac; done
+  AFTER="$(issues "$POINT..origin/$BR")"
+  for x in $AFTER; do
+    case " $INC " in *" $x "*) continue ;; esac
+    [ "$KIND" = PROD ] && issue_tool_only_in_prod "$x" "${PREV:-}" && continue   # AI 도구 변경은 릴리스 없이 반영됨
+    NEXTL="$NEXTL${NEXTL:+ }$x"
+  done
 fi
 nums() { [ -n "$*" ] && printf '#%s ' "$@" || echo 없음; }
 if [ "$KIND" = QAS ]; then
-  echo "[$KIND] 기준 origin/$BR · $PREVWORD ${PREV:-없음}"
+  echo "[$KIND] 기준 origin/$BR @ ${POINT:0:8}${POINTN:+ (#$POINTN 머지 시점)} · $PREVWORD ${PREV:-없음}"
   echo "  이번 신규: $(nums $NEW)"
   echo "  qa 에만 있음(이전부터): $(nums $OLD)"
 else
-  echo "[$KIND] 기준 origin/$BR · $PREVWORD ${PREV:-없음} · 포함: $(nums $INC)"
+  echo "[$KIND] 기준 origin/$BR @ ${POINT:0:8}${POINTN:+ (#$POINTN 머지 시점)} · $PREVWORD ${PREV:-없음} · 포함: $(nums $INC)"
 fi
+[ "$NUMMODE" = 0 ] || { echo "  자동 포함: $(nums $AUTO)"; echo "  다음 릴리스로 남음: $(nums $NEXTL)"; }
 
 if [ "$DRY" = 1 ]; then
   if [ "$KIND" = PROD ]; then
@@ -153,7 +183,7 @@ gh_auth_check || exit 2
 [ "$DRY" = 1 ] || gh_need_perm maintain "$KIND 릴리스(태그 · Release)" || exit 2
 note() { gh_ issue comment "$1" --body "$2" >/dev/null || echo "주의: #$1 댓글 실패" >&2; }
 
-# ---- 2. (PROD) 빠짐: qa 에는 있으나 범위에 없는 이슈 ----
+# ---- 2. (PROD) 빠짐: qa 에는 있으나 포함에 없는 이슈 ----
 LEFT=""
 if [ "$KIND" = PROD ]; then
   OUT="$(issues origin/prod..origin/qa)"
@@ -161,9 +191,9 @@ if [ "$KIND" = PROD ]; then
 fi
 
 # ---- 3. 빌드 (태그 전 · #165) — 깨끗한 전체 빌드가 성공해야 태그를 만든다. 실패하면 태그 없음 ----
-COMMIT="$(git rev-parse "origin/$BR")"
+COMMIT="$POINT"   # 기준 커밋(시점) 그대로 빌드 · 태그 (#829)
 PLAN="$(bash "$HERE/next-tag.sh" "$KIND" "$DAY" 2>/dev/null)" || die "다음 태그 번호를 정하지 못했습니다"
-echo "[빌드] origin/$BR @ ${COMMIT:0:8} (태그 전 · 성공하면 $PLAN) → build/$ENV"
+echo "[빌드] 기준 커밋 ${COMMIT:0:8} · origin/$BR (태그 전 · 성공하면 $PLAN) → build/$ENV"
 if ! BUILD_ENV="$ENV" BUILD_LABEL="$PLAN" bash "$HERE/build.sh" "$COMMIT" > "$TMP/build.log" 2>&1; then
   tail -30 "$TMP/build.log" >&2
   echo "오류가 난 파일을 바꾼 이슈:" >&2
@@ -181,7 +211,7 @@ for n in $INC; do
 done
 items() { local n out=""; for n in "$@"; do out="$out${out:+, }${ITEM[$n]}"; done; echo "${out:-없음}"; }
 printf '%s\n\n포함: %s\n' "$KIND 릴리스 ($DAY)" "$INCLINE" > "$TMP/tagmsg.txt"
-bash "$HERE/next-tag.sh" "$KIND" "$DAY" --create --commit "$COMMIT" -F "$TMP/tagmsg.txt" --push | tee "$TMP/tag.txt"; rc="${PIPESTATUS[0]}"
+bash "$HERE/next-tag.sh" "$KIND" "$DAY" --create --commit "$COMMIT" $([ "$NUMMODE" = 1 ] || echo --tip) -F "$TMP/tagmsg.txt" --push | tee "$TMP/tag.txt"; rc="${PIPESTATUS[0]}"
 [ "$rc" = 0 ] || die "태그 생성 · push 실패 (종료 코드 $rc) — 빌드는 끝남" 1
 TAG="$(sed -n 's/^태그 생성: \([A-Z]*-[0-9]*-[0-9]*\) .*/\1/p' "$TMP/tag.txt")"
 [ -n "$TAG" ] || die "만든 태그 이름을 읽지 못했습니다"
@@ -204,6 +234,11 @@ else CHG="  - (원격 첫 $KIND 태그)"; fi
     echo "- 이번 신규: $(items $NEW)"
     echo "- qa 에만 있음(이전부터): $(items $OLD)"
   else echo "- 포함: $INCLINE"; fi
+  if [ "$NUMMODE" = 1 ]; then
+    echo "- 기준 시점: #$POINTN 이 $BR 에 마지막으로 머지된 커밋(PR #${PRNO[$POINTN]:-?})"
+    echo "- 자동 포함: $(nums $AUTO)"
+    echo "- 다음 릴리스로 남음: $(nums $NEXTL)"
+  fi
   [ "$KIND" = PROD ] && echo "- 빠짐:${LEFT:- 없음}"
   [ "$KIND" = PROD ] && [ -n "${TOOLRL:-}" ] && echo "- AI 도구 변경 · 릴리스 없이 반영: $TOOLRL"
   echo "- 혼입 검사: 통과 · 보안 검사: 통과 · 빌드: 성공"
