@@ -7,8 +7,11 @@
 #   원문으로 넣으므로 이슈 세션은 레포 밖 파일을 열지 않고, 갱신은 원래 세션이 한다(3.16).
 #
 #   bash scripts/start.sh <이슈 번호> <요약> [--from <원래 세션 ID>]                       있는 이슈로 시작
-#   bash scripts/start.sh new <요약> --title "제목" --body-file <파일> --assignee <로그인|none> [--from <ID>]
-#                                                                             이슈를 만들고 시작 (본문은 3.1 형식)
+#   bash scripts/start.sh new <요약> --title "제목" --body-file <파일> --assignee <로그인|none> (--epic <번호|none> [--epic-row <순번>]) [--from <ID>]
+#                                                                             이슈를 만들고 시작 (본문은 3.1 형식) — 에픽을 아는 길이 하나 있어야 한다(#726 · 지침 3.1-2):
+#                                                                             epic.sh start(에픽의 「남은 일」 줄에서 — 안에서 --epic · --epic-row 로 부름) · --epic <번호|none> · 없으면 열린 에픽 목록을 보이고 종료 4(이슈를 만들지 않음).
+#                                                                             만든 이슈 본문 맨 위에 「에픽: #n」(없으면 「에픽: 없음」)을 넣고(파일에 이미 있으면 그대로), 에픽 번호면 epic.sh link 로 에픽 표 · 서비스 연결까지 맞춘다.
+#                                                                             연결이 실패하면 이슈 · 브랜치는 남고 「다시 할 명령」을 알린다(종료 2)
 #   bash scripts/start.sh <번호> <요약> <번호> <요약> […] [--from <ID>]        있는 이슈 여러 건을 동시에 시작 (건마다 결과 · 첫 지시 파일 · 하나가 실패해도 나머지 진행 · 종료 1)
 #   첫 지시 · next 메시지는 파일이 정본(<작업 폴더 상위>/first-<번호>.txt · prompt-<번호>.txt) — 출력의 짧은 지시(「이 파일을 읽고 그대로 따를 것」)만 세션에 보낸다 (#382)
 #   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
@@ -49,9 +52,9 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,44p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; }
 
-N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY="" MSGONLY=0 NOTEFILE="" LONGNOTE=""
+N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY="" MSGONLY=0 NOTEFILE="" LONGNOTE="" EPIC="" EPICROW=""
 ARGS=() PASS_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -68,6 +71,8 @@ while [ $# -gt 0 ]; do
     --title) [ $# -ge 2 ] || die "--title 뒤에 제목을 적으세요"; TITLE="$2"; shift 2 ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODY="$2"; shift 2 ;;
     --assignee) [ $# -ge 2 ] || die "--assignee 뒤에 담당자 로그인(없으면 none)을 적으세요"; ASSIGNEE="${2#@}"; shift 2 ;;
+    --epic) [ $# -ge 2 ] || die "--epic 뒤에 에픽 번호(없으면 none)를 적으세요"; EPIC="${2#\#}"; shift 2 ;;
+    --epic-row) [ $# -ge 2 ] || die "--epic-row 뒤에 에픽 「남은 일」의 줄 순번을 적으세요"; EPICROW="$2"; shift 2 ;;
     -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
     *) ARGS+=("$1"); shift ;;
   esac
@@ -107,7 +112,7 @@ if [ "$N" = next ]; then
   MODE=next; N="$SLUG"
 elif [ "$BATCH" = 1 ]; then
   [ "$WT" = 1 ] || die "여러 건에는 --no-worktree 를 쓰지 않습니다"
-  [ -z "$TITLE$BODY$ASSIGNEE" ] || die "--title · --body-file · --assignee 는 new 에만 씁니다"
+  [ -z "$TITLE$BODY$ASSIGNEE$EPIC$EPICROW" ] || die "--title · --body-file · --assignee · --epic · --epic-row 는 new 에만 씁니다"
   [ "$(for ((i=0;i<${#ARGS[@]};i+=2)); do echo "${ARGS[i]}"; done | sort | uniq -d)" = "" ] || die "같은 이슈 번호를 두 번 적었습니다"
   MODE=batch
 elif [ "$N" = ack ]; then
@@ -125,9 +130,23 @@ case "${SLUG##*-}" in close|closes|closed|fix|fixes|fixed|resolve|resolves|resol
     [ -n "$TITLE" ] && [ -n "$BODY" ] || die "new 에는 --title 과 --body-file 이 필요합니다 (본문은 지침 3.1 형식)"
     [ -s "$BODY" ] || die "본문 파일이 없거나 비어 있습니다: $BODY"
     [ -n "$ASSIGNEE" ] || die "new 에는 --assignee 가 필요합니다 — 담당자를 사람에게 묻고(지침 3.1), 「미지정」이면 --assignee none"
+    # 에픽을 아는 길 (#726 · 지침 3.1-2) — 셋 가운데 하나가 있어야 만든다. 없으면 열린 에픽 목록을 보이고 멈춘다(AI 가 고르지 않는다)
+    [ -z "$EPICROW" ] || { [[ "$EPICROW" =~ ^[0-9]+$ ]] && [ "$EPICROW" -ge 1 ] && [[ "$EPIC" =~ ^[0-9]+$ ]]; } || die "--epic-row 는 1 이상의 줄 순번이고 --epic <에픽 번호> 와 함께 씁니다"
+    if [ -z "$EPIC" ]; then
+      echo "[멈춤] 이슈를 만들지 않음 — 에픽을 아는 길이 없습니다. 에픽의 「남은 일」 줄에서 만들면(bash scripts/epic.sh start) 에픽이 정해지고, 에픽을 말해 주면 --epic <번호>, 에픽 없이 만들 일이면 --epic none 입니다(AI 가 고르지 않음 · 지침 3.1-2)."
+      echo "열린 에픽:"; bash "$(dirname "$0")/epic.sh" list 2>&1 | sed 's/^/  /' || true
+      exit 4
+    fi
+    [[ "$EPIC" =~ ^[0-9]+$ || "$EPIC" = none ]] || die "--epic 은 에픽 번호 또는 none: $EPIC"
+    [ "$EPIC" = none ] || bash "$(dirname "$0")/epic.sh" show "$EPIC" >/dev/null 2>"${TMPDIR:-/tmp}/start-epic-err.$$" || { cat "${TMPDIR:-/tmp}/start-epic-err.$$" >&2; rm -f "${TMPDIR:-/tmp}/start-epic-err.$$"; die "--epic #$EPIC 를 에픽으로 읽지 못했습니다 — 이슈를 만들지 않음" 1; }
+    rm -f "${TMPDIR:-/tmp}/start-epic-err.$$"
+    if grep -qE '^에픽:' "$BODY"; then
+      if [ "$EPIC" = none ]; then grep -qE '^에픽:[[:space:]]*없음[[:space:]]*$' "$BODY" || die "본문 파일의 「에픽:」 줄이 --epic none 과 다릅니다"
+      else grep -qE "^에픽:[[:space:]]*#$EPIC[[:space:]]*\$" "$BODY" || die "본문 파일의 「에픽:」 줄이 --epic #$EPIC 와 다릅니다"; fi
+    fi
   else
     [[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자 또는 new: $N"
-    [ -z "$TITLE$BODY$ASSIGNEE" ] || die "--title · --body-file · --assignee 는 new 에만 씁니다 (담당자 변경은 scripts/issues.sh assign)"
+    [ -z "$TITLE$BODY$ASSIGNEE$EPIC$EPICROW" ] || die "--title · --body-file · --assignee · --epic · --epic-row 는 new 에만 씁니다 (담당자 변경은 scripts/issues.sh assign)"
   fi
 fi
 
@@ -656,7 +675,7 @@ fi
 
 if [ "$DRY" = 1 ]; then
   NN="$([ "$N" = new ] && echo '<번호>' || echo "$N")"
-  echo "[--dry-run] 이슈: $([ "$N" = new ] && echo "새로 만듦 「$TITLE」 · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE")" || echo "#$N")"
+  echo "[--dry-run] 이슈: $([ "$N" = new ] && echo "새로 만듦 「$TITLE」 · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE") · 에픽 $([ "$EPIC" = none ] && echo 없음 || echo "#$EPIC${EPICROW:+ ${EPICROW}번 줄}")" || echo "#$N")"
   echo "브랜치: issue/$NN-$SLUG ← origin/prod @ $BASE_SHA"
   [ "$WT" = 1 ] && echo "작업 폴더: $WTBASE/$NN" || echo "작업 폴더: 만들지 않음 (이 폴더에서 브랜치 전환)"
   echo "작업지시서: $WTBASE/handoff-$NN.md"
@@ -673,6 +692,7 @@ if [ "${START_BATCH:-0}" != 1 ] || [ "${START_GH_OK:-0}" != 1 ]; then
   fi
 fi
 GH_OK=1
+EPIC_FAIL=""
 
 # ---- 1. 이슈 ----
 if [ "$N" = new ]; then
@@ -682,8 +702,21 @@ if [ "$N" = new ]; then
       || die "「$ASSIGNEE」 은(는) 이 레포 멤버(담당 가능자)가 아닙니다 — 후보: bash scripts/issues.sh members <이름 일부>" 1
     AS=(--assignee "$ASSIGNEE")
   fi
-  URL="$(gh_ issue create --title "$TITLE" --body-file "$BODY" "${AS[@]}")" || die "이슈를 만들지 못했습니다"
-  N="${URL##*/}"; ITITLE="$TITLE"; echo "이슈 #$N 생성: $TITLE · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE")"
+  # 본문 맨 위 「에픽:」 줄 — 파일에 이미 있으면 그대로(위에서 같은 값인지 확인함)
+  EBODY="$BODY"
+  if ! grep -qE '^에픽:' "$BODY"; then
+    EBODY="$(mktemp)" || die "임시 파일을 만들 수 없습니다"
+    { if [ "$EPIC" = none ]; then printf '에픽: 없음\n\n'; else printf '에픽: #%s\n\n' "$EPIC"; fi; cat "$BODY"; } > "$EBODY"
+  fi
+  URL="$(gh_ issue create --title "$TITLE" --body-file "$EBODY" "${AS[@]}")" || { [ "$EBODY" = "$BODY" ] || rm -f "$EBODY"; die "이슈를 만들지 못했습니다"; }
+  [ "$EBODY" = "$BODY" ] || rm -f "$EBODY"
+  N="${URL##*/}"; ITITLE="$TITLE"; echo "이슈 #$N 생성: $TITLE · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE") · 에픽 $([ "$EPIC" = none ] && echo 없음 || echo "#$EPIC")"
+  # 에픽 줄 채우기 — 실패해도 이슈 · 브랜치는 남기고 끝에서 다시 할 명령을 알린다(종료 2)
+  if [ "$EPIC" != none ]; then
+    if [ -n "$EPICROW" ]; then ELINK=(link "$EPIC" "$N" --row "$EPICROW" --yes); else ELINK=(link "$EPIC" "$N" --yes); fi
+    if bash "$HERE/epic.sh" "${ELINK[@]}" 2>&1 | sed 's/^/  /'; [ "${PIPESTATUS[0]}" = 0 ]; then echo "에픽 #$EPIC 에 이슈 #$N 을 묶음"
+    else EPIC_FAIL="bash scripts/epic.sh ${ELINK[*]}"; echo "주의: 에픽 #$EPIC 에 묶지 못함 — 이슈 · 브랜치는 그대로 두고 계속합니다(끝에 다시 할 명령)" >&2; fi
+  fi
 else
   load_issue "$N" || die "이슈 #$N 을 읽지 못했습니다"
   [ "$I_STATE" = OPEN ] || die "이슈 #$N 이 열려 있지 않습니다 ($I_STATE)" 1
@@ -730,4 +763,9 @@ echo
 print_first "$DIR" "$N" "새 이슈 세션에 줄 첫 지시 (#$N):" "아래 작업지시서 원문의 4장 「다음 할 일」을 진행해."
 echo "이어서 지시할 때: bash scripts/start.sh open $N (새 세션으로: open $N --new)"
 print_local_hint "$DIR"
+if [ -n "$EPIC_FAIL" ]; then
+  echo "주의: 이슈 #$N 은 만들어졌고 브랜치도 있지만 에픽 #$EPIC 에는 묶이지 않았습니다. 다시 할 명령(같은 명령을 다시 해도 이미 된 것은 그대로):" >&2
+  echo "  $EPIC_FAIL" >&2
+  exit 2
+fi
 exit 0
