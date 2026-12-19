@@ -251,6 +251,9 @@ t_toolchg() {
   check "판정 — AGENTS · README · docs · scripts 만이면 AI 도구 변경" 0 "" "" -- bash -c ". '$lib'; printf 'AGENTS.md\nREADME.md\ndocs/a.md\nscripts/pr.sh\n' | tool_only_files"
   check "판정 — scripts/build.sh 는 일반 이슈 (이유 출력)" 1 "scripts/build.sh 는 산출물을 만든다" "" -- bash -c ". '$lib'; tool_only_files < <(printf 'docs/a.md\nscripts/build.sh\n'); rc=\$?; echo \"\$TOOL_WHY\"; exit \$rc"
   check "판정 — 앱 파일이 섞이면 일반 이슈 (이유에 파일 이름)" 1 "backend/src/main/java/A.java" "" -- bash -c ". '$lib'; tool_only_files < <(printf 'docs/a.md\nbackend/src/main/java/A.java\n'); rc=\$?; echo \"\$TOOL_WHY\"; exit \$rc"
+  check "판정 — 이슈 · PR 틀만이면 AI 도구 변경 (#731)" 0 "" "" -- bash -c ". '$lib'; printf '.github/ISSUE_TEMPLATE/epic.md\n.github/pull_request_template.md\n' | tool_only_files"
+  check "판정 — 틀 + 앱 파일이면 일반 이슈 (#731)" 1 "backend/src/main/java/A.java" "" -- bash -c ". '$lib'; tool_only_files < <(printf '.github/ISSUE_TEMPLATE/task.md\nbackend/src/main/java/A.java\n'); rc=\$?; echo \"\$TOOL_WHY\"; exit \$rc"
+  check "판정 — .github/workflows 는 일반 이슈 (#731)" 1 ".github/workflows/ci.yml" "" -- bash -c ". '$lib'; tool_only_files < <(printf '.github/pull_request_template.md\n.github/workflows/ci.yml\n'); rc=\$?; echo \"\$TOOL_WHY\"; exit \$rc"
   check "판정 — 바뀐 파일이 없으면 일반 이슈" 1 "" "" -- bash -c ". '$lib'; tool_only_files < /dev/null"
   # 시험용 브랜치 — 도구(문서만 · 문서 + 스크립트) · 일반(앱 파일)
   branch "$work" issue/60-doc prod docs/a.md "#60 문서" || { bad "시험 브랜치 준비 실패"; return; }
