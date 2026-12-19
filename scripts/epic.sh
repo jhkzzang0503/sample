@@ -12,8 +12,8 @@
 #   bash scripts/epic.sh link <에픽> <이슈…> [--row <순번>] [--yes]
 #                                                   이미 있는 이슈를 묶는다 — 하위 본문 맨 위 「에픽: #n」 · 에픽 표의 줄 · 서비스의 하위 이슈 연결.
 #                                                   닫힌 이슈는 「끝난 일」에 바로(「운영 반영」 칸 = 닫힌 날 · 다시 열지 않음). --row 는 이슈 하나일 때 「남은 일」의 그 순번 줄에 붙임
-#                                                   --add-row "할 일 | 왜" 는 이슈 하나일 때 「남은 일」 끝에 새 줄을 더해 그 이슈를 붙임(start.sh new --from-issue 가 씀)
-#   bash scripts/epic.sh start <에픽> <줄 순번> <영문 요약> --assignee <로그인|none> [--body-file <파일>] [--decided] [--session <ID>] [--dry-run]
+#                                                   --add-row "할 일 | 왜" 는 이슈 하나일 때 「남은 일」 끝에 새 줄을 더해 그 이슈를 붙임(다른 이슈에서 딸려 나온 이슈를 줄로 넣을 때 씀)
+#   bash scripts/epic.sh start <에픽> <줄 순번> <영문 요약> --assignee <로그인|none> [--body-file <파일>] [--decided] [--session <ID>]
 #                                                   에픽 「남은 일」의 그 줄로 하위 이슈를 만들고 작업을 시작한다(안에서 start.sh new 를 부름 · 이슈 제목 = 줄의 「할 일」 글 · 줄의 이슈 칸 · 서비스 연결까지).
 #                                                   멈춤(--yes 없음 · 본문 파일이 곧 확인): 본문 파일이 없으면 줄의 두 칸으로 「목적」만 채운 초안을 레포 밖에 만들고 종료 4 ·
 #                                                   그 줄에 걸린 「정해야 할 것」이 있으면 이슈를 만들기 전에 보여 주고 종료 4(정해졌으면 --decided) · 초안을 만든 뒤 줄이 바뀌었으면 종료 1 · 이미 번호가 있는 줄이면 종료 1
@@ -42,7 +42,7 @@ usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; list|show|gather|new|link|start|add|done|move|check|close) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
-ARGS=() BYEPIC="" TITLE="" BODYF="" ROW="" BY="" CAND=0 YES=0 TO="" FROM="" ASIS=0 ASSIGNEE="" DECIDED=0 ON="" ADDROW="" SESSION="" DRY=0
+ARGS=() BYEPIC="" TITLE="" BODYF="" ROW="" BY="" CAND=0 YES=0 TO="" FROM="" ASIS=0 ASSIGNEE="" DECIDED=0 ON="" ADDROW="" SESSION=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --epic) [ $# -ge 2 ] || die "--epic 뒤에 에픽 번호를 적으세요"; BYEPIC="${2#\#}"; shift 2 ;;
@@ -59,7 +59,6 @@ while [ $# -gt 0 ]; do
     --on) [ $# -ge 2 ] || die "--on 뒤에 날짜(YYYY-MM-DD)를 적으세요"; ON="$2"; shift 2 ;;
     --add-row) [ $# -ge 2 ] || die "--add-row 뒤에 \"할 일 | 왜\" 를 적으세요"; ADDROW="$2"; shift 2 ;;
     --session) [ $# -ge 2 ] || die "--session 뒤에 원래 세션 ID 를 적으세요"; SESSION="$2"; shift 2 ;;
-    --dry-run) DRY=1; shift ;;
     --yes) YES=1; shift ;;
     -*) die "알 수 없는 옵션: $1" ;;
     *) ARGS+=("${1#\#}"); shift ;;
@@ -70,7 +69,7 @@ for a in "${NUMARGS[@]}" ${BYEPIC:+"$BYEPIC"} ${TO:+"$TO"} ${FROM:+"$FROM"}; do 
 [ -z "$BYEPIC" ] || [ "$CMD" = gather ] || die "--epic 은 gather 에만 씁니다"
 [ -z "$TITLE" ] || [ "$CMD" = new ] || die "--title 은 new 에만 씁니다"
 [ -z "$BODYF" ] || [ "$CMD" = new ] || [ "$CMD" = start ] || die "--body-file 은 new · start 에만 씁니다"
-[ -z "$ASSIGNEE$SESSION" ] && [ "$DECIDED$DRY" = 00 ] || [ "$CMD" = start ] || die "--assignee · --decided · --session · --dry-run 은 start 에만 씁니다"
+[ -z "$ASSIGNEE$SESSION" ] && [ "$DECIDED" = 0 ] || [ "$CMD" = start ] || die "--assignee · --decided · --session 은 start 에만 씁니다"
 [ -z "$ON" ] || [ "$CMD" = done ] || die "--on 은 done 에만 씁니다"
 [ -z "$ON" ] || { [[ "$ON" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$ON" >/dev/null 2>&1; } || die "--on 은 YYYY-MM-DD 날짜: $ON"
 [ -z "$ADDROW" ] || [ "$CMD" = link ] || die "--add-row 는 link 에만 씁니다"
@@ -549,7 +548,7 @@ do_start() {
   rm -f "$TMP/body.$e"; read_body "$e" || conn "에픽 #$e 본문을 다시 읽지 못했습니다"
   [ "$(row_hash "$(remain_rows "$TMP/body.$e" | sed -n "${n}p")")" = "$h" ] || die "에픽 #$e ${n}번 줄이 방금 바뀌었습니다 — 이슈를 만들지 않음. show $e 로 다시 확인"
   local args=(new "$slug" --title "$what" --body-file "$BODYF" --assignee "$ASSIGNEE" --epic "$e" --epic-row "$n")
-  [ -z "$SESSION" ] || args+=(--from "$SESSION"); [ "$DRY" = 0 ] || args+=(--dry-run)
+  [ -z "$SESSION" ] || args+=(--from "$SESSION")
   bash "$HERE/start.sh" "${args[@]}"; exit $?
 }
 
