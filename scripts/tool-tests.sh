@@ -49,7 +49,8 @@ bundles_for() {
     check-build.sh) echo "judge check" ;;
     check-mix.sh|check-security.sh) echo "check thread" ;;
     conflict-merge.sh) echo "conflict" ;;
-    gh-lib.sh) echo "release brief wiki issues prepush" ;;
+    gh-lib.sh) echo "release brief wiki issues prepush epic init" ;;
+    epic.sh) echo "epic init" ;;
     install-hooks.sh) echo "prepush pccheck" ;;
     issues.sh) echo "issues handoff brief" ;;
     next-tag.sh|release.sh) echo "release" ;;
@@ -59,7 +60,8 @@ bundles_for() {
     thread.sh) echo "thread" ;;
     tool-tests.sh|test-change.sh) echo "brief" ;;
     wsl-run.sh) echo "runner" ;;
-    pc-check.sh) echo "pccheck" ;;
+    pc-check.sh) echo "pccheck init" ;;
+    init.sh|init.list) echo "init" ;;
     guide-check.sh) echo "guide" ;;
     test-scripts.sh|tests/common.sh) echo "$ALL" ;;
     tests/*.sh) local t="${1#tests/}"; echo "${t%.sh}" ;;   # 묶음 파일 → 그 묶음

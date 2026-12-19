@@ -342,6 +342,7 @@ do_new() {
   if [ "$YES" = 0 ]; then echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; fi
   local url; url="$(gh_ issue create --title "$TITLE" --body-file "$BODYF" --label 에픽)" || conn "에픽을 만들지 못했습니다"
   echo "에픽 만듦: $url"
+  gh_board_add "${url##*/}" || true   # 진척 보드에 넣기 (#815 · 막지 않음 — 보드 없음 · 권한 없음 · 「안 씀」이면 한 줄 건너뜀)
 }
 
 # ---- link ----
