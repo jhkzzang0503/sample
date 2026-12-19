@@ -567,4 +567,40 @@ t_finish() {
   PASS="$(cat "$W/fn/pass")"
 }
 
-bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; }
+# 보드 Status 칸 옮기기 (#642) — gh_board_move (가짜 gh: 권한 없음 · 보드에 없음 · 칸 없음 · 정상 · 막지 않음)
+t_board() {
+  echo "[issues] 보드 Status 칸 옮기기 gh_board_move (#642) — 막지 않고 한 줄"
+  mkrepo bd || { bad "보드 시험 레포 준비 실패"; return; }
+  local d="$W/bd" work="$W/bd/work"
+  mkdir -p "$d/stub"
+  # 가짜 gh: api graphql — 조회(query)는 $d/mode 따라 응답 · 변경(mutation)은 log 에 남김
+  cat > "$d/stub/gh" <<STUB
+#!/bin/sh
+case "\$*" in
+  *updateProjectV2ItemFieldValue*) echo "mutation \$*" >> "$d/log"; exit 0 ;;
+  *projectItems*)
+    case "\$(cat "$d/mode")" in
+      noscope) echo "error: your token has not been granted the required scopes (read:project)" >&2; exit 1 ;;
+      none) exit 0 ;;
+      nofield) printf 'ITEM1\tPROJ1\t\t\n'; exit 0 ;;
+      noopt) printf 'ITEM1\tPROJ1\tFIELD1\t\n'; exit 0 ;;
+      ok) printf 'ITEM1\tPROJ1\tFIELD1\tOPT1\n'; exit 0 ;;
+    esac ;;
+esac
+exit 0
+STUB
+  chmod +x "$d/stub/gh"
+  (
+    cd "$work" || exit 1
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$d/stub:$PATH"
+    mv_() { bash -c '. scripts/gh-lib.sh; gh_board_move 7 Done'; }
+    echo noscope > "$d/mode"; check "보드 — 권한(project 범위) 없으면 막지 않고 「건너뜀(권한 없음)」 한 줄(종료 0)" 0 "보드 갱신 건너뜀(권한 없음)" "" -- mv_
+    echo none > "$d/mode";    check "보드 — 이슈가 보드에 없으면 넣지 않고 「보드에 없음」(종료 0)" 0 "보드에 없음 — 건너뜀" "" -- mv_
+    echo noopt > "$d/mode";   check "보드 — 그 칸이 없으면(예: 검수) 건너뜀(종료 0)" 0 "칸 없음 — 건너뜀" "" -- mv_
+    [ ! -s "$d/log" ] && ok "보드 — 건너뛴 경우 보드를 바꾸지 않음" || bad "보드 — 건너뛰었는데 변경 호출이 있음" "$(cat "$d/log" 2>/dev/null)"
+    echo ok > "$d/mode";      check "보드 — 정상이면 Status 칸을 옮김" 0 "보드: #7 → Done" "" -- mv_
+    grep -q 'opt=OPT1' "$d/log" && ok "보드 — 고른 칸(OPT1)으로 변경 호출" || bad "보드 — 변경 호출에 칸 id 가 없음" "$(cat "$d/log" 2>/dev/null)"
+  )
+}
+bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; }
