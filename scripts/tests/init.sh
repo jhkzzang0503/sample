@@ -41,6 +41,9 @@ case "$m $p" in
 esac
 if [ "$p" = graphql ]; then
   case "$*" in
+    *deleteProjectV2View*) [ -z "${STUB_FAIL_DELVIEW:-}" ] || { echo "HTTP 403 cannot delete view" >&2; exit 1; }
+                           vid=""; pr=""; for a in "$@"; do [ "$pr" = -f ] && case "$a" in v=*) vid="${a#v=}" ;; esac; pr="$a"; done
+                           awk -F'\t' -v v="$vid" '$5 != v' "$S/pf" > "$S/pf.t"; mv "$S/pf.t" "$S/pf"; echo "DELVIEW $vid" >> "$S/log" ;;
     *addProjectV2ItemById*) pid=""; pr=""; for a in "$@"; do [ "$pr" = -f ] && case "$a" in p=*) pid="${a#p=}" ;; esac; pr="$a"; done
                             echo "$pid" >> "$S/items"; echo "ADD $pid" >> "$S/log" ;;
     *projectItems*) cat "$S/items" ;;
@@ -48,6 +51,7 @@ if [ "$p" = graphql ]; then
     *createProjectV2Field*) n=""; pr=""; for a in "$@"; do [ "$pr" = -f ] && case "$a" in n=*) n="${a#n=}" ;; esac; pr="$a"; done
                             printf 'F\t%s\tDATE\n' "$n" >> "$S/pf"; echo "FIELD $n" >> "$S/log" ;;
     *"createProjectV2("*) printf 'P\tPID9\t9\thttps://github.com/users/test/projects/9\ttest\tUser\n' >> "$S/boards"; echo "BOARD" >> "$S/log"
+                          printf 'V\tView 1\tTABLE_LAYOUT\t\tVID_DEFAULT\n' >> "$S/pf"
                           printf 'PID9\t9\thttps://github.com/users/test/projects/9\n' ;;
     *"node(id"*) cat "$S/pf" ;;
   esac
@@ -111,9 +115,20 @@ t_init() {
   head -1 "$S/epic.md" | grep -qxF "종류: 계속 가는 묶음" && ok "(정상) 개선 기록 본문 첫 줄 = 종류: 계속 가는 묶음(틀 검사 통과)" || bad "(정상) 에픽 본문 이상" "$(head -3 "$S/epic.md")"
   grep -qF "보드: #50 넣음" <<< "$OUT" && [ "$(addlog)" = 1 ] && ok "(정상) 새 개선 기록 에픽(#50)이 진척 보드에 들어감" || bad "(정상) 새 에픽이 보드에 안 들어감" "$OUT $(cat "$S/log")"
   cp "$S/epic.md" "$d/epic-body.md"
+  [ "$(grep -c '^DELVIEW ' "$S/log")" = 1 ] && grep -qF "지움: 새 보드의 기본 보기 「View 1」" <<< "$OUT" && ! grep -q 'View 1' "$S/pf" \
+    && ok "(정상) 보드를 새로 만들면 기본 보기 「View 1」을 지움 — 보기 4 만 남음" || bad "(정상) 새 보드의 View 1 처리 이상" "$OUT $(cat "$S/log")"
   : > "$S/log"
   check "(정상) 다시 돌리면 「모두 있음」 · 종료 0 · 새로 만든 것 없음" 0 "모두 있음" "만듦:" -- run project --yes
   nolog && ok "(정상) 두 번째 실행 — log 변화 없음" || bad "(정상) 두 번째 실행에 또 만듦" "$(cat "$S/log")"
+
+  # ---- 기본 보기 「View 1」 — 새로 만든 보드만 지움 ----
+  reset; export STUB_FAIL_DELVIEW=1
+  check "(예외) View 1 을 못 지워도 「화면에서 지우기」 한 줄 · 나머지는 계속 · 종료 0" 0 "화면에서 지우기: 새 보드의 기본 보기" "못 함:" -- run project --yes
+  unset STUB_FAIL_DELVIEW
+  [ "$(grep -c '^VIEW ' "$S/log")" = 4 ] && grep -q '^ICREATE ' "$S/log" && ok "(예외) 지우기 실패 — 보기 4 · 개선 기록은 만듦" || bad "(예외) 지우기 실패 뒤 이상" "$(cat "$S/log")"
+  full; printf 'V\tView 1\tTABLE_LAYOUT\t\tVID_OLD\n' >> "$S/pf"
+  check "(정상) 있던 보드의 「View 1」은 그대로 둠(목록에 없는 보기) · 종료 0" 0 "모두 있음" "지움:" -- run project --yes
+  nolog && grep -q 'View 1' "$S/pf" && ok "(정상) 있던 보드 — 삭제 호출 없음" || bad "(정상) 있던 보드의 View 1 을 건드림" "$(cat "$S/log")"
 
   # ---- 있는 것은 그대로 ----
   full
