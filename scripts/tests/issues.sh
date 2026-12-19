@@ -3,6 +3,10 @@
 # 묶음순서: 60
 # 설명: issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap · scope 범위 변경(#381) · status 상황판(#290) · prod 머지 완료 조건 미체크 구역(#618) · 완료 처리 재실행 · 도구 변경 완료 표시 · 되돌린 이슈 정리(#620) (가짜 gh)
 # ============================================================ issues
+# 가짜 epic.sh (#726) — milestone close · tool-done 이 부르는 「epic.sh done」 인자를 log 에 남기고 STUB_EPIC_RC 로 끝난다(작업 폴더의 scripts/ 에 둠)
+mkfake_epic() {   # mkfake_epic <스텁 폴더>
+  printf '#!/usr/bin/env bash\necho "EPICDONE $*" >> "%s/log"\n[ "${STUB_EPIC_RC:-0}" = 0 ] || { echo "가짜 epic.sh 실패" >&2; exit "$STUB_EPIC_RC"; }\nexit 0\n' "$1" > scripts/epic.sh
+}
 # 가짜 gh — 이슈 · 마일스톤 · 댓글을 파일로 흉내 낸다 (PATCH · POST 는 파일을 바꾸고 log 에 남김)
 mkissues_stub() {   # mkissues_stub <폴더>
   local stub="$1"; mkdir -p "$stub"
@@ -113,6 +117,7 @@ t_issues() {
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
     I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
+    mkfake_epic "$stub"
     # ---- status (#290) — 상황판 · 읽기 전용 · 시험 레포: #9 · #1 prod+PROD · #2 qa · #3 dev · #20 · #21 브랜치만 · #4 착수 전 ----
     printf '31	qa	issue/3-x	false	CONFLICTING	false
 32	dev	issue/4-y	true	MERGEABLE	false
@@ -213,12 +218,39 @@ y
     check "status — (#618) 모두 체크한 #71 · AI 도구 변경 #72 · 완료 조건 절 없는 #75 · PROD 태그에 이미 들어간 #1 은 구역에 안 나옴" 0 "[prod 머지 · 완료 조건 미체크" "#71 미체크" -- $R $I status
     ! awk '/^\[prod 머지 · 완료 조건 미체크/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE '^  #(72|75|1) ' && ok "status — (#618) #72 · #75 · #1 은 미체크 구역에 없음" || bad "미체크 구역에 안 나와야 할 이슈가 나옴" "$OUT"
     check "status — (#618) 번호를 지정하면 미체크 구역은 생략" 0 "#70 " "[prod 머지 · 완료 조건 미체크" -- $R $I status 70
+    # (#726) prod 에 들어갔는데 배포 마일스톤이 없는 열린 이슈 — 다음 할 일 「배포 마일스톤에 넣기」 · AI 도구 변경(#72)은 뺌 · 마일스톤이 있는 이슈에는 안 붙음
+    check "status — (#726) 마일스톤 없이 prod 에 들어간 #70 은 「배포 마일스톤에 넣기」" 0 "다음: 배포 마일스톤에 넣기 → " "" -- $R $I status
+    grep -qF "[배포 마일스톤 없음 · prod 에 들어간 열린 이슈" <<< "$OUT" && ! grep -qE '^#72 ' <<< "$OUT" && ok "status — (#726) 구역이 따로 나오고 AI 도구 변경 #72 는 없음" || bad "구역 · AI 도구 변경 제외 이상" "$OUT"
+    check "status — (#726) 번호를 지정해도 #70 에 「배포 마일스톤에 넣기」" 0 "#70 미체크 앱 이슈(마일스톤 없음)" "" -- $R $I status 70
+    grep -qF "다음: 배포 마일스톤에 넣기 → " <<< "$OUT" && ok "status <번호> — (#726) 다음 할 일에 마일스톤 넣기" || bad "지정 조회에 안 나옴" "$OUT"
+    check "status — (#726) 마일스톤이 있는 이슈 #9 에는 붙지 않음" 0 "#9 " "배포 마일스톤에 넣기" -- $R $I status 9
     : > "$stub/log"; $R $I status > /dev/null 2>&1; cmp -s "$stub/issues.tsv" "$stub/issues.bak" && ok "status — (#618) 쓰기 없음" || true
     ptags="$(git for-each-ref --format='%(refname) %(objectname)' 'refs/tags/PROD-*')"
     while read -r r _; do git update-ref -d "$r"; done <<< "$ptags"
-    check "status — (#618) PROD 태그가 없으면 「PROD 태그 없음 — 확인 못 함」 한 줄 · 종료 0" 0 "PROD 태그 없음 — 확인 못 함" "#70 미체크" -- $R $I status
+    check "status — (#618) PROD 태그가 없으면 「PROD 태그 없음 — 확인 못 함」 한 줄 · 종료 0" 0 "PROD 태그 없음 — 확인 못 함" "#70 미체크 앱 이슈(마일스톤 없음) — 미체크" -- $R $I status
     while read -r r h; do git update-ref "$r" "$h"; done <<< "$ptags"
     git update-ref refs/remotes/origin/prod "$prod0"; cp "$stub/issues.bak" "$stub/issues.tsv"; rm -f "$stub"/body-7[0-5].md "$stub/body-1.md"
+    # ---- (#726) 에픽 구역 · list 의 에픽 표시 · --stage · milestone add 에픽 거부 ----
+    row 90 open dev1 dev1 "$now" "$today" "" "시험 에픽" >> "$stub/issues.tsv"
+    awk -F'\t' -v OFS='\t' '$1 == 90 { $5 = "에픽" } $1 == 3 { $13 = "90" } { print }' "$stub/issues.tsv" > "$stub/.t" && mv "$stub/.t" "$stub/issues.tsv"
+    printf '종류: 끝이 있는 기능\n\n## 남은 일\n\n| 할 일 | 왜 | 지금 | 이슈 |\n|---|---|---|---|\n| 일 하나 | 왜 | 지금 | #9 |\n| 일 둘 | 왜 | 지금 | #2 · #3 |\n| 일 셋 | 왜 | 지금 | #20 |\n| 일 넷 | 왜 | 지금 | — |\n| 일 다섯 | 왜 | 지금 | #4 |\n| 일 여섯 | 왜 | 지금 | #8 |\n\n## 끝난 일\n\n아직 없다.\n' > "$stub/body-90.md"
+    check "status — (#726) 에픽 구역: 에픽마다 남은 일 줄과 지금 단계" 0 "#90 시험 에픽 · [끝이 있는 기능] · 남은 일 6줄 · 끝난 일 0줄" "" -- $R $I status
+    for k in "  1. 일 하나 — 운영 반영 대기 (#9)" "  2. 일 둘 — 개발 확인 (#2 #3)" "  3. 일 셋 — 확인 못 함 (#20)" "  4. 일 넷 — 시작 전" "  5. 일 다섯 — 시작 전 (#4)" "  6. 일 여섯 — 운영 반영 (#8)"; do
+      grep -qxF -- "$k" <<< "$OUT" && ok "status 에픽 구역 — 「$k」" || bad "에픽 구역에 「$k」 없음" "$OUT"
+    done
+    grep -qE '^에픽 없음: [0-9]+건$' <<< "$OUT" && ok "status — (#726) 끝에 「에픽 없음: n건」" || bad "에픽 없음 줄 없음" "$OUT"
+    check "status — (#726) 번호를 지정하면 에픽 구역은 생략" 0 "#9 " "[에픽]" -- $R $I status 9
+    check "status --stage — (#726) 이슈의 단계 이름 하나만" 0 "개발 확인" "#3" -- $R $I status --stage 3
+    check "status --stage — 운영 반영 대기(prod · 열림)" 0 "운영 반영 대기" "" -- $R $I status --stage 9
+    check "status --stage — 운영 반영(닫힘)" 0 "운영 반영" "대기" -- $R $I status --stage 8
+    check "status --stage — 시작 전(브랜치 없음)" 0 "시작 전" "" -- $R $I status --stage 4
+    check "status --stage — 이슈 번호가 하나여야 함" 1 "status --stage <번호>" "" -- $R $I status --stage
+    check "--stage 는 status 에만" 1 "--stage 는 status 에만" "" -- $R $I list --stage
+    check "list — (#726) 본문 「에픽: #n」 이 있는 이슈 줄에 「에픽 #90」" 0 "#3 개발 반영된 일 · dev 반영" "" -- env STUB_ME=dev2 $I list
+    grep -qE '^#3 .* · 에픽 #90$' <<< "$OUT" && ok "list — (#726) 줄 끝에 에픽 표시" || bad "에픽 표시 없음" "$OUT"
+    ! grep -E '^#[0-9]+ ' <<< "$OUT" | grep -v '^#3 ' | grep -q '에픽 #' && ok "list — (#726) 에픽 줄이 없는 이슈는 그대로(표시 없음)" || bad "에픽 없는 이슈에 표시가 붙음" "$OUT"
+    check "milestone add — (#726) 에픽은 거부(종료 3) · 아무것도 바꾸지 않음" 3 "#90 제외 — 에픽은 배포 마일스톤에 넣지 않음" "" -- $R $I milestone add 배포-20261215 90 --yes
+    cp "$stub/issues.bak" "$stub/issues.tsv"; rm -f "$stub/body-90.md"
     # ---- 담당자 · 조회 범위 (요청서 시험 1 ~ 18) ----
     check "B 「이슈 목록」 — 담당 #3 (dev 반영) · 운영 반영만 된 #1 도 열려 있으니 보임 · 남의 #6 은 안 보임" 0 "#3 개발 반영된 일 · dev 반영" "#6 " -- env STUB_ME=dev2 $I list
     check "C 「#1 보여줘」 — 조회 범위 밖 (종료 3)" 3 "조회 범위 밖" "본문-1" -- env STUB_ME=dev3 $I show 1
@@ -257,6 +289,7 @@ y
     : > "$stub/log"
     check "12/08 완료 처리 (--yes)" 0 "배포 완료 처리: 배포-20261208 · PROD-20261208-01 · 이슈 2건 처리 · 마일스톤 닫음" "" -- $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
     grep -qF "COMMENT 9 운영 반영 완료 · 배포-20261208 · PROD-20261208-01" "$stub/log" && grep -qF 'PATCH 9 {"state":"closed","state_reason":"completed"}' "$stub/log" && grep -qF "COMMENT 10 운영 반영 완료" "$stub/log" && ! grep -q "PATCH 10 " "$stub/log" && grep -qF "PATCH-MS 1 " "$stub/log" && ok "코멘트 · 닫기 · 마일스톤 닫기 (이미 닫힌 #10 은 다시 닫지 않음)" || bad "완료 처리 기록 이상" "$(cat "$stub/log")"
+    grep -qF "EPICDONE done 9 --on 2026-12-08 --yes" "$stub/log" && grep -qF "EPICDONE done 10 --on 2026-12-08 --yes" "$stub/log" && ok "milestone close — (#726) 닫은 이슈마다 epic.sh done · 「운영 반영」 칸 = 배포일" || bad "epic.sh done 호출이 다름" "$(cat "$stub/log")"
     # ---- 완료 처리 뒤 정리 (#243) ----
     CL="$OUT"
     grep -qF "#9 정리: 작업 폴더" <<< "$CL" && [ ! -d "$AX/9" ] && ! git rev-parse --verify --quiet refs/heads/issue/9-prod >/dev/null && ! grep -q 'ax-wt/9$' <<< "$(git worktree list)" \
@@ -313,6 +346,15 @@ y
     check "scope --yes — 본문 수정 · 댓글 · 보낼 메시지" 0 "이슈 세션에 보낼 메시지 (#2" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --reason "범위 정정" --yes
     cmp -s "$W/issues/new.md" "$stub/body-2.md" && grep -q '^COMMENT 2 .* 범위 변경' "$stub/log" && grep -qF -- "- 사유: 범위 정정" "$stub/log" && grep -qF -- "- 옛 범위" "$stub/log" && ok "본문 교체 · 「범위 변경」 댓글(사유 · 이전 내용)" || bad "본문 · 댓글 이상" "$(cat "$stub/log")"
     check "scope — 같은 본문이면 변경 없음" 0 "변경 없음" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --yes
+    # (#726) 이전 내용은 접힌 칸으로 · --full 은 절 비교 · 40줄 자르기 없이 전문 · 울타리는 본문 안의 ~~~~ 보다 길게
+    grep -qF "<summary>이전 내용</summary>" "$stub/log" && grep -qF "</details>" "$stub/log" && ok "scope — (#726) 이전 내용이 접힌 칸(details)으로 남음" || bad "접힌 칸이 아님" "$(cat "$stub/log")"
+    { echo "## 목적"; echo "~~~~"; echo "코드 칸"; echo "~~~~"; echo "## 범위"; for i in $(seq 1 50); do echo "- 범위 줄 $i"; done; } > "$stub/body-2.md"
+    printf '## 목적\n전부 새로\n' > "$W/issues/full.md"; : > "$stub/log"
+    check "scope --full — 미리보기(종료 4) · 절 비교 없이 본문 전체" 4 "바뀐 절: 본문 전체(--full)" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/full.md" --reason "에픽으로 바꿈" --full
+    check "scope --full --yes — 본문 교체 · 댓글" 0 "#2 본문 수정" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/full.md" --reason "에픽으로 바꿈" --full --yes
+    grep -qF "<summary>이전 내용 (본문 전문)</summary>" "$stub/log" && grep -qF -- "- 범위 줄 50" "$stub/log" && ! grep -qF "(…이하 생략)" "$stub/log" && grep -q '^~~~~~$' "$stub/log" && ok "scope --full — (#726) 전문 · 50줄 모두 · 본문의 ~~~~ 보다 긴 울타리" || bad "--full 댓글이 다름" "$(cat "$stub/log")"
+    check "--full 은 scope 에만" 1 "--full 은 scope 에만" "" -- env STUB_ME=dev1 $I list --full
+    : > "$stub/log"
     : > "$stub/log"
     # ---- 페이지 처리 (per_page 를 작게) ----
     : > "$stub/pages"
@@ -373,6 +415,7 @@ t_tooldone() {
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
     I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
+    mkfake_epic "$stub"
     check "tool-done — 릴리스 담당이 아니면 거부(종료 3)" 3 "릴리스 담당만" "" -- env STUB_PERM=write STUB_ME=dev1 $I tool-done 90 --yes
     check "tool-done — 앱 파일이 들어간 이슈는 거부 · 이유" 1 "AI 도구 변경이 아님" "" -- $R $I tool-done 91 --yes
     check "tool-done — 배포 마일스톤에 든 이슈는 거부" 1 "배포 마일스톤(배포-20261215)에 들어 있음" "" -- $R $I tool-done 92 --yes
@@ -380,6 +423,9 @@ t_tooldone() {
     [ ! -s "$stub/log" ] && ok "미리보기 — GitHub 을 바꾸지 않음" || bad "미리보기인데 기록이 있음" "$(cat "$stub/log")"
     check "tool-done --yes — 코멘트 · 닫기 · 정리" 0 "#90 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod " "" -- $R $I tool-done 90 --yes
     grep -q '^COMMENT 90 운영 반영 완료 · AI 도구 변경 · 릴리스 없음 · prod ' "$stub/log" && grep -q '^PATCH 90 .*"state":"closed".*completed' "$stub/log" && ok "완료 코멘트 · 닫기(completed)" || bad "코멘트 · 닫기 기록이 다름" "$(cat "$stub/log")"
+    grep -qF "EPICDONE done 90 --on $today --yes" "$stub/log" && ok "tool-done --yes — (#726) 완료 처리 뒤 epic.sh done(운영 반영 칸 = 오늘)" || bad "epic.sh done 호출이 없음" "$(cat "$stub/log")"
+    check "tool-done — (#726) 에픽 고치기가 실패해도 완료 처리는 계속 · 끝에 알림(종료 0)" 0 "에픽 줄 옮기기 실패 1건(#90)" "" -- env STUB_EPIC_RC=1 $R $I tool-done 90 --yes
+    grep -qF "bash scripts/epic.sh done 90 --on $today --yes" <<< "$OUT" && ok "tool-done — (#726) 실패하면 다시 할 명령을 알림" || bad "다시 할 명령 없음" "$OUT"
     ! grep -q 'MILESTONE\|PATCH-MS' "$stub/log" && ok "마일스톤은 건드리지 않음" || bad "마일스톤을 건드림"
     [ ! -d "$AX/90" ] && ! git rev-parse --verify --quiet refs/heads/issue/90-doc >/dev/null && [ ! -e "$AX/handoff-90.md" ] && grep -qx "DELETE-REF issue/90-doc" "$stub/log" && ok "작업 폴더 · 브랜치 · 원격 · 작업지시서 정리" || bad "정리가 안 됨" "$OUT"
     : > "$stub/log"

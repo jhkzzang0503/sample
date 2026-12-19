@@ -12,15 +12,19 @@
 #   bash scripts/issues.sh show <번호>                     「#<번호> 보여줘」 — 조회 범위 안일 때만 본문 · 댓글
 #   bash scripts/issues.sh assign <번호> <로그인|none> [--yes]          담당자 변경 (--yes 없으면 미리보기만 · 종료 4)
 #   bash scripts/issues.sh scope <번호> --body-file <파일> [--reason "사유"] [--yes]   범위 변경 한 번에 (#381 · 담당자 · 생성자 · 릴리스 담당)
-#        --yes 없으면 미리보기(종료 4) → 본문 수정 + 「범위 변경」 댓글(사유 · 바뀐 절 · 이전 내용) + 이슈 세션에 보낼 메시지 한 건 출력(보내기는 원래 세션)
+#        --yes 없으면 미리보기(종료 4) → 본문 수정 + 「범위 변경」 댓글(사유 · 바뀐 절 · 이전 내용은 접힌 칸) + 이슈 세션에 보낼 메시지 한 건 출력(보내기는 원래 세션)
+#        --full  절 비교 · 40줄 자르기 없이 이전 본문 전문을 접힌 칸 하나로 남김(본문을 통째로 갈 때 — 이슈를 에픽으로 바꿀 때 등 · 지침 3.1-6). 없으면 출력 · 종료 코드는 그대로
 #   bash scripts/issues.sh can-work <번호>                 그 이슈의 작업(시작 · dev · qa · 핫픽스)을 요청자가 해도 되는지 — 담당자만 통과
 #   bash scripts/issues.sh status [<번호>…]               원래 세션 상황판(읽기 전용 · #290) — 이슈별 dev · qa · QAS · prod · PROD · 다음 할 일 + prod 머지 · 완료 조건 미체크(#618) + 열린 PR · 사람 결정 대기 · 닫을 세션
 #        번호 없으면 열린 배포 마일스톤 전체(닫힌 이슈 포함 · 릴리스 담당 아니면 조회 범위 안만) · 번호를 주면 그 이슈만 · 읽지 못한 것은 「확인 못 함」으로 적고 0 으로 끝남
+#        (#726) 끝에 [에픽] 구역 — 열린 에픽마다 「남은 일」 줄과 지금 단계(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) + 「에픽 없음: n건」.
+#        prod 에 들어갔는데 배포 마일스톤이 없는 열린 이슈(AI 도구 변경 아님)는 「배포 마일스톤에 넣기」를 다음 할 일로 보인다. 목록의 이슈 줄에는 본문 「에픽: #n」이 있으면 에픽 표시.
+#   bash scripts/issues.sh status --stage <번호>          그 이슈의 단계 이름 하나만 출력(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) — epic.sh 가 씀
 #   bash scripts/issues.sh members [<검색어>]              담당자로 고를 수 있는 멤버
 #   bash scripts/issues.sh overlap <번호> [파일…]          같은 파일을 고치는 다른 이슈 (커밋한 파일 + 본문 「영향 범위」 · 머지 순서 안내 · 막지 않음 · #474)
 #   bash scripts/issues.sh milestone create <날짜> [--weekday <요일>] [--yes]    배포 마일스톤 만들기 (릴리스 담당만)
 #        <날짜>: YYYY-MM-DD · MM/DD · next-week · this-week(요일 필요 — --weekday 월~일). 이름 배포-YYYYMMDD · 마감 = 배포 예정일
-#   bash scripts/issues.sh milestone add <날짜|이름|next|this-week|next-week> <번호…> [--yes]     이슈 묶기
+#   bash scripts/issues.sh milestone add <날짜|이름|next|this-week|next-week> <번호…> [--yes]     이슈 묶기 (에픽은 거부 — 배포 마일스톤에 넣지 않음)
 #   bash scripts/issues.sh milestone move <번호…> [--yes]    다음 배포 마일스톤으로 미루기
 #   bash scripts/issues.sh milestone remove <번호…> [--yes]  배포에서 빼기
 #   bash scripts/issues.sh milestone list <날짜|이름|next|this-week|next-week>   배포 이슈 목록 (완료 포함 · 진척 줄)
@@ -48,17 +52,19 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 deny() { printf '%s\n' "$1" >&2; exit 3; }
-usage() { sed -n '2,43p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|milestone|tool-done|finish|check|cleanup) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
-SUB="" ARGS=() DONE=0 PERIOD="" YES=0 WITHTEST=0 TAG="" WEEKDAY="" BODYF="" REASON="" EVID="" UNCH=()
+SUB="" ARGS=() DONE=0 PERIOD="" YES=0 WITHTEST=0 TAG="" WEEKDAY="" BODYF="" REASON="" EVID="" UNCH=() FULL=0 STAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --done) DONE=1; shift ;;
     --period) [ $# -ge 2 ] || die "--period 뒤에 기간을 적으세요"; PERIOD="$2"; shift 2 ;;
     --yes) YES=1; shift ;;
     --with-test) WITHTEST=1; shift ;;
+    --full) FULL=1; shift ;;
+    --stage) STAGE=1; shift ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODYF="$2"; shift 2 ;;
     --reason) [ $# -ge 2 ] || die "--reason 뒤에 사유를 적으세요"; REASON="$2"; shift 2 ;;
     --evidence) [ $# -ge 2 ] || die "--evidence 뒤에 근거를 적으세요"; EVID="$2"; shift 2 ;;
@@ -79,6 +85,8 @@ if [ "$WITHTEST" = 1 ] && [ "$CMD" != list ]; then die "--with-test 는 list 에
 if [ "$YES" = 1 ] && [ "$CMD" != assign ] && [ "$CMD" != milestone ] && [ "$CMD" != tool-done ] && [ "$CMD" != finish ] && [ "$CMD" != check ] && [ "$CMD" != scope ] && [ "$CMD" != cleanup ]; then die "--yes 는 assign · milestone · tool-done · finish · check · scope · cleanup 에만 씁니다"; fi
 if [ "$CMD" != check ] && [ -n "$EVID${UNCH[*]:-}" ]; then die "--evidence · --unchecked 는 check 에만 씁니다"; fi
 if [ "$CMD" != scope ] && [ -n "$BODYF$REASON" ]; then die "--body-file · --reason 은 scope 에만 씁니다"; fi
+if [ "$FULL" = 1 ] && [ "$CMD" != scope ]; then die "--full 은 scope 에만 씁니다"; fi
+if [ "$STAGE" = 1 ] && [ "$CMD" != status ]; then die "--stage 는 status 에만 씁니다"; fi
 if [ -n "$TAG" ] && [ "$SUB" != close ]; then die "--tag 는 milestone close 에만 씁니다"; fi
 if [ -n "$WEEKDAY" ] && [ "$SUB" != create ] && [ "$SUB" != add ]; then die "--weekday 는 milestone create · add 에만 씁니다"; fi
 SCOPE=""
@@ -89,7 +97,8 @@ case "$CMD" in
   show|can-work) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "이슈 번호를 하나 적으세요: ${ARGS[*]:-없음}" ;;
   assign) [ "${#ARGS[@]}" = 2 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "assign <번호> <로그인|none> 형식으로 적으세요" ;;
   members) [ "${#ARGS[@]}" -le 1 ] || die "인자가 너무 많습니다" ;;
-  status) for n in "${ARGS[@]}"; do [[ "${n#\#}" =~ ^[0-9]+$ ]] || die "status 인자는 이슈 번호: $n"; done ;;
+  status) for n in "${ARGS[@]}"; do [[ "${n#\#}" =~ ^[0-9]+$ ]] || die "status 인자는 이슈 번호: $n"; done
+          [ "$STAGE" = 0 ] || [ "${#ARGS[@]}" = 1 ] || die "status --stage <번호> 형식으로 적으세요(이슈 하나)" ;;
   tool-done|finish) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "$CMD <번호> [--yes] 형식으로 적으세요" ;;
   check) [ "${#ARGS[@]}" -ge 2 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "check <번호> <조건 번호…|all> --evidence \"근거\" [--unchecked \"번호: 이유\"] [--yes] 형식으로 적으세요"
          [ -n "${EVID//[[:space:]]/}" ] || die "--evidence 는 필수입니다 — 체크는 근거(커밋 · PR · 시험 결과)가 있을 때만 (지침 9장)" ;;
@@ -144,7 +153,8 @@ gh_pages() {
 ROW='[.number, .state, .user.login, ((.assignees // []) | map(.login) | join(",")), ((.labels // []) | map(.name) | join(",")),
   (([(.body // "") | scan("~ *([0-9]{4}-[0-9]{2}-[0-9]{2})")] | last | .[0]?) // ((.milestone.due_on // "")[0:10])),
   (.updated_at | fromdateiso8601), (.created_at | fromdateiso8601), (if .closed_at then (.closed_at | fromdateiso8601) else "" end),
-  (.updated_at | fromdateiso8601 + 32400 | strftime("%Y-%m-%d")), (.milestone.title // ""), (.title | gsub("[\t\r\n]"; " "))] | map(tostring) | join("\t")'
+  (.updated_at | fromdateiso8601 + 32400 | strftime("%Y-%m-%d")), (.milestone.title // ""), (.title | gsub("[\t\r\n]"; " ")),
+  (((.body // "") | capture("(^|\\n)에픽:[ \\t]*#(?<e>[0-9]+)")? | .e) // "")] | map(tostring) | join("\t")'
 
 fetch_issues() {   # fetch_issues [all|open] — 이슈(PR 제외) → $TMP/issues.tsv
   local out st="${1:-all}"
@@ -190,6 +200,22 @@ pending_set() {   # pending_set <번호> <1 남김 · 0 지움>
 }
 cleanup_one() {   # cleanup_one <번호> — 정리하고 결과를 기록 · 건너뛰면 1
   if gh_issue_cleanup "$1"; then pending_set "$1" 0; else pending_set "$1" 1; return 1; fi
+}
+
+# ---- 에픽 줄 옮기기 (#726) — 닫은 이슈의 에픽 「남은 일」 줄을 「끝난 일」로(「운영 반영」 칸 = 두 번째 인자). 실패해도 완료 처리는 계속 · 끝에 알린다 ----
+EPIC_FAILS=() EPIC_ON=""
+epic_done_one() {   # epic_done_one <번호> <YYYY-MM-DD> — 에픽이 없으면 조용히 지나감 · 실패는 EPIC_FAILS 에 모음
+  local out rc
+  EPIC_ON="$2"
+  out="$(bash "$HERE/epic.sh" done "$1" --on "$2" --yes 2>&1)"; rc=$?
+  if [ "$rc" != 0 ]; then EPIC_FAILS+=("$1"); echo "  #$1 에픽 줄 옮기기 실패(종료 $rc) — 완료 처리는 계속:"; printf '%s\n' "$out" | tail -3 | sed 's/^/    /'; return 0; fi
+  grep -qF '에픽 없음 — 할 일 없음' <<< "$out" && return 0
+  printf '%s\n' "$out" | grep -E '^  - |^닫을 수 있음' | sed "s/^/  #$1 에픽: /; s/에픽:   - /에픽: /"
+  return 0
+}
+epic_fail_notice() {
+  [ "${#EPIC_FAILS[@]}" = 0 ] || { echo "주의: 에픽 줄 옮기기 실패 ${#EPIC_FAILS[@]}건(#${EPIC_FAILS[*]// /, #}) — 완료 처리는 끝남. 다시: $(for f in "${EPIC_FAILS[@]}"; do printf 'bash scripts/epic.sh done %s --on %s --yes ; ' "$f" "$EPIC_ON"; done)"; }
+  return 0
 }
 
 # ---- 진행 단계 (git) ----
@@ -242,7 +268,7 @@ render() {
     }
     function inp(t) { return (t != "" && t + 0 >= pfrom + 0 && t + 0 < pto + 0) }
     {
-      n = $1; st = $2; au = $3; as = $4; lb = $5; due = $6; up = $7; cr = $8; cl = $9; ud = $10; ms = $11; ti = $12
+      n = $1; st = $2; au = $3; as = $4; lb = $5; due = $6; up = $7; cr = $8; cl = $9; ud = $10; ms = $11; ti = $12; ep = $13
       split(as, asa, ","); a1 = asa[1]; extra = (as ~ /,/) ? " 외" : ""
       mine = 0; for (i in asa) if (asa[i] == me) mine = 1
       made = (au == me)
@@ -263,7 +289,7 @@ render() {
       else { if (mine) sec = "1"; else if (made) sec = "2"; else if (owner && as == "" && msf == "") sec = "3" }
       if (sec == "") next
       tag = (mine && made && scope != "created") ? " (내가 만듦)" : ""
-      line = sprintf("#%s %s%s · %s · 담당 %s · 생성 %s · 라벨 %s · 마감 %s · 수정 %s", n, ti, tag, s, (a1 == "" ? "미지정" : a1 extra), au, (lb == "" ? "-" : lb), (due == "" ? "-" : due), ud)
+      line = sprintf("#%s %s%s · %s · 담당 %s · 생성 %s · 라벨 %s · 마감 %s · 수정 %s%s", n, ti, tag, s, (a1 == "" ? "미지정" : a1 extra), au, (lb == "" ? "-" : lb), (due == "" ? "-" : due), ud, (ep == "" ? "" : " · 에픽 #" ep))
       printf "%s\t%d\t%08d\t%s\t%s\n", sec, o, n, line, s
     }' "$TMP/issues.tsv"
 }
@@ -399,6 +425,22 @@ status)
       done < <(join -1 2 -2 1 -o 1.1,1.2 "$TMP/tipsorted" "$TMP/set-tag")
     done < <(git tag -l "$kind-*" 2>/dev/null | grep -E "^$kind-[0-9]{8}-[0-9]{2}\$" | sort)
   done
+  # 이슈 한 건의 단계 이름 (#726) — 시작 전 · 개발 중 · 개발 확인(dev 반영) · 검수(qa 반영) · 운영 반영 대기(prod 반영 · 아직 열림) · 운영 반영(닫힘)
+  STAGES=("시작 전" "개발 중" "개발 확인" "검수" "운영 반영 대기" "운영 반영")
+  stage_of() {   # stage_of <번호> <open|closed>
+    local n="$1" st="$2"
+    if [ "$st" = closed ]; then echo "운영 반영"
+    elif [ -n "${INPROD[$n]:-}" ]; then echo "운영 반영 대기"
+    elif [ -n "${INQA[$n]:-}" ]; then echo "검수"
+    elif [ -n "${INDEV[$n]:-}" ]; then echo "개발 확인"
+    elif [ -n "${TIP[$n]:-}" ] || grep -qx "$n" "$TMP/branch" 2>/dev/null; then echo "개발 중"
+    else echo "시작 전"; fi
+  }
+  if [ "$STAGE" = 1 ]; then
+    n="${ARGS[0]#\#}"; row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
+    if [ -z "$row" ]; then echo "확인 못 함"; else stage_of "$n" "$(col "$row" 2)"; fi
+    exit 0
+  fi
   : > "$TMP/w-qas"; : > "$TMP/w-prod"; : > "$TMP/w-win"; : > "$TMP/w-done"; : > "$TMP/w-close"; : > "$TMP/w-prs"
   pr_of() {   # pr_of <번호> <대상> → PR 줄(번호 · 대상 · 브랜치 · 초안 · 충돌 · 보류) 하나
     awk -F'\t' -v n="$1" -v b="$2" '$2 == b && match($3, /^(issue|hotfix|conflict)\/[0-9]+-/) { s = substr($3, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); if (s == n) print }' "$TMP/prs.tsv" | head -1
@@ -461,6 +503,8 @@ status)
     elif [ "$pt" = - ]; then next="PROD 릴리스"; echo "$n" >> "$TMP/w-prod"
     elif [ "$st" = open ]; then next="배포 완료 처리"
     else next="배포 완료 처리(이미 닫힘)"; fi
+    # prod 에 들어갔는데 배포 마일스톤이 없는 열린 이슈(AI 도구 변경 아님) — 열린 채 남지 않게 (#726)
+    if [ "$st" = open ] && [ "$p" = ✅ ] && [ -z "$(col "$row" 11)" ] && ! issue_tool_only_in_prod "$n"; then next="배포 마일스톤에 넣기 → $next"; fi
     [ -n "$pnote" ] && next="$next ⚠ $pnote"
     # 선행 관계 (#637) — 본문 「선행: #n」 인 이슈가 다음 PR 대상(dev · qa · prod)에 아직 없으면 경고(막지 않음). 아직 prod 에 안 간 열린 이슈만 본문을 읽고, 읽지 못하면 조용히 건너뜀
     if [ -n "$tip" ] && [ "$p" = ❌ ] && [ "$st" = open ]; then
@@ -521,6 +565,16 @@ status)
       elif [ "$prod_n" = "$open_n" ] && [ "$OWNER" = 1 ]; then echo "$mt 완료 처리 (이슈 ${open_n}건 모두 PROD 또는 작업 없이 닫힘)" >> "$TMP/w-done"; fi
     done < <(awk -F'\t' '$2 ~ /^배포-/ && $3 == "open"' "$TMP/ms.tsv" | sort -t$'\t' -k4,4)
     [ "$mscount" -gt 0 ] || { echo; echo "열린 배포 마일스톤 없음 — 번호를 주면 그 이슈만 봅니다 (issues.sh status <번호>)"; }
+    # 배포 마일스톤 없이 prod 에 들어간 열린 이슈 (#726) — 있을 때만 구역을 낸다(AI 도구 변경은 마일스톤에 넣지 않으므로 뺌)
+    : > "$TMP/nomsl"
+    while read -r n; do
+      [ -n "$n" ] && [ -n "${INPROD[$n]:-}" ] || continue
+      row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
+      can_change "$row" || continue
+      ! issue_tool_only_in_prod "$n" || continue
+      shown=$((shown+1)); st_one "$n" "$row" >> "$TMP/nomsl"
+    done < <(awk -F'\t' '$2 == "open" && $11 == "" && ("," $5 ",") !~ /,에픽,/ && ("," $5 ",") !~ /,시험,/ { print $1 }' "$TMP/issues.tsv" | sort -n)
+    if [ -s "$TMP/nomsl" ]; then echo; echo "[배포 마일스톤 없음 · prod 에 들어간 열린 이슈 — 다음 배포 마일스톤에 넣기]"; cat "$TMP/nomsl"; fi
   fi
   if [ "${#ARGS[@]}" = 0 ]; then   # prod 머지 · 완료 조건 미체크 (#618) — 기준은 마일스톤이 아니라 마지막 PROD- 태그 뒤 origin/prod 의 앱 이슈 · AI 도구 변경 제외
     echo; echo "[prod 머지 · 완료 조건 미체크 — 마지막 PROD- 태그 뒤 앱 이슈 (체크는 원래 세션 · 지침 9장 「진척」)]"
@@ -555,6 +609,41 @@ status)
   echo "[세션 닫기 대상 — 작업 폴더 남음 · 일반 이슈는 prod 머지 · AI 도구 변경은 이슈 닫힘] $(grep -c . "$TMP/w-close" || true)건"; sed 's/^/  /' "$TMP/w-close"
   [ ! -s "$TMP/w-close" ] || echo "  (일반 이슈: 마무리 보고를 받았으면 닫기 · 폴더는 완료 처리 때 정리 — 이미 닫은 세션도 그때까지 남음)"
   [ "$shown" -gt 0 ] || echo "(보이는 이슈 없음)"
+  if [ "${#ARGS[@]}" = 0 ]; then   # 에픽 구역 (#726) — 열린 에픽마다 「남은 일」 줄과 지금 단계 · 읽기만. 기존 구역은 그대로 두고 끝에 더한다
+    noep="$(awk -F'\t' '$2 == "open" && ("," $5 ",") !~ /,에픽,/ && ("," $5 ",") !~ /,시험,/ && $13 == "" { c++ } END { print c + 0 }' "$TMP/issues.tsv")"
+    awk -F'\t' '$2 == "open" && ("," $5 ",") ~ /,에픽,/ { print $1 "\t" $12 }' "$TMP/issues.tsv" | sort -n > "$TMP/epics.tsv"
+    ecount="$(grep -c . "$TMP/epics.tsv" || true)"
+    if [ "$ecount" -gt 0 ] || [ "$noep" -gt 0 ]; then
+      echo; echo "[에픽] 열린 에픽 ${ecount}건 — 「남은 일」 줄과 지금 단계(줄의 이슈 칸 기준 · 읽기만)"
+      while IFS=$'\t' read -r en et; do
+        [ -n "$en" ] || continue
+        if ! eb="$(body_fetch "$en")"; then echo "#$en $et — 확인 못 함 (본문을 읽지 못함)"; continue; fi
+        eb="$(printf '%s\n' "$eb" | tr -d '\r')"
+        ek="$(printf '%s\n' "$eb" | sed -n 's/^종류:[[:space:]]*//p' | head -1)"
+        printf '%s\n' "$eb" | awk -F'|' '
+          /^## / { on = (index($0, "## 남은 일") == 1); n = 0; next }
+          on && /^\|/ { n++
+            if (n == 1) { ic = 0; for (i = 2; i < NF; i++) { x = $i; gsub(/^[ \t]+|[ \t]+$/, "", x); if (x == "이슈") ic = i } next }
+            if (n == 2) next
+            w = $2; gsub(/^[ \t]+|[ \t]+$/, "", w); s = ""; if (ic) { s = $ic; gsub(/^[ \t]+|[ \t]+$/, "", s) }
+            print w "\t" s }' > "$TMP/erows.tsv"
+        edone="$(printf '%s\n' "$eb" | awk '/^## / { on = (index($0, "## 끝난 일") == 1); n = 0; next } on && /^\|/ { n++; if (n > 2) c++ } END { print c + 0 }')"
+        echo "#$en $et · [${ek:-종류 없음}] · 남은 일 $(grep -c . "$TMP/erows.tsv" || true)줄 · 끝난 일 ${edone}줄"
+        ei=0
+        while IFS=$'\t' read -r ew es; do
+          ei=$((ei+1)); worst=99; wname="시작 전"; nums=""
+          for k in $(printf '%s' "$es" | grep -oE '#[0-9]+' | tr -d '#'); do
+            nums="$nums #$k"; er="$(awk -F'\t' -v n="$k" '$1 == n' "$TMP/issues.tsv")"
+            if [ -z "$er" ]; then sn="확인 못 함"; sr=-1
+            else sn="$(stage_of "$k" "$(col "$er" 2)")"; sr=0; for q in 0 1 2 3 4 5; do [ "${STAGES[$q]}" != "$sn" ] || sr=$q; done; fi
+            if [ "$sr" -lt "$worst" ]; then worst="$sr"; wname="$sn"; fi
+          done
+          echo "  $ei. $ew — $wname${nums:+ (${nums# })}"
+        done < "$TMP/erows.tsv"
+      done < "$TMP/epics.tsv"
+      echo "에픽 없음: ${noep}건"
+    fi
+  fi
   ;;
 
 members)
@@ -645,6 +734,9 @@ scope)
   [ "$(printf '%s' "$old" | tr -d '\r')" != "$(printf '%s' "$new" | tr -d '\r')" ] || { echo "변경 없음 — #$NUM 본문이 파일과 같음"; exit 0; }
   # 「## 」 절 단위 비교 — 바뀐 절 목록($TMP/changed) · 이전 내용($TMP/prev)
   printf '%s\n' "$old" | tr -d '\r' > "$TMP/old.md"; printf '%s\n' "$new" | tr -d '\r' > "$TMP/new.md"
+  if [ "$FULL" = 1 ]; then   # --full: 절 비교 · 40줄 자르기 없이 이전 본문 전문 (#726)
+    echo "본문 전체(--full)" > "$TMP/changed"; cp "$TMP/old.md" "$TMP/prev"
+  else
   awk -v ch="$TMP/changed" -v pv="$TMP/prev" '
     FNR == 1 { file++; h = "(머리말)" }
     /^## / { h = substr($0, 4) }
@@ -652,6 +744,7 @@ scope)
     END { for (i = 1; i <= n; i++) { h = order[i]; if (a[h] == b[h]) continue
         kind = !ina[h] ? "추가" : (!inb[h] ? "삭제" : "수정"); print h " (" kind ")" > ch
         if (ina[h]) { c = split(a[h], l, "\n"); for (j = 1; j < c && j <= 40; j++) print l[j] > pv; if (c - 1 > 40) print "(…이하 생략)" > pv; print "" > pv } } }' "$TMP/old.md" "$TMP/new.md"
+  fi
   : >> "$TMP/changed"; : >> "$TMP/prev"
   sects="$(tr '\n' ',' < "$TMP/changed" | sed 's/,$//; s/,/ · /g')"; sects="${sects:-빈 줄 · 순서만}"
   why="${REASON:-(사유를 적지 않음)}"
@@ -661,7 +754,11 @@ scope)
   if [ "$YES" = 0 ]; then echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; fi
   gh_ issue edit "$NUM" --body-file "$BODYF" >/dev/null || conn "이슈 #$NUM 본문을 바꾸지 못했습니다"
   { printf '%s 범위 변경\n\n- 사유: %s\n- 바뀐 절: %s\n' "$(kst +%F)" "$why" "$sects"
-    if grep -q . "$TMP/prev"; then printf '\n이전 내용:\n\n~~~~\n'; cat "$TMP/prev"; printf '~~~~\n'; fi; } > "$TMP/comment.md"
+    # 이전 내용은 접힌 칸으로 — 본문 안의 ~~~~ 울타리와 겹치지 않게 가장 긴 ~ 줄보다 하나 더 긴 울타리를 쓴다
+    if grep -q . "$TMP/prev"; then
+      fence="$(awk '{ s = $0; while (match(s, /~+/)) { if (RLENGTH > m) m = RLENGTH; s = substr(s, RSTART + RLENGTH) } } END { n = (m >= 4 ? m + 1 : 4); o = ""; for (i = 0; i < n; i++) o = o "~"; print o }' "$TMP/prev")"
+      printf '\n<details>\n<summary>이전 내용%s</summary>\n\n%s\n' "$([ "$FULL" = 1 ] && echo ' (본문 전문)')" "$fence"; cat "$TMP/prev"; printf '%s\n\n</details>\n' "$fence"
+    fi; } > "$TMP/comment.md"
   gh_ api "repos/$REPO/issues/$NUM/comments" -f "body=$(cat "$TMP/comment.md")" >/dev/null || echo "주의: 이슈 댓글 실패 — 본문은 바뀜 · 「범위 변경」 댓글을 직접 남길 것" >&2
   echo "#$NUM 본문 수정 · 「범위 변경」 댓글"
   echo
@@ -797,6 +894,7 @@ tool-done|finish)
     fi
     echo "  #$NUM 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod $PSHA)"
   fi
+  epic_done_one "$NUM" "$(kst +%F)"
   echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
   skipped=0
   cleanup_one "$NUM" || { skipped=1; echo "정리 건너뜀 — 완료 처리는 끝남. 위 안내대로 정리한 뒤 bash scripts/issues.sh cleanup 으로 다시 정리 (기록해 둠)"; }
@@ -809,6 +907,7 @@ tool-done|finish)
     fi
   fi
   echo "다음: 닫은 이슈와 파일이 겹치는 열린 이슈는 prod 반영 권장 — bash scripts/issues.sh overlap $NUM (지침 3.14)"
+  epic_fail_notice
   if [ "$skipped" != 0 ]; then
     if [ "$CMD" = finish ]; then echo "다음: 이슈 세션 닫기 → bash scripts/issues.sh finish $NUM --yes (정리 · 빈 폴더 삭제를 이어서)"
     else echo "다음: 이슈 세션 닫기 → bash scripts/issues.sh cleanup"; fi
@@ -942,6 +1041,7 @@ milestone)
       row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
       if [ -z "$row" ]; then echo "  #$n 제외 — 이슈를 찾을 수 없음"; skip=$((skip+1)); continue; fi
       if ! can_change "$row"; then echo "  #$n 제외 — 담당자 · 생성자 · 릴리스 담당만 바꿀 수 있음 (담당 $(col "$row" 4) · 생성 $(col "$row" 3))"; skip=$((skip+1)); continue; fi
+      case "$SUB:,$(col "$row" 5)," in add:*,에픽,*) echo "  #$n 제외 — 에픽은 배포 마일스톤에 넣지 않음"; skip=$((skip+1)); continue ;; esac
       cur="$(col "$row" 11)"
       case "$SUB" in
         add) nn="$target_num"; nname="$target_name" ;;
@@ -1059,6 +1159,8 @@ milestone)
     if [ "$fail" != 0 ]; then echo "중간에 실패 — 마일스톤은 닫지 않음. 다시 실행하면 코멘트는 다시 남기지 않고 열려 있는 이슈만 닫음" >&2; exit 2; fi
     printf '{"state":"closed"}' | gh_ api -X PATCH "repos/$REPO/milestones/$mn" --input - >/dev/null || conn "이슈는 처리했지만 마일스톤을 닫지 못했습니다 ($mt)"
     echo "배포 완료 처리: $mt · $TAG · 이슈 $(grep -c . "$TMP/c-todo" || true)건 처리 · 마일스톤 닫음"
+    # 이슈마다 에픽 줄을 「끝난 일」로 (#726 · 「운영 반영」 칸 = 배포일) — 실패해도 완료 처리는 그대로
+    for n in $( { cut -d' ' -f1 "$TMP/c-todo"; sed -nE 's/^#([0-9]+) .*/\1/p' "$TMP/c-skip"; } | grep . | sort -un); do epic_done_one "$n" "${md:-$(kst +%F)}"; done
     # 이슈마다 작업 폴더 · 브랜치 · 작업지시서 파일 정리 (#243) — 건너뛴 이슈가 있어도 완료 처리는 그대로 (종료 0)
     echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
     cskip=0
@@ -1067,6 +1169,7 @@ milestone)
     done
     [ "$cskip" = 0 ] || echo "정리 건너뜀 ${cskip}건 — 완료 처리는 끝남. 위 「이 폴더는 직접 지우세요」 폴더를 정리한 뒤 bash scripts/issues.sh cleanup 으로 남은 것만 다시 정리 (기록해 둠)"
     echo "다음: 닫힌 이슈와 파일이 겹치는 열린 이슈는 prod 반영 권장 — bash scripts/issues.sh overlap <닫은 번호> (지침 3.14)"
+    epic_fail_notice
     ;;
   esac
   ;;
