@@ -775,6 +775,12 @@ if [ "$CMD" = brief ]; then
         if [ -n "$core" ] && ! [[ "$core" =~ ^핵심\ 규칙:\ [0-9]+개\ 중\ 없음\ ${CORE_MISS}\ ·\ 읽는\ 파일\ 밖\ ${CORE_OUTS}\ · ]]; then add_chk "❌ 핵심 규칙: PR 본문 줄이 기계가 다시 센 값(없음 ${CORE_MISS} · 읽는 파일 밖 ${CORE_OUTS})과 다름 — pr.sh 를 다시 실행"; bad=1; fi
         [ "$CORE_CHG" = 0 ] || { add_chk "⚠ 핵심 규칙 목록 변경 ${CORE_CHG}줄 — 지운 · 더한 줄을 보고 일부러 바꾼 것인지 확인: ${CORE_CHGTXT}"; warn=1; }
       fi
+      # 기존 시험 지움 · 고침 (#698) — scripts/tests 를 건드린 PR 만 test-change.sh 를 부른다(글만 비교 · 시험을 돌리지 않음). 🟡 확인만 하고 막지 않음
+      tcmb="$(git merge-base origin/prod "$sha" 2>/dev/null)" || tcmb=""
+      if [ -n "$tcmb" ] && ! git diff --quiet "$tcmb" "$sha" -- scripts/tests 2>/dev/null; then
+        tcl="$(bash "$HERE/test-change.sh" "$sha" --base origin/prod 2>/dev/null)" || tcl=""
+        [ -z "$tcl" ] || { add_chk "⚠ ${tcl} — 정당한 수정인지 확인 (막지 않음)"; warn=1; }
+      fi
       # AI 도구 변경 짝 (#327) — qa 카드 한 장에 prod PR 도 묶는다 (prod PR 의 충돌 · 검사 · 시험 결과까지 이 카드의 의견에 반영). 일반 이슈는 PP 가 비어 그대로.
       PP=""; tl="$t"; apline="$t · PR #$n · HEAD $sha"
       if [ "$t" = qa ] && [ -n "${PAIRQ[$n]:-}" ]; then
