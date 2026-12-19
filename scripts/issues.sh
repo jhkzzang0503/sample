@@ -166,7 +166,16 @@ fetch_one() {      # fetch_one <번호> → 한 줄 (PR 이면 실패)
   [ "$r" != PR ] || die "#$1 은 이슈가 아니라 PR 입니다"
   printf '%s\n' "$r"
 }
-col() { printf '%s' "$1" | cut -f"$2"; }
+# 표 칸 꺼내기 — 탭으로 나뉜 줄의 $2 번째 칸. cut 과 같은 결과(탭이 없는 줄은 줄 전체 · 칸 수를 넘으면 빈 값)를 bash 내장만으로 낸다(#763 · 호출마다 cut 프로세스를 띄우면 느림)
+col() {
+  local s="$1" i=$(( $2 - 1 )) t=$'\t'
+  case "$s" in *"$t"*) ;; *) printf '%s' "$s"; return 0 ;; esac
+  while [ "$i" -gt 0 ]; do
+    case "$s" in *"$t"*) s="${s#*"$t"}" ;; *) return 0 ;; esac
+    i=$((i - 1))
+  done
+  printf '%s' "${s%%"$t"*}"
+}
 
 # 마일스톤: 번호 · 이름 · 상태 · 마감일 → $TMP/ms.tsv
 fetch_ms() {
@@ -587,6 +596,8 @@ status)
         [ -n "$n" ] || continue
         row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
         [ -n "$row" ] && can_change "$row" || continue
+        # 받아 둔 이슈 목록으로 먼저 거름(#763) — 닫혔고 배포 마일스톤이 없으면 도구 변경 완료 처리된 이슈 → git 조회 없이 뺌.
+        [ "$(col "$row" 2)" = closed ] && [ -z "$(col "$row" 11)" ] && continue
         ! issue_tool_only_in_prod "$n" "$ptag" || continue   # AI 도구 변경은 대상 아님(체크 시점이 다름 · 3.14-7)
         if ! body="$(body_fetch "$n")"; then echo "  #$n $(col "$row" 12) — 확인 못 함 (이슈 본문을 읽지 못함)"; unc=$((unc+1)); continue; fi
         k="$(printf '%s\n' "$body" | tr -d '\r' | awk '/^## /{ s = ($0 ~ /^## 완료 조건/) } s && /^[ \t]*[-*] \[ \]/{ c++ } END{ print c+0 }')"
@@ -623,14 +634,15 @@ status)
         printf '%s\n' "$eb" | awk -F'|' '
           /^## / { on = (index($0, "## 남은 일") == 1); n = 0; next }
           on && /^\|/ { n++
-            if (n == 1) { ic = 0; for (i = 2; i < NF; i++) { x = $i; gsub(/^[ \t]+|[ \t]+$/, "", x); if (x == "이슈") ic = i } next }
+            if (n == 1) { ic = 0; nc = 0; for (i = 2; i < NF; i++) { x = $i; gsub(/^[ \t]+|[ \t]+$/, "", x); if (x == "이슈") ic = i; if (x == "지금") nc = i } next }
             if (n == 2) next
             w = $2; gsub(/^[ \t]+|[ \t]+$/, "", w); s = ""; if (ic) { s = $ic; gsub(/^[ \t]+|[ \t]+$/, "", s) }
-            print w "\t" s }' > "$TMP/erows.tsv"
+            t = ""; if (nc) { t = $nc; gsub(/^[ \t]+|[ \t]+$/, "", t) }
+            if (s == "") s = "—"; print w "\t" s "\t" t }' > "$TMP/erows.tsv"
         edone="$(printf '%s\n' "$eb" | awk '/^## / { on = (index($0, "## 끝난 일") == 1); n = 0; next } on && /^\|/ { n++; if (n > 2) c++ } END { print c + 0 }')"
         echo "#$en $et · [${ek:-종류 없음}] · 남은 일 $(grep -c . "$TMP/erows.tsv" || true)줄 · 끝난 일 ${edone}줄"
         ei=0
-        while IFS=$'\t' read -r ew es; do
+        while IFS=$'\t' read -r ew es en2; do
           ei=$((ei+1)); worst=99; wname="시작 전"; nums=""
           for k in $(printf '%s' "$es" | grep -oE '#[0-9]+' | tr -d '#'); do
             nums="$nums #$k"; er="$(awk -F'\t' -v n="$k" '$1 == n' "$TMP/issues.tsv")"
@@ -638,6 +650,7 @@ status)
             else sn="$(stage_of "$k" "$(col "$er" 2)")"; sr=0; for q in 0 1 2 3 4 5; do [ "${STAGES[$q]}" != "$sn" ] || sr=$q; done; fi
             if [ "$sr" -lt "$worst" ]; then worst="$sr"; wname="$sn"; fi
           done
+          [ -n "$nums" ] || [ -z "$en2" ] || [ "$en2" = "—" ] || wname="$en2"   # 이슈 칸이 비면 「지금」 칸 글을 그대로(#763)
           echo "  $ei. $ew — $wname${nums:+ (${nums# })}"
         done < "$TMP/erows.tsv"
       done < "$TMP/epics.tsv"
