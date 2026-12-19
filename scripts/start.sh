@@ -149,7 +149,7 @@ check_wtbase_repo() {
 [ "$MODE" = ack ] || check_wtbase_repo
 
 # PC 별 로컬 설정 <WT_ROOT>/local.env (레포 밖 · 값은 레포에 적지 않음 · #291) — source 하지 않고 줄마다 읽는다.
-# 키: ORIGIN_SESSION(원래 세션 ID) · ISSUE_SESSION_OPEN(app · wt · manual) · ISSUE_SESSION_MODEL · (pc-check.sh 전용 — 여기서는 읽지 않음: HOOK_CONFIG_FILE · DENY_CONFIG_FILE #680). 없는 파일 · 모르는 키 · 잘못된 값은 무시(안내만).
+# 키: ORIGIN_SESSION(원래 세션 ID) · ISSUE_SESSION_OPEN(app · wt · manual) · ISSUE_SESSION_MODEL · (pc-check.sh 전용 — 여기서는 읽지 않음: HOOK_CONFIG_FILE · DENY_CONFIG_FILE #680 · 권한 묶음 결정 USE_RELEASE · USE_BOARD · USE_WIKI · USE_TOOLS #728). 없는 파일 · 모르는 키 · 잘못된 값은 무시(안내만).
 LOCAL_ENV="$WTBASE/local.env"; L_ORIGIN="" L_OPEN="" L_MODEL=""
 load_local_env() {
   [ -f "$LOCAL_ENV" ] || return 0
@@ -165,6 +165,7 @@ load_local_env() {
       ISSUE_SESSION_OPEN) case "$v" in app|wt|manual) L_OPEN="$v" ;; *) echo "주의: local.env 의 ISSUE_SESSION_OPEN 은 app · wt · manual 중 하나여야 해서 무시했습니다" >&2 ;; esac ;;
       ISSUE_SESSION_MODEL) [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$ ]] && L_MODEL="$v" || echo "주의: local.env 의 ISSUE_SESSION_MODEL 값이 올바르지 않아 무시했습니다" >&2 ;;
       HOOK_CONFIG_FILE|DENY_CONFIG_FILE) ;;   # pc-check.sh 가 읽는 키 (#680)
+      USE_RELEASE|USE_BOARD|USE_WIKI|USE_TOOLS) case "$v" in 0|1) ;; *) echo "주의: local.env 의 $k 는 0(안 씀) 또는 1(씀)이어야 해서 미정으로 봅니다" >&2 ;; esac ;;   # pc-check.sh 가 읽는 사람 결정 (#728)
       *) echo "주의: local.env 의 모르는 키 「$k」 를 무시했습니다 (ORIGIN_SESSION · ISSUE_SESSION_OPEN · ISSUE_SESSION_MODEL)" >&2 ;;
     esac
   done < "$LOCAL_ENV"
