@@ -443,14 +443,107 @@ body_hash_text() { printf '%s' "$1" | tr -d '\r' | sed 's/^\([[:space:]]*[-*+] \
 body_hash() { printf '%s' "$(body_hash_text "$1" | awk '/^에픽:[[:space:]]*#[0-9]+[[:space:]]*$/ { sk = 1; next } sk && /^[[:space:]]*$/ { sk = 0; next } { sk = 0; print }')" | git hash-object --stdin; }
 body_hash_legacy() { printf '%s' "$(body_hash_text "$1")" | git hash-object --stdin; }   # 에픽 줄을 빼기 전 방식 — 이미 기록된 해시와 맞춰 보는 용
 body_hash_save() { local f; f="$(body_hash_file "$1")"; mkdir -p "$(dirname "$f")" && body_hash "$2" > "$f"; }
-body_fetch() { gh_ issue view "$1" --json body --jq '.body // ""' 2>/dev/null; }
+# 본문과 댓글을 한 번에 (#727) — 출력: 본문 · 「@@COMMENTS@@」 줄 · 댓글 한 줄씩(id 탭 날짜 탭 작성자 탭 본문 base64). 본문만 쓰는 쪽은 raw_body.
+CMT_MARK='@@COMMENTS@@'
+issue_raw() { gh_ issue view "$1" --json body,comments --jq '(.body // ""), "@@COMMENTS@@", (.comments[]? | [.id, .createdAt, (.author.login // "ghost"), (.body | @base64)] | @tsv)' 2>/dev/null; }
+raw_body() { printf '%s\n' "$1" | awk '/^@@COMMENTS@@$/ { exit } { print }'; }
+raw_rows() { printf '%s\n' "$1" | awk 'f && NF { print } /^@@COMMENTS@@$/ { f = 1 }'; }
+body_fetch() { local r; r="$(issue_raw "$1")" || return 1; printf '%s' "$(raw_body "$r")"; }
 body_check() {
-  local n="$1" f cur
+  local n="$1" f cur raw rec rc=0
   f="$(body_hash_file "$n")"
   if [ ! -f "$f" ]; then echo "주의: #$n 이슈 본문 기록이 없어 본문이 바뀌었는지 보지 않고 진행 (이 기능 전에 연 작업 폴더 등 — bash scripts/start.sh ack $n 으로 기록)" >&2; return 0; fi
-  if ! cur="$(body_fetch "$n")"; then echo "주의: #$n 이슈 본문을 확인하지 못함 — 바뀌었는지 모른 채 진행" >&2; return 0; fi
-  local rec; rec="$(cat "$f")"
-  [ "$(body_hash "$cur")" = "$rec" ] || [ "$(body_hash_legacy "$cur")" = "$rec" ]
+  if ! raw="$(issue_raw "$n")"; then echo "주의: #$n 이슈 본문을 확인하지 못함 — 바뀌었는지 모른 채 진행 · 댓글 확인 못 함" >&2; return 0; fi
+  cur="$(raw_body "$raw")"
+  rec="$(cat "$f")"
+  [ "$(body_hash "$cur")" = "$rec" ] || [ "$(body_hash_legacy "$cur")" = "$rec" ] || rc=1
+  comments_alert "$n" "$raw"   # 새 댓글은 알리기만 — 종료 코드를 바꾸지 않는다
+  return "$rc"
+}
+
+# ---------------------------------------------------------------- 이슈 댓글 알림 (#727)
+# 이슈마다 「마지막으로 본 댓글」을 git 공용 폴더의 issue-seen/<번호> 에 둔다(본문 해시 기록과 같은 자리 · git 에 올라가지 않음).
+#   1째 줄: <댓글 id> <날짜>  (댓글이 없었으면 「- <그때 시각>」)      2째 줄(선택): <에픽 번호> <댓글 id> <날짜>
+# 알리기만 하고 막지 않는다 · 댓글 내용을 판정하지 않는다 · 고쳐 쓴 옛 댓글은 새 댓글이 아니라 잡지 못한다(한계).
+issue_seen_file() { printf '%s/issue-seen/%s' "$(git rev-parse --path-format=absolute --git-common-dir)" "$1"; }
+issue_seen_line() { local f; f="$(issue_seen_file "$1")"; if [ -f "$f" ]; then sed -n "${2}p" "$f" | tr -d '\r'; fi; return 0; }   # issue_seen_line <번호> <줄>
+issue_seen_save() { local f; f="$(issue_seen_file "$1")"; mkdir -p "$(dirname "$f")" && { printf '%s\n' "$2"; [ -z "${3:-}" ] || printf '%s\n' "$3"; } > "$f"; }   # issue_seen_save <번호> <1째 줄> [<2째 줄>]
+# 스크립트가 남긴 댓글의 머리말 — 에픽 gather(#724) 와 새 댓글(#727)이 같은 목록을 쓴다. progress_comment = 진행 기록 · script_comment = 거기에 결정 · 범위 변경 · 댓글 확인.
+progress_comment() {
+  case "$1" in
+    "작업 시작 — "*|"PR #"*|"검수 릴리스 "*|"prod 반영 완료"*|"운영 반영 완료"*|"마일스톤 변경:"*|"담당자 변경:"*) return 0 ;;
+  esac
+  printf '%s' "$1" | head -1 | grep -qE '^#[0-9]+ → (dev|qa|prod) (머지|취소)' && return 0
+  printf '%s' "$1" | head -1 | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} 완료 조건 체크' && return 0
+  return 1
+}
+script_comment() {
+  progress_comment "$1" && return 0
+  printf '%s' "$1" | head -1 | grep -qE '^(원래 세션 결정 \(|[0-9]{4}-[0-9]{2}-[0-9]{2} (범위 변경|댓글 확인))' && return 0
+  return 1
+}
+# 마지막 댓글 「id 날짜」 (없으면 빈 값)
+raw_last() { raw_rows "$1" | tail -1 | cut -f1,2 | tr '\t' ' '; }
+raw_seen_line() { local l; l="$(raw_last "$1")"; printf '%s' "${l:-- $(date -u +%Y-%m-%dT%H:%M:%SZ)}"; }   # 기록할 1째 줄 — 댓글이 없으면 「- 지금 시각」
+# comments_new <raw> <기준 id> <기준 날짜> — 기준 뒤의 사람 댓글을 「날짜 탭 작성자 탭 첫 줄」로. id 를 못 찾으면(지워짐) 날짜가 더 늦은 것.
+comments_new() {
+  local id d lg b txt first
+  raw_rows "$1" | awk -F'\t' -v sid="$2" -v sd="$3" '{ r[NR] = $0; i[NR] = $1; t[NR] = $2 }
+    END { s = 0; if (sid != "" && sid != "-") for (k = 1; k <= NR; k++) if (i[k] == sid) s = k
+          if (s > 0) { for (k = s + 1; k <= NR; k++) print r[k] } else { for (k = 1; k <= NR; k++) if (t[k] > sd) print r[k] } }' |
+  while IFS=$'\t' read -r id d lg b; do
+    [ -n "$id" ] || continue
+    txt="$(printf '%s' "$b" | base64 -d 2>/dev/null | tr -d '\r')" || txt=""
+    script_comment "$txt" && continue
+    first="$(printf '%s\n' "$txt" | awk 'NF { print; exit }' | cut -c1-120)"
+    printf '%s\t%s\t%s\n' "${d:0:10}" "$lg" "$first"
+  done
+}
+# comments_show <머리 말> <새 댓글 줄들> — 「🟡 새 댓글 N건 …」 + 댓글마다 날짜 · 작성자 · 첫 줄 (5건을 넘으면 「외 n건」)
+comments_show() {
+  local head="$1" rows="$2" n; n="$(printf '%s\n' "$rows" | grep -c .)"
+  printf '🟡 새 댓글 %s건 — %s\n' "$n" "$head"
+  printf '%s\n' "$rows" | head -5 | awk -F'\t' '{ printf "  - %s %s: %s\n", $1, $2, $3 }'
+  [ "$n" -le 5 ] || printf '  외 %s건\n' "$((n - 5))"
+}
+# comments_alert <번호> <raw> — pr.sh 용: 기준이 있고 새 댓글이 있으면 알림만(기준을 옮기지 않음 · 멈추지 않음)
+comments_alert() {
+  local n="$1" raw="$2" l sid sd rows
+  case "$raw" in *"$CMT_MARK"*) ;; *) return 0 ;; esac
+  l="$(issue_seen_line "$n" 1)"; [ -n "$l" ] || return 0
+  read -r sid sd <<<"$l"
+  rows="$(comments_new "$raw" "$sid" "$sd")"; [ -n "$rows" ] || return 0
+  comments_show "고치지 말고 원래 세션에 알릴 것 (이슈 #$n · 본문이 아니라 댓글 — 지침 3.16)" "$rows"
+}
+# comments_next <번호> <raw> — start.sh next 용: 알릴 글을 전역 CMT_OUT 에 두고 기준을 옮긴다(원래 세션이 봤다). 그 이슈의 에픽에 달린 새 댓글도 같이.
+#   기준이 없으면(이 기능 전에 연 이슈) 「댓글 기준 없음 — 지금부터 봄」 으로 기록만 · 에픽 기준이 없으면 이슈 기준의 날짜 뒤 것만 · 조회가 실패하면 기준을 그대로 두고 「댓글 확인 못 함」.
+CMT_OUT=""
+comments_next() {
+  local n="$1" raw="$2" l sid sd rows last ep eraw el e2 eid esd elast eline=""
+  CMT_OUT=""
+  case "$raw" in *"$CMT_MARK"*) ;; *) return 0 ;; esac
+  last="$(raw_seen_line "$raw")"
+  l="$(issue_seen_line "$n" 1)"; el="$(issue_seen_line "$n" 2)"
+  if [ -z "$l" ]; then CMT_OUT="댓글 기준 없음 — 지금부터 봄 (이슈 #$n)"
+  else
+    read -r sid sd <<<"$l"
+    rows="$(comments_new "$raw" "$sid" "$sd")"
+    [ -z "$rows" ] || CMT_OUT="$(comments_show "이슈 #$n" "$rows")"
+  fi
+  ep="$(epic_of_body "$(raw_body "$raw")")" || true; eline="$el"
+  if [ -n "$ep" ]; then
+    if eraw="$(issue_raw "$ep")" && case "$eraw" in *"$CMT_MARK"*) true ;; *) false ;; esac; then
+      elast="$(raw_seen_line "$eraw")"; eline="$ep $elast"
+      read -r e2 eid esd <<<"$el"
+      if [ "$e2" != "$ep" ]; then eid="-"; esd="${sd:-}"; fi   # 에픽 기준이 없으면 이슈 기준의 날짜 뒤 것만
+      if [ -n "$esd" ]; then
+        rows="$(comments_new "$eraw" "$eid" "$esd")"
+        [ -z "$rows" ] || CMT_OUT="${CMT_OUT:+$CMT_OUT$'\n'}$(comments_show "에픽 #$ep" "$rows")"
+      fi
+    else CMT_OUT="${CMT_OUT:+$CMT_OUT$'\n'}댓글 확인 못 함 — 에픽 #$ep 조회 실패 (에픽 기준은 그대로)"; fi
+  else eline=""
+  fi
+  issue_seen_save "$n" "$last" "$eline" 2>/dev/null || CMT_OUT="${CMT_OUT:+$CMT_OUT$'\n'}주의: 댓글 기준을 기록하지 못함"
 }
 
 # ---------------------------------------------------------------- 에픽 (#724)

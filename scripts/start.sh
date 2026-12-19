@@ -268,7 +268,7 @@ FROMV="${FROM:-<원래 세션 ID — 이 지시를 주는 세션이 채움>}"
 # ---- 인계 블록 (#208) — 새 이슈 세션이 되묻거나 범위를 벗어나지 않게, 시작할 때 자동으로 모은다 ----
 #   handoff_block <이슈 번호> <이슈 브랜치> → 블록 텍스트 (GitHub 조회 · issues.sh 가 안 되면 해당 항목만 「확인하지 못함」 · 멈추지 않음)
 #   겹치는 열린 이슈: issues.sh overlap <번호> — 커밋한 파일 + 이슈 본문 「영향 범위」 (#474)
-ISSUE_BODY=""
+ISSUE_BODY="" ISSUE_CMT=""
 # 로그인 확인 · 이슈 조회는 실행당 한 번 (#431) — 결과를 전역에 둔다. $( ) 안에서 부르면 남지 않으므로 먼저 부모 셸에서 부른다.
 GH_OK=0
 gh_ready() {
@@ -281,14 +281,16 @@ I_N="" I_STATE="" I_TITLE="" I_AS="" I_MS="" HB="" HB_KEY=""
 load_issue() {
   [ "$I_N" = "$1" ] && return 0
   local out nl=$'\n'
-  I_STATE="" I_TITLE="" I_AS="" I_MS="" ISSUE_BODY=""
+  I_STATE="" I_TITLE="" I_AS="" I_MS="" ISSUE_BODY="" ISSUE_CMT=""
   # 마지막 "." 은 $( ) 가 끝 빈 줄(마일스톤 없음 · 본문 없음)을 지우지 않게 하는 표시
-  out="$(gh_ issue view "$1" --json state,title,assignees,milestone,body --jq '.state, .title, ([.assignees[].login] | join(",")), (.milestone.title // ""), (.body // ""), "."')" || return 1
+  out="$(gh_ issue view "$1" --json state,title,assignees,milestone,body,comments --jq '.state, .title, ([.assignees[].login] | join(",")), (.milestone.title // ""), (.body // ""), "@@COMMENTS@@", (.comments[]? | [.id, .createdAt, (.author.login // "ghost"), (.body | @base64)] | @tsv), "."')" || return 1
   out="${out%"$nl".}"
   I_STATE="${out%%"$nl"*}"; out="${out#*"$nl"}"
   I_TITLE="${out%%"$nl"*}"; out="${out#*"$nl"}"
   I_AS="${out%%"$nl"*}"; out="${out#*"$nl"}"
   I_MS="${out%%"$nl"*}"; out="${out#*"$nl"}"
+  # 본문 뒤의 「@@COMMENTS@@」 줄부터는 댓글(#727) — 본문에서 떼어 둔다
+  case "$out" in *"$nl$CMT_MARK"*) ISSUE_CMT="${out#*"$nl$CMT_MARK"}"; out="${out%%"$nl$CMT_MARK"*}" ;; esac
   while [ "${out%"$nl"}" != "$out" ]; do out="${out%"$nl"}"; done
   ISSUE_BODY="$out"; I_N="$1"
 }
@@ -373,7 +375,11 @@ first_body() {
   prep_handoff "$2" "${B:-issue/$2-…}"   # 본문(ISSUE_BODY)이 이 셸에 남게 먼저
   echo; handoff_block "$2" "${B:-issue/$2-…}"; echo; print_issue_body "$2"; echo
   # 첫 지시에 넣은 본문이 이 세션이 읽는 본문 — 해시를 기록한다 (#381 · pr.sh 가 비교)
-  if [ "$DRY" = 0 ] && [ -n "$ISSUE_BODY" ]; then body_hash_save "$2" "$ISSUE_BODY" || echo "주의: 이슈 본문 기록 실패" >&2; fi
+  if [ "$DRY" = 0 ] && [ -n "$ISSUE_BODY" ]; then
+    body_hash_save "$2" "$ISSUE_BODY" || echo "주의: 이슈 본문 기록 실패" >&2
+    # 그때의 마지막 댓글을 기록 (#727) — 이 뒤에 달린 사람 댓글을 단계 지시(next)가 알린다. 댓글이 없으면 지금 시각
+    issue_seen_save "$2" "$(raw_seen_line "$CMT_MARK"$'\n'"$ISSUE_CMT")" 2>/dev/null || true
+  fi
   print_handoff ""
   echo "원래 세션 ID: $FROMV"
   echo "질문 · 확인 요청 · 결과 보고는 사람에게 묻지 말고 원래 세션으로 보낼 것 · 결정 단계 확인도 원래 세션에게서 받는다 — 보고의 「사람이 할 일」 자리는 「원래 세션의 지시 대기」. 애매하거나 의견이 필요하면 작업 중에도 원래 세션에 자기 의견을 붙여 묻는다. 물은 것에 걸린 부분은 답을 받을 때까지 고치지 않는다. 나머지 부분은 계속한다. 보고에는 「스스로 정한 것」 · 「지우거나 합친 것(전 · 후 문장)」 칸을 둔다(없으면 「없음」) (AGENTS 12 · 16 · 지침 3.16-4)."
@@ -495,6 +501,11 @@ if [ "$MODE" = next ]; then
   c4="$(grep -c '^## 4\. 다음 할 일' "$HF")"
   [ "$c4" = 1 ] || die "작업지시서에서 「## 4. 다음 할 일」 제목을 하나만 찾지 못했습니다(${c4}개) — 바꾸지 않음: $(winpath "$HF")"
   resolve_from "$HF"
+  # 새 댓글 (#727) — 지금 본문을 읽는 조회에 댓글을 함께 읽는다(호출 수 그대로 · 에픽이 있으면 에픽 조회 1회 더). 알리기만 하고 멈추지 않는다 · 단계 지시이므로 기준을 옮긴다.
+  NEWRAW=""; CMT_OUT=""
+  if gh_ready && NEWRAW="$(issue_raw "$N")" && [ -n "$NEWRAW" ]; then comments_next "$N" "$NEWRAW"
+  else NEWRAW=""; CMT_OUT="댓글 확인 못 함 — 이슈 #$N 조회 실패 (기준은 그대로 · 하던 일은 계속)"; fi
+  if [ -n "$CMT_OUT" ]; then if [ "$MSGONLY" = 1 ]; then printf '%s\n' "$CMT_OUT" >&2; else printf '%s\n\n' "$CMT_OUT"; fi; fi
   NB="$(sed -n 's/^- 브랜치: \([^ ]*\) .*/\1/p' "$HF" | head -1 | tr -d '\r')"; NB="${NB:-issue/$N-…}"
   # AI 도구 변경(#327 · 지침 3.4-7)이면 qa 다음이 prod-pr 이 아니라 qa+prod · 완료 처리다 (일반 이슈 문구는 그대로)
   TOOLCHG=0
@@ -553,7 +564,7 @@ $CLOSE3" ;;
   [ "$MSGONLY" = 1 ] || echo "작업지시서 4장 갱신: $(winpath "$HF") (단계 $STEP)"
   # 본문 기록 (#381) — 기록이 없으면 남기고, 바뀌었으면 기준을 덮지 않는다(이슈 세션이 읽었다는 확인은 ack 로만)
   BODYNOTE=""
-  if gh_ready && cur="$(body_fetch "$N")" && [ -n "$cur" ]; then
+  if [ -n "$NEWRAW" ] && cur="$(raw_body "$NEWRAW")" && [ -n "$cur" ]; then
     if [ ! -f "$(body_hash_file "$N")" ]; then body_hash_save "$N" "$cur" || echo "주의: 이슈 본문 기록 실패" >&2
     elif [ "$(body_hash "$cur")" != "$(cat "$(body_hash_file "$N")")" ]; then
       BODYNOTE="주의: 이슈 #$N 본문이 바뀜 — 먼저 gh issue view $N 으로 다시 읽고 맞춘 뒤 bash scripts/start.sh ack $N (안 하면 pr.sh 가 멈춤)."
