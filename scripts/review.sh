@@ -433,12 +433,13 @@ if [ "$CMD" = brief ]; then
   # 연결 이슈 — 한 번에 (실패하면 그 이슈만 하나씩)
   if [ "${#ISSN[@]}" -gt 0 ]; then
     iq='query($o:String!,$r:String!){repository(owner:$o,name:$r){'
-    for i in $(printf '%s\n' "${ISSN[@]}" | sort -un); do iq="$iq i$i: issueOrPullRequest(number:$i){... on Issue{number title body}}"; done
+    for i in $(printf '%s\n' "${ISSN[@]}" | sort -un); do iq="$iq i$i: issueOrPullRequest(number:$i){... on Issue{number title body comments(last:50){nodes{id createdAt author{login} body}}}}"; done
     iq="$iq}}"
     gh_ api graphql -f query="$iq" -F o="${REPO%%/*}" -F r="${REPO#*/}" --jq '
       .data.repository | to_entries[] | select(.value.number != null) | .value |
-        "@@@@ISS \(.number)", "ititle=\(.title)", "@@", (.body // "")' > "$TMP/iss-all.txt" 2>/dev/null || true
-    awk -v d="$TMP" '/^@@@@ISS /{f=d "/iss-" $2 ".txt"; printf "" > f; next} {print >> f}' "$TMP/iss-all.txt"
+        "@@@@ISS \(.number)", "ititle=\(.title)", "@@", (.body // ""), "@@COMMENTS@@", (.comments.nodes[]? | [.id, .createdAt, (.author.login // "ghost"), (.body | @base64)] | @tsv)' > "$TMP/iss-all.txt" 2>/dev/null || true
+    # 본문은 iss-<번호>.txt · 댓글(#727 · 새 댓글 알림)은 isc-<번호>.txt — 같은 묶음 조회에 얹은 것이라 호출은 늘지 않는다
+    awk -v d="$TMP" '/^@@@@ISS /{f=d "/iss-" $2 ".txt"; c=d "/isc-" $2 ".txt"; printf "" > f; printf "" > c; o=f; next} /^@@COMMENTS@@$/{o=c; next} {print >> o}' "$TMP/iss-all.txt"
     for i in $(printf '%s\n' "${ISSN[@]}" | sort -un); do
       [ -e "$TMP/iss-$i.txt" ] || gh_ issue view "$i" --json title,body --jq '"ititle=\(.title)", "@@", (.body // "")' > "$TMP/iss-$i.txt" 2>/dev/null || true
     done
@@ -741,6 +742,12 @@ if [ "$CMD" = brief ]; then
           [ "$hit" = 0 ] || dbf="$dbf${dbf:+, }$f"
         done <<<"$files"
         [ -z "$dbf" ] || { add_chk "⚠ DB 변경: $dbf — 스키마 · 데이터 영향 확인"; warn=1; }
+      fi
+      # 새 댓글 (#727) — 시작 때 기록한 기준 뒤에 사람이 단 댓글이 있으면 한 줄. 알리기만 하고 판정(🟡 확인 후)은 바꾸지 않는다
+      if [ -n "$iss" ] && [ -s "$TMP/isc-$iss.txt" ] && cl="$(issue_seen_line "$iss" 1)" && [ -n "$cl" ]; then
+        read -r csid csd <<<"$cl"
+        cn="$(comments_new "$CMT_MARK"$'\n'"$(cat "$TMP/isc-$iss.txt")" "$csid" "$csd" | grep -c .)" || true
+        [ "${cn:-0}" -eq 0 ] || add_chk "🟡 새 댓글 ${cn}건 — 승인 전에 확인 (gh issue view $iss --comments)"
       fi
       # 선행 이슈 (#637) — 이슈 본문 「선행: #n」 이 이 대상(origin/<대상>)에 아직 없으면 알림 (막지 않음)
       if [ -n "$iss" ] && [ -e "$TMP/iss-$iss.txt" ]; then

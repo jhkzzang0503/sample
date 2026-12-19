@@ -22,8 +22,10 @@ case "$*" in
     echo OPEN; if [ -e "$D/title" ]; then cat "$D/title"; else echo "인계 시험 이슈"; fi
     [ -e "$D/noassignee" ] && echo "" || echo "dev2,dev3"
     [ -e "$D/nomilestone" ] && echo "" || echo "배포-20261215"
-    cat "$D/body.md"; echo . ;;
-  "issue view "*"--json body"*) [ -e "$D/failbody" ] && exit 1; cat "$D/body.md" ;;
+    cat "$D/body.md"; [ -e "$D/comments-$3.tsv" ] && { echo "@@COMMENTS@@"; cat "$D/comments-$3.tsv"; }; echo . ;;
+  "issue view "*"--json body"*) [ -e "$D/failbody" ] && exit 1; echo "$3" >> "$D/rawviews.log"
+    if [ -e "$D/body-$3.md" ]; then cat "$D/body-$3.md"; else cat "$D/body.md"; fi
+    [ -e "$D/comments-$3.tsv" ] && { echo "@@COMMENTS@@"; cat "$D/comments-$3.tsv"; }; true ;;
   "issue comment "*) echo "$*" >> "$D/comments.log"; [ -e "$D/failcomment" ] && exit 1; exit 0 ;;
   *) echo "가짜 gh: 모르는 호출 $*" >&2; exit 1 ;;
 esac
@@ -86,6 +88,46 @@ FAKE
     rm -f "$stub/failbody" "$BH"
     check "(예외 #381) 해시 기록이 없는 작업 폴더 — 경고만 하고 진행" 0 "본문 기록이 없어" "" -- $PR381 --dry-run
     cp "$W/handoff/body.orig" "$stub/body.md"
+    # 새 댓글 알림 (#727) — 시작 · next · pr.sh · 에픽 · 스크립트 댓글 · 조회 실패 · 기준 없음 · 줄이기
+    local SEEN5 CM="$stub/comments-5.tsv"
+    SEEN5="$(git rev-parse --path-format=absolute --git-common-dir)/issue-seen/5"
+    cmt() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(printf '%s' "$4" | base64 | tr -d '\n')"; }   # id 날짜 작성자 본문
+    [ -s "$SEEN5" ] && grep -q '^- ' "$SEEN5" && ok "(정상 #727) start — 댓글이 없으면 「- 시각」 으로 기준 기록(git 공용 폴더)" || bad "(#727) start 의 댓글 기준 기록" "$(cat "$SEEN5" 2>&1)"
+    cmt c1 2099-01-01T00:00:00Z pm $'하지 말아 주세요\n둘째 줄' > "$CM"
+    cmt c2 2099-01-01T01:00:00Z dev1 '작업 시작 — 브랜치 issue/5-validate' >> "$CM"
+    cmt c3 2099-01-01T02:00:00Z dev1 $'2099-01-01 범위 변경\n- 사유: x' >> "$CM"
+    cmt c4 2099-01-01T03:00:00Z dev1 $'원래 세션 결정 (2099-01-01 · dev): x' >> "$CM"
+    cmt c5 2099-01-01T04:00:00Z dev1 $'2099-01-01 댓글 확인 — 반영함' >> "$CM"
+    OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
+    [ "$(head -1 <<< "$OUT")" = "🟡 새 댓글 1건 — 이슈 #5" ] && grep -qF "  - 2099-01-01 pm: 하지 말아 주세요" <<< "$OUT" && ! grep -qF "둘째 줄" <<< "$OUT" && ok "(정상 #727) next — 출력 맨 위에 「새 댓글 1건」 · 작성자 · 날짜 · 첫 줄 · 스크립트 댓글(시작 · 범위 변경 · 결정 · 댓글 확인)은 뺌" || bad "(#727) next 새 댓글" "$OUT"
+    OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
+    ! grep -q "새 댓글" <<< "$OUT" && ok "(정상 #727) next 를 다시 돌리면 보이지 않음(기준을 옮김)" || bad "(#727) 다시 돌렸는데 또 보임" "$OUT"
+    cmt c6 2099-01-02T00:00:00Z dev1 $'PR #9 → dev\nx' >> "$CM"; cmt c7 2099-01-02T01:00:00Z dev1 $'#5 → dev 머지 (PR #9)' >> "$CM"
+    OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
+    ! grep -q "새 댓글" <<< "$OUT" && ok "(정상 #727) 스크립트가 남긴 댓글(PR · 머지)만 새로 달리면 알리지 않음" || bad "(#727) 스크립트 댓글을 알림" "$OUT"
+    cmt c8 2099-01-03T00:00:00Z pm '다시: 이건 빼 주세요' >> "$CM"
+    check "(정상 #727) pr.sh — 🟡 새 댓글 알림 · 멈추지 않음(종료 0)" 0 "🟡 새 댓글 1건 — 고치지 말고 원래 세션에 알릴 것" "" -- $PR381 --dry-run
+    check "(정상 #727) pr.sh 는 기준을 옮기지 않음 — 다시 돌려도 보임" 0 "다시: 이건 빼 주세요" "" -- $PR381 --dry-run
+    check "(예외 #727) 조회 실패 — 「댓글 확인 못 함」 한 줄 · 하던 일 계속" 0 "댓글 확인 못 함" "" -- bash -c "touch '$stub/failbody'; bash scripts/start.sh next 5 dev; rc=\$?; rm -f '$stub/failbody'; exit \$rc"
+    OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
+    grep -qF "다시: 이건 빼 주세요" <<< "$OUT" && ok "(예외 #727) 조회 실패 때 기준을 옮기지 않아 다음에 그대로 보임" || bad "(#727) 실패 뒤 기준이 옮겨짐" "$OUT"
+    rm -f "$SEEN5"; cmt c9 2099-01-04T00:00:00Z pm '기준 없는 때 댓글' >> "$CM"
+    OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
+    grep -qF "댓글 기준 없음 — 지금부터 봄" <<< "$OUT" && ! grep -q "기준 없는 때 댓글" <<< "$OUT" && [ -s "$SEEN5" ] && ok "(예외 #727) 기준 기록이 없으면 「지금부터 봄」 으로 기록만 · 지나간 댓글을 쏟아 내지 않음" || bad "(#727) 기준 없는 이슈" "$OUT"
+    for i in 1 2 3 4 5 6 7; do cmt "d$i" "2099-02-0${i}T00:00:00Z" pm "많은 댓글 $i" >> "$CM"; done
+    OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
+    grep -qF "🟡 새 댓글 7건" <<< "$OUT" && grep -qF "외 2건" <<< "$OUT" && [ "$(grep -c '^  - ' <<< "$OUT")" = 5 ] && ok "(경계 #727) 많으면 5건만 보이고 「외 n건」" || bad "(#727) 많은 댓글 줄이기" "$OUT"
+    # 에픽 — 에픽 줄이 있으면 에픽의 새 댓글도(에픽 기준이 없으면 이슈 기준의 날짜 뒤 것만) · 에픽이 없는 이슈는 위에서 그대로 됨
+    printf '에픽: #9\n\n## 목적\nA.java 의 검증을 고친다.\n' > "$stub/body-5.md"; : > "$stub/body-9.md"; printf '## 개요\n에픽\n' > "$stub/body-9.md"
+    cp "$stub/body-5.md" "$stub/body.md"
+    cmt e1 2000-01-01T00:00:00Z pm '옛 에픽 댓글' > "$stub/comments-9.tsv"; cmt e2 2099-03-01T00:00:00Z pm '에픽에 단 새 댓글' >> "$stub/comments-9.tsv"
+    OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
+    grep -qF "🟡 새 댓글 1건 — 에픽 #9" <<< "$OUT" && grep -qF "에픽에 단 새 댓글" <<< "$OUT" && ! grep -qF "옛 에픽 댓글" <<< "$OUT" && ok "(정상 #727) 에픽에 달린 새 댓글도 next 에 보임" || bad "(#727) 에픽 새 댓글" "$OUT"
+    [ "$(sed -n 2p "$SEEN5" | cut -d' ' -f1,2)" = "9 e2" ] && ok "(정상 #727) 에픽 기준은 같은 파일의 둘째 줄" || bad "(#727) 에픽 기준 줄" "$(cat "$SEEN5")"
+    OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
+    ! grep -q "새 댓글" <<< "$OUT" && ok "(정상 #727) 에픽 기준도 옮겨 다시 돌리면 안 보임" || bad "(#727) 에픽 기준이 안 옮겨짐" "$OUT"
+    rm -f "$stub"/comments-*.tsv "$stub"/body-*.md; cp "$W/handoff/body.orig" "$stub/body.md"; bash scripts/start.sh ack 5 >/dev/null 2>&1
+
     # next — 단계별 지시 (#292) · 작업지시서 4장 고정 문구 + 이슈 세션에 보낼 메시지
     local HF5="$W/handoff/wt/handoff-5.md" NA
     ! grep -q "^## 3\." "$HF5" && ok "작업지시서에 3장(현재 상태)이 없음 (#441)" || bad "작업지시서에 3장이 남음 (#441)" "$(grep "^## " "$HF5")"
