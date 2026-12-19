@@ -557,3 +557,35 @@ gh_sub_link() {
   case "$out" in *"already"*|*"duplicate sub-issues"*) return 0 ;; esac
   return 1
 }
+
+# ---------------------------------------------------------------- 보드 (#642)
+#   gh_board_move <이슈 번호> <칸 이름>   이슈가 올라 있는 보드의 「Status」 칸을 옮긴다 (예: In Progress · Done · 검수)
+#   손으로 옮기지 않고 스크립트가 옮긴다. 막지 않는다 — 항상 0 을 돌려주고 결과 한 줄만 출력한다:
+#     「보드 갱신 건너뜀(권한 없음)」 · 「보드에 없음 — 건너뜀」 · 「보드에 「<칸>」 칸 없음 — 건너뜀」 · 「보드 갱신 실패 — 건너뜀: …」
+#   이슈를 보드에 넣지 않는다(보드 설정 · README). 보드 권한(토큰 범위 project)이 없으면 읽기부터 막혀 「권한 없음」으로 건너뛴다.
+gh_board_move() {
+  local num="$1" want="$2" repo own nm out err rc line item proj field opt
+  repo="$(gh_repo 2>/dev/null)" || { echo "보드 갱신 건너뜀(origin 주소를 읽지 못함)"; return 0; }
+  own="${repo%%/*}"; nm="${repo#*/}"
+  err="$(mktemp 2>/dev/null)" || { echo "보드 갱신 건너뜀(임시 파일 실패)"; return 0; }
+  out="$("$GH" api graphql -f own="$own" -f nm="$nm" -F num="$num" -f query='
+    query($own:String!,$nm:String!,$num:Int!){repository(owner:$own,name:$nm){issue(number:$num){projectItems(first:20){nodes{id project{id field(name:"Status"){... on ProjectV2SingleSelectField{id options{id name}}}}}}}}}' \
+    --jq '.data.repository.issue.projectItems.nodes[] | [.id, .project.id, (.project.field.id // ""), ((.project.field.options // [])[] | select(.name == "'"$want"'") | .id) // ""] | @tsv' 2>"$err")"; rc=$?
+  if [ "$rc" != 0 ]; then
+    if grep -qiE 'scope|INSUFFICIENT|FORBIDDEN|403|resource not accessible|permission' "$err"; then echo "보드 갱신 건너뜀(권한 없음)"
+    else echo "보드 갱신 실패 — 건너뜀: $(head -1 "$err" | cut -c1-120)"; fi
+    rm -f "$err"; return 0
+  fi
+  rm -f "$err"
+  [ -n "$out" ] || { echo "보드에 없음 — 건너뜀"; return 0; }
+  while IFS=$'\t' read -r item proj field opt; do
+    [ -n "$item" ] || continue
+    if [ -z "$field" ]; then echo "보드에 Status 칸 없음 — 건너뜀"; continue; fi
+    if [ -z "$opt" ]; then echo "보드에 「$want」 칸 없음 — 건너뜀"; continue; fi
+    if "$GH" api graphql -f proj="$proj" -f item="$item" -f field="$field" -f opt="$opt" -f query='
+      mutation($proj:ID!,$item:ID!,$field:ID!,$opt:String!){updateProjectV2ItemFieldValue(input:{projectId:$proj,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$opt}}){projectV2Item{id}}}' >/dev/null 2>&1; then
+      echo "보드: #$num → $want"
+    else echo "보드 갱신 실패 — 건너뜀(#$num → $want)"; fi
+  done <<<"$out"
+  return 0
+}
