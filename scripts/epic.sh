@@ -11,7 +11,7 @@
 #                                                   틀(.github/ISSUE_TEMPLATE/epic.md)의 절 제목 · 차례가 맞으면 에픽을 만든다(라벨 에픽 · 마일스톤 없음 · 브랜치 없음)
 #   bash scripts/epic.sh link <에픽> <이슈…> [--row <순번>] [--yes]
 #                                                   이미 있는 이슈를 묶는다 — 하위 본문 맨 위 「에픽: #n」 · 에픽 표의 줄 · 서비스의 하위 이슈 연결.
-#                                                   닫힌 이슈는 「끝난 일」에 바로(「운영 반영」 칸 = 닫힌 날 · 다시 열지 않음). --row 는 이슈 하나일 때 「남은 일」의 그 순번 줄에 붙임
+#                                                   닫힌 이슈는 「끝난 일」에 바로(「운영 반영」 칸 = 닫힌 날 · 다시 열지 않음). --row 는 이슈 하나일 때 「남은 일」의 그 순번 줄에 붙임(닫힌 이슈면 그 줄을 「끝난 일」로 옮김 · 목록에 아직 없는 새 이슈는 단건 조회로 읽음)
 #                                                   --add-row "할 일 | 왜" 는 이슈 하나일 때 「남은 일」 끝에 새 줄을 더해 그 이슈를 붙임(start.sh new --from-issue 가 씀)
 #   bash scripts/epic.sh start <에픽> <줄 순번> <영문 요약> --assignee <로그인|none> [--body-file <파일>] [--decided] [--session <ID>]
 #                                                   에픽 「남은 일」의 그 줄로 하위 이슈를 만들고 작업을 시작한다(안에서 start.sh new 를 부름 · 이슈 제목 = 줄의 「할 일」 글 · 줄의 이슈 칸 · 서비스 연결까지).
@@ -116,11 +116,18 @@ trap 'rm -rf "$TMP"' EXIT
 
 # ---- 읽기 도우미 ----
 # 모든 이슈 한 번에 (PR 제외) — 번호 \t 상태 \t 닫힌 날 \t 에픽 번호(본문 「에픽: #n」) \t 라벨 \t 제목
+ISSUE_TSV_JQ='[.number,.state,((.closed_at//"-")|.[0:10]),(try (((.body // "")|[match("(^|\\n)에픽:[ \\t]*#([0-9]+)").captures[1].string][0]) // "-") catch "-"),((.labels|map(.name)|join(","))|if .=="" then "-" else . end),.title]|@tsv'
 all_issues() {
   [ -s "$TMP/all.tsv" ] && return 0
-  gh_ api "repos/$REPO/issues?state=all&per_page=100" --paginate --jq '.[] | select(.pull_request|not) | [.number,.state,((.closed_at//"-")|.[0:10]),(try (((.body // "")|[match("(^|\\n)에픽:[ \\t]*#([0-9]+)").captures[1].string][0]) // "-") catch "-"),((.labels|map(.name)|join(","))|if .=="" then "-" else . end),.title]|@tsv' > "$TMP/all.tsv.part" 2>"$TMP/err" \
+  gh_ api "repos/$REPO/issues?state=all&per_page=100" --paginate --jq ".[] | select(.pull_request|not) | $ISSUE_TSV_JQ" > "$TMP/all.tsv.part" 2>"$TMP/err" \
     || { cat "$TMP/err" >&2; return 1; }
   tr -d '\r' < "$TMP/all.tsv.part" > "$TMP/all.tsv"
+}
+# 목록에 아직 안 잡힌 이슈(만든 직후 — #780) — 단건 조회로 같은 모양의 줄을 all.tsv 에 붙인다. 0 붙임 · 1 못 읽음(또는 PR)
+issue_row_direct() {   # issue_row_direct <번호>
+  local t; t="$(gh_ api "repos/$REPO/issues/$1" --jq "select(.pull_request|not) | $ISSUE_TSV_JQ" 2>/dev/null | tr -d '\r')" || return 1
+  [ -n "$t" ] || return 1
+  printf '%s\n' "$t" >> "$TMP/all.tsv"
 }
 # 이슈 본문 → $TMP/body.<n>
 read_body() { [ -f "$TMP/body.$1" ] && return 0; local t; t="$(gh_ api "repos/$REPO/issues/$1" --jq '.body // ""' 2>/dev/null)" || return 1; printf '%s\n' "$t" | tr -d '\r' > "$TMP/body.$1"; }
@@ -346,7 +353,9 @@ do_link() {
   for k in "${kids[@]}"; do
     case "$seen" in *" $k "*) die "#$k 이(가) 두 번 적혔습니다" ;; esac; seen="$seen$k "
     [ "$k" != "$e" ] || die "에픽 #$e 자신을 묶을 수 없습니다"
-    row="$(awk -F'\t' -v n="$k" '$1==n' "$TMP/all.tsv")"; [ -n "$row" ] || die "#$k 이슈가 없습니다"
+    row="$(awk -F'\t' -v n="$k" '$1==n' "$TMP/all.tsv")"
+    if [ -z "$row" ] && issue_row_direct "$k"; then row="$(awk -F'\t' -v n="$k" '$1==n' "$TMP/all.tsv" | tail -1)"; fi
+    [ -n "$row" ] || die "#$k 이슈가 없습니다"
     IFS=$'\t' read -r _ st cd ep lb ti <<< "$row"
     case ",$lb," in *,에픽,*) die "#$k 는 에픽입니다 — 에픽을 다른 에픽에 묶을 수 없습니다(층은 하나)" ;; esac
     if [ "$ep" != "-" ] && [ "$ep" != "$e" ]; then die "#$k 는 에픽 #$ep 에 있음 — 다른 에픽으로 옮기는 일은 이 명령이 아닙니다"; fi
@@ -361,18 +370,32 @@ do_link() {
     local intable=0 remtxt; remtxt="$(sec "$nb" "남은 일" | awk '/^\|/ { n++; if (n > 2) print }')"
     if grep -qE "#$k([^0-9]|\$)" <<< "$remtxt$sectxt"; then intable=1; fi
     if [ "$st" = closed ]; then
+      # --row 로 「남은 일」 줄을 가리켰으면 그 줄을 「끝난 일」로 옮긴다(글은 그 줄 그대로 · #780) — 줄이 없으면 아무것도 바꾸기 전에 멈춤
+      local rrow="" rfeat="$ti" rkeep=0
+      if [ -n "$ROW" ]; then
+        rrow="$(remain_rows "$nb" | sed -n "${ROW}p")"
+        [ -n "$rrow" ] || die "「남은 일」에 ${ROW}번 줄이 없습니다 — show $e 로 순번을 확인하세요"
+        rfeat="$(cell "$rrow" 1)"
+        if [ -n "$(cell "$rrow" 4 | grep -oE '#[0-9]+' | grep -vxF "#$k" || true)" ]; then rkeep=1; fi
+      fi
       if printf '%s\n' "$sectxt" | grep -qE "#$k([^0-9]|\$)"; then plan+=("#$k 는 「끝난 일」에 이미 있음 — 표는 그대로")
-      elif [ -z "$(awk '/^## 끝난 일/ { f = 1 } f { print; exit }' "$nb")" ]; then plan+=("⚠ 에픽에 「끝난 일」 절이 없어 표를 건드리지 않음")
+      elif [ -z "$(awk '/^## 끝난 일/ { f = 1 } f { print; exit }' "$nb")" ]; then plan+=("⚠ 에픽에 「끝난 일」 절이 없어 표를 건드리지 않음"); rkeep=1
       else
         local hd cols cells hdr
         hd="$(table_header "$nb" "끝난 일")"
         if [ -z "$hd" ]; then hdr='| 기능 | 어디서 보이나 | 이슈 | 운영 반영 |'; cols=4; else hdr="$hd"; cols="$(ncols "$hd")"; fi
-        local r="| $ti | — | #$k |" c
+        local r="| $rfeat | — | #$k |" c
         for ((c = 4; c <= cols; c++)); do
           if printf '%s' "$hdr" | awk -F'|' -v c="$((c+1))" '{ x = $c; exit !(x ~ /운영 반영/) }'; then r="$r ${cd/#-/—} |"; else r="$r — |"; fi
         done
         if [ -z "$hd" ]; then epic_edit make_table "끝난 일" "$nb" "$nb.n" "$hdr" "$r"; else epic_edit row_add "끝난 일" "$nb" "$nb.n" "$r"; fi
         mv "$nb.n" "$nb"; plan+=("#$k 닫힌 이슈 — 「끝난 일」에 줄을 더함(운영 반영 칸은 닫힌 날 ${cd/#-/없음})")
+      fi
+      if [ -n "$rrow" ]; then
+        if [ "$rkeep" = 1 ]; then plan+=("⚠ 「남은 일」 ${ROW}번 줄은 그대로 둠 — 줄의 이슈 칸에 다른 이슈가 있거나 「끝난 일」 절이 없음")
+        else epic_edit row_del "남은 일" "$nb" "$nb.n" "$rrow" || { rm -f "$nb.n"; die "「남은 일」 ${ROW}번 줄을 빼지 못했습니다"; }
+          mv "$nb.n" "$nb"; plan+=("#$k 「남은 일」 ${ROW}번 줄을 「끝난 일」로 옮김: $rfeat")
+        fi
       fi
     else
       local rows; rows="$(sec "$nb" "남은 일" | awk '/^\|/ { n++; if (n > 2) print }')"

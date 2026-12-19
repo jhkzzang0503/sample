@@ -35,7 +35,7 @@ case "$m $p" in
   "POST repos/test/sample/issues/"*"/sub_issues") [ "${STUB_SUB_FAIL:-0}" != 1 ] || { echo "sub-issues 실패" >&2; exit 1; }; echo "SUB $p $*" >> "$D/log" ;;
   "GET repos/test/sample/issues/"*)
     n="${p##*/}"; [ -f "$D/body-$n.md" ] || exit 1
-    case "$*" in *.id*) echo "$((1000 + n))" ;; *) cat "$D/body-$n.md" ;; esac ;;
+    case "$*" in *@tsv*) awk -F'\t' -v n="$n" '$1==n' "$D/direct.tsv" ;; *.id*) echo "$((1000 + n))" ;; *) cat "$D/body-$n.md" ;; esac ;;
   *) echo "가짜 gh: 모르는 api $m $p" >&2; exit 1 ;;
 esac
 STUB
@@ -592,4 +592,29 @@ STUB
   check "gh_sub_link — 새로 연결하면 성공" 0 "" "" -- bash -c 'PATH="$1:$PATH" GH_LIB_TEST=1 STUB_SUB=ok; export STUB_SUB; . "$2/gh-lib.sh" >/dev/null 2>&1; gh_sub_link t/s 10 99' _ "$G" "$HERE"
 }
 
-bundle_epic() { t_epic; t_epic_ops; t_epic_start; t_start_new; }
+
+# ---- #780 link — 목록에 아직 없는 새 이슈 · 닫힌 이슈 + --row ----
+t_epic_780() {
+  echo "[epic] #780 — link: 만든 직후(목록에 없는) 이슈 · 닫힌 이슈 + --row"
+  local E="$HERE/epic.sh" S="$W/epic780-stub" R="$W/epic780-repo" out
+  mkepic_stub "$S"
+  mkdir -p "$R" && git -C "$R" init -q && git -C "$R" remote add origin https://github.com/test/sample.git
+  epic_run() { ( cd "$R" && PATH="$S:$PATH" GH_LIB_TEST=1 bash "$E" "$@" ); }
+  # 90 — 방금 만든 열린 이슈: 목록(all.tsv)에는 없고 단건 조회(direct.tsv)에만 있다
+  printf '# 새 일\n' > "$S/body-90.md"; printf '90\topen\t-\t-\t기능\t새 일\n' > "$S/direct.tsv"
+  check "link --row — 목록에 아직 없는 새 이슈도 단건 조회로 줄 칸에 채움" 0 "「남은 일」 1번 줄의 이슈 칸에 넣음" "" -- epic_run link 10 90 --row 1 --yes
+  grep -q '^| 첫째 일 | 이유 하나 | 시작 전 | #90 |$' "$S/body-10.md" && [ "$(head -1 "$S/body-90.md")" = "에픽: #10" ] && ok "link — 새 이슈 번호가 에픽 표 1번 줄 이슈 칸에 들어감" || bad "칸이 안 채워짐" "$(sed -n '/## 남은 일/,/## 끝난/p' "$S/body-10.md")"
+  check "link — 단건 조회로도 못 읽는 번호는 지금처럼 멈춤" 1 "#91 이슈가 없습니다" "" -- epic_run link 10 91 --row 2 --yes
+  # 닫힌 이슈 + --row — 「남은 일」 줄을 「끝난 일」로 옮김(글 그대로 · 한 줄만)
+  : > "$S/log"
+  check "link --row — 닫힌 이슈 미리보기(종료 4)" 4 "「남은 일」 2번 줄을 「끝난 일」로 옮김: 둘째 일" "" -- epic_run link 10 12 --row 2
+  [ ! -s "$S/log" ] && ok "link --row — 미리보기는 아무것도 바꾸지 않음" || bad "미리보기가 바꿈" "$(cat "$S/log")"
+  check "link --row --yes — 닫힌 이슈" 0 "에픽 #10" "" -- epic_run link 10 12 --row 2 --yes
+  ! grep -q '^| 둘째 일 | 이유 둘 |' "$S/body-10.md" && [ "$(grep -c '#12' "$S/body-10.md")" = 2 ] && grep -q '^| 둘째 일 | — | #12 | 2026-12-10 |$' "$S/body-10.md" && ok "link --row — 「남은 일」 줄이 없어지고 「끝난 일」에 그 줄 글로 한 줄만(경과 줄 포함 #12 두 번)" || bad "줄 옮기기가 다름" "$(sed -n '/## 남은 일/,/## 주요/p;/## 경과/,/## 완료/p' "$S/body-10.md")"
+  # 이미 「끝난 일」에 있는 닫힌 이슈 — 줄을 더하지 않고 남은 줄만 뺌(중복 없음)
+  sed -i '/^12\t/d' "$S/all.tsv"; printf '12\tclosed\t2026-12-10\t10\t기능\t닫힌 이슈\n' >> "$S/all.tsv"
+  sed -i 's/^| 첫째 일 | 이유 하나 | 시작 전 | #90 |$/&\n| 셋째 일 | 이유 셋 | 시작 전 | — |/' "$S/body-10.md"
+  out="$(epic_run link 10 12 --row 2 --yes 2>&1)"
+  [ "$(grep -c '| #12 |' "$S/body-10.md")" = 1 ] && ! grep -q '^| 셋째 일' "$S/body-10.md" && ok "link --row — 「끝난 일」에 이미 있으면 줄을 더하지 않고 남은 줄만 뺌" || bad "중복이 생김" "$out"
+}
+bundle_epic() { t_epic; t_epic_ops; t_epic_start; t_start_new; t_epic_780; }
