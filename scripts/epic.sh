@@ -177,15 +177,7 @@ do_show() {
 }
 
 # ---- gather ----
-# 스크립트가 남기는 진행 댓글 머리말 (start · pr · review · issues · release) — 요점에서 뺀다
-progress_comment() {
-  case "$1" in
-    "작업 시작 — "*|"PR #"*|"검수 릴리스 "*|"prod 반영 완료"*|"운영 반영 완료"*|"마일스톤 변경:"*|"담당자 변경:"*) return 0 ;;
-  esac
-  printf '%s' "$1" | head -1 | grep -qE '^#[0-9]+ → (dev|qa|prod) (머지|취소)' && return 0
-  printf '%s' "$1" | head -1 | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} 완료 조건 체크' && return 0
-  return 1
-}
+# 스크립트가 남기는 진행 댓글 머리말(progress_comment)은 gh-lib.sh 에 있다 — 새 댓글 알림(#727)과 같은 목록
 # 목적 첫 문단 (한 줄로)
 first_para() { { sec "$1" "목적"; sec "$1" "개요"; } | awk 'NF { p = p (p ? " " : "") $0; next } p { exit } END { print p }' | cut -c1-300; }
 # 절의 앞 몇 줄
