@@ -1,7 +1,7 @@
 # 시험 묶음 epic — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh epic 으로
 # shellcheck shell=bash
 # 묶음순서: 95
-# 설명: epic.sh — list · show · gather(진행 댓글 빼기 · 읽지 못함) · new(틀 확인) · link(닫힌 이슈 · 이미 다른 에픽 · 에픽끼리 · 서비스 연결 실패) · add(--by human) · gh-lib 의 body_hash 가 「에픽:」 줄을 무시 (#724)
+# 설명: epic.sh — list · show · gather(진행 댓글 빼기 · 읽지 못함) · new(틀 확인) · link(닫힌 이슈 · 이미 다른 에픽 · 에픽끼리 · 서비스 연결 실패 · 끝난 일에 있는 열린 이슈 · 채우기) · add(--by human) · done · move(--by human · 중간 실패) · check(다섯 어긋남) · close(릴리스 담당만 · 열린 하위) · gh-lib 의 body_hash 가 「에픽:」 줄을 무시 (#724 · #725)
 # ============================================================ epic
 # 가짜 gh — 이슈 · 본문 · 댓글을 파일로 흉내 낸다 (쓰기는 파일을 바꾸고 log 에 남김)
 mkepic_stub() {   # mkepic_stub <폴더>
@@ -12,15 +12,21 @@ D="$(dirname "$0")"
 echo "$*" >> "$D/calls"
 case "$1 $2" in
   "auth status") exit 0 ;;
-  "issue edit") cp "$5" "$D/body-$3.md"; echo "EDIT $3" >> "$D/log"; exit 0 ;;
+  "issue edit") [ "$3" != "${STUB_FAIL_EDIT:-}" ] || { echo "가짜 gh: 고치기 실패" >&2; exit 1; }; cp "$5" "$D/body-$3.md"; echo "EDIT $3" >> "$D/log"; exit 0 ;;
   "issue create") t=""; l=""; f=""; a=("$@"); for ((i=0;i<${#a[@]};i++)); do case "${a[$i]}" in --title) t="${a[$((i+1))]}" ;; --label) l="${a[$((i+1))]}" ;; --body-file) f="${a[$((i+1))]}" ;; esac; done
     cp "$f" "$D/created.md"; echo "CREATE title=$t label=$l $*" >> "$D/log"; echo "https://github.com/test/sample/issues/99"; exit 0 ;;
 esac
 [ "$1" = api ] || { echo "가짜 gh: 모르는 호출 $*" >&2; exit 1; }
 shift; m=GET; [ "$1" = -X ] && { m="$2"; shift 2; }
-p="$1"; shift
+p="$1"; shift; case "$*" in *"-f body="*) [ "$m" != GET ] || m=POST ;; esac
 case "$m $p" in
   "GET repos/test/sample/issues?state=all"*) cat "$D/all.tsv" ;;
+  "GET repos/test/sample/issues?state=open"*) cat "$D/hasline.tsv" ;;
+  "GET repos/test/sample") echo "${STUB_PERM:-maintain}" ;;
+  "GET repos/test/sample/issues/"*"/sub_issues"*) n="${p#repos/test/sample/issues/}"; n="${n%%/*}"; [ ! -f "$D/subs-$n.txt" ] || cat "$D/subs-$n.txt" ;;
+  "DELETE repos/test/sample/issues/"*"/sub_issue") echo "UNSUB $p $*" >> "$D/log" ;;
+  "POST repos/test/sample/issues/"*"/comments") echo "COMMENT $p $*" >> "$D/log" ;;
+  "PATCH repos/test/sample/issues/"*) cat >> "$D/log"; echo " PATCH $p" >> "$D/log" ;;
   "GET repos/test/sample/issues/"*"/comments"*) n="${p#repos/test/sample/issues/}"; n="${n%%/*}"; [ ! -f "$D/comments-$n.tsv" ] || cat "$D/comments-$n.tsv" ;;
   "POST repos/test/sample/issues/"*"/sub_issues") [ "${STUB_SUB_FAIL:-0}" != 1 ] || { echo "sub-issues 실패" >&2; exit 1; }; echo "SUB $p $*" >> "$D/log" ;;
   "GET repos/test/sample/issues/"*)
@@ -218,4 +224,207 @@ t_epic() {
   check "사용법 — --yes 는 쓰는 명령에만"                1 "--yes 는 new" "" -- epic_run list --yes
 }
 
-bundle_epic() { t_epic; }
+# ---- #725 done · move · check · close · link 고침 ----
+# mkepic2 <폴더> — 에픽 30(끝이 있는 기능) · 40(계속 가는 묶음) · 50(옛 모양) · 52(빈 에픽) · 60(다 끝나 가는 에픽) · 70(남은 것이 있는 에픽)과 하위들 — 모두 글 · 서비스 연결이 맞는 상태
+mkepic2() {
+  local S="$1"; mkepic_stub "$S"
+  printf '30\topen\t-\t-\t에픽\t에픽 서른\n31\topen\t-\t30\t기능\t이슈 31\n32\topen\t-\t30\t기능\t이슈 32\n33\topen\t-\t30\t기능\t이슈 33\n34\topen\t-\t-\t기능\t에픽 없는 이슈\n40\topen\t-\t-\t에픽\t계속 에픽\n41\tclosed\t2026-12-10\t40\t기능\t닫힌 41\n42\topen\t-\t40\t기능\t이슈 42\n50\topen\t-\t-\t에픽\t옛 모양 에픽\n51\topen\t-\t50\t기능\t옛 하위\n52\topen\t-\t-\t에픽\t빈 에픽\n60\topen\t-\t-\t에픽\t거의 끝난 에픽\n61\topen\t-\t60\t기능\t이슈 61\n70\topen\t-\t-\t에픽\t남은 것이 있는 에픽\n71\tclosed\t2026-12-11\t70\t기능\t닫힌 71\n' > "$S/all.tsv"
+  printf '31\ttrue\n32\ttrue\n33\ttrue\n34\ttrue\n42\ttrue\n51\ttrue\n61\ttrue\n' > "$S/hasline.tsv"
+  printf '31\n32\n33\n' > "$S/subs-30.txt"; printf '41\n42\n' > "$S/subs-40.txt"; printf '51\n' > "$S/subs-50.txt"; printf '61\n' > "$S/subs-60.txt"; printf '71\n' > "$S/subs-70.txt"
+  cat > "$S/body-30.md" <<'B'
+종류: 끝이 있는 기능
+
+## 개요
+
+서른 에픽.
+
+## 남은 일
+
+| 할 일 | 왜 | 지금 | 이슈 |
+|---|---|---|---|
+| 일 A | 왜 A | 개발 | #31 |
+| 일 B | 왜 B | 시작 전 | #32, #33 |
+| 일 C | 왜 C | 시작 전 | — |
+
+## 끝난 일
+
+| 기능 | 어디서 보이나 | 이슈 | 운영 반영 |
+|---|---|---|---|
+
+## 경과
+
+- 2026-12-01 만듦(#30)
+
+## 완료 조건
+
+- [ ] 하나
+- [x] 둘
+B
+  cat > "$S/body-40.md" <<'B'
+종류: 계속 가는 묶음
+
+## 개요
+
+계속 에픽. 닫는 때: 사람이 더 할 일이 없다고 정할 때.
+
+## 남은 일
+
+| 할 일 | 왜 | 지금 | 이슈 |
+|---|---|---|---|
+| 일 D | 왜 D | 개발 | #42 |
+
+## 끝난 일
+
+| 기능 | 어디서 보이나 | 이슈 | 운영 반영 |
+|---|---|---|---|
+| 닫힌 일 | — | #41 | 2026-12-10 |
+
+## 경과
+
+- 2026-12-01 만듦(#40)
+
+## 완료 조건
+
+- [x] 하나
+B
+  cat > "$S/body-50.md" <<'B'
+종류: 끝이 있는 기능
+
+## 남은 일
+
+| 할 일 | 왜 | 지금 | 이슈 |
+|---|---|---|---|
+| 옛 일 | 이유 | 개발 | #51 |
+
+## 끝난 일
+
+| 기능 | 어디서 보이나 | 이슈 |
+|---|---|---|
+
+## 경과
+
+| 날짜 | 한 일 |
+|---|---|
+| 2026-12-01 | 옛 표 |
+
+## 완료 조건
+
+- [ ] 하나
+B
+  printf '종류: 끝이 있는 기능\n\n## 남은 일\n\n지금 없음.\n\n## 끝난 일\n\n아직 없다.\n\n## 경과\n\n- 2026-12-01 만듦(#52)\n\n## 완료 조건\n\n- [ ] 하나\n' > "$S/body-52.md"
+  printf '종류: 끝이 있는 기능\n\n## 남은 일\n\n| 할 일 | 왜 | 지금 | 이슈 |\n|---|---|---|---|\n| 마지막 일 | 이유 | 개발 | #61 |\n\n## 끝난 일\n\n아직 없다.\n\n## 경과\n\n- 2026-12-01 만듦(#60)\n\n## 완료 조건\n\n- [x] 끝\n' > "$S/body-60.md"
+  printf '에픽: #60\n\n## 목적\n\n61.\n' > "$S/body-61.md"
+  printf '종류: 끝이 있는 기능\n\n## 남은 일\n\n| 할 일 | 왜 | 지금 | 이슈 |\n|---|---|---|---|\n| 아직 일 | 이유 | 시작 전 | — |\n\n## 끝난 일\n\n| 기능 | 어디서 보이나 | 이슈 | 운영 반영 |\n|---|---|---|---|\n| 닫힌 일 | — | #71 | 2026-12-11 |\n\n## 경과\n\n- 2026-12-01 만듦(#70)\n\n## 완료 조건\n\n- [ ] 하나\n' > "$S/body-70.md"
+  printf '에픽: #30\n\n## 목적\n\n31.\n' > "$S/body-31.md"; printf '에픽: #30\n\n## 목적\n\n32.\n' > "$S/body-32.md"; printf '에픽: #30\n\n## 목적\n\n33.\n' > "$S/body-33.md"
+  printf '에픽: 없음\n\n## 목적\n\n34.\n' > "$S/body-34.md"; printf '에픽: #40\n\n## 목적\n\n42.\n' > "$S/body-42.md"; printf '에픽: #50\n\n## 목적\n\n51.\n' > "$S/body-51.md"
+  : > "$S/log"; : > "$S/calls"
+}
+t_epic_ops() {
+  echo "[epic] #725 — done · move · check · close · link 고침"
+  local E="$HERE/epic.sh" S="$W/epic2-stub" R="$W/epic2-repo" out rc d; d="$(TZ=Asia/Seoul date +%F)"
+  mkepic2 "$S"
+  mkdir -p "$R" && git -C "$R" init -q && git -C "$R" remote add origin https://github.com/test/sample.git
+  op_run() { ( cd "$R" && PATH="$S:$PATH" GH_LIB_TEST=1 bash "$E" "$@" ); }
+
+  # ---- check ----
+  check "check — 어긋남이 없으면 「이상 없음」"                      0 "이상 없음" "" -- op_run check
+  # 글(하위 본문)과 표가 다름 · 「에픽:」 줄이 아예 없음
+  printf '33\topen\t-\t-\t기능\t이슈 33\n' > "$S/x"; sed -i '/^33\t/d' "$S/all.tsv"; cat "$S/x" >> "$S/all.tsv"; sed -i 's/^33\ttrue/33\tfalse/' "$S/hasline.tsv"
+  check "check — 하위 본문 「에픽:」 과 표가 다름"                    0 "#33 — 에픽 #30 「남은 일」 표에 있는데" "" -- op_run check
+  check "check — 열린 이슈에 「에픽:」 줄이 아예 없음"                0 "「에픽:」 줄이 아예 없음(「에픽: 없음」이라도 적어야 함): #33" "" -- op_run check
+  check "check — 글과 서비스 연결이 다름"                            0 "글과 서비스 연결이 다름: #33" "" -- op_run check
+  out="$(op_run check 2>&1)"; ! grep -q "#34" <<< "$out" && ok "check — 「에픽: 없음」 이슈(#34)는 통과" || bad "에픽: 없음 이슈를 알림" "$out"
+  check "check <에픽> — 다른 에픽은 따로 보면 이상 없음"               0 "이상 없음" "" -- op_run check 40
+  mkepic2 "$S"
+  sed -i 's/^31\topen/31\tclosed/' "$S/all.tsv"
+  check "check — 닫힌 이슈가 「남은 일」에 있음"                      0 "닫힌 이슈가 「남은 일」에 있음: #31" "" -- op_run check
+  mkepic2 "$S"
+  sed -i 's/^| 일 C | 왜 C | 시작 전 | — |$/| 일 C | 왜 C | 시작 전 | #42 |/' "$S/body-30.md"
+  check "check — 같은 이슈가 두 에픽 표에 있음"                      0 "같은 이슈가 두 에픽 표에 있음: #42" "" -- op_run check
+  mkepic2 "$S"
+  sed -i '/^33$/d' "$S/subs-30.txt"
+  check "check — 서비스 연결에만 빠짐"                               0 "서비스의 하위 이슈 연결에는 없음" "" -- op_run check
+  [ ! -s "$S/log" ] && ok "check — 읽기만(아무것도 바꾸지 않음)" || bad "check 가 바꿈" "$(cat "$S/log")"
+  mkepic2 "$S"
+
+  # ---- done ----
+  check "done — 미리보기(종료 4)"                                   4 "「남은 일」의 #31 줄을 「끝난 일」로 옮김: 일 A" "" -- op_run done 31
+  [ ! -s "$S/log" ] && ok "done — 미리보기는 바꾸지 않음" || bad "done 미리보기가 바꿈" "$(cat "$S/log")"
+  out="$(op_run done 31 --yes 2>&1)"; rc=$?
+  if [ "$rc" = 0 ] && grep -q "^ *+| 일 A | — | #31 | $d |" <<< "$out" && grep -q "^ *-| 일 A | 왜 A | 개발 | #31 |" <<< "$out"; then ok "done --yes — 고친 줄의 전 · 후를 보여 줌"; else bad "done 출력이 다름 (종료 $rc)" "$out"; fi
+  grep -q "^| 일 A | — | #31 | $d |$" "$S/body-30.md" && ! grep -q "^| 일 A | 왜 A" "$S/body-30.md" && grep -q "^- $d 끝남(#31): 일 A$" "$S/body-30.md" && grep -q '^- 2026-12-01 만듦(#30)$' "$S/body-30.md" && ok "done — 「끝난 일」로 옮기고 「경과」 끝에 한 줄(앞 줄은 그대로)" || bad "done 결과가 다름" "$(sed -n '/^## 남은/,/^## 주요\|^## 완료/p' "$S/body-30.md")"
+  grep -qF "체크 안 된 것:" <<< "$out" && grep -qF -e "- [ ] 하나" <<< "$out" && ! grep -qF -e "- [x] 둘" <<< "$out" && ! grep -qF "닫을 수 있음" <<< "$out" && ok "done — 체크 안 된 완료 조건을 글 그대로 보이고 「닫을 수 있음」은 없음" || bad "알림이 다름" "$out"
+  check "done — 같은 이슈에 다시 돌려도 그대로(종료 0)"              0 "「끝난 일」에 이미 있음" "" -- op_run done 31 --yes
+  [ "$(grep -c '^EDIT 30$' "$S/log")" = 1 ] && [ "$(grep -c '끝남(#31)' "$S/body-30.md")" = 1 ] && ok "done — 두 번 돌려도 줄 · 경과가 한 번만" || bad "두 번 생김" "$(cat "$S/log")"
+  cp "$S/body-30.md" "$W/epic2-30.before"
+  check "done — 줄에 다른 열린 이슈가 있으면 옮기지 않음"            0 "다른 이슈(#33)도 있음" "" -- op_run done 32 --yes
+  cmp -s "$S/body-30.md" "$W/epic2-30.before" && ok "done — 다른 이슈가 남은 줄은 그대로" || bad "줄이 바뀜"
+  check "done — 에픽이 없는 이슈는 「에픽 없음 — 할 일 없음」(종료 0)" 0 "에픽 없음 — 할 일 없음" "" -- op_run done 34 --yes
+  check "done — 계속 가는 묶음은 「닫는 때」 글을 그대로 보임"        0 "닫는 때: 사람이 더 할 일이 없다고 정할 때" "" -- op_run done 42 --yes
+  out="$(op_run done 42 2>&1)"; ! grep -qF "닫을 수 있음" <<< "$out" && ok "done — 계속 가는 묶음은 「닫을 수 있음」을 내지 않음" || bad "계속 묶음에 닫을 수 있음" "$out"
+  check "done — 남은 일이 비고 조건이 다 체크되면 「닫을 수 있음 — 사람에게 물을 것」" 0 "닫을 수 있음 — 사람에게 물을 것" "" -- op_run done 61 --yes
+  grep -q "^| 마지막 일 | — | #61 | $d |$" "$S/body-60.md" && ! grep -q '^아직 없다' "$S/body-60.md" && ok "done — 표가 없던 「끝난 일」에 표를 만들어 넣음" || bad "표 만들기가 다름" "$(sed -n '/^## 끝난/,/^## 경과/p' "$S/body-60.md")"
+  cp "$S/body-50.md" "$W/epic2-50.before"
+  out="$(op_run done 51 --yes 2>&1)"
+  if grep -qF "「운영 반영」 칸이 없음" <<< "$out" && grep -qF "경과가 표 — 줄을 못 붙임" <<< "$out" && grep -q '^| 옛 일 | — | #51 |$' "$S/body-50.md" && [ "$(sed -n '/^## 경과/,/^## 완료/p' "$S/body-50.md")" = "$(sed -n '/^## 경과/,/^## 완료/p' "$W/epic2-50.before")" ]; then ok "done — 옛 모양 에픽(운영 반영 칸 없음 · 경과 표)은 알리고 줄만 넣음 · 경과 표는 그대로"; else bad "옛 모양 처리가 다름" "$out"; fi
+  # 에픽 고치기 실패는 종료 2
+  mkepic2 "$S"
+  out="$(STUB_FAIL_EDIT=30 op_run done 31 --yes 2>&1)"; rc=$?
+  [ "$rc" = 2 ] && grep -qF "에픽 #30 본문을 바꾸지 못했습니다" <<< "$out" && ok "done — 에픽 고치기가 실패하면 알리고 종료 2" || bad "실패 처리가 다름 (종료 $rc)" "$out"
+
+  # ---- move ----
+  mkepic2 "$S"
+  check "move — --by human 이 없으면 멈춤"                           1 "사람이 말했을 때만" "" -- op_run move 31 --to 52
+  check "move — --to 가 없으면 멈춤"                                 1 "--to <에픽>" "" -- op_run move 31 --by human
+  check "move — 미리보기(종료 4) · 다섯 차례"                        4 "⑤ 옛 에픽 「경과」에 한 줄" "" -- op_run move 31 --to 52 --by human
+  [ ! -s "$S/log" ] && ok "move — 미리보기는 바꾸지 않음" || bad "move 미리보기가 바꿈" "$(cat "$S/log")"
+  check "move --yes"                                                0 "에픽 #30 에서 #52 로 옮겼습니다" "" -- op_run move 31 --to 52 --by human --yes
+  grep -q '^| 일 A | 왜 A | 개발 | #31 |$' "$S/body-52.md" && ! grep -q '^| 일 A ' "$S/body-30.md" && ok "move — 새 에픽에 옛 줄 그대로 · 옛 에픽에서 빠짐(빈 에픽은 표를 만듦)" || bad "표가 다름" "$(sed -n '/^## 남은/,/^## 끝난/p' "$S/body-52.md")"
+  [ "$(head -1 "$S/body-31.md")" = "에픽: #52" ] && ok "move — 하위 본문의 「에픽:」 줄이 바뀜" || bad "본문 줄이 다름" "$(head -2 "$S/body-31.md")"
+  grep -q "옮겨 옴(#31 · 에픽 #30 에서" "$S/body-52.md" && grep -q "옮김(#31 · 에픽 #52 로" "$S/body-30.md" && ok "move — 양쪽 「경과」에 한 줄씩" || bad "경과가 다름"
+  grep -q "^UNSUB .*issues/30/sub_issue" "$S/log" && grep -q "^SUB .*issues/52/sub_issues .*sub_issue_id=1031" "$S/log" && ok "move — 서비스 연결을 옛 에픽에서 빼고 새 에픽에 붙임" || bad "서비스 연결 호출이 다름" "$(cat "$S/log")"
+  [ "$(grep '^EDIT' "$S/log" | head -3 | tr '\n' ' ')" = "EDIT 52 EDIT 31 EDIT 30 " ] && ok "move — 차례: 새 에픽 → 하위 본문 → 옛 에픽" || bad "고친 차례가 다름" "$(cat "$S/log")"
+  # 중간 실패 — 줄이 사라지지 않고 이어서 할 명령 · check 가 알림
+  mkepic2 "$S"
+  out="$(STUB_FAIL_EDIT=30 op_run move 31 --to 52 --by human --yes 2>&1)"; rc=$?
+  if [ "$rc" = 2 ] && grep -qF "이어서 할 명령: bash scripts/epic.sh move 31 --to 52 --from 30 --by human --yes" <<< "$out" && grep -qF "③ 옛 에픽 #30 에서 줄 빼기" <<< "$out"; then ok "move — 옛 에픽 고치기가 실패하면 멈추고 「어디까지 됐나 · 이어서 할 명령」"; else bad "실패 안내가 다름 (종료 $rc)" "$out"; fi
+  grep -q '^| 일 A | 왜 A | 개발 | #31 |$' "$S/body-30.md" && grep -q '^| 일 A | 왜 A | 개발 | #31 |$' "$S/body-52.md" && ok "move — 실패해도 줄이 사라지지 않고 두 곳에 남음" || bad "줄이 사라짐"
+  sed -i 's/^31\topen\t-\t30/31\topen\t-\t52/' "$S/all.tsv"
+  check "move — 그 상태를 check 가 알림(두 에픽 표)"                  0 "같은 이슈가 두 에픽 표에 있음: #31" "" -- op_run check
+  check "move — 이어서 하려면 --from 이 있어야 함"                    1 "--from <옛 에픽>" "" -- op_run move 31 --to 52 --by human --yes
+  check "move --from — 이어서 하면 끝남"                             0 "에픽 #30 에서 #52 로 옮겼습니다" "" -- op_run move 31 --to 52 --from 30 --by human --yes
+  ! grep -q '^| 일 A ' "$S/body-30.md" && [ "$(grep -c '옮겨 옴(#31' "$S/body-52.md")" = 1 ] && [ "$(grep -c '^| 일 A ' "$S/body-52.md")" = 1 ] && ok "move — 이어서 한 뒤: 줄은 새 에픽에만 · 경과는 한 번씩" || bad "이어서 한 결과가 다름" "$(cat "$S/body-52.md")"
+
+  # ---- close ----
+  mkepic2 "$S"; sed -i 's/^61\topen/61\tclosed/' "$S/all.tsv"; : > "$S/log"
+  out="$(STUB_PERM=write op_run close 60 --yes 2>&1)"; rc=$?
+  [ "$rc" = 3 ] && grep -qF "릴리스 담당만 할 수 있음" <<< "$out" && [ ! -s "$S/log" ] && ok "close — 릴리스 담당이 아니면 멈춤(종료 3)" || bad "권한 처리가 다름 (종료 $rc)" "$out"
+  check "close — 「남은 일」에 줄이 있으면 멈춤"                      1 "「남은 일」에 줄이 있음" "" -- op_run close 60
+  check "close — 멈출 때 --as-is 안내"                               1 "--as-is" "" -- op_run close 60
+  op_run done 61 --yes >/dev/null 2>&1; : > "$S/log"
+  check "close — 미리보기(종료 4)"                                   4 "하위 1건 모두 닫힘" "" -- op_run close 60
+  [ ! -s "$S/log" ] && ok "close — 미리보기는 바꾸지 않음" || bad "close 미리보기가 바꿈" "$(cat "$S/log")"
+  check "close --yes"                                               0 "에픽 #60 를 닫았습니다" "" -- op_run close 60 --yes
+  grep -q "^- $d 닫음$" "$S/body-60.md" && grep -q "COMMENT .*issues/60/comments .*$d 에픽 닫음 — 사람 결정 · 남은 일 0 · 하위 1건 모두 닫힘" "$S/log" && grep -q '"state":"closed","state_reason":"completed"' "$S/log" && ok "close — 「경과」 한 줄 + 댓글 + 완료로 닫음" || bad "닫기 결과가 다름" "$(cat "$S/log")"
+  # 열린 하위 · 체크 안 된 조건
+  mkepic2 "$S"
+  check "close — 열린 하위 이슈가 있으면 닫지 않음"                   1 "열린 하위 이슈가 있어" "" -- op_run close 60
+  check "close — 열린 하위가 있으면 --as-is 로도 닫지 않음"           1 "--as-is 로도 닫지 않음" "" -- op_run close 60 --as-is --yes
+  [ ! -s "$S/log" ] && ok "close — 열린 하위가 있으면 아무것도 바꾸지 않음" || bad "바뀜" "$(cat "$S/log")"
+  check "close — 체크 안 된 조건 · 남은 일이 있으면 멈춤"             1 "체크 안 된 완료 조건:" "" -- op_run close 70
+  check "close --as-is --yes — 남은 것을 안고 닫음(댓글에 남은 일 수)" 0 "에픽 #70 를 닫았습니다" "" -- op_run close 70 --as-is --yes
+  grep -q "에픽 닫음 — 사람 결정 · 남은 일 1 · 하위 1건 모두 닫힘" "$S/log" && ok "close --as-is — 댓글에 실제 남은 일 수" || bad "댓글이 다름" "$(cat "$S/log")"
+
+  # ---- link 고침 (#725) ----
+  mkepic2 "$S"
+  printf '80\topen\t-\t-\t에픽\t링크 에픽\n81\topen\t-\t-\t기능\t끝난 일에 있는 열린 이슈\n82\topen\t-\t-\t기능\t남은 일에 있는 열린 이슈\n' >> "$S/all.tsv"
+  printf '종류: 끝이 있는 기능\n\n## 남은 일\n\n| 할 일 | 왜 | 지금 | 이슈 |\n|---|---|---|---|\n| 일 E | 왜 | 개발 | #82 |\n\n## 끝난 일\n\n| 기능 | 어디서 보이나 | 이슈 | 운영 반영 |\n|---|---|---|---|\n| 일 F | — | #81 | — |\n\n## 경과\n\n- 2026-12-01 만듦(#80)\n\n## 완료 조건\n\n- [ ] 하나\n' > "$S/body-80.md"
+  printf '## 목적\n\n81.\n' > "$S/body-81.md"; printf '## 목적\n\n82.\n' > "$S/body-82.md"
+  out="$(op_run link 80 81 2>&1)"
+  grep -qF "「끝난 일」 표에 이미 있음" <<< "$out" && ! grep -qF "⚠" <<< "$out" && ok "link — 「끝난 일」에 이미 있는 열린 이슈는 경고하지 않음" || bad "경고가 나옴" "$out"
+  out="$(op_run link 80 81 82 --yes 2>&1)"
+  [ "$(head -1 "$S/body-81.md")" = "에픽: #80" ] && [ "$(head -1 "$S/body-82.md")" = "에픽: #80" ] && ok "link — 「에픽:」 줄은 채움" || bad "줄을 못 채움" "$out"
+  [ "$(sed -n '/^## 경과/,/^## 완료/p' "$S/body-80.md")" = "$(printf '## 경과\n\n- 2026-12-01 만듦(#80)\n\n## 완료 조건\n')" ] && ok "link — 이미 표에 있던 이슈에 줄만 채울 때는 「경과」가 늘지 않음" || bad "경과가 늘었음" "$(sed -n '/^## 경과/,/^## 완료/p' "$S/body-80.md")"
+}
+
+bundle_epic() { t_epic; t_epic_ops; }
