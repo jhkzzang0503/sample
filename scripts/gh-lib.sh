@@ -271,7 +271,7 @@ gh_prod_untagged() {
 }
 
 # ---- AI 도구 변경 판정 (#327 · 지침 3.4-7) ----
-# 바뀐 파일이 모두 AGENTS.md · README.md · docs/** · scripts/** (scripts/build.sh 제외)인 이슈 = 「AI 도구 변경」.
+# 바뀐 파일이 모두 AGENTS.md · README.md · docs/** · scripts/** (scripts/build.sh 제외) · .github/ISSUE_TEMPLATE/** · .github/pull_request_template.md 인 이슈 = 「AI 도구 변경」.
 # 앱 파일(backend · frontend · 설정 · 마이그레이션 · scripts/build.sh 등)이 하나라도 섞이면 일반 이슈. 이 한 곳이 판정의 전부다.
 #   tool_only_files          — 표준 입력의 파일 경로(줄마다 하나)가 모두 AI 도구 파일이고 하나 이상이면 0 · 아니면 1.
 #                              1 이면 TOOL_WHY 에 이유(처음 걸린 파일)를 남긴다.
@@ -286,7 +286,7 @@ tool_only_files() {
     n=$((n+1))
     case "$f" in
       scripts/build.sh) TOOL_WHY="scripts/build.sh 는 산출물을 만든다 — 일반 이슈"; return 1 ;;
-      AGENTS.md|README.md|docs/*|scripts/*) ;;
+      AGENTS.md|README.md|docs/*|scripts/*|.github/ISSUE_TEMPLATE/*|.github/pull_request_template.md) ;;
       *) TOOL_WHY="AI 도구 파일이 아닌 파일이 섞임: $f — 일반 이슈"; return 1 ;;
     esac
   done
