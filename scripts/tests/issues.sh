@@ -80,7 +80,7 @@ t_issues() {
   mkrepo issues || { bad "시험 레포 준비 실패"; return; }
   local work="$W/issues/work" stub="$W/issues/stub" old now today
   mkissues_stub "$stub"
-  old="$(date -d 2026-01-05 +%s)"; now="$(date +%s)"; today="$(TZ=Asia/Seoul date +%Y-%m-%d)"
+  old="$(date -d 2026-01-05 +%s)"; now="$(date +%s)"; today="$(TZ=KST-9 date +%Y-%m-%d)"
   # 번호 · 상태 · 생성자 · 담당자 · 라벨 · 마감 · 수정 · 생성 · 닫힘 · 수정일 · 마일스톤 · 제목 (issues.sh 의 ROW 와 같은 모양)
   row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
   {
@@ -398,7 +398,7 @@ t_tooldone() {
   mkissues_stub "$stub"
   # 가짜 gh 의 완료 코멘트 표시 — AI 도구 변경 머리말도 「완료 있음」으로 센다
   sed -i 's/case "\$body" in "운영 반영 완료 · 배포-"\*) echo Y/case "$body" in "운영 반영 완료 · 배포-"*|"운영 반영 완료 · AI 도구 변경"*) echo Y/' "$stub/gh"
-  now="$(date +%s)"; today="$(TZ=Asia/Seoul date +%Y-%m-%d)"
+  now="$(date +%s)"; today="$(TZ=KST-9 date +%Y-%m-%d)"
   row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
   { row 90 open dev1 dev2 "$now" "$today" "" "도구 문서"; row 91 open dev1 dev2 "$now" "$today" "" "앱 변경"; row 92 open dev1 dev2 "$now" "$today" 배포-20261215 "마일스톤에 든 도구 문서"; } > "$stub/issues.tsv"
   printf '1\t배포-20261215\topen\t2026-12-15\n' > "$stub/ms.tsv"
@@ -443,7 +443,7 @@ t_rerun() {
   local work="$W/rr/work" stub="$W/rr/stub" now today AX="$W/rr/ax-wt" PF
   mkissues_stub "$stub"
   sed -i 's/case "\$body" in "운영 반영 완료 · 배포-"\*) echo Y/case "$body" in "운영 반영 완료 · 배포-"*|"운영 반영 완료 · AI 도구 변경"*) echo Y/' "$stub/gh"
-  now="$(date +%s)"; today="$(TZ=Asia/Seoul date +%Y-%m-%d)"
+  now="$(date +%s)"; today="$(TZ=KST-9 date +%Y-%m-%d)"
   row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
   { row 90 open dev1 dev2 "$now" "$today" "" "코멘트만 남은 도구 문서"; row 91 closed dev1 dev2 "$now" "$today" "" "닫힌 도구 문서"
     row 92 closed dev1 dev2 "$now" "$today" "" "되돌린 일"; row 93 closed dev1 dev2 "$now" "$today" "" "머지 안 된 일"; row 94 open dev1 dev2 "$now" "$today" "" "다시 열린 되돌린 일"
@@ -518,7 +518,7 @@ t_check() {
   mkrepo ck || { bad "check 시험 레포 준비 실패"; return; }
   local work="$W/ck/work" stub="$W/ck/stub" now today
   mkissues_stub "$stub"
-  now="$(date +%s)"; today="$(TZ=Asia/Seoul date +%Y-%m-%d)"
+  now="$(date +%s)"; today="$(TZ=KST-9 date +%Y-%m-%d)"
   row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
   { row 80 open dev1 dev2 "$now" "$today" "" "체크 시험"; } > "$stub/issues.tsv"
   printf '## 목적\n\n- [ ] 목적 안의 체크박스는 세지 않음\n\n## 완료 조건\n- [ ] 정상 : 가\n- [x] 예외 : 나\n- [ ] 경계 : 다\n- [ ] 정상 : 라\n\n## 확인 방법\n- [ ] 절 밖 체크박스도 세지 않음\n' > "$stub/body-80.md"
@@ -553,7 +553,7 @@ t_finish() {
   local work="$W/fn/work" stub="$W/fn/stub" now today AX="$W/fn/ax-wt"
   mkissues_stub "$stub"
   sed -i 's/case "\$body" in "운영 반영 완료 · 배포-"\*) echo Y/case "$body" in "운영 반영 완료 · 배포-"*|"운영 반영 완료 · AI 도구 변경"*) echo Y/' "$stub/gh"
-  now="$(date +%s)"; today="$(TZ=Asia/Seoul date +%Y-%m-%d)"
+  now="$(date +%s)"; today="$(TZ=KST-9 date +%Y-%m-%d)"
   row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
   { row 90 open dev1 dev2 "$now" "$today" "" "도구 문서"; row 91 open dev1 dev2 "$now" "$today" "" "세션이 잡은 도구 문서"; row 92 open dev1 dev2 "$now" "$today" "" "남은 파일이 있는 도구 문서"; } > "$stub/issues.tsv"
   (
@@ -638,9 +638,19 @@ STUB
     echo nofield > "$d/mode"; check "보드 날짜 — 날짜 칸이 없으면 건너뜀(종료 0)" 0 "「시작일」 칸 없음 — 건너뜀" "" -- dt_ 시작일
     echo filled > "$d/mode";  check "보드 날짜 — 시작일에 값이 있으면 그대로 둠" 0 "이미 2026-01-02 — 그대로" "" -- dt_ 시작일
     [ ! -s "$d/log" ] && ok "보드 날짜 — 건너뛴 경우 · 값이 있는 시작일은 바꾸지 않음" || bad "보드 날짜 — 건너뛰었는데 변경 호출이 있음" "$(cat "$d/log" 2>/dev/null)"
-    echo ok > "$d/mode";      check "보드 날짜 — 시작일이 비었으면 오늘로 씀" 0 "보드: #7 시작일 → $(TZ=Asia/Seoul date +%F)" "" -- dt_ 시작일
-    grep -q "field=DATE1" "$d/log" && grep -q "d=$(TZ=Asia/Seoul date +%F)" "$d/log" && ok "보드 날짜 — 날짜 칸(DATE1)에 오늘 날짜로 변경 호출" || bad "보드 날짜 — 변경 호출이 다름" "$(cat "$d/log" 2>/dev/null)"
-    echo filled > "$d/mode";  check "보드 날짜 — 종료일은 값이 있어도 오늘로 덮어씀" 0 "보드: #7 종료일 → $(TZ=Asia/Seoul date +%F)" "" -- dt_ 종료일 덮어씀
+    echo ok > "$d/mode";      check "보드 날짜 — 시작일이 비었으면 오늘로 씀" 0 "보드: #7 시작일 → $(TZ=KST-9 date +%F)" "" -- dt_ 시작일
+    grep -q "field=DATE1" "$d/log" && grep -q "d=$(TZ=KST-9 date +%F)" "$d/log" && ok "보드 날짜 — 날짜 칸(DATE1)에 오늘 날짜로 변경 호출" || bad "보드 날짜 — 변경 호출이 다름" "$(cat "$d/log" 2>/dev/null)"
+    echo filled > "$d/mode";  check "보드 날짜 — 종료일은 값이 있어도 오늘로 덮어씀" 0 "보드: #7 종료일 → $(TZ=KST-9 date +%F)" "" -- dt_ 종료일 덮어씀
+    # 한국 날짜 (#828) — 시간대 자료 없이 UTC 15:00 이후가 한국 다음날로 나온다 · 주 시작 · 월 첫날 경계
+    k_() { bash -c '. scripts/gh-lib.sh; kst_date "$@"' _ "$@"; }
+    check "한국 날짜 — UTC 14:59 는 같은 날(한국 23:59)" 0 "2026-12-19" "" -- k_ -d "2026-12-19 14:59:59 UTC" +%F
+    check "한국 날짜 — UTC 15:00 은 한국 다음날 00:00" 0 "2026-12-20" "" -- k_ -d "2026-12-19 15:00:00 UTC" +%F
+    check "한국 날짜 — UTC 23:59 는 한국 다음날 08:59" 0 "2026-12-20 08:59" "" -- k_ -d "2026-12-19 23:59:00 UTC" "+%F %H:%M"
+    check "한국 날짜 — 일요일 UTC 15:00 은 한국 월요일(요일 1 · 주 시작 경계)" 0 "1" "" -- k_ -d "2026-12-20 15:00:00 UTC" +%u
+    check "한국 날짜 — 월말 UTC 15:00 은 한국 다음달 1일(월 첫날 경계)" 0 "2027-01-01" "" -- k_ -d "2026-12-31 15:00:00 UTC" +%F
+    if [ "$(TZ=Asia/Seoul date -d '2026-12-19 15:00:00 UTC' +%F)" = 2026-12-20 ]; then
+      [ "$(k_ -d '2026-12-19 15:00:00 UTC' '+%F %T')" = "$(TZ=Asia/Seoul date -d '2026-12-19 15:00:00 UTC' '+%F %T')" ] && ok "한국 날짜 — 시간대 자료가 있는 환경(Asia/Seoul)과 결과가 같음" || bad "한국 날짜 — Asia/Seoul 과 다름"
+    else skip 1; fi
   )
 }
 bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; }

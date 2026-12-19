@@ -240,7 +240,7 @@ stages() {   # NO_FETCH=1 이면 방금 받은 것으로 본다 (start.sh · #47
 }
 
 # ---- 기간 (한국 시간) → 시작 · 끝 (유닉스 초, 끝은 포함 안 함) ----
-kst() { TZ=Asia/Seoul date "$@"; }
+kst() { kst_date "$@"; }
 utc_of() { date -d "$1 00:00:00 +0900" +%s; }
 period_bounds() {
   local s e dow today
@@ -340,7 +340,7 @@ resolve() {   # resolve <입력> → 로그인 한 개를 출력 · 아니면 �
 
 # ---- 마일스톤 도우미 ----
 MS_RE='^배포-[0-9]{8}$'
-week_start() { local dow; dow="$(TZ=Asia/Seoul date -d "$1" +%u)"; date -d "$1 -$((dow-1)) days" +%Y-%m-%d; }
+week_start() { local dow; dow="$(kst_date -d "$1" +%u)"; date -d "$1 -$((dow-1)) days" +%Y-%m-%d; }
 wd_num() {   # 월 → 1 … 일 → 7
   case "$1" in 월|월요일|mon|Mon) echo 1 ;; 화|화요일|tue|Tue) echo 2 ;; 수|수요일|wed|Wed) echo 3 ;; 목|목요일|thu|Thu) echo 4 ;; 금|금요일|fri|Fri) echo 5 ;; 토|토요일|sat|Sat) echo 6 ;; 일|일요일|sun|Sun) echo 7 ;; *) return 1 ;; esac
 }
