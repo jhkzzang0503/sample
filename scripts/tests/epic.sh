@@ -427,4 +427,76 @@ t_epic_ops() {
   [ "$(sed -n '/^## 경과/,/^## 완료/p' "$S/body-80.md")" = "$(printf '## 경과\n\n- 2026-12-01 만듦(#80)\n\n## 완료 조건\n')" ] && ok "link — 이미 표에 있던 이슈에 줄만 채울 때는 「경과」가 늘지 않음" || bad "경과가 늘었음" "$(sed -n '/^## 경과/,/^## 완료/p' "$S/body-80.md")"
 }
 
-bundle_epic() { t_epic; t_epic_ops; }
+# ---- #726 start · link --add-row · done --on ----
+t_epic_start() {
+  echo "[epic] #726 — start(줄에서 이슈 만들기) · link --add-row · done --on"
+  local S="$W/epic3-stub" R="$W/epic3-repo" SC="$W/epic3-scripts" DR="$W/epic3-drafts" out draft F
+  mkepic_stub "$S"
+  mkdir -p "$SC" "$R" && cp "$HERE/epic.sh" "$HERE/gh-lib.sh" "$SC/" && git -C "$R" init -q && git -C "$R" remote add origin https://github.com/test/sample.git
+  # 가짜 start.sh — 받은 인자만 파일에 남긴다(진짜 start.sh 는 handoff 묶음에서)
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > "%s/start-args"\nexit 0\n' "$S" > "$SC/start.sh"
+  printf '30\topen\t-\t-\t에픽\t시작 에픽\n' >> "$S/all.tsv"
+  cat > "$S/body-30.md" <<'B'
+종류: 끝이 있는 기능
+
+## 개요
+
+시작 에픽.
+
+## 남은 일
+
+| 할 일 | 왜 | 지금 | 이슈 |
+|---|---|---|---|
+| 이미 일 | 이유 | 개발 | #41 |
+| 걸린 일 | 이유 둘 | 시작 전 | — |
+| 정상 일 | 이유 셋 | 시작 전 | — |
+
+**아직 정하지 않은 것**
+- 걸린 일은 어느 화면에 둘지
+
+## 끝난 일
+
+아직 없다.
+
+## 경과
+
+- 2026-12-01 만듦(#30)
+
+## 완료 조건
+
+- [ ] 하나
+B
+  F="$W/epic3-body.md"; printf '## 목적\n\n본문.\n' > "$F"
+  st_run() { ( cd "$R" && PATH="$S:$PATH" GH_LIB_TEST=1 EPIC_DRAFT_DIR="$DR" bash "$SC/epic.sh" "$@" ); }
+
+  check "start — 본문 파일이 없으면 초안만 만들고 멈춤(종료 4)"          4 "초안만 만들고 멈춤" "" -- st_run start 30 3 normal-slug --assignee dev1
+  draft="$(ls "$DR"/epic-start-30-3-*.md 2>/dev/null | head -1)"
+  grep -qF "정상 일 — 이유 셋" "$draft" && [ ! -f "$S/start-args" ] && ok "start — 초안은 줄의 두 칸으로 「목적」만 · 이슈는 만들지 않음" || bad "초안이 다름" "$(cat "$draft" 2>/dev/null)"
+  check "start — 이미 번호가 있는 줄이면 멈춤"                          1 "이미 이슈가 있음(#41)" "" -- st_run start 30 1 x-slug --assignee dev1 --body-file "$F"
+  check "start — 걸린 「정해야 할 것」이 있으면 이슈를 만들기 전에 멈춤"    4 "걸린 일은 어느 화면에 둘지" "" -- st_run start 30 2 x-slug --assignee dev1 --body-file "$F"
+  [ ! -f "$S/start-args" ] && ok "start — 멈췄을 때 start.sh 를 부르지 않음" || bad "start.sh 를 불렀음"
+  check "start — 정해졌으면 --decided 로 진행"                          0 "" "" -- st_run start 30 2 x-slug --assignee dev1 --body-file "$F" --decided
+  grep -qF -- "--epic 30 --epic-row 2" "$S/start-args" && ok "start --decided — start.sh new 에 --epic · --epic-row 를 넘김" || bad "인자가 다름" "$(cat "$S/start-args" 2>/dev/null)"
+  rm -f "$S/start-args"
+  check "start — 정상(줄 3)"                                           0 "" "" -- st_run start 30 3 normal-slug --assignee dev1 --body-file "$F"
+  [ "$(cat "$S/start-args")" = "new normal-slug --title 정상 일 --body-file $F --assignee dev1 --epic 30 --epic-row 3" ] && ok "start — 이슈 제목은 줄의 「할 일」 글 · 담당 · 에픽 · 줄 순번을 넘김" || bad "인자가 다름" "$(cat "$S/start-args")"
+  check "start — --assignee 가 없으면 멈춤"                             1 "--assignee 가 필요" "" -- st_run start 30 3 normal-slug
+  check "start — 줄 순번이 없으면 멈춤"                                 1 "5번 줄이 없습니다" "" -- st_run start 30 5 normal-slug --assignee dev1 --body-file "$F"
+  # 초안을 만든 뒤 줄이 바뀌면 멈춤
+  rm -f "$S/start-args"; draft="$(ls "$DR"/epic-start-30-3-*.md | head -1)"; cp "$draft" "$W/epic3-draft.md"; cp "$draft.row" "$W/epic3-draft.md.row"
+  sed -i 's/| 정상 일 | 이유 셋 |/| 정상 일 | 바뀐 이유 |/' "$S/body-30.md"
+  check "start — 초안을 만든 뒤 줄이 바뀌었으면 멈춤"                    1 "줄이 바뀌었습니다" "" -- st_run start 30 3 normal-slug --assignee dev1 --body-file "$W/epic3-draft.md"
+  [ ! -f "$S/start-args" ] && ok "start — 바뀐 줄로는 이슈를 만들지 않음" || bad "만들었음"
+
+  # ---- link --add-row ----
+  check "link --add-row — 이슈 둘이면 멈춤"                             1 "이슈가 하나일 때" "" -- st_run link 10 11 16 --add-row "새 일 | 새 이유" --yes
+  check "link --add-row --yes — 「남은 일」 끝에 새 줄 · 이슈 칸"          0 "서비스의 하위 이슈로 연결함" "" -- st_run link 10 11 --add-row "새 일 | 새 이유" --yes
+  grep -q '^| 새 일 | 새 이유 | 시작 전 | #11 |$' "$S/body-10.md" && [ "$(head -1 "$S/body-11.md")" = "에픽: #10" ] && ok "link --add-row — 에픽 표의 줄 · 하위 본문 「에픽:」 · 같은 줄이 한 번만" || bad "줄이 다름" "$(cat "$S/body-10.md")"
+
+  # ---- done --on ----
+  check "done --on — 날짜 모양이 아니면 멈춤"                           1 "YYYY-MM-DD" "" -- st_run done 11 --on 12/18 --yes
+  check "done --on --yes — 「운영 반영」 칸에 그 날짜"                    0 "「끝난 일」로 옮김: 새 일" "" -- st_run done 11 --on 2026-12-18 --yes
+  grep -q '^| 새 일 | — | #11 | 2026-12-18 |$' "$S/body-10.md" && ok "done --on — 「끝난 일」 줄의 「운영 반영」 칸이 그 날짜" || bad "날짜가 다름" "$(sed -n '/## 끝난 일/,/## 주요/p' "$S/body-10.md")"
+}
+
+bundle_epic() { t_epic; t_epic_ops; t_epic_start; }
