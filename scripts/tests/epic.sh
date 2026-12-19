@@ -14,7 +14,11 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "issue edit") [ "$3" != "${STUB_FAIL_EDIT:-}" ] || { echo "가짜 gh: 고치기 실패" >&2; exit 1; }; cp "$5" "$D/body-$3.md"; echo "EDIT $3" >> "$D/log"; exit 0 ;;
   "issue create") t=""; l=""; f=""; a=("$@"); for ((i=0;i<${#a[@]};i++)); do case "${a[$i]}" in --title) t="${a[$((i+1))]}" ;; --label) l="${a[$((i+1))]}" ;; --body-file) f="${a[$((i+1))]}" ;; esac; done
-    cp "$f" "$D/created.md"; echo "CREATE title=$t label=$l $*" >> "$D/log"; echo "https://github.com/test/sample/issues/99"; exit 0 ;;
+    cp "$f" "$D/created.md"; echo "CREATE title=$t label=$l $*" >> "$D/log"
+    if [ "${STUB_CREATE_ROW:-0}" = 1 ]; then cp "$f" "$D/body-99.md"; printf '99\topen\t-\t%s\t기능\t%s\n' "$(sed -n 's/^에픽: #\([0-9]*\).*/\1/p' "$f" | head -1 | grep . || echo -)" "$t" >> "$D/all.tsv"; fi
+    echo "https://github.com/test/sample/issues/99"; exit 0 ;;
+  "issue view") n="$3"; case "$*" in *"--json body"*) cat "$D/body-$n.md" ;; *) printf 'OPEN\n%s\n\n\n' "$(awk -F'\t' -v n="$n" '$1==n {print $6}' "$D/all.tsv")"; cat "$D/body-$n.md"; echo . ;; esac; exit 0 ;;
+  "issue comment") echo "ICOMMENT $*" >> "$D/log"; exit 0 ;;
 esac
 [ "$1" = api ] || { echo "가짜 gh: 모르는 호출 $*" >&2; exit 1; }
 shift; m=GET; [ "$1" = -X ] && { m="$2"; shift 2; }
@@ -427,4 +431,165 @@ t_epic_ops() {
   [ "$(sed -n '/^## 경과/,/^## 완료/p' "$S/body-80.md")" = "$(printf '## 경과\n\n- 2026-12-01 만듦(#80)\n\n## 완료 조건\n')" ] && ok "link — 이미 표에 있던 이슈에 줄만 채울 때는 「경과」가 늘지 않음" || bad "경과가 늘었음" "$(sed -n '/^## 경과/,/^## 완료/p' "$S/body-80.md")"
 }
 
-bundle_epic() { t_epic; t_epic_ops; }
+# ---- #726 start · link --add-row · done --on ----
+t_epic_start() {
+  echo "[epic] #726 — start(줄에서 이슈 만들기) · link --add-row · done --on"
+  local S="$W/epic3-stub" R="$W/epic3-repo" SC="$W/epic3-scripts" DR="$W/epic3-drafts" out draft F
+  mkepic_stub "$S"
+  mkdir -p "$SC" "$R" && cp "$HERE/epic.sh" "$HERE/gh-lib.sh" "$SC/" && git -C "$R" init -q && git -C "$R" remote add origin https://github.com/test/sample.git
+  # 가짜 start.sh — 받은 인자만 파일에 남긴다(진짜 start.sh 는 handoff 묶음에서)
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > "%s/start-args"\nexit 0\n' "$S" > "$SC/start.sh"
+  printf '30\topen\t-\t-\t에픽\t시작 에픽\n' >> "$S/all.tsv"
+  cat > "$S/body-30.md" <<'B'
+종류: 끝이 있는 기능
+
+## 개요
+
+시작 에픽.
+
+## 남은 일
+
+| 할 일 | 왜 | 지금 | 이슈 |
+|---|---|---|---|
+| 이미 일 | 이유 | 개발 | #41 |
+| 걸린 일 | 이유 둘 | 시작 전 | — |
+| 정상 일 | 이유 셋 | 시작 전 | — |
+
+**아직 정하지 않은 것**
+- 걸린 일은 어느 화면에 둘지
+
+## 끝난 일
+
+아직 없다.
+
+## 경과
+
+- 2026-12-01 만듦(#30)
+
+## 완료 조건
+
+- [ ] 하나
+B
+  F="$W/epic3-body.md"; printf '## 목적\n\n본문.\n' > "$F"
+  st_run() { ( cd "$R" && PATH="$S:$PATH" GH_LIB_TEST=1 EPIC_DRAFT_DIR="$DR" bash "$SC/epic.sh" "$@" ); }
+
+  check "start — 본문 파일이 없으면 초안만 만들고 멈춤(종료 4)"          4 "초안만 만들고 멈춤" "" -- st_run start 30 3 normal-slug --assignee dev1
+  draft="$(ls "$DR"/epic-start-30-3-*.md 2>/dev/null | head -1)"
+  grep -qF "정상 일 — 이유 셋" "$draft" && [ ! -f "$S/start-args" ] && ok "start — 초안은 줄의 두 칸으로 「목적」만 · 이슈는 만들지 않음" || bad "초안이 다름" "$(cat "$draft" 2>/dev/null)"
+  check "start — 이미 번호가 있는 줄이면 멈춤"                          1 "이미 이슈가 있음(#41)" "" -- st_run start 30 1 x-slug --assignee dev1 --body-file "$F"
+  check "start — 걸린 「정해야 할 것」이 있으면 이슈를 만들기 전에 멈춤"    4 "걸린 일은 어느 화면에 둘지" "" -- st_run start 30 2 x-slug --assignee dev1 --body-file "$F"
+  [ ! -f "$S/start-args" ] && ok "start — 멈췄을 때 start.sh 를 부르지 않음" || bad "start.sh 를 불렀음"
+  check "start — 정해졌으면 --decided 로 진행"                          0 "" "" -- st_run start 30 2 x-slug --assignee dev1 --body-file "$F" --decided
+  grep -qF -- "--epic 30 --epic-row 2" "$S/start-args" && ok "start --decided — start.sh new 에 --epic · --epic-row 를 넘김" || bad "인자가 다름" "$(cat "$S/start-args" 2>/dev/null)"
+  rm -f "$S/start-args"
+  check "start — 정상(줄 3)"                                           0 "" "" -- st_run start 30 3 normal-slug --assignee dev1 --body-file "$F"
+  [ "$(cat "$S/start-args")" = "new normal-slug --title 정상 일 --body-file $F --assignee dev1 --epic 30 --epic-row 3" ] && ok "start — 이슈 제목은 줄의 「할 일」 글 · 담당 · 에픽 · 줄 순번을 넘김" || bad "인자가 다름" "$(cat "$S/start-args")"
+  check "start — --assignee 가 없으면 멈춤"                             1 "--assignee 가 필요" "" -- st_run start 30 3 normal-slug
+  check "start — 줄 순번이 없으면 멈춤"                                 1 "5번 줄이 없습니다" "" -- st_run start 30 5 normal-slug --assignee dev1 --body-file "$F"
+  # 초안을 만든 뒤 줄이 바뀌면 멈춤
+  rm -f "$S/start-args"; draft="$(ls "$DR"/epic-start-30-3-*.md | head -1)"; cp "$draft" "$W/epic3-draft.md"; cp "$draft.row" "$W/epic3-draft.md.row"
+  sed -i 's/| 정상 일 | 이유 셋 |/| 정상 일 | 바뀐 이유 |/' "$S/body-30.md"
+  check "start — 초안을 만든 뒤 줄이 바뀌었으면 멈춤"                    1 "줄이 바뀌었습니다" "" -- st_run start 30 3 normal-slug --assignee dev1 --body-file "$W/epic3-draft.md"
+  [ ! -f "$S/start-args" ] && ok "start — 바뀐 줄로는 이슈를 만들지 않음" || bad "만들었음"
+
+  # ---- link --add-row ----
+  check "link --add-row — 이슈 둘이면 멈춤"                             1 "이슈가 하나일 때" "" -- st_run link 10 11 16 --add-row "새 일 | 새 이유" --yes
+  check "link --add-row --yes — 「남은 일」 끝에 새 줄 · 이슈 칸"          0 "서비스의 하위 이슈로 연결함" "" -- st_run link 10 11 --add-row "새 일 | 새 이유" --yes
+  grep -q '^| 새 일 | 새 이유 | 시작 전 | #11 |$' "$S/body-10.md" && [ "$(head -1 "$S/body-11.md")" = "에픽: #10" ] && ok "link --add-row — 에픽 표의 줄 · 하위 본문 「에픽:」 · 같은 줄이 한 번만" || bad "줄이 다름" "$(cat "$S/body-10.md")"
+
+  # ---- done --on ----
+  check "done --on — 날짜 모양이 아니면 멈춤"                           1 "YYYY-MM-DD" "" -- st_run done 11 --on 12/18 --yes
+  check "done --on --yes — 「운영 반영」 칸에 그 날짜"                    0 "「끝난 일」로 옮김: 새 일" "" -- st_run done 11 --on 2026-12-18 --yes
+  grep -q '^| 새 일 | — | #11 | 2026-12-18 |$' "$S/body-10.md" && ok "done --on — 「끝난 일」 줄의 「운영 반영」 칸이 그 날짜" || bad "날짜가 다름" "$(sed -n '/## 끝난 일/,/## 주요/p' "$S/body-10.md")"
+}
+
+# ---- #726 start.sh new — 에픽을 아는 길 · 본문 맨 위 「에픽:」 · 에픽 줄 채우기(실제 git · 가짜 gh) ----
+t_start_new() {
+  echo "[epic] #726 — start.sh new 의 에픽 길 · 이슈 본문 「에픽:」 줄 · 줄 채우기 실패 알림"
+  local S="$W/epic4-stub" X="$W/ep4" F="$W/epic4-body.md" out rc
+  mkepic_stub "$S"
+  mkrepo ep4 || { bad "시험 레포 준비 실패"; return; }
+  mkdir -p "$X/github.com/test" && mv "$X/origin.git" "$X/github.com/test/sample.git" && git -C "$X/work" remote set-url origin "$X/github.com/test/sample.git"
+  printf '#!/usr/bin/env bash\n[ "${1:-}" = overlap ] && exit 0\nexit 1\n' > "$X/work/scripts/issues.sh"
+  cat > "$S/body-10.md" <<'B'
+종류: 끝이 있는 기능
+
+## 개요
+
+열림 에픽.
+
+## 남은 일
+
+| 할 일 | 왜 | 지금 | 이슈 |
+|---|---|---|---|
+| 첫째 일 | 이유 하나 | 시작 전 | — |
+| 둘째 일 | 이유 둘 | 시작 전 | — |
+
+## 끝난 일
+
+아직 없다.
+
+## 경과
+
+- 2026-12-01 만듦(#10)
+
+## 완료 조건
+
+- [ ] 하나
+B
+  printf '## 목적\n\n본문.\n' > "$F"
+  sn() { ( cd "$X/work" && PATH="$S:$PATH" GH_LIB_TEST=1 WORKTREE_DIR="$X/wt" STUB_CREATE_ROW=1 bash scripts/start.sh new "$@" ); }
+  check "new — 에픽을 아는 길이 없으면 열린 에픽 목록을 보이고 멈춤(종료 4)" 4 "#10 [끝이 있는 기능]" "" -- sn t1 --title "일" --body-file "$F" --assignee none --from abc12345
+  [ ! -s "$S/created.md" ] 2>/dev/null && ok "new — 길이 없으면 이슈를 만들지 않음" || { [ ! -f "$S/created.md" ] && ok "new — 길이 없으면 이슈를 만들지 않음" || bad "이슈를 만들었음"; }
+  check "new --epic — 에픽이 아닌 번호면 만들지 않음(종료 1)" 1 "에픽으로 읽지 못했습니다" "" -- sn t1 --title "일" --body-file "$F" --assignee none --epic 11 --from abc12345
+  check "new --epic-row — --epic 없이는 거절" 2 "--epic <에픽 번호> 와 함께" "" -- sn t1 --title "일" --body-file "$F" --assignee none --epic-row 1 --from abc12345
+  printf '에픽: #13\n\n## 목적\n\n다른 에픽.\n' > "$W/epic4-other.md"
+  check "new — 본문 파일의 「에픽:」 줄이 --epic 과 다르면 거절" 2 "--epic #10 와 다릅니다" "" -- sn t1 --title "일" --body-file "$W/epic4-other.md" --assignee none --epic 10 --from abc12345
+  [ ! -f "$S/created.md" ] && ok "new — 거절했을 때 이슈를 만들지 않음" || bad "이슈를 만들었음"
+  # 정상 — 에픽의 줄에 붙이기
+  check "new --epic --epic-row — 이슈 생성 · 에픽 묶기" 0 "에픽 #10 에 이슈 #99 을 묶음" "" -- sn t1 --title "첫째 일" --body-file "$F" --assignee none --epic 10 --epic-row 1 --from abc12345
+  [ "$(head -1 "$S/created.md")" = "에픽: #10" ] && grep -q '^| 첫째 일 | 이유 하나 | 시작 전 | #99 |$' "$S/body-10.md" && ok "new — 본문 맨 위 「에픽: #10」 · 에픽 「남은 일」 그 줄에 번호" || bad "본문 · 줄이 다름" "$(head -3 "$S/created.md"; grep '첫째 일' "$S/body-10.md")"
+  grep -q 'SUB repos/test/sample/issues/10/sub_issues' "$S/log" && ok "new — 서비스의 하위 이슈 연결까지 한 번에" || bad "서비스 연결 호출이 없음" "$(cat "$S/log")"
+  # 에픽 없음
+  rm -f "$S/created.md"; git -C "$X/work" worktree remove --force "$X/wt/99" 2>/dev/null; git -C "$X/work" branch -q -D issue/99-t1 2>/dev/null; git -C "$X/work" push -q origin --delete issue/99-t1 2>/dev/null
+  check "new --epic none — 「에픽: 없음」으로 만듦" 0 "이슈 #99 생성" "" -- sn t2 --title "에픽 없는 일" --body-file "$F" --assignee none --epic none --from abc12345
+  [ "$(head -1 "$S/created.md")" = "에픽: 없음" ] && ok "new --epic none — 본문 맨 위 「에픽: 없음」" || bad "첫 줄이 다름" "$(head -2 "$S/created.md")"
+  # 줄 채우기 실패 — 이슈 · 브랜치는 남고 다시 할 명령 · 종료 2
+  rm -f "$S/created.md"; git -C "$X/work" worktree remove --force "$X/wt/99" 2>/dev/null; git -C "$X/work" branch -q -D issue/99-t2 2>/dev/null; git -C "$X/work" push -q origin --delete issue/99-t2 2>/dev/null
+  git -C "$X/work" fetch -q --prune origin 2>/dev/null
+  out="$(STUB_FAIL_EDIT=10 sn t3 --title "둘째 일" --body-file "$F" --assignee none --epic 10 --epic-row 2 --from abc12345 2>&1)"; rc=$?
+  if [ "$rc" = 2 ] && grep -qF "다시 할 명령" <<< "$out" && grep -qF "bash scripts/epic.sh link 10 99 --row 2 --yes" <<< "$out" && [ -d "$X/wt/99" ] && git -C "$X/work" rev-parse --verify -q origin/issue/99-t3 >/dev/null 2>&1 || git -C "$X/work" ls-remote --exit-code origin issue/99-t3 >/dev/null 2>&1; then ok "new — 에픽 줄 채우기가 실패해도 이슈 · 브랜치는 남고 다시 할 명령 · 종료 2"; else bad "실패 처리가 다름 (종료 $rc)" "$out"; fi
+  # --from-issue — 그 이슈의 에픽을 물려받고 「남은 일」에 줄을 더함
+  printf '에픽: #10\n\n## 목적\n\n원래 일.\n' > "$S/body-12.md"; printf '## 목적\n\n옛 이슈.\n' > "$S/body-13.md"; printf '에픽: 없음\n\n## 목적\n\n에픽 없는 일.\n' > "$S/body-14.md"
+  sed -i 's/^\(| 첫째 일 | 이유 하나 | 시작 전 | \)#99 |$/\1— |/' "$S/body-10.md"
+  rm -f "$S/created.md"; git -C "$X/work" worktree remove --force "$X/wt/99" 2>/dev/null; git -C "$X/work" branch -q -D issue/99-t3 2>/dev/null; git -C "$X/work" push -q origin --delete issue/99-t3 2>/dev/null
+  check "new --from-issue — 그 이슈의 에픽을 물려받고 줄을 더함" 0 "에픽 #10 에 이슈 #99 을 묶음" "" -- sn t4 --title "딸린 일" --body-file "$F" --assignee none --from-issue 12 --from abc12345
+  [ "$(head -1 "$S/created.md")" = "에픽: #10" ] && grep -q '^| 딸린 일 | #12 에서 나온 일 | 시작 전 | #99 |$' "$S/body-10.md" && ok "new --from-issue — 본문 맨 위 「에픽: #10」 · 「남은 일」 끝에 새 줄" || bad "본문 · 줄이 다름" "$(head -2 "$S/created.md"; sed -n '/## 남은 일/,/## 끝난/p' "$S/body-10.md")"
+  rm -f "$S/created.md"; git -C "$X/work" worktree remove --force "$X/wt/99" 2>/dev/null; git -C "$X/work" branch -q -D issue/99-t4 2>/dev/null; git -C "$X/work" push -q origin --delete issue/99-t4 2>/dev/null
+  check "new --from-issue — 그 이슈가 「에픽: 없음」이면 에픽 없이 만듦" 0 "에픽 없음" "" -- sn t5 --title "딸린 일 둘" --body-file "$F" --assignee none --from-issue 14 --from abc12345
+  [ "$(head -1 "$S/created.md")" = "에픽: 없음" ] && ok "new --from-issue — 「에픽: 없음」을 물려받음" || bad "첫 줄이 다름" "$(head -2 "$S/created.md")"
+  rm -f "$S/created.md"; git -C "$X/work" worktree remove --force "$X/wt/99" 2>/dev/null; git -C "$X/work" branch -q -D issue/99-t5 2>/dev/null; git -C "$X/work" push -q origin --delete issue/99-t5 2>/dev/null
+  check "new --from-issue — 「에픽:」 줄이 없는 이슈면 목록을 보이고 멈춤(종료 4)" 4 "물려받을 에픽을 알 수 없습니다" "" -- sn t6 --title "일" --body-file "$F" --assignee none --from-issue 13 --from abc12345
+  [ ! -f "$S/created.md" ] && ok "new --from-issue — 멈췄을 때 이슈를 만들지 않음" || bad "이슈를 만들었음"
+  check "new --from-issue — --epic 과 함께 쓰면 거절(종료 2)" 2 "함께 쓰지 않습니다" "" -- sn t6 --title "일" --body-file "$F" --assignee none --from-issue 12 --epic 10 --from abc12345
+  check "open — --from-issue 는 new 에만(종료 2)" 2 "new 에만" "" -- bash -c 'cd "$1" && PATH="$2:$PATH" GH_LIB_TEST=1 bash scripts/start.sh 5 x --from-issue 12' _ "$X/work" "$S"
+  # gh_sub_link — 이미 하위로 연결됨(422 중복)도 연결된 것으로 본다
+  local G="$W/sublink-stub"; mkdir -p "$G"
+  cat > "$G/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *"--jq .id"*) echo 555; exit 0 ;;
+  *"-X POST"*) case "${STUB_SUB:-}" in
+      dup) echo 'gh: Issue may not contain duplicate sub-issues and Sub issue may not have duplicate parents (HTTP 422)' >&2; exit 1 ;;
+      other) echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1 ;;
+      *) echo '{}'; exit 0 ;; esac ;;
+esac
+exit 0
+STUB
+  chmod +x "$G/gh"
+  check "gh_sub_link — 422 중복 하위 응답은 이미 연결(성공)" 0 "" "" -- bash -c 'PATH="$1:$PATH" GH_LIB_TEST=1 STUB_SUB=dup; export STUB_SUB; . "$2/gh-lib.sh" >/dev/null 2>&1; gh_sub_link t/s 10 99' _ "$G" "$HERE"
+  check "gh_sub_link — 다른 422 는 연결 못 함(1)" 1 "" "" -- bash -c 'PATH="$1:$PATH" GH_LIB_TEST=1 STUB_SUB=other; export STUB_SUB; . "$2/gh-lib.sh" >/dev/null 2>&1; gh_sub_link t/s 10 99' _ "$G" "$HERE"
+  check "gh_sub_link — 새로 연결하면 성공" 0 "" "" -- bash -c 'PATH="$1:$PATH" GH_LIB_TEST=1 STUB_SUB=ok; export STUB_SUB; . "$2/gh-lib.sh" >/dev/null 2>&1; gh_sub_link t/s 10 99' _ "$G" "$HERE"
+}
+
+bundle_epic() { t_epic; t_epic_ops; t_epic_start; t_start_new; }
