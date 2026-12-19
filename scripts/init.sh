@@ -167,7 +167,7 @@ cmd_project() {
   # ---- 진척 보드 ----
   say "[진척 보드]"
   local dec; dec="$(bash "$HERE/pc-check.sh" --decide BOARD 2>/dev/null)"
-  local PID="" PNUM="" PURL="" POWN="" POWNT="" REPOID="" OWNID="" ROWN="" ROWNT="" nb=0 ids=() nums=() urls=() owns=() ownts=() bscope=1 PLANBOARD=0
+  local PID="" PNUM="" PURL="" POWN="" POWNT="" REPOID="" OWNID="" ROWN="" ROWNT="" nb=0 ids=() nums=() urls=() owns=() ownts=() bscope=1 PLANBOARD=0 NEWBOARD=0
   if [ "$dec" = "안 씀" ]; then
     say "  건너뜀: 보드는 「안 씀」으로 정해져 있음(local.env USE_BOARD 또는 init.list)"
   else
@@ -185,7 +185,7 @@ cmd_project() {
         if [ "$YES" = 0 ]; then NEW=$((NEW + 1)); PLANBOARD=1; POWN="$ROWN"; POWNT="$ROWNT"; say "  만들 것: 보드 「진척 보드」(레포에 연결)"
         elif "$GH" api graphql -f o="$OWNID" -f t="진척 보드" -f r="$REPOID" -f query='mutation($o:ID!,$t:String!,$r:ID!){createProjectV2(input:{ownerId:$o,title:$t,repositoryId:$r}){projectV2{id number url}}}' \
             --jq '.data.createProjectV2.projectV2 | [.id, (.number | tostring), .url] | @tsv' >"$TMP/out" 2>"$TMP/err"; then
-          IFS=$'\t' read -r PID PNUM PURL < <(tr -d '\r' < "$TMP/out"); POWN="$ROWN"; POWNT="$ROWNT"; MADE=$((MADE + 1)); say "  만듦: 보드 「진척 보드」(레포에 연결) $PURL"
+          IFS=$'\t' read -r PID PNUM PURL < <(tr -d '\r' < "$TMP/out"); POWN="$ROWN"; POWNT="$ROWNT"; NEWBOARD=1; MADE=$((MADE + 1)); say "  만듦: 보드 「진척 보드」(레포에 연결) $PURL"
         else failed "보드 만들기 — $(errline "$TMP/err")"; fi
       fi
     elif grep -qiE 'scope|INSUFFICIENT|FORBIDDEN|403|resource not accessible|permission' "$TMP/err"; then
@@ -196,8 +196,8 @@ cmd_project() {
     # 칸 · 보기 — 보드가 아직 없을 때(미리보기)는 모두 없는 것으로 본다
     : > "$TMP/pf"
     if [ -n "$PID" ]; then
-      if "$GH" api graphql -f id="$PID" -f query='query($id:ID!){node(id:$id){... on ProjectV2{fields(first:60){nodes{... on ProjectV2FieldCommon{name dataType}}} views(first:50){nodes{name layout filter}}}}}' \
-          --jq '.data.node | (.fields.nodes[] | "F\t\(.name)\t\(.dataType)"), (.views.nodes[] | "V\t\(.name)\t\(.layout)\t\(.filter // "")")' >"$TMP/pf" 2>"$TMP/err"; then tr -d '\r' < "$TMP/pf" > "$TMP/pf.t"; mv "$TMP/pf.t" "$TMP/pf"
+      if "$GH" api graphql -f id="$PID" -f query='query($id:ID!){node(id:$id){... on ProjectV2{fields(first:60){nodes{... on ProjectV2FieldCommon{name dataType}}} views(first:50){nodes{id name layout filter}}}}}' \
+          --jq '.data.node | (.fields.nodes[] | "F\t\(.name)\t\(.dataType)"), (.views.nodes[] | "V\t\(.name)\t\(.layout)\t\(.filter // "")\t\(.id)")' >"$TMP/pf" 2>"$TMP/err"; then tr -d '\r' < "$TMP/pf" > "$TMP/pf.t"; mv "$TMP/pf.t" "$TMP/pf"
       else failed "보드 칸 · 보기를 읽지 못함 — $(errline "$TMP/err")"; PID=""; fi
     fi
     if [ -n "$PID" ] || [ "$YES" = 0 ]; then
@@ -222,6 +222,13 @@ cmd_project() {
           if [ "$lcur" = "$lay" ] && [ "$fcur" = "$vf" ]; then have "보기 $n"; else differ "보기 $n (모양 $lcur · 필터 「$fcur」 ↔ 목록 $lay · 「$vf」)"; fi
         fi
       done < <(lst view)
+      # 방금 새로 만든 보드의 기본 보기 「View 1」 — GitHub 가 자동으로 만든 것이라 지운다(있던 보드 · 다른 이름의 보기는 손대지 않음)
+      if [ "$NEWBOARD" = 1 ] && [ "$YES" = 1 ] && ! lst view | cut -f1 | grep -qxF "View 1"; then
+        local dv; dv="$(awk -F'\t' '$1 == "V" && $2 == "View 1" { print $5; exit }' "$TMP/pf")"
+        if [ -z "$dv" ]; then :
+        elif "$GH" api graphql -f v="$dv" -f query='mutation($v:ID!){deleteProjectV2View(input:{viewId:$v}){projectV2View{id}}}' >"$TMP/out" 2>"$TMP/err"; then say "  지움: 새 보드의 기본 보기 「View 1」"
+        else say "  화면에서 지우기: 새 보드의 기본 보기 「View 1」을 지우지 못함($(errline "$TMP/err")) — 보드 화면에서 직접 지우세요"; fi
+      fi
     fi
     [ "$POWNT" != User ] || say "  참고: 보드 소유가 개인 계정($POWN) — 팀원은 보지 못할 수 있음"
   fi
