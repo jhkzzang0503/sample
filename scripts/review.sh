@@ -166,7 +166,7 @@ recheck() {
     ckey="$(printf '%s\n' "$iss" "$ib" "$bsha" "$mbase" "$(git rev-parse --verify --quiet "$mbase")" "$hr" "$sha" \
       "$([ "${#tmpa[@]}" = 0 ] || git rev-parse --verify --quiet origin/qa)" | git hash-object --stdin 2>/dev/null)" || ckey=""
     if [ -n "$ckey" ] && [ -s "$REVIEW_CHECK_CACHE/$ckey" ]; then
-      cat "$REVIEW_CHECK_CACHE/$ckey"; cached=1
+      sed "s/재확인 (PR #[0-9]*)/재확인 (PR #$n)/" "$REVIEW_CHECK_CACHE/$ckey"; cached=1   # 앞 PR 번호가 아니라 지금 PR 번호로 (#790)
     fi
   fi
   if [ "$cached" != 1 ]; then
@@ -514,7 +514,8 @@ if [ "$CMD" = brief ]; then
            [ "${#s}" -le "$2" ] && printf '%s' "$s" || printf '%s…' "${s:0:$2}"; }
   wrapc() {  # wrapc <너비> <텍스트> — 카드용 줄바꿈 (이어지는 줄은 10칸 들여쓰기)
     local w="$1" t; t="$(printf '%s' "$2" | tr '\n\t' '  ' | sed 's/  */ /g; s/^ //; s/ $//')"; local out="" line=""
-    for word in $t; do
+    local -a ws; read -ra ws <<<"$t"   # 글을 낱말로 나눔 — 따옴표 없는 $t 는 docs/** 같은 글을 파일 목록으로 풀어 버린다 (#790)
+    for word in "${ws[@]}"; do
       if [ -z "$line" ]; then line="$word"; elif [ $(( ${#line} + 1 + ${#word} )) -le "$w" ]; then line="$line $word"
       else out="$out${out:+$'\n'          }$line"; line="$word"; fi
     done
@@ -528,7 +529,8 @@ if [ "$CMD" = brief ]; then
   cell_v() { local __e="${2//[$'\n\t']/ }" __bar='\|'; __e="${__e//|/$__bar}"; printf -v "$1" '%s' "$__e"; }
   cut1_v() { local __c; sq_v __c "$2"; if [ "${#__c}" -le "$3" ]; then printf -v "$1" '%s' "$__c"; else printf -v "$1" '%s…' "${__c:0:$3}"; fi; }
   wrapc_v() { local __w="$2" __t __o="" __l=""; sq_v __t "$3"
-    for word in $__t; do
+    local -a __ws; read -ra __ws <<<"$__t"   # 글을 낱말로 나눔 — 따옴표 없는 $__t 는 docs/** 같은 글을 파일 목록으로 풀어 버린다 (#790)
+    for word in "${__ws[@]}"; do
       if [ -z "$__l" ]; then __l="$word"; elif [ $(( ${#__l} + 1 + ${#word} )) -le "$__w" ]; then __l="$__l $word"
       else __o="$__o${__o:+$'\n'          }$__l"; __l="$word"; fi
     done

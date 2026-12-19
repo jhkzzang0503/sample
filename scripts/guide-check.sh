@@ -80,7 +80,7 @@ show_size() {
   size_data "$1" | awk -F'\t' '
     $1 == "S" { t = "이슈 세션 기본 (AGENTS · 공통 · issue-work · issue-session)" }
     $1 == "C" { t = "코드를 고칠 때 더 읽음 (secure-coding)" }
-    $1 == "O" { t = "원래 세션 기본 (AGENTS · 공통 · origin-session · release · issue-admin)" }
+    $1 == "O" { t = "원래 세션 기본 (AGENTS · 공통 · origin-session · issue-admin)" }
     $1 == "A" { t = "전체 (AGENTS · 공통 · docs/guide)" }
     $1 ~ /^[SCOA]$/ { s = s sprintf("  %7.1fKB  400자 초과 %3d줄  %s\n", $2 / 1000, $4, t); next }
     { printf "  %7.1fKB  400자 초과 %3d줄  %s (%d줄)\n", $2 / 1000, $4, $1, $3 }
