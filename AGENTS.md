@@ -65,7 +65,7 @@ AI 도구가 이 레포에서 작업을 시작할 때 읽는 안내다. 어떤 A
 | 할 일 | 명령 (`bash scripts/…`) | 지침 |
 |---|---|---|
 | 이슈 등록 · 조회 · 담당자 · 배포 마일스톤 | 등록하고 시작 `start.sh new` · `issues.sh list` · `show` · `assign` · `milestone` | 3.1 · 3.11 ~ 3.13 |
-| 에픽 만들기 · 묶기 · 모으기 | `epic.sh new` · `list` · `show` · `link` · `add` · `gather` | 3.1-6 |
+| 에픽 만들기 · 묶기 · 모으기 | `epic.sh new` · `list` · `show` · `link` · `add` · `gather` · `done` · `move` · `check` · `close` | 3.1-6 |
 | 완료 처리 (릴리스 담당만) | `issues.sh milestone close` · AI 도구 변경은 `issues.sh tool-done` | 3.14 |
 | 작업 시작 · 이어서 열기 · 단계 지시 (원래 세션) | `start.sh` · `start.sh open` · `start.sh next` | 3.16-1 · 3 |
 | PR — dev 는 머지까지 · qa · prod 는 올리기만 | `pr.sh <이슈 브랜치> <번호> dev --merge` · `qa` · `prod` · AI 도구 변경은 `qa+prod` | 3.3 · 3.4 · 3.7 |
