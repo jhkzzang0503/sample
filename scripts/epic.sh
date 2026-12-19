@@ -302,7 +302,7 @@ epic_edit() {
 # 표의 머리 줄 (절의 첫 표)
 table_header() { sec "$1" "$2" | awk '/^\|/ { print; exit }'; }
 ncols() { printf '%s' "$1" | awk -F'|' '{ print NF - 2 }'; }
-today() { TZ=Asia/Seoul date +%F; }
+today() { kst_date +%F; }
 opday() { printf '%s' "${ON:-$(today)}"; }   # 「운영 반영」 칸에 쓸 날짜 (--on)
 edit_issue() { gh_ issue edit "$1" --body-file "$2" >/dev/null || return 1; }
 

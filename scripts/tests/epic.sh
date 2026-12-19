@@ -325,7 +325,7 @@ B
 }
 t_epic_ops() {
   echo "[epic] #725 — done · move · check · close · link 고침"
-  local E="$HERE/epic.sh" S="$W/epic2-stub" R="$W/epic2-repo" out rc d; d="$(TZ=Asia/Seoul date +%F)"
+  local E="$HERE/epic.sh" S="$W/epic2-stub" R="$W/epic2-repo" out rc d; d="$(TZ=KST-9 date +%F)"
   mkepic2 "$S"
   mkdir -p "$R" && git -C "$R" init -q && git -C "$R" remote add origin https://github.com/test/sample.git
   op_run() { ( cd "$R" && PATH="$S:$PATH" GH_LIB_TEST=1 bash "$E" "$@" ); }
