@@ -610,7 +610,7 @@ STUB
     echo ok > "$d/mode";      check "보드 — 정상이면 Status 칸을 옮김" 0 "보드: #7 → Done" "" -- mv_
     grep -q 'opt=OPT1' "$d/log" && ok "보드 — 고른 칸(OPT1)으로 변경 호출" || bad "보드 — 변경 호출에 칸 id 가 없음" "$(cat "$d/log" 2>/dev/null)"
     # 날짜 칸 (#809) — gh_board_date: 막지 않음 · 시작일은 값이 있으면 그대로 · 종료일은 늘 오늘
-    dt_() { bash -c ". scripts/gh-lib.sh; gh_board_date 7 $1 $2"; }
+    dt_() { bash -c ". scripts/gh-lib.sh; gh_board_date 7 $1 ${2:-}"; }
     : > "$d/log"
     echo noscope > "$d/mode"; check "보드 날짜 — 권한 없으면 막지 않고 「건너뜀(권한 없음)」(종료 0)" 0 "보드 날짜 건너뜀(권한 없음)" "" -- dt_ 시작일
     echo none > "$d/mode";    check "보드 날짜 — 보드에 없으면 「보드에 없음」(종료 0)" 0 "보드에 없음 — 건너뜀" "" -- dt_ 시작일
