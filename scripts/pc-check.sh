@@ -6,6 +6,8 @@
 #   도구 설정 파일 자리는 레포에 박지 않는다 — <작업 폴더 자리>/local.env 의 HOOK_CONFIG_FILE · DENY_CONFIG_FILE(경로) 로 받고, 키 · 파일이 없으면 「참고: 확인 못 함」(빠진 것으로 세지 않음).
 #   빠진 것이 없으면 「빠진 것 없음」 한 줄. WSL 점검 저장 파일이 없으면 wsl-run.sh 가 한 번 점검해 저장한다.
 #   권한 묶음(#728) — 묶음마다 「정한 것(씀 · 안 씀 · 미정) · 사실(있음 · 없음 · 확인 못 함) · 켜는 법」 한 장. 정한 것은 local.env 의 USE_RELEASE · USE_BOARD · USE_WIKI · USE_TOOLS(0 안 씀 · 1 씀 · 없음 미정) — 사실은 적지 않고 볼 때마다 읽는다.
+#   정한 것의 판정 순서(#815): local.env 의 USE_* > init.list 의 use 줄(board · wiki) > 미정. 미정이 있으면 출력 맨 끝에 「정할 것: RELEASE BOARD …」 한 줄(init.sh pc 가 읽음).
+#   bash scripts/pc-check.sh --decide <RELEASE|BOARD|WIKI|TOOLS>   그 묶음의 정한 것(씀 · 안 씀 · 미정) 한 낱말만 출력(init.sh project 가 씀)
 #   「안 씀」은 빠진 것으로 세지 않고, 「씀」인데 없으면 빠진 것 · 「미정」인데 없으면 「참고」. 보드는 로그인 상태 출력에서 범위 이름 project 만 본다(토큰 줄은 출력하지 않음).
 # 종료 코드: 0 빠진 것 없음(「참고」만 있어도) · 1 빠진 것 있음 · 2 실행 오류
 set -uo pipefail
@@ -13,9 +15,11 @@ set -uo pipefail
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요" >&2; exit 2
 fi
+DECIDE=""
 case "${1:-}" in
   "") ;;
-  -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  --decide) case "${2:-}" in RELEASE|BOARD|WIKI|TOOLS) DECIDE="$2" ;; *) echo "ERROR: --decide <RELEASE|BOARD|WIKI|TOOLS>" >&2; exit 2 ;; esac ;;
   *) echo "ERROR: 알 수 없는 인자: $1 (-h)" >&2; exit 2 ;;
 esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -23,6 +27,32 @@ COMMON="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ||
 MAIN="$(cd "$(dirname "$COMMON")" && pwd)"
 MISS=0
 miss() { MISS=1; echo "없음: $1"; }
+
+# 작업 폴더 자리 · local.env · 권한 묶음의 정한 것 — 점검보다 먼저 정한다(--decide · 끝의 「정할 것」도 씀)
+BASE_ERR=0; BASE="$(. "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_wt_base "$MAIN" 2>&1)" || BASE_ERR=1
+WTB=""; [ "$BASE_ERR" = 0 ] && [ -n "$BASE" ] && WTB="$BASE"
+cfg_file() {   # cfg_file <KEY> — local.env 의 값(경로)을 출력. 없으면 실패
+  local le="${WTB:-}/local.env" line v
+  [ -n "${WTB:-}" ] && [ -f "$le" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in "$1="*) v="${line#*=}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; v="${v#\"}"; v="${v%\"}"; v="${v#\'}"; v="${v%\'}"; [ -n "$v" ] && { printf '%s\n' "${v//\\//}"; return 0; } ;; esac
+  done < "$le"
+  return 1
+}
+cfg_has() { grep -Ei -- "$2" "$1" 2>/dev/null | grep -Eqi -- "$3"; }   # cfg_has <파일> <줄 패턴> <같은 줄의 둘째 패턴>
+# 권한 묶음의 정한 것(#728 · #815) — 판정 순서: local.env 의 USE_<묶음> > init.list 의 use 줄(board · wiki 만) > 미정. 0 안 씀 · 1 씀 · 그 밖 · 없음 미정 (사람 결정만 · 사실은 적지 않음)
+list_use() {   # list_use <묶음> — init.list 의 「use :: board|wiki :: 0|1」 값. 없으면 빈 글
+  case "$1" in BOARD|WIKI) ;; *) return 0 ;; esac
+  [ -f "$HERE/init.list" ] || return 0
+  awk -F' :: ' -v n="$(printf '%s' "$1" | tr 'A-Z' 'a-z')" '{ sub(/\r$/, "") } $1 == "use" { k = $2; v = $3; gsub(/^[ \t]+|[ \t]+$/, "", k); gsub(/^[ \t]+|[ \t]+$/, "", v); if (k == n) { print v; exit } }' "$HERE/init.list"
+}
+decide() {
+  local v; v="$(cfg_file "USE_$1" 2>/dev/null)"
+  [ -n "$v" ] || v="$(list_use "$1")"
+  case "$v" in 0) echo "안 씀" ;; 1) echo "씀" ;; *) echo "미정" ;; esac
+}
+if [ -n "${DECIDE:-}" ]; then decide "$DECIDE"; exit 0; fi
 
 # gh
 if ! command -v gh >/dev/null 2>&1 && [ ! -x "/c/Program Files/GitHub CLI/gh.exe" ]; then
@@ -40,7 +70,7 @@ done
 ( . "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_prepush_installed "$MAIN" ) || miss "push 막기(pre-push) 훅 — 설치: bash scripts/install-hooks.sh"
 
 # 작업 폴더 자리 — 아직 없는 것은 정상(start.sh 가 만듦) · 정할 수 없거나 잘못 가리키는 것만
-if BASE="$(. "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_wt_base "$MAIN" 2>&1)"; then
+if [ "$BASE_ERR" = 0 ]; then
   if IFS=$'\t' read -r d other mine < <(. "$HERE/gh-lib.sh" >/dev/null 2>&1; gh_wt_foreign "$BASE" "$MAIN"); then
     miss "작업 폴더 자리 — $BASE 에 다른 레포의 작업 폴더가 있음($d). git config ax.worktreeDir <이 레포용 자리>"
   elif [ ! -d "$(dirname "$BASE")" ]; then
@@ -52,19 +82,6 @@ fi
 
 # 도구 설정 점검 (#680) — 명령 직전 훅 연결 · 금지 설정. 설정 파일 자리는 PC 의 <작업 폴더 자리>/local.env 키(경로)로 받는다.
 # 파일 안의 글자만 본다(도구 문법은 모름) · 키 · 파일이 없으면 「참고」(빠진 것으로 세지 않음) · 알리기만 한다.
-cfg_file() {   # cfg_file <KEY> — local.env 의 값(경로)을 출력. 없으면 실패
-  local le="${WTB:-}/local.env" line v
-  [ -n "${WTB:-}" ] && [ -f "$le" ] || return 1
-  while IFS= read -r line || [ -n "$line" ]; do
-    line="${line%$'\r'}"
-    case "$line" in "$1="*) v="${line#*=}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; v="${v#\"}"; v="${v%\"}"; v="${v#\'}"; v="${v%\'}"; [ -n "$v" ] && { printf '%s\n' "${v//\\//}"; return 0; } ;; esac
-  done < "$le"
-  return 1
-}
-cfg_has() { grep -Ei -- "$2" "$1" 2>/dev/null | grep -Eqi -- "$3"; }   # cfg_has <파일> <줄 패턴> <같은 줄의 둘째 패턴>
-WTB=""; [ -n "${BASE:-}" ] && [ "${BASE#ERROR}" = "$BASE" ] && WTB="$BASE"
-# 권한 묶음의 정한 것(#728) — local.env 의 USE_<묶음>: 0 안 씀 · 1 씀 · 그 밖 · 없음 미정 (사람 결정만 · 사실은 적지 않음)
-decide() { case "$(cfg_file "USE_$1" 2>/dev/null)" in 0) echo "안 씀" ;; 1) echo "씀" ;; *) echo "미정" ;; esac; }
 D_TOOLS="$(decide TOOLS)"; T_MISS=0; T_UNK=0
 tmiss() { [ "$D_TOOLS" = "안 씀" ] && return 0; T_MISS=1; miss "$1"; }
 tnote() { [ "$D_TOOLS" = "안 씀" ] && return 0; T_UNK=1; echo "$1"; }
@@ -135,4 +152,6 @@ if [ "${NO_WSL:-0}" != 1 ] && . "$HERE/wsl-run.sh" && _wsl_platform && [ -z "$(_
 fi
 
 [ "$MISS" = 0 ] && echo "빠진 것 없음"
+UNDEC=""; for n in RELEASE BOARD WIKI TOOLS; do [ "$(decide "$n")" = "미정" ] && UNDEC="$UNDEC $n"; done
+[ -z "$UNDEC" ] || echo "정할 것:$UNDEC"
 exit "$MISS"

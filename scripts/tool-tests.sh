@@ -59,7 +59,8 @@ bundles_for() {
     thread.sh) echo "thread" ;;
     tool-tests.sh|test-change.sh) echo "brief" ;;
     wsl-run.sh) echo "runner" ;;
-    pc-check.sh) echo "pccheck" ;;
+    pc-check.sh) echo "pccheck init" ;;
+    init.sh|init.list) echo "init" ;;
     guide-check.sh) echo "guide" ;;
     test-scripts.sh|tests/common.sh) echo "$ALL" ;;
     tests/*.sh) local t="${1#tests/}"; echo "${t%.sh}" ;;   # 묶음 파일 → 그 묶음

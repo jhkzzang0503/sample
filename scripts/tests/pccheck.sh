@@ -64,6 +64,18 @@ t_pccheck() {
   grep -qF "FAKESECRET" <<< "$OUT" && bad "(경계) 토큰 줄이 출력에 섞임" "$OUT" || ok "(경계) 범위 줄이 없어도 토큰 줄은 출력 안 함"
   printf 'USE_TOOLS=0\n' > "$LE"; printf 'hooks: run scripts/other.sh\n' > "$HK"; printf 'HOOK_CONFIG_FILE=%s\nDENY_CONFIG_FILE=%s\nUSE_TOOLS=0\n' "$HK" "$DN" > "$LE"
   check "(정상) 도구 연결 「안 씀」은 훅 · 금지 설정이 없어도 세지 않음" 0 "도구 연결 — 정한 것 안 씀" "없음:" -- run
+  # 정한 것의 판정 순서 (#815) — local.env 의 USE_* > init.list 의 use 줄(board · wiki) > 미정
+  : > "$LE"; printf 'MAINTAIN\n' > "$d/role"; printf 'true\n' > "$d/wiki"
+  printf '# 묶음 결정\nuse :: wiki :: 0\nuse :: board :: 1\n' > "$R/scripts/init.list"
+  check "(정상) init.list 의 use 줄 — local.env 에 줄이 없어도 위키 「안 씀」" 0 "위키 — 정한 것 안 씀" "" -- run
+  grep -qF "보드 — 정한 것 씀" <<< "$OUT" && ok "(정상) init.list 의 board 1 → 보드 「씀」" || bad "(정상) 보드 씀 아님" "$OUT"
+  printf 'USE_WIKI=1\n' > "$LE"
+  check "(정상) local.env 의 USE_WIKI=1 이 init.list 의 0 을 이김" 0 "위키 — 정한 것 씀" "정한 것 안 씀" -- run
+  rm -f "$R/scripts/init.list"; : > "$LE"
+  check "(정상) use 줄이 없으면(init.list 없음) 지금과 같이 「미정」 · 맨 끝에 「정할 것:」 한 줄" 0 "위키 — 정한 것 미정" "" -- run
+  [ "$(tail -1 <<< "$OUT")" = "정할 것: RELEASE BOARD WIKI TOOLS" ] && ok "(정상) 끝 줄 = 정할 것 넷" || bad "(정상) 끝 줄 이상" "$OUT"
+  printf 'USE_RELEASE=1\nUSE_BOARD=0\nUSE_WIKI=0\nUSE_TOOLS=0\n' > "$LE"
+  check "(정상) 모두 정해졌으면 「정할 것」 줄이 없음" 0 "빠진 것 없음" "정할 것" -- run
 }
 
 bundle_pccheck() { t_pccheck; }
