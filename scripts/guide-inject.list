@@ -32,7 +32,7 @@ gh +release +(create|upload|delete) :: block :: all :: 릴리스는 따로 요�
 git +(-C +[^ ]+ +)?merge +.*origin/(dev|qa)\b :: block :: issue :: 이슈 브랜치에 dev · qa 를 머지하지 않는다 — 충돌은 bash scripts/conflict-merge.sh <번호> <dev|qa> :: docs/ai-work-guide.md 1장 2
 gh +issue +edit +.*--body :: block :: issue :: 이슈 본문은 고치지 않는다 — 원래 세션에 알린다(범위 변경은 issues.sh scope) :: docs/ai-work-guide.md 9장
 gh +issue +edit +.*--body :: note :: origin :: 본문 범위 변경은 bash scripts/issues.sh scope 로 한다(체크 표시만 바꾸는 것은 예외 — 체크는 issues.sh check) :: docs/ai-work-guide.md 9장
-gh +issue +close :: note :: origin :: 닫기는 완료 처리(issues.sh milestone close · tool-done)로 한다 — 되돌림 · 합치기는 예외 :: docs/guide/issue-admin.md 3.14
+gh +issue +close :: note :: origin :: 닫기는 완료 처리(issues.sh milestone close · tool-done)로 한다 — 되돌림 · 합치기 · 커밋 없는 관리용 이슈는 예외 · 에픽은 epic.sh close :: docs/guide/issue-admin.md 3.14
 gh +issue +list :: note :: all :: 이슈 조회는 손으로 치지 않고 bash scripts/issues.sh list 로 :: docs/guide/issue-admin.md 3.11
 scripts/issues\.sh +.*--yes :: note :: all :: --yes 는 같은 명령의 미리보기를 본 뒤에만 :: docs/guide/issue-admin.md 3.11
 git +(-C +[^ ]+ +)?(rebase|reset +--hard)|git +(-C +[^ ]+ +)?commit +.*--amend :: note :: all :: push 된 커밋이면 금지(히스토리 재작성) :: docs/ai-work-guide.md 1장 4
