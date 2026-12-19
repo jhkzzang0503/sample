@@ -312,6 +312,7 @@ STUBEOF
     [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 MERGE 44 " ] && ok "머지 순서 qa(43) → prod(44)" || bad "머지 순서가 다름" "$(cat "$STUB_LOG")"
     : > "$STUB_LOG"
     check "qa+prod 승인 — (#662) 같은 이슈 브랜치 · 같은 HEAD 면 혼입 · 보안 검사는 한 번만 · 실제 머지 두 단계는 결과를 재사용" 0 "앞에서 한 검사 결과 재사용" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
+    grep -q "재확인 (PR #44): 혼입 검사 통과.*재사용" <<< "$OUT" && ok "(#790) 재사용한 prod 단계 줄도 prod PR 번호(#44)로 나옴" || bad "(#790) 재사용한 prod 단계 줄에 prod PR 번호가 없음" "$OUT"
     [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 MERGE 44 " ] && ok "재사용해도 머지 순서 qa(43) → prod(44)" || bad "재사용 뒤 머지 순서가 다름" "$(cat "$STUB_LOG")"
     : > "$STUB_LOG"; mkdir -p "$W/tc/fake-cache"; printf '999999' > "$W/tc/fake-cache/owner"
     for _ in 1 2; do env REVIEW_CHECK_CACHE="$W/tc/fake-cache" STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa pr:43 --head "$shaD" --merge --dry-run > "$W/tc/fake-out" 2>&1; done
@@ -372,6 +373,9 @@ STUBEOF
     grep -qF "| ↳ 정한 것 | 없음 |" <<< "$OUT" && grep -qF "선택 창 전 (지침 3.10 의 1-1) · 대상 이슈: #62" <<< "$OUT" && ok "카드 — (#559) 「없음」 표시 · 원래 세션 확인 안내" || bad "(#559) 카드 두 칸 · 확인 안내 이상" "$OUT"
     out1="$(bash scripts/review.sh brief qa --dialog questions 2>/dev/null)"
     grep -qF "비어 있음" <<< "$out1" && ! grep -qF "원래 세션 확인" <<< "$out1" && ok "선택 창 — (#559) 두 칸은 보이고 확인 안내는 stdout 에 없음" || bad "(#559) 선택 창 출력 이상" "$out1"
+    { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; echo "decided=없음"; echo "removed=docs/** 와 scripts/*.sh 줄"; } > "$STUB_PRS"
+    out2="$(bash scripts/review.sh brief qa --dialog questions 2>/dev/null)"
+    grep -qF "지움·합침 docs/** 와 scripts/*.sh 줄" <<< "$out2" && ok "(#790) 지움 · 합침 칸의 docs/** 가 파일 목록으로 풀리지 않고 받은 글 그대로 나옴" || bad "(#790) 지움 · 합침 칸이 풀림" "$out2"
     { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "" scripts/x.sh; } > "$STUB_PRS"
     check "카드 — scripts/ 변경 + 시험 줄 없음 → 🔴 보류 · 이유" 0 "🔴 보류" "" -- bash scripts/review.sh brief
     { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "스크립트 시험: brief 통과 10 · 실패 2 · 새 실패 0 (기준 prod ea9a0c2)" scripts/x.sh; } > "$STUB_PRS"
