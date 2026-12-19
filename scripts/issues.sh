@@ -894,6 +894,7 @@ tool-done|finish)
     fi
     echo "  #$NUM 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod $PSHA)"
   fi
+  gh_board_move "$NUM" "Done" || true   # 보드 Status 칸 → Done (#642 · 막지 않음)
   epic_done_one "$NUM" "$(kst +%F)"
   echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
   skipped=0
@@ -1159,6 +1160,8 @@ milestone)
     if [ "$fail" != 0 ]; then echo "중간에 실패 — 마일스톤은 닫지 않음. 다시 실행하면 코멘트는 다시 남기지 않고 열려 있는 이슈만 닫음" >&2; exit 2; fi
     printf '{"state":"closed"}' | gh_ api -X PATCH "repos/$REPO/milestones/$mn" --input - >/dev/null || conn "이슈는 처리했지만 마일스톤을 닫지 못했습니다 ($mt)"
     echo "배포 완료 처리: $mt · $TAG · 이슈 $(grep -c . "$TMP/c-todo" || true)건 처리 · 마일스톤 닫음"
+    # 이슈마다 보드 Status 칸 → Done (#642 · 건너뛰어도 완료 처리는 그대로)
+    for n in $( { cut -d' ' -f1 "$TMP/c-todo"; sed -nE 's/^#([0-9]+) .*/\1/p' "$TMP/c-skip"; } | grep . | sort -un); do gh_board_move "$n" "Done" || true; done
     # 이슈마다 에픽 줄을 「끝난 일」로 (#726 · 「운영 반영」 칸 = 배포일) — 실패해도 완료 처리는 그대로
     for n in $( { cut -d' ' -f1 "$TMP/c-todo"; sed -nE 's/^#([0-9]+) .*/\1/p' "$TMP/c-skip"; } | grep . | sort -un); do epic_done_one "$n" "${md:-$(kst +%F)}"; done
     # 이슈마다 작업 폴더 · 브랜치 · 작업지시서 파일 정리 (#243) — 건너뛴 이슈가 있어도 완료 처리는 그대로 (종료 0)
