@@ -461,6 +461,6 @@ gh_sub_link() {
   local r="$1" e="$2" c="$3" id out
   id="$(gh_ api "repos/$r/issues/$c" --jq .id 2>/dev/null)" && [ -n "$id" ] || return 1
   out="$(gh_ api -X POST "repos/$r/issues/$e/sub_issues" -F "sub_issue_id=$id" 2>&1)" && return 0
-  case "$out" in *"already"*) return 0 ;; esac
+  case "$out" in *"already"*|*"duplicate sub-issues"*) return 0 ;; esac
   return 1
 }

@@ -559,6 +559,37 @@ B
   git -C "$X/work" fetch -q --prune origin 2>/dev/null
   out="$(STUB_FAIL_EDIT=10 sn t3 --title "둘째 일" --body-file "$F" --assignee none --epic 10 --epic-row 2 --from abc12345 2>&1)"; rc=$?
   if [ "$rc" = 2 ] && grep -qF "다시 할 명령" <<< "$out" && grep -qF "bash scripts/epic.sh link 10 99 --row 2 --yes" <<< "$out" && [ -d "$X/wt/99" ] && git -C "$X/work" rev-parse --verify -q origin/issue/99-t3 >/dev/null 2>&1 || git -C "$X/work" ls-remote --exit-code origin issue/99-t3 >/dev/null 2>&1; then ok "new — 에픽 줄 채우기가 실패해도 이슈 · 브랜치는 남고 다시 할 명령 · 종료 2"; else bad "실패 처리가 다름 (종료 $rc)" "$out"; fi
+  # --from-issue — 그 이슈의 에픽을 물려받고 「남은 일」에 줄을 더함
+  printf '에픽: #10\n\n## 목적\n\n원래 일.\n' > "$S/body-12.md"; printf '## 목적\n\n옛 이슈.\n' > "$S/body-13.md"; printf '에픽: 없음\n\n## 목적\n\n에픽 없는 일.\n' > "$S/body-14.md"
+  sed -i 's/^\(| 첫째 일 | 이유 하나 | 시작 전 | \)#99 |$/\1— |/' "$S/body-10.md"
+  rm -f "$S/created.md"; git -C "$X/work" worktree remove --force "$X/wt/99" 2>/dev/null; git -C "$X/work" branch -q -D issue/99-t3 2>/dev/null; git -C "$X/work" push -q origin --delete issue/99-t3 2>/dev/null
+  check "new --from-issue — 그 이슈의 에픽을 물려받고 줄을 더함" 0 "에픽 #10 에 이슈 #99 을 묶음" "" -- sn t4 --title "딸린 일" --body-file "$F" --assignee none --from-issue 12 --from abc12345
+  [ "$(head -1 "$S/created.md")" = "에픽: #10" ] && grep -q '^| 딸린 일 | #12 에서 나온 일 | 시작 전 | #99 |$' "$S/body-10.md" && ok "new --from-issue — 본문 맨 위 「에픽: #10」 · 「남은 일」 끝에 새 줄" || bad "본문 · 줄이 다름" "$(head -2 "$S/created.md"; sed -n '/## 남은 일/,/## 끝난/p' "$S/body-10.md")"
+  rm -f "$S/created.md"; git -C "$X/work" worktree remove --force "$X/wt/99" 2>/dev/null; git -C "$X/work" branch -q -D issue/99-t4 2>/dev/null; git -C "$X/work" push -q origin --delete issue/99-t4 2>/dev/null
+  check "new --from-issue — 그 이슈가 「에픽: 없음」이면 에픽 없이 만듦" 0 "에픽 없음" "" -- sn t5 --title "딸린 일 둘" --body-file "$F" --assignee none --from-issue 14 --from abc12345
+  [ "$(head -1 "$S/created.md")" = "에픽: 없음" ] && ok "new --from-issue — 「에픽: 없음」을 물려받음" || bad "첫 줄이 다름" "$(head -2 "$S/created.md")"
+  rm -f "$S/created.md"; git -C "$X/work" worktree remove --force "$X/wt/99" 2>/dev/null; git -C "$X/work" branch -q -D issue/99-t5 2>/dev/null; git -C "$X/work" push -q origin --delete issue/99-t5 2>/dev/null
+  check "new --from-issue — 「에픽:」 줄이 없는 이슈면 목록을 보이고 멈춤(종료 4)" 4 "물려받을 에픽을 알 수 없습니다" "" -- sn t6 --title "일" --body-file "$F" --assignee none --from-issue 13 --from abc12345
+  [ ! -f "$S/created.md" ] && ok "new --from-issue — 멈췄을 때 이슈를 만들지 않음" || bad "이슈를 만들었음"
+  check "new --from-issue — --epic 과 함께 쓰면 거절(종료 2)" 2 "함께 쓰지 않습니다" "" -- sn t6 --title "일" --body-file "$F" --assignee none --from-issue 12 --epic 10 --from abc12345
+  check "open — --from-issue 는 new 에만(종료 2)" 2 "new 에만" "" -- bash -c 'cd "$1" && PATH="$2:$PATH" GH_LIB_TEST=1 bash scripts/start.sh 5 x --from-issue 12' _ "$X/work" "$S"
+  # gh_sub_link — 이미 하위로 연결됨(422 중복)도 연결된 것으로 본다
+  local G="$W/sublink-stub"; mkdir -p "$G"
+  cat > "$G/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *"--jq .id"*) echo 555; exit 0 ;;
+  *"-X POST"*) case "${STUB_SUB:-}" in
+      dup) echo 'gh: Issue may not contain duplicate sub-issues and Sub issue may not have duplicate parents (HTTP 422)' >&2; exit 1 ;;
+      other) echo 'gh: Validation Failed (HTTP 422)' >&2; exit 1 ;;
+      *) echo '{}'; exit 0 ;; esac ;;
+esac
+exit 0
+STUB
+  chmod +x "$G/gh"
+  check "gh_sub_link — 422 중복 하위 응답은 이미 연결(성공)" 0 "" "" -- bash -c 'PATH="$1:$PATH" GH_LIB_TEST=1 STUB_SUB=dup; export STUB_SUB; . "$2/gh-lib.sh" >/dev/null 2>&1; gh_sub_link t/s 10 99' _ "$G" "$HERE"
+  check "gh_sub_link — 다른 422 는 연결 못 함(1)" 1 "" "" -- bash -c 'PATH="$1:$PATH" GH_LIB_TEST=1 STUB_SUB=other; export STUB_SUB; . "$2/gh-lib.sh" >/dev/null 2>&1; gh_sub_link t/s 10 99' _ "$G" "$HERE"
+  check "gh_sub_link — 새로 연결하면 성공" 0 "" "" -- bash -c 'PATH="$1:$PATH" GH_LIB_TEST=1 STUB_SUB=ok; export STUB_SUB; . "$2/gh-lib.sh" >/dev/null 2>&1; gh_sub_link t/s 10 99' _ "$G" "$HERE"
 }
 
 bundle_epic() { t_epic; t_epic_ops; t_epic_start; t_start_new; }
