@@ -494,21 +494,23 @@ body_check() {
 # 이슈마다 「마지막으로 본 댓글」을 git 공용 폴더의 issue-seen/<번호> 에 둔다(본문 해시 기록과 같은 자리 · git 에 올라가지 않음).
 #   1째 줄: <댓글 id> <날짜>  (댓글이 없었으면 「- <그때 시각>」)      2째 줄(선택): <에픽 번호> <댓글 id> <날짜>
 # 알리기만 하고 막지 않는다 · 댓글 내용을 판정하지 않는다 · 고쳐 쓴 옛 댓글은 새 댓글이 아니라 잡지 못한다(한계).
-issue_seen_file() { printf '%s/issue-seen/%s' "$(git rev-parse --path-format=absolute --git-common-dir)" "$1"; }
-issue_seen_line() { local f; f="$(issue_seen_file "$1")"; if [ -f "$f" ]; then sed -n "${2}p" "$f" | tr -d '\r'; fi; return 0; }   # issue_seen_line <번호> <줄>
+issue_seen_file() { printf '%s/issue-seen/%s' "${SEEN_BASE:-$(git rev-parse --path-format=absolute --git-common-dir)}" "$1"; }   # SEEN_BASE = 미리 구해 둔 git 공용 폴더(여러 이슈를 읽을 때 git 을 매번 부르지 않게 · #868)
+issue_seen_line() { local f l i=0; f="$(issue_seen_file "$1")"; if [ -f "$f" ]; then while [ "$i" -lt "$2" ] && IFS= read -r l; do i=$((i+1)); done < "$f"; [ "$i" = "$2" ] && printf '%s' "${l//$'\r'/}"; fi; return 0; }   # issue_seen_line <번호> <줄>
 issue_seen_save() { local f; f="$(issue_seen_file "$1")"; mkdir -p "$(dirname "$f")" && { printf '%s\n' "$2"; [ -z "${3:-}" ] || printf '%s\n' "$3"; } > "$f"; }   # issue_seen_save <번호> <1째 줄> [<2째 줄>]
 # 스크립트가 남긴 댓글의 머리말 — 에픽 gather(#724) 와 새 댓글(#727)이 같은 목록을 쓴다. progress_comment = 진행 기록 · script_comment = 거기에 결정 · 범위 변경 · 댓글 확인.
 progress_comment() {
+  local f="${1%%$'\n'*}"   # 첫 줄(프로세스를 띄우지 않고 · #868)
   case "$1" in
     "작업 시작 — "*|"PR #"*|"검수 릴리스 "*|"prod 반영 완료"*|"운영 반영 완료"*|"마일스톤 변경:"*|"담당자 변경:"*) return 0 ;;
   esac
-  printf '%s' "$1" | head -1 | grep -qE '^#[0-9]+ → (dev|qa|prod) (머지|취소)' && return 0
-  printf '%s' "$1" | head -1 | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2} 완료 조건 체크' && return 0
+  [[ "$f" =~ ^#[0-9]+\ →\ (dev|qa|prod)\ (머지|취소) ]] && return 0
+  [[ "$f" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ 완료\ 조건\ 체크 ]] && return 0
   return 1
 }
 script_comment() {
+  local f="${1%%$'\n'*}"
   progress_comment "$1" && return 0
-  printf '%s' "$1" | head -1 | grep -qE '^(원래 세션 결정 \(|[0-9]{4}-[0-9]{2}-[0-9]{2} (범위 변경|댓글 확인))' && return 0
+  [[ "$f" =~ ^(원래\ 세션\ 결정\ \(|[0-9]{4}-[0-9]{2}-[0-9]{2}\ (범위\ 변경|댓글\ 확인)) ]] && return 0
   return 1
 }
 # 마지막 댓글 「id 날짜」 (없으면 빈 값)
@@ -543,6 +545,25 @@ comments_alert() {
   read -r sid sd <<<"$l"
   rows="$(comments_new "$raw" "$sid" "$sd")"; [ -n "$rows" ] || return 0
   comments_show "고치지 말고 원래 세션에 알릴 것 (이슈 #$n · 본문이 아니라 댓글 — 지침 3.16)" "$rows"
+}
+# comments_watch <번호> <댓글 줄들> <내 로그인> — 원래 세션용(#868): 기준 뒤의 사람 댓글을 「날짜 탭 작성자 탭 첫 줄」로. 기준은 옮기지 않는다(읽기만).
+#   댓글 줄 = 「id 탭 날짜 탭 작성자 탭 첫 줄(글자 그대로)」 — 여러 이슈를 한 번에 읽는 조회(issues.sh)가 만든다. 프로세스를 거의 띄우지 않는다(이슈가 많아도 느려지지 않게).
+#   기준 = issue-seen 과 마지막 「YYYY-MM-DD 댓글 확인」 댓글 중 늦은 것 · 내 댓글 · 스크립트 댓글은 뺌 · 기준 기록이 없는 이슈는 알리지 않음.
+comments_watch() {
+  local n="$1" rows="$2" me="$3" l sid="" sd="" id d lg first out="" byid=0 NL=$'\n' TAB=$'\t'
+  l="$(issue_seen_line "$n" 1)"; [ -n "$l" ] || return 0
+  read -r sid sd <<<"$l"
+  case "$sid" in ""|-) ;; *) case "$NL$rows" in *"$NL$sid$TAB"*) byid=1 ;; esac ;; esac
+  while IFS=$TAB read -r id d lg first; do
+    [ -n "$id" ] || continue
+    if [ "$byid" = 1 ]; then [ "$id" != "$sid" ] || { out=""; continue; }   # 기준 댓글까지는 본 것
+    else [[ "$d" > "$sd" ]] || continue; fi                                  # 기준 id 를 못 찾으면(지워짐) 날짜가 더 늦은 것
+    if [[ "$first" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ 댓글\ 확인 ]]; then out=""; continue; fi   # 「댓글 확인」 앞은 본 것
+    script_comment "$first" && continue
+    [ "$lg" != "$me" ] || continue
+    out="${out:+$out$NL}${d:0:10}$TAB$lg$TAB${first:0:120}"
+  done <<<"$rows"
+  [ -z "$out" ] || printf '%s\n' "$out"
 }
 # comments_next <번호> <raw> — start.sh next 용: 알릴 글을 전역 CMT_OUT 에 두고 기준을 옮긴다(원래 세션이 봤다). 그 이슈의 에픽에 달린 새 댓글도 같이.
 #   기준이 없으면(이 기능 전에 연 이슈) 「댓글 기준 없음 — 지금부터 봄」 으로 기록만 · 에픽 기준이 없으면 이슈 기준의 날짜 뒤 것만 · 조회가 실패하면 기준을 그대로 두고 「댓글 확인 못 함」.
