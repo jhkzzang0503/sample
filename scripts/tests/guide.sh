@@ -53,6 +53,13 @@ X
   check "아무도 안 쓰는 옵션 → 언급 없음"        0 "a.sh:9  --idle" "--good" -- run unused
   o="$OUT"
   if grep -qF "  lost" <<< "$o" && ! grep -qE -- '--need|  go$' <<< "$o"; then ok "안 쓰는 하위 명령은 나오고 쓰는 명령 · 스크립트가 요구하는 옵션은 안 나옴"; else bad "안 쓰는 하위 명령은 나오고 쓰는 명령 · 스크립트가 요구하는 옵션은 안 나옴" "$o"; fi
+  # 줄 끝 표지(#892) — git 옵션 설명 줄만 「스크립트 이름 없는 옵션」 판정을 면제 · 표지 없는 줄 · 스크립트 옵션은 그대로
+  printf '`git push` 에 `--gitopt-x` <!-- guide-check: git 옵션 설명 -->\n`git push` 에 `--gitopt-y`\n`a.sh go --nope-z` <!-- guide-check: git 옵션 설명 -->\n' > "$r/docs/guide/z.md"
+  check "표지 줄은 낱개 옵션 면제 · 표지 없는 줄 · 스크립트 옵션은 그대로 잡힘"  0 "z.md:2  어느 스크립트에도 없는 옵션 --gitopt-y" "" -- run cmd
+  o="$OUT"
+  if grep -qE -- 'z\.md:1 ' <<< "$o"; then bad "표지 줄 낱개 옵션은 안 나옴" "$o"; else ok "표지 줄 낱개 옵션은 안 나옴"; fi
+  if grep -qF "z.md:3  a.sh 에 없는 옵션 --nope-z" <<< "$o"; then ok "표지 줄이어도 스크립트 이름이 붙은 옵션은 나옴"; else bad "표지 줄이어도 스크립트 이름이 붙은 옵션은 나옴" "$o"; fi
+  rm -f "$r/docs/guide/z.md"
   # 시험 묶음 이름은 scripts/tests/ 의 파일에서 (#470)
   mkdir -p "$r/scripts/tests"; : > "$r/scripts/tests/common.sh"; : > "$r/scripts/tests/newone.sh"; echo 'true' > "$r/scripts/test-scripts.sh"
   printf '`test-scripts.sh newone` · `test-scripts.sh wrongone`\n' > "$r/docs/guide/y.md"

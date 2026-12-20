@@ -122,10 +122,10 @@ GitLab 은 아직 만들지 않는다 — origin 이 GitLab 주소면 `init.sh p
 | 번호 | 막을 명령 꼴 |
 |---|---|
 | A5 | `prod` · `qa` · `dev` 로 가는 `git push` (직접 push) |
-| A6 | force push — `git push` 에 `--force` · `--force-with-lease` · `-f` · `+<ref>` |
+| A6 | force push — `git push` 에 `--force` · `--force-with-lease` · `-f` · `+<ref>` <!-- guide-check: git 옵션 설명 --> |
 | A7 | 태그 삭제 · 이동 — `git tag -d` · `git tag -f` · `git push --delete <태그>` · `git push :refs/tags/<태그>` |
 
-`pc-check.sh` 는 위 `DENY_CONFIG_FILE` 파일에서 줄 안에 `push` + 보호 브랜치 이름(A5) · `push` + `force` · `-f`(A6) · `tag` + `-d` · `-f` · `--delete`(A7) 글자가 있는지만 본다(글자 검사라 모양이 다르면 놓칠 수 있다).
+`pc-check.sh` 는 위 `DENY_CONFIG_FILE` 파일에서 줄 안에 `push` + 보호 브랜치 이름(A5) · `push` + `force` · `-f`(A6) · `tag` + `-d` · `-f` · `--delete`(A7) 글자가 있는지만 본다(글자 검사라 모양이 다르면 놓칠 수 있다). <!-- guide-check: git 옵션 설명 -->
 
 ### 명령 직전 지침 절 보이기 (선택)
 
