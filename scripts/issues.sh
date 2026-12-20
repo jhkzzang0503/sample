@@ -23,6 +23,8 @@
 #   bash scripts/issues.sh status --stage <번호>          그 이슈의 단계 이름 하나만 출력(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) — epic.sh 가 씀
 #   bash scripts/issues.sh comments [<번호>…]              (#868) 내 진행 중 이슈(이 PC 에 작업 폴더 · 작업지시서가 있는 것)의 새 사람 댓글을 이슈별로 한 번에 — 읽기만 · 기준(issue-seen)은 옮기지 않음
 #        새 댓글 = issue-seen 기준과 마지막 「YYYY-MM-DD 댓글 확인」 댓글 중 늦은 것 뒤 · 내 댓글 · 도구 댓글 제외 · 기준 기록이 없는 이슈는 알리지 않음 · 조회 실패는 「확인 못 함」 한 줄 · 번호를 주면 그 이슈만. 상황판에도 [새 댓글] 구역
+#   bash scripts/issues.sh notice <태그> [<앞 태그>]      운영 안내문 · 검수 요청서 재료(읽기만 · #866) — 두 태그 사이 포함 이슈마다 제목 · 라벨 · 안내 대상 표시 · 완료 조건 체크 수 · 목적 · 확인 방법 · 영향 범위
+#        태그 하나면 같은 종류(PROD- · QAS-)의 바로 앞 태그와 비교(QAS 는 앞 QAS 이후 qa 에 들어간 신규(그 시점 prod 태그에 있던 것은 뺌)). 안내 대상 = 영향 범위에 FE 이거나 라벨 기능 · 결함 · AI 도구 변경 · 문서만은 아님 · 그 밖은 판단 필요. 본문을 못 읽거나 완료 조건이 미체크여도 멈추지 않고 표시 · 초안은 원래 세션이 쓴다(지침 3.5 · 3.7)
 #   bash scripts/issues.sh members [<검색어>]              담당자로 고를 수 있는 멤버
 #   bash scripts/issues.sh overlap <번호> [파일…]          같은 파일을 고치는 다른 이슈 (커밋한 파일 + 본문 「영향 범위」 · 머지 순서 안내 · 막지 않음 · #474)
 #   bash scripts/issues.sh milestone create <날짜> [--weekday <요일>] [--yes]    배포 마일스톤 만들기 (릴리스 담당만)
@@ -55,10 +57,10 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 deny() { printf '%s\n' "$1" >&2; exit 3; }
-usage() { sed -n '2,49p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
-case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|comments|milestone|tool-done|finish|check|cleanup) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
+case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|comments|milestone|tool-done|finish|check|cleanup|notice) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
 SUB="" ARGS=() DONE=0 PERIOD="" YES=0 WITHTEST=0 TAG="" WEEKDAY="" BODYF="" REASON="" EVID="" UNCH=() FULL=0 STAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -108,6 +110,9 @@ case "$CMD" in
          [ -n "${EVID//[[:space:]]/}" ] || die "--evidence 는 필수입니다 — 체크는 근거(커밋 · PR · 시험 결과)가 있을 때만 (지침 9장)" ;;
   scope) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] && [ -n "$BODYF" ] || die "scope <번호> --body-file <파일> [--reason \"사유\"] [--yes] 형식으로 적으세요"
          [ -s "$BODYF" ] || die "본문 파일이 없거나 비어 있습니다: $BODYF" ;;
+  notice) [ "${#ARGS[@]}" -ge 1 ] && [ "${#ARGS[@]}" -le 2 ] || die "notice <태그> [<앞 태그>] 형식으로 적으세요"
+          for a in "${ARGS[@]}"; do [[ "$a" =~ ^(PROD|QAS)-[0-9]{8}-[0-9]{2}$ ]] || die "notice 의 태그는 PROD-YYYYMMDD-NN 또는 QAS-YYYYMMDD-NN: $a"; done
+          [ "${#ARGS[@]}" = 1 ] || [ "${ARGS[0]%%-*}" = "${ARGS[1]%%-*}" ] || die "notice 의 두 태그는 같은 종류여야 합니다: ${ARGS[0]} · ${ARGS[1]}" ;;
   overlap) [ "${#ARGS[@]}" -ge 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "overlap <번호> [파일…] 형식으로 적으세요" ;;
 esac
 
@@ -1045,6 +1050,55 @@ tool-done|finish)
     if [ "$CMD" = finish ]; then echo "다음: 이슈 세션 닫기 → bash scripts/issues.sh finish $NUM --yes (정리 · 빈 폴더 삭제를 이어서)"
     else echo "다음: 이슈 세션 닫기 → bash scripts/issues.sh cleanup"; fi
   fi
+  ;;
+
+notice)
+  # 운영 안내문 · 검수 요청서 재료 (#866 · 지침 3.5 · 3.7) — 읽기만. 글은 원래 세션이 쓴다(체크된 완료 조건이 받치는 것만)
+  git fetch --quiet --prune --tags origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 브랜치 · 태그 기준" >&2
+  NT="${ARGS[0]}"; NP="${ARGS[1]:-}"; NK="${NT%%-*}"
+  git rev-parse --verify --quiet "refs/tags/$NT^{commit}" >/dev/null || die "태그 $NT 가 없습니다"
+  if [ -z "$NP" ]; then   # 같은 종류의 바로 앞 태그
+    NP="$(git tag -l "$NK-*" | grep -E "^$NK-[0-9]{8}-[0-9]{2}$" | sort | awk -v t="$NT" '$0 == t { print p; exit } { p = $0 }')"
+  fi
+  [ -z "$NP" ] || git rev-parse --verify --quiet "refs/tags/$NP^{commit}" >/dev/null || die "태그 $NP 가 없습니다"
+  if [ "$NK" = QAS ]; then   # 앞 QAS 이후 qa 에 들어간 것 중 그 태그 시점에 prod 태그에 이미 있던 것은 뺀다
+    NPP=""; for c in $(git tag -l 'PROD-*' | sort -r); do if git merge-base --is-ancestor "refs/tags/$c^{commit}" "refs/tags/$NT^{commit}" 2>/dev/null; then NPP="$c"; break; fi; done
+    NRANGE=("$NT" ${NP:+"^$NP"} ${NPP:+"^$NPP"})
+  else NRANGE=("${NP:+$NP..}$NT"); fi
+  NLIST="$(git log --no-merges --format=%s "${NRANGE[@]}" | grep -oE '^#[0-9]+' | tr -d '#' | sort -nu | tr '\n' ' ')"
+  echo "[$NK 재료] $NT · 비교 ${NP:-없음(처음부터)} · 포함 이슈 $(printf '%s\n' $NLIST | grep -c .)건 — 읽기만 · 글은 원래 세션이 쓴다(체크된 완료 조건이 받치는 것만 · 쉬운 말)"
+  sect() {   # sect <본문> <절 이름> — 그 절의 내용(빈 줄 앞뒤 정리 · 15줄까지)
+    printf '%s\n' "$1" | tr -d '\r' | awk -v h="## $2" '/^## / { on = (index($0, h) == 1); next } on && !/^[ \t]*-{3,}[ \t]*$/ { if (NF) { while (b-- > 0 && started) print ""; b = 0; print; started = 1 } else b++ }' | head -15
+  }
+  for n in $NLIST; do
+    echo; echo "=== #$n ==="
+    row=""; row="$(fetch_one "$n" 2>/dev/null)" || row=""
+    title="$(git log --no-merges --format=%s "${NRANGE[@]}" | grep -E "^#$n " | head -1)"
+    [ -z "$row" ] || title="$(col "$row" 12)"
+    labels=""; [ -z "$row" ] || labels="$(col "$row" 5)"
+    echo "제목: ${title:-?}"; echo "라벨: ${labels:-없음}"
+    # AI 도구 변경 — 범위 안 그 이슈 커밋이 바꾼 파일이 모두 지침 · 스크립트면 안내 대상 아님
+    tool=0
+    if tool_only_files < <(git log --no-merges --format=%H "${NRANGE[@]}" --grep="^#$n " | while read -r c; do git show --no-renames --name-only --format= "$c"; done); then tool=1; fi
+    body=""; bodyok=0
+    if body="$(body_fetch "$n" 2>/dev/null)" && [ -n "${body//[[:space:]]/}" ]; then bodyok=1; fi
+    scope=""; [ "$bodyok" = 0 ] || scope="$(sect "$body" "영향 범위" | tr '\n' ' ')"
+    why=""
+    if [ "$tool" = 1 ]; then why="대상 아님 — AI 도구 변경(지침 · 스크립트만)"
+    elif case ",$labels," in *,에픽,*) true ;; *) false ;; esac; then why="대상 아님 — 에픽"
+    elif case ",$labels," in *,기능,*|*,결함,*) true ;; *) false ;; esac; then why="대상 — 라벨 ${labels}"
+    elif [ "$bodyok" = 1 ] && printf '%s' "$scope" | grep -qE '(^|[^A-Za-z])FE([^A-Za-z]|$)'; then why="대상 — 영향 범위에 FE"
+    elif case ",$labels," in *,문서,*) true ;; *) false ;; esac; then why="대상 아님 — 문서만"
+    elif [ "$bodyok" = 0 ]; then why="판단 필요 — 확인 못 함(본문을 읽지 못해 영향 범위를 모름)"
+    else why="판단 필요 — 영향 범위 ${scope:-없음} · 라벨 기능 · 결함 아님"; fi
+    echo "안내: $why"
+    if [ "$bodyok" = 0 ]; then echo "완료 조건: 확인 못 함 (본문을 읽지 못함)"; continue; fi
+    cnt="$(printf '%s\n' "$body" | tr -d '\r' | awk '/^## / { s = ($0 ~ /^## 완료 조건/) } s && /^[ \t]*[-*] \[[ xX]\]/ { if ($0 ~ /\[ \]/) u++; else c++ } END { print c+0, u+0 }')"
+    echo "완료 조건: 체크 ${cnt% *} · 미체크 ${cnt#* }$([ "${cnt#* }" -gt 0 ] && echo ' — 미체크 조건이 받치는 기능은 「확인 중」으로 두거나 뺀다')"
+    for s in 목적 "확인 방법" "영향 범위"; do
+      t="$(sect "$body" "$s")"; echo "[$s]"; if [ -n "$t" ]; then printf '%s\n' "$t" | sed 's/^/  /'; else echo "  (없음)"; fi
+    done
+  done
   ;;
 
 check)

@@ -706,4 +706,42 @@ STUB
     else skip 1; fi
   )
 }
-bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; }
+# 운영 안내문 · 검수 요청서 재료 (#866) — issues.sh notice (읽기만 · 실제 git · 가짜 gh)
+t_notice() {
+  echo "[issues] notice (#866) — 태그 사이 포함 이슈 재료 · 안내 대상 표시 · 본문 못 읽음 · 미체크는 멈추지 않음 · 읽기만"
+  mkrepo nt || { bad "notice 시험 레포 준비 실패"; return; }
+  local work="$W/nt/work" stub="$W/nt/stub" now today
+  mkissues_stub "$stub"
+  now="$(date +%s)"; today="$(TZ=KST-9 date +%Y-%m-%d)"
+  nrow() { printf '%s\topen\tdev1\tdev2\t%s\t\t%s\t%s\t\t%s\t\t%s\n' "$1" "$2" "$now" "$now" "$today" "$3"; }
+  { nrow 10 기능 "글 제목 100자 제한"; nrow 11 "" "서버 설정 정리"; nrow 12 문서 "지침 정리"; nrow 13 결함 "본문 없는 이슈"; nrow 14 "" "도구 고침"; } > "$stub/issues.tsv"
+  printf '## 목적\n제목이 너무 길면 목록이 깨진다.\n\n## 확인 방법\n화면에서 긴 제목을 넣는다.\n\n## 영향 범위\nBE · FE\n\n## 완료 조건\n- [x] 정상 : 가\n- [ ] 예외 : 나\n- [ ] 경계 : 다\n' > "$stub/body-10.md"
+  printf '## 목적\n설정만 바꾼다.\n\n## 영향 범위\nBE · DB\n\n## 완료 조건\n- [x] 정상 : 가\n' > "$stub/body-11.md"
+  printf '## 목적\n문서.\n\n## 영향 범위\n설정(지침)\n\n## 완료 조건\n- [x] 가\n' > "$stub/body-12.md"
+  printf '## 목적\n도구.\n\n## 영향 범위\n설정(스크립트)\n\n## 완료 조건\n- [x] 가\n' > "$stub/body-14.md"
+  (
+    cd "$work" || exit 1
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    git checkout -q prod && echo a > frontend/src/a.ts && git add -A && git commit -qm "#9 앞 태그 쪽" && git tag -a PROD-20261201-01 -m p || exit 1
+    echo b >> frontend/src/a.ts && git commit -qam "#10 제목 제한" && echo c >> backend/src/main/java/A.java && git commit -qam "#11 설정" \
+      && echo d >> docs/a.md && git commit -qam "#12 지침" && echo e >> backend/src/main/java/A.java && git commit -qam "#13 본문 없음" \
+      && echo f >> scripts/x.sh && git add -A && git commit -qm "#14 도구" && git tag -a PROD-20261202-01 -m p || exit 1
+    export PATH="$stub:$PATH"
+    I="bash scripts/issues.sh"; R="env STUB_PERM=write STUB_ME=dev2"
+    git log --format=%H > "$W/nt/head0"; git for-each-ref > "$W/nt/refs0"
+    out="$($R $I notice PROD-20261202-01 2>&1)"; rc=$?
+    [ "$rc" = 0 ] && ok "notice — 태그 하나 = 같은 종류 앞 태그와 비교 · 종료 0" || bad "notice 종료 코드 $rc" "$out"
+    grep -qF "비교 PROD-20261201-01 · 포함 이슈 5건" <<< "$out" && ! grep -qF "=== #9 ===" <<< "$out" && ok "앞 태그 쪽 이슈(#9)는 빼고 5건" || bad "포함 이슈 범위" "$out"
+    blk() { awk -v h="=== #$1 ===" '$0 == h { on = 1; next } /^=== / { on = 0 } on' <<< "$out"; }
+    blk 10 | grep -qF "안내: 대상 — 라벨 기능" && blk 10 | grep -qF "체크 1 · 미체크 2" && blk 10 | grep -qF "제목이 너무 길면" && ok "#10 — 안내 대상 · 체크 1 · 미체크 2 · 목적" || bad "#10 블록" "$(blk 10)"
+    blk 11 | grep -qF "안내: 판단 필요" && ok "#11 — BE · DB 만 = 판단 필요(단정하지 않음)" || bad "#11 블록" "$(blk 11)"
+    blk 12 | grep -qF "안내: 대상 아님 — AI 도구 변경" && blk 14 | grep -qF "안내: 대상 아님 — AI 도구 변경" && ok "#12 · #14 — 지침 · 스크립트만 = 안내 대상 아님" || bad "#12 · #14 블록" "$(blk 12)$(blk 14)"
+    blk 13 | grep -qF "완료 조건: 확인 못 함" && grep -qF "=== #14 ===" <<< "$out" && ok "#13 — 본문 못 읽음은 「확인 못 함」으로 표시하고 뒤 이슈도 계속" || bad "#13 블록" "$(blk 13)"
+    check "notice — (예외) 다른 종류 태그 둘은 거부" 1 "같은 종류" "" -- $R $I notice PROD-20261202-01 QAS-20261201-01
+    check "notice — (예외) 없는 태그는 멈춤" 1 "없습니다" "" -- $R $I notice PROD-20269999-01
+    [ ! -s "$stub/log" ] && [ "$(git log --format=%H | cmp - "$W/nt/head0" && echo same)" = same ] && [ "$(git for-each-ref | cmp - "$W/nt/refs0" && echo same)" = same ] && ok "읽기만 — GitHub 쓰기 0 · 커밋 · 참조 그대로" || bad "notice 가 무언가를 바꿈" "$(cat "$stub/log" 2>/dev/null)"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/nt/pass"
+  ) || { bad "notice 시험"; return; }
+  PASS="$(cat "$W/nt/pass")"
+}
+bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; before=$FAIL; t_notice; }
