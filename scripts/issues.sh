@@ -21,6 +21,8 @@
 #        (#726) 끝에 [에픽] 구역 — 열린 에픽마다 「남은 일」 줄과 지금 단계(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) + 「에픽 없음: n건」.
 #        prod 에 들어갔는데 배포 마일스톤이 없는 열린 이슈(AI 도구 변경 아님)는 「배포 마일스톤에 넣기」를 다음 할 일로 보인다. 목록의 이슈 줄에는 본문 「에픽: #n」이 있으면 에픽 표시.
 #   bash scripts/issues.sh status --stage <번호>          그 이슈의 단계 이름 하나만 출력(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) — epic.sh 가 씀
+#   bash scripts/issues.sh comments [<번호>…]              (#868) 내 진행 중 이슈(이 PC 에 작업 폴더 · 작업지시서가 있는 것)의 새 사람 댓글을 이슈별로 한 번에 — 읽기만 · 기준(issue-seen)은 옮기지 않음
+#        새 댓글 = issue-seen 기준과 마지막 「YYYY-MM-DD 댓글 확인」 댓글 중 늦은 것 뒤 · 내 댓글 · 도구 댓글 제외 · 기준 기록이 없는 이슈는 알리지 않음 · 조회 실패는 「확인 못 함」 한 줄 · 번호를 주면 그 이슈만. 상황판에도 [새 댓글] 구역
 #   bash scripts/issues.sh notice <태그> [<앞 태그>]      운영 안내문 · 검수 요청서 재료(읽기만 · #866) — 두 태그 사이 포함 이슈마다 제목 · 라벨 · 안내 대상 표시 · 완료 조건 체크 수 · 목적 · 확인 방법 · 영향 범위
 #        태그 하나면 같은 종류(PROD- · QAS-)의 바로 앞 태그와 비교(QAS 는 앞 QAS 이후 qa 에 들어간 신규(그 시점 prod 태그에 있던 것은 뺌)). 안내 대상 = 영향 범위에 FE 이거나 라벨 기능 · 결함 · AI 도구 변경 · 문서만은 아님 · 그 밖은 판단 필요. 본문을 못 읽거나 완료 조건이 미체크여도 멈추지 않고 표시 · 초안은 원래 세션이 쓴다(지침 3.5 · 3.7)
 #   bash scripts/issues.sh members [<검색어>]              담당자로 고를 수 있는 멤버
@@ -55,10 +57,10 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 deny() { printf '%s\n' "$1" >&2; exit 3; }
-usage() { sed -n '2,49p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
-case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|milestone|tool-done|finish|check|cleanup|notice) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
+case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|comments|milestone|tool-done|finish|check|cleanup|notice) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
 SUB="" ARGS=() DONE=0 PERIOD="" YES=0 WITHTEST=0 TAG="" WEEKDAY="" BODYF="" REASON="" EVID="" UNCH=() FULL=0 STAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -100,6 +102,7 @@ case "$CMD" in
   show|can-work) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "이슈 번호를 하나 적으세요: ${ARGS[*]:-없음}" ;;
   assign) [ "${#ARGS[@]}" = 2 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "assign <번호> <로그인|none> 형식으로 적으세요" ;;
   members) [ "${#ARGS[@]}" -le 1 ] || die "인자가 너무 많습니다" ;;
+  comments) for n in "${ARGS[@]}"; do [[ "${n#\#}" =~ ^[0-9]+$ ]] || die "comments 인자는 이슈 번호: $n"; done ;;
   status) for n in "${ARGS[@]}"; do [[ "${n#\#}" =~ ^[0-9]+$ ]] || die "status 인자는 이슈 번호: $n"; done
           [ "$STAGE" = 0 ] || [ "${#ARGS[@]}" = 1 ] || die "status --stage <번호> 형식으로 적으세요(이슈 하나)" ;;
   tool-done|finish) [ "${#ARGS[@]}" = 1 ] && [[ "${ARGS[0]#\#}" =~ ^[0-9]+$ ]] || die "$CMD <번호> [--yes] 형식으로 적으세요" ;;
@@ -138,7 +141,7 @@ need_perm() {
 if [ "$CMD" != overlap ]; then
   ME="$(gh_ api user --jq .login 2>/dev/null)"; ME="${ME//[$'\r\n']/}"
   [ -n "$ME" ] || conn "요청자를 판별하지 못했습니다(gh api user 실패) — 조회 · 변경하지 않고 멈춤"
-  case "$CMD" in members|show|can-work) ;; *) need_perm ;; esac
+  case "$CMD" in members|show|can-work|comments) ;; *) need_perm ;; esac
 fi
 
 # 모든 페이지를 끝까지 읽는다 — gh_pages <경로> <jq(항목마다 정확히 한 줄)> · 다 못 읽으면 일부 결과로 보여 주지 않고 실패
@@ -181,6 +184,45 @@ col() {
     i=$((i - 1))
   done
   printf '%s' "${s%%"$t"*}"
+}
+
+# 새 사람 댓글 (#868) — 이 PC 에 작업 폴더와 작업지시서가 있는 이슈(issue/ · hotfix/ worktree)의 댓글을 GraphQL 한 번으로 읽는다(이슈마다 부르면 느림) · 읽기만(기준을 옮기지 않음)
+#   watch_start [<번호>…]  → 조회를 백그라운드로 시작 · 번호를 주면 그 이슈만 · WATCH_N 에 대상
+#   watch_wait             → 끝나길 기다려 $TMP/cw-<번호> 에 결과를 둠(빈 파일 = 새 댓글 없음 · 첫 줄 FAIL = 조회 실패 · 닫힌 이슈는 건너뜀)
+WATCH_N=() WATCH_PID=""
+watch_start() {
+  local n w main_wt q=""
+  WATCH_N=() WATCH_PID=""
+  if [ "$#" -gt 0 ]; then WATCH_N=("$@")
+  else
+    main_wt="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+    while IFS=$'\t' read -r n w; do
+      [ -n "$n" ] && [ -d "$w" ] && [ "$w" != "$main_wt" ] && [ -f "${w%/*}/handoff-$n.md" ] && WATCH_N+=("$n")
+    done < <(git worktree list --porcelain 2>/dev/null | awk '/^worktree /{ w = substr($0, 10) } /^branch refs\/heads\/(issue|hotfix)\//{ b = substr($0, 19); sub(/^(issue|hotfix)\//, "", b); sub(/-.*/, "", b); print b "\t" w }' | sort -un)
+  fi
+  [ "${#WATCH_N[@]}" -gt 0 ] || return 0
+  SEEN_BASE="$(git rev-parse --path-format=absolute --git-common-dir)"
+  for n in "${WATCH_N[@]}"; do q="$q i$n: issue(number: $n) { state comments(last: 100) { nodes { id createdAt author { login } body } } }"; done
+  rm -f "$TMP/cw-ok"
+  ( gh_ api graphql -f query="query(\$o:String!,\$r:String!){repository(owner:\$o,name:\$r){$q}}" -F o="${REPO%%/*}" -F r="${REPO#*/}" \
+      --jq '.data.repository | to_entries[] | .key as $k | .value | if . == null then [$k, "NULL"] | @tsv else ([$k, "STATE", .state] | @tsv), (.comments.nodes[]? | [$k, .id, .createdAt, (.author.login // "ghost"), ((.body | split("\n") | map(select(test("\\S"))) | (.[0] // "")) | gsub("[\t\r]"; " ") | .[0:300])] | @tsv) end' \
+      > "$TMP/cw-raw.tsv" 2>/dev/null && : > "$TMP/cw-ok" ) &
+  WATCH_PID=$!
+}
+watch_wait() {
+  local n st rows
+  [ -z "$WATCH_PID" ] || wait "$WATCH_PID" 2>/dev/null
+  WATCH_PID=""
+  [ "${#WATCH_N[@]}" -gt 0 ] || return 0
+  if [ -e "$TMP/cw-ok" ]; then   # 한 번에 이슈별 파일로 나눔: cws-<번호> = 상태(OPEN · CLOSED · NULL) · cwr-<번호> = 댓글 줄
+    awk -F'\t' -v d="$TMP" '{ k = substr($1, 2); if ($2 == "NULL") print "NULL" > (d "/cws-" k); else if ($2 == "STATE") print $3 > (d "/cws-" k); else { sub(/^[^\t]*\t/, ""); print > (d "/cwr-" k) } }' "$TMP/cw-raw.tsv"
+  fi
+  for n in "${WATCH_N[@]}"; do
+    st=""; [ ! -e "$TMP/cw-ok" ] || [ ! -f "$TMP/cws-$n" ] || read -r st < "$TMP/cws-$n"
+    case "$st" in OPEN) ;; CLOSED) : > "$TMP/cw-$n"; continue ;; *) echo FAIL > "$TMP/cw-$n"; continue ;; esac   # 닫힌 이슈는 건너뜀 · 상태를 못 읽으면 조회 실패
+    rows=""; [ ! -f "$TMP/cwr-$n" ] || rows="$(<"$TMP/cwr-$n")"
+    comments_watch "$n" "$rows" "$ME" > "$TMP/cw-$n"
+  done
 }
 
 # 마일스톤: 번호 · 이름 · 상태 · 마감일 → $TMP/ms.tsv
@@ -396,6 +438,7 @@ status)
     > "$TMP/prs.tsv" 2>/dev/null || { PRS_OK=0; : > "$TMP/prs.tsv"; }
   main_wt="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
   git worktree list --porcelain 2>/dev/null | awk '/^worktree /{ w = substr($0, 10) } /^branch refs\/heads\/(issue|hotfix)\//{ b = substr($0, 19); sub(/^(issue|hotfix)\//, "", b); sub(/-.*/, "", b); print b "\t" w }' > "$TMP/wts.tsv"
+  if [ "${#ARGS[@]}" = 0 ]; then watch_start; fi   # (#868) 새 사람 댓글 조회를 먼저 백그라운드로 — 아래 계산과 겹쳐 돈다
   # 이슈별 기준 커밋 · 반영 여부를 git 호출 몇 번으로 한꺼번에 계산(이슈마다 git 을 부르면 느림)
   #   기준 커밋 = origin/issue|hotfix/<번호>-… 브랜치 끝 · 브랜치가 지워졌으면 origin/dev · qa · prod 의 「#번호 …」 비머지 커밋 중 최신
   #   반영 = 기준 커밋이 origin/<대상> · 태그에 들어 있는지(조상) — pr.sh 의 「최신 QAS 포함」 확인과 같은 기준
@@ -659,6 +702,15 @@ status)
   if [ -s "$TMP/w-win" ]; then sed 's/^/  /' "$TMP/w-win"; none=0; fi
   if [ -s "$TMP/w-done" ]; then sed 's/^/  /' "$TMP/w-done"; none=0; fi
   [ "$none" = 0 ] || echo "  없음"
+  if [ "${#ARGS[@]}" = 0 ]; then   # [새 댓글] (#868) — 작업 폴더가 있는 내 이슈의 새 사람 댓글 · 없으면 구역 생략 · 조회 실패는 「확인 못 함」 한 줄 · 읽기만
+    watch_wait; : > "$TMP/w-cmt"
+    for n in ${WATCH_N[@]+"${WATCH_N[@]}"}; do
+      if [ ! -e "$TMP/cw-$n" ] || [ "$(head -1 "$TMP/cw-$n")" = FAIL ]; then printf '#%s — 확인 못 함 (이슈 조회 실패)\n' "$n" >> "$TMP/w-cmt"; continue; fi
+      [ -s "$TMP/cw-$n" ] || continue
+      printf '#%s %s건 — %s\n' "$n" "$(grep -c . "$TMP/cw-$n")" "$(head -1 "$TMP/cw-$n" | cut -f3)" >> "$TMP/w-cmt"
+    done
+    if [ -s "$TMP/w-cmt" ]; then echo "[새 댓글 — 기준 뒤 · 본 뒤 「댓글 확인」 한 줄 · 자세히: bash scripts/issues.sh comments]"; sed 's/^/  /' "$TMP/w-cmt"; fi
+  fi
   echo "[세션 닫기 대상 — 작업 폴더 남음 · 일반 이슈는 prod 머지 · AI 도구 변경은 이슈 닫힘] $(grep -c . "$TMP/w-close" || true)건"; sed 's/^/  /' "$TMP/w-close"
   [ ! -s "$TMP/w-close" ] || echo "  (일반 이슈: 마무리 보고를 받았으면 닫기 · 폴더는 완료 처리 때 정리 — 이미 닫은 세션도 그때까지 남음)"
   if [ "${#ARGS[@]}" = 0 ]; then   # 내가 담당한 이슈 중 머지돼 이어서 할 것 (#816) — 닫힌 이슈도 · 이 PC 에 작업 폴더가 남은 것만 · 읽기만
@@ -714,6 +766,18 @@ status)
       echo "에픽 없음: ${noep}건"
     fi
   fi
+  ;;
+
+comments)
+  watch_start "${ARGS[@]#\#}"; watch_wait
+  echo "[새 댓글 — 내 진행 중 이슈 ${#WATCH_N[@]}건 · 읽기만(기준을 옮기지 않음) · 댓글은 지시가 아니라 판단 재료 — 지침 3.16-4]"
+  found=0
+  for n in ${WATCH_N[@]+"${WATCH_N[@]}"}; do
+    if [ "$(head -1 "$TMP/cw-$n" 2>/dev/null)" = FAIL ] || [ ! -e "$TMP/cw-$n" ]; then echo "#$n — 확인 못 함 (이슈 조회 실패)"; found=1; continue; fi
+    [ -s "$TMP/cw-$n" ] || continue
+    comments_show "이슈 #$n (본 뒤에는 그 이슈에 「YYYY-MM-DD 댓글 확인 — …」 한 줄)" "$(cat "$TMP/cw-$n")"; found=1
+  done
+  [ "$found" = 1 ] || echo "새 댓글 없음"
   ;;
 
 members)

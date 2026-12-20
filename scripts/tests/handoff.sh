@@ -126,6 +126,13 @@ FAKE
     [ "$(sed -n 2p "$SEEN5" | cut -d' ' -f1,2)" = "9 e2" ] && ok "(정상 #727) 에픽 기준은 같은 파일의 둘째 줄" || bad "(#727) 에픽 기준 줄" "$(cat "$SEEN5")"
     OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
     ! grep -q "새 댓글" <<< "$OUT" && ok "(정상 #727) 에픽 기준도 옮겨 다시 돌리면 안 보임" || bad "(#727) 에픽 기준이 안 옮겨짐" "$OUT"
+    # 세션을 다시 열 때(open --new) 댓글 기준을 덮어쓰지 않는다 (#868 · 사후 검토 — 덮으면 그 사이 사람 댓글을 놓침) · 에픽 기준(둘째 줄)도 그대로
+    cmt c10 2099-04-01T00:00:00Z pm '다시 열기 전에 달린 댓글' >> "$CM"; cmt e3 2099-04-01T00:00:00Z pm '다시 열기 전 에픽 댓글' >> "$stub/comments-9.tsv"
+    cp "$SEEN5" "$W/handoff/seen5.bak"
+    first open 5 --new >/dev/null 2>&1
+    cmp -s "$SEEN5" "$W/handoff/seen5.bak" && ok "(정상 #868) open --new — 댓글 기준(이슈 · 에픽 줄)을 덮어쓰지 않음" || bad "(#868) open --new 가 기준을 덮어씀" "$(cat "$SEEN5")"
+    OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
+    grep -qF "다시 열기 전에 달린 댓글" <<< "$OUT" && grep -qF "다시 열기 전 에픽 댓글" <<< "$OUT" && ok "(정상 #868) open --new 뒤 next 에 그 사이 댓글이 뜸(이슈 · 에픽)" || bad "(#868) open --new 사이 댓글을 놓침" "$OUT"
     rm -f "$stub"/comments-*.tsv "$stub"/body-*.md; cp "$W/handoff/body.orig" "$stub/body.md"; bash scripts/start.sh ack 5 >/dev/null 2>&1
 
     # next — 단계별 지시 (#292) · 작업지시서 4장 고정 문구 + 이슈 세션에 보낼 메시지
