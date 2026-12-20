@@ -287,14 +287,14 @@ EPIC_FAILS=() EPIC_ON=""
 epic_done_one() {   # epic_done_one <번호> <YYYY-MM-DD> — 에픽이 없으면 조용히 지나감 · 실패는 EPIC_FAILS 에 모음
   local out rc
   EPIC_ON="$2"
-  out="$(bash "$HERE/epic.sh" done "$1" --on "$2" --yes 2>&1)"; rc=$?
+  out="$(bash "$HERE/epic.sh" done "$1" ${2:+--on "$2"} --yes 2>&1)"; rc=$?
   if [ "$rc" != 0 ]; then EPIC_FAILS+=("$1"); echo "  #$1 에픽 줄 옮기기 실패(종료 $rc) — 완료 처리는 계속:"; printf '%s\n' "$out" | tail -3 | sed 's/^/    /'; return 0; fi
   grep -qF '에픽 없음 — 할 일 없음' <<< "$out" && return 0
   printf '%s\n' "$out" | grep -E '^  - |^닫을 수 있음' | sed "s/^/  #$1 에픽: /; s/에픽:   - /에픽: /"
   return 0
 }
 epic_fail_notice() {
-  [ "${#EPIC_FAILS[@]}" = 0 ] || { echo "주의: 에픽 줄 옮기기 실패 ${#EPIC_FAILS[@]}건(#${EPIC_FAILS[*]// /, #}) — 완료 처리는 끝남. 다시: $(for f in "${EPIC_FAILS[@]}"; do printf 'bash scripts/epic.sh done %s --on %s --yes ; ' "$f" "$EPIC_ON"; done)"; }
+  [ "${#EPIC_FAILS[@]}" = 0 ] || { echo "주의: 에픽 줄 옮기기 실패 ${#EPIC_FAILS[@]}건(#${EPIC_FAILS[*]// /, #}) — 완료 처리는 끝남. 다시: $(for f in "${EPIC_FAILS[@]}"; do printf 'bash scripts/epic.sh done %s %s--yes ; ' "$f" "${EPIC_ON:+--on $EPIC_ON }"; done)"; }
   return 0
 }
 
@@ -1163,7 +1163,7 @@ tool-done|finish)
   fi
   gh_board_move "$NUM" "Done" || true   # 보드 Status 칸 → Done (#642 · 막지 않음)
   [ "$ALREADY" = 1 ] || gh_board_date "$NUM" "종료일" 덮어씀 || true   # 보드 종료일 → 오늘 (#809 · 이미 완료 처리된 이슈를 정리만 다시 돌릴 때는 날짜를 밀지 않음 · #913)
-  [ "$ALREADY" = 1 ] || epic_done_one "$NUM" "$(kst +%F)"   # 이미 완료 처리된 이슈의 정리만 다시 돌릴 때는 에픽 날짜도 밀지 않음(#913)
+  epic_done_one "$NUM" "$([ "$ALREADY" = 1 ] || kst +%F)"   # 이미 완료 처리된 이슈의 정리만 다시 돌릴 때는 --on 없이 불러 옮기기만 재시도하고 이미 있는 날짜는 그대로 둔다(#913)
   echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
   skipped=0
   cleanup_one "$NUM" || { skipped=1; echo "정리 건너뜀 — 완료 처리는 끝남. 위 안내대로 정리한 뒤 bash scripts/issues.sh cleanup 으로 다시 정리 (기록해 둠)"; }
