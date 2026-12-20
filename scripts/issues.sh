@@ -681,6 +681,7 @@ status)
     done
     TOOLSET=""; TOOLSET_DONE=0
     tool_set() {   # AI 도구 변경 이슈 번호 목록을 prod 로그 한 번으로 만든다(gh-lib 의 tool_only_files 와 같은 기준 · 이슈마다 git 을 띄우지 않음 · 처음 필요할 때 한 번)
+      # gh-lib tool_only_files 와 같은 기준 — 같이 고칠 것
       [ "$TOOLSET_DONE" = 0 ] || return 0
       TOOLSET_DONE=1
       TOOLSET=" $(git log --no-merges --format='%x01%s' --name-only origin/prod 2>/dev/null | tr -d '\r' | awk '
