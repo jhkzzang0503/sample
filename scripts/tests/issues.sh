@@ -39,6 +39,7 @@ case "$m $p" in
   "GET repos/test/sample/issues?state=all"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p" ;;
   "GET repos/test/sample/milestones?"*) page "$D/ms.tsv" "$p" ;;
   "POST graphql")
+    case "$*" in *"fld=종료일"*) echo "$*" >> "$D/boardend" ;; esac   # 보드 종료일 조회 호출 기록(#913 · finish 재실행이 날짜를 밀지 않는지)
     case "$*" in *"issue(number"*)   # 새 사람 댓글 한 번 조회(#868) — cw.tsv 가 jq 를 거친 결과(키 · STATE · 상태 / 키 · 댓글 id · 날짜 · 작성자 · 첫 줄) · STUB_CW_FAIL=1 이면 실패
       echo CW >> "$D/cwq"; [ "${STUB_CW_FAIL:-0}" != 1 ] || exit 1; cat "$D/cw.tsv" 2>/dev/null; exit 0 ;; esac
     # 열린 PR 한 번 조회(status · #290) — prs.tsv 가 jq 를 거친 결과(번호 · 대상 · 브랜치 · 초안 · mergeable · 보류) · STUB_PRS_FAIL=1 이면 실패
@@ -231,7 +232,9 @@ y
     u4="$(ct "$u3" "#74 앱 · 본문 못 읽음")"; u5="$(ct "$u4" "#75 앱 · 완료 조건 절 없음")"
     ix="$work/.git/idx-t618"; rm -f "$ix"; GIT_INDEX_FILE="$ix" git read-tree "$prod0" && GIT_INDEX_FILE="$ix" git update-index --add --cacheinfo "100644,$(echo t | git hash-object -w --stdin),docs/t618.md"
     u6="$(git commit-tree "$(GIT_INDEX_FILE="$ix" git write-tree)" -p "$u5" -m "#72 AI 도구 변경 · 미체크")"; rm -f "$ix"
-    git update-ref refs/remotes/origin/prod "$u6"
+    u7="$(git commit-tree "$u6^{tree}" -p "$u6" -m "#76 앱 · 마일스톤 없이 닫힘 · 미체크")"   # 파일 변화 없는 커밋(u6 과 같은 트리)
+    git update-ref refs/remotes/origin/prod "$u7"
+    row 76 closed dev1 dev1 "$now" "$today" "" "마일스톤 없이 닫힌 앱 이슈" >> "$stub/issues.tsv"; printf '## 완료 조건\n- [ ] 정상\n' > "$stub/body-76.md"
     row 70 open dev1 dev1 "$now" "$today" "" "미체크 앱 이슈(마일스톤 없음)" >> "$stub/issues.tsv"; row 71 open dev1 dev1 "$now" "$today" 배포-20261215 "모두 체크한 앱 이슈" >> "$stub/issues.tsv"
     row 72 open dev1 dev1 "$now" "$today" "" "AI 도구 변경" >> "$stub/issues.tsv"; row 73 closed dev1 dev1 "$now" "$today" 배포-20261215 "닫힌 앱 이슈" >> "$stub/issues.tsv"
     row 74 open dev1 dev1 "$now" "$today" "" "본문 없는 이슈" >> "$stub/issues.tsv"; row 75 open dev1 dev1 "$now" "$today" "" "완료 조건 절 없는 이슈" >> "$stub/issues.tsv"
@@ -240,6 +243,7 @@ y
     printf '## 완료 조건\n- [ ] 정상\n' > "$stub/body-73.md"; printf '## 목적\n본문만\n' > "$stub/body-75.md"; printf '## 완료 조건\n- [ ] 정상\n' > "$stub/body-1.md"; rm -f "$stub/body-74.md"
     check "status — (#618) prod 머지 · 마일스톤 없는 앱 이슈 #70 은 미체크 2개(완료 조건 절 안만 셈)로 나옴" 0 "#70 미체크 앱 이슈(마일스톤 없음) — 미체크 2개" "" -- $R $I status
     check "status — (#618) 마일스톤 있는 닫힌 앱 이슈 #73 도 미체크면 「닫힘」으로 나옴" 0 "#73 닫힌 앱 이슈 — 미체크 1개 · 닫힘" "" -- $R $I status
+    check "status — (#913) 마일스톤 없이 완료 처리 밖에서 닫힌 앱 이슈 #76 도 미체크면 「닫힘」으로 나옴(3.14-9 마일스톤과 상관없이)" 0 "#76 마일스톤 없이 닫힌 앱 이슈 — 미체크 1개 · 닫힘" "" -- $R $I status
     check "status — (#618) 본문을 읽지 못한 #74 는 「확인 못 함」 (종료 0)" 0 "#74 본문 없는 이슈 — 확인 못 함" "" -- $R $I status
     check "status — (#618) 모두 체크한 #71 · AI 도구 변경 #72 · 완료 조건 절 없는 #75 · PROD 태그에 이미 들어간 #1 은 구역에 안 나옴" 0 "[prod 머지 · 완료 조건 미체크" "#71 미체크" -- $R $I status
     ! awk '/^\[prod 머지 · 완료 조건 미체크/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE '^  #(72|75|1) ' && ok "status — (#618) #72 · #75 · #1 은 미체크 구역에 없음" || bad "미체크 구역에 안 나와야 할 이슈가 나옴" "$OUT"
@@ -649,6 +653,7 @@ t_finish() {
     check "finish — --yes 없으면 미리보기(종료 4) · 빈 폴더 지움 안내" 4 "비어 있는 작업 폴더" "" -- $R $I finish 90
     [ ! -s "$stub/log" ] && [ -d "$AX/90" ] && ok "미리보기 — 아무것도 바꾸지 않음" || bad "미리보기인데 바뀜" "$(cat "$stub/log")"
     check "finish --yes — 완료 처리 · 정리" 0 "#90 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod " "" -- $R $I finish 90 --yes
+    [ -s "$stub/boardend" ] && ok "finish 처음 — 보드 종료일 칸을 건드림(#913 대조)" || bad "finish 처음인데 보드 종료일 호출이 없음"
     grep -q '^COMMENT 90 운영 반영 완료 · AI 도구 변경' "$stub/log" && grep -q '^PATCH 90 .*"state":"closed"' "$stub/log" && [ ! -e "$AX/90" ] && [ ! -e "$AX/handoff-90.md" ] && ok "코멘트 · 닫기 · 작업 폴더 · 작업지시서 정리 · 폴더 없음" || bad "finish 결과가 다름" "$OUT"
     check "finish — 세션이 폴더를 잡고 있어(미커밋 변경) 정리가 건너뛰어져도 완료 처리는 끝나고 알림" 0 "정리 건너뜀" "" -- $R $I finish 91 --yes
     grep -qF "작업 폴더가 비어 있지 않아 지우지 않음" <<< "$OUT" && grep -qF "finish 91 --yes" <<< "$OUT" && [ -d "$AX/91" ] && grep -qx 91 "$(git rev-parse --path-format=absolute --git-common-dir)/cleanup-pending" && ok "건너뜀 — 폴더 그대로 · 다시 실행 안내 · 기록 남김" || bad "건너뜀 처리가 다름" "$OUT"
@@ -656,7 +661,9 @@ t_finish() {
     [ -f "$AX/92/note.txt" ] && ok "남은 파일 그대로" || bad "파일이 지워짐"
     rm -f "$AX/92/note.txt"
     : > "$stub/log"
+    rm -f "$stub/boardend"
     check "finish 다시 — 완료 코멘트가 있으면 코멘트 없이 정리 + 빈 폴더 지움" 0 "빈 작업 폴더 지움" "" -- $R $I finish 92 --yes
+    [ ! -s "$stub/boardend" ] && ok "finish 다시(이미 완료 처리됨) — 보드 종료일을 다시 쓰지 않음(#913)" || bad "finish 다시인데 보드 종료일을 건드림" "$(cat "$stub/boardend")"
     [ ! -e "$AX/92" ] && ! grep -q '^COMMENT' "$stub/log" && ok "빈 폴더만 지움 · 코멘트를 또 남기지 않음" || bad "다시 실행 결과" "$OUT"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/fn/pass"
   ) || { bad "finish 시험"; return; }

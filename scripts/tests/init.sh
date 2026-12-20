@@ -153,6 +153,8 @@ t_init() {
   nolog && ok "(정상) 둘 이상 — 만든 것 없음" || bad "(정상) 둘 이상인데 만듦" "$(cat "$S/log")"
   full; : > "$S/records"; export STUB_FAIL_EDIT=1
   check "(예외) 에픽은 만들어졌는데 라벨을 못 붙이면 종료 2 · 다시 실행하면 둘이 된다는 안내" 2 "다시 실행하면 하나 더 생김" "" -- run project --yes
+  full; : > "$S/records"; export STUB_FAIL_EDIT=1
+  check "(예외) 라벨 실패 뒤 끝의 「다시 실행」 안내가 「이미 만든 것은 건너뜀」으로만 말하지 않고 라벨을 먼저 붙이라고 함(#913)" 2 "라벨 개선기록 을 먼저 붙여야 합니다" "" -- run project --yes
   unset STUB_FAIL_EDIT
 
   # ---- 브랜치는 보기만 ----

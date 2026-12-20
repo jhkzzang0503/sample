@@ -723,8 +723,6 @@ status|now)
         [ -n "$n" ] || continue
         row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
         [ -n "$row" ] && can_change "$row" || continue
-        # 받아 둔 이슈 목록으로 먼저 거름(#763) — 닫혔고 배포 마일스톤이 없으면 도구 변경 완료 처리된 이슈 → git 조회 없이 뺌.
-        [ "$(col "$row" 2)" = closed ] && [ -z "$(col "$row" 11)" ] && continue
         ! issue_tool_only_in_prod "$n" "$ptag" || continue   # AI 도구 변경은 대상 아님(체크 시점이 다름 · 3.14-7)
         if ! body="$(body_fetch "$n")"; then echo "  #$n $(col "$row" 12) — 확인 못 함 (이슈 본문을 읽지 못함)"; unc=$((unc+1)); continue; fi
         k="$(printf '%s\n' "$body" | tr -d '\r' | awk '/^## /{ s = ($0 ~ /^## 완료 조건/) } s && /^[ \t]*[-*] \[ \]/{ c++ } END{ print c+0 }')"
@@ -1164,7 +1162,7 @@ tool-done|finish)
     echo "  #$NUM 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod $PSHA)"
   fi
   gh_board_move "$NUM" "Done" || true   # 보드 Status 칸 → Done (#642 · 막지 않음)
-  gh_board_date "$NUM" "종료일" 덮어씀 || true   # 보드 종료일 → 오늘 (#809)
+  [ "$ALREADY" = 1 ] || gh_board_date "$NUM" "종료일" 덮어씀 || true   # 보드 종료일 → 오늘 (#809 · 이미 완료 처리된 이슈를 정리만 다시 돌릴 때는 날짜를 밀지 않음 · #913)
   epic_done_one "$NUM" "$(kst +%F)"
   echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
   skipped=0

@@ -131,7 +131,13 @@ if [ "$KIND" = PROD ]; then
     # AI 도구 변경(#327 · 지침 3.4-7)은 QAS 없이 prod 에 들어간다 — 검수 포함 확인 제외 · 지정한 번호는 그대로 포함
     if case " ${NUMS[*]} " in *" $x "*) false ;; *) true ;; esac && issue_tool_only_in_prod "$x" "${PREV:-}"; then TOOLRL="$TOOLRL${TOOLRL:+ }#$x"; continue; fi
     NEWINC="$NEWINC${NEWINC:+ }$x"
-    row="$(awk -F'\t' -v n="$x" '$2 ~ "^(issue|hotfix)/" n "-" && $4=="MERGED"' "$TMP/brprs.tsv" | sort -n | tail -1)"
+    # 그 이슈의 머지된 prod PR 중 번호가 가장 큰 것 — 번호를 준 릴리스는 기준 시점($POINT) 안에 든 PR 만 본다(재작업 PR 이 시점 뒤에 있으면 그것으로 「포함」 기록하지 않음 · #913) · 하나도 없으면 옛 방식
+    cands="$(awk -F'\t' -v n="$x" '$2 ~ "^(issue|hotfix)/" n "-" && $4=="MERGED"' "$TMP/brprs.tsv" | sort -rn)"; row=""
+    while IFS= read -r r; do
+      [ -n "$r" ] || continue
+      if [ "$NUMMODE" != 1 ] || git merge-base --is-ancestor "$(cut -f3 <<<"$r")" "$POINT" 2>/dev/null; then row="$r"; break; fi
+    done <<<"$cands"
+    [ -n "$row" ] || row="$(head -1 <<<"$cands")"
     if case " ${ACC[*]:-} " in *" $x "*) true ;; *) false ;; esac; then
       if [ -n "$row" ]; then ACCNOTE="$ACCNOTE  --accept #$x 는 필요 없음 — prod PR 이 있어 그대로 확인합니다"$'\n'
       else
