@@ -1058,10 +1058,10 @@ STUBEOF
     grep -qE '^통합 시험\(dev [0-9a-f]{9}\): 묶음 1 · 통과 1 · 새 실패 0$' <<< "$OUT" && ok "통합 시험 — 출력은 줄 하나 · 형식대로" || bad "통합 시험 줄 형식 이상" "$OUT"
     grep -q '^branch judge no-app$' "$STUB_RUNS" && ok "통합 시험 — (경계) dev 판의 앱 파일(backend)은 내려받지 않아 시험에 안 보임" || bad "앱 파일이 시험에 보이거나 실행 기록이 다름" "$(cat "$STUB_RUNS")"
     : > "$STUB_RUNS"
-    check "통합 시험 — (정상) 같은 도구 상태면 재사용 · 돌리지 않음" 0 "(재사용) 이슈 브랜치 · judge" "스크립트 시험을 돌립니다" -- $TT
+    check "통합 시험 — (정상) 같은 도구 상태면 재사용 · 돌리지 않음" 0 "(재사용) dev 판 · judge" "스크립트 시험을 돌립니다" -- $TT
     [ ! -s "$STUB_RUNS" ] && ok "통합 시험 — 재사용하면 실행기를 부르지 않음" || bad "재사용인데 실행기가 돌았음" "$(cat "$STUB_RUNS")"
     git checkout -q devwork && echo '// 앱 또 변경' >> backend/src/main/java/A.java && git commit -qam "#97 앱 또 변경" && git push -q origin devwork:dev && git fetch -q origin && git checkout -q prod || exit 1
-    check "통합 시험 — (경계) 앱 파일만 바뀐 dev 는 같은 열쇠로 재사용(결과가 흔들리지 않음)" 0 "(재사용) 이슈 브랜치 · judge" "스크립트 시험을 돌립니다" -- $TT
+    check "통합 시험 — (경계) 앱 파일만 바뀐 dev 는 같은 열쇠로 재사용(결과가 흔들리지 않음)" 0 "(재사용) dev 판 · judge" "스크립트 시험을 돌립니다" -- $TT
     # dev 에서만 실패 → 새 실패 · 종료 0 (막지 않음)
     git checkout -q devwork && sed -i 's/^echo "결과: 끝"$/echo "  ❌ 앞 이슈가 깬 사례"\necho "결과: 끝"/' scripts/test-scripts.sh && git commit -qam "#98 앞 이슈 변경" && git push -q origin devwork:dev && git fetch -q origin && git checkout -q prod || exit 1
     check "통합 시험 — (예외) dev 판에서만 실패하면 새 실패 1 · 그래도 종료 0(막지 않음)" 0 "묶음 1 · 통과 1 · 새 실패 1" "" -- $TT
@@ -1069,7 +1069,27 @@ STUBEOF
   # pr.sh — 본문 줄 · 카드
   ( cd "$work" || exit 1
     check "pr.sh — (정상) 통합 시험 줄이 prod PR 본문에 들어감(--dry-run · 줄을 넘겨 받음)" 0 "- 통합 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" "" -- env INTEG_LINE="통합 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" TOOL_TEST_LINES="스크립트 시험: judge 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" bash scripts/pr.sh issue/95-itg 95 prod --dry-run
-    check "pr.sh — (정상) 스크립트를 안 바꾼 이슈는 통합 시험 줄 없음" 0 "[--dry-run] PR:" "통합 시험" -- bash scripts/pr.sh issue/95-itg 95 dev --dry-run
+    check "pr.sh — (정상) dev PR(머지 없음)에는 통합 시험 줄 없음" 0 "[--dry-run] PR:" "통합 시험" -- bash scripts/pr.sh issue/95-itg 95 dev --dry-run
+    # 실제 integ_line 경로 (INTEG_LINE 을 넣지 않음 · 가짜 gh · dev 머지 끝 블록 → tool-tests.sh --integration 을 실제로 부름)
+    mkdir -p "$W/itg/stub2"; cat > "$W/itg/stub2/gh" <<'GHEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "issue view") echo "제목" ;;
+  "pr list") exit 0 ;;
+  "pr create") echo "https://github.com/t/s/pull/77" ;;
+  "pr view") case "$*" in *mergeable*) echo MERGEABLE ;; *) echo "https://github.com/t/s/pull/77" ;; esac ;;
+  *) exit 0 ;;
+esac
+GHEOF
+    chmod +x "$W/itg/stub2/gh"
+    git checkout -q -b issue/96-itg2 prod && echo '# 96' >> scripts/y.sh && git add -A && git commit -qm "#96 스크립트" && git push -q origin issue/96-itg2 2>/dev/null && git checkout -q prod && git fetch -q origin || exit 1
+    PRI=(env "PATH=$W/itg/stub2:$PATH" NO_FETCH=1 PR_JUDGE_TRIES=2 PR_JUDGE_SLEEP=0 TOOL_TESTS_NO_CACHE=1)
+    check "pr.sh dev 머지 끝 — (정상) 실제 경로로 통합 시험을 돌려 줄을 보고 틀에 냄 · 새 실패도 종료 0" 0 "- [dev] 통합 시험(dev " "" -- "${PRI[@]}" bash scripts/pr.sh issue/95-itg 95 dev --merge
+    grep -qE -- '- \[dev\] 통합 시험\(dev [0-9a-f]{9}\): 묶음 1 · 통과 1 · 새 실패 1$' <<< "$OUT" && ok "pr.sh dev 머지 끝 — dev 판에서만 실패한 사례가 새 실패 1 로 나옴" || bad "dev 머지 끝 통합 시험 줄 이상" "$OUT"
+    check "pr.sh dev 머지 끝 — (예외) 이슈가 dev 에 아직 없으면 「확인 못 함」 · 막지 않음(종료 0)" 0 "- [dev] 통합 시험 확인 못 함 (이슈 브랜치가 아직 origin/dev 에 없음)" "" -- "${PRI[@]}" bash scripts/pr.sh issue/96-itg2 96 dev --merge
+    check "통합 시험 — (예외) 바뀐 scripts 가 없어 묶음을 못 고르면 die 가 아니라 「확인 못 함」 · 종료 0" 0 "통합 시험 확인 못 함 (scripts/ 를 바꾼 것이 없습니다)" "ERROR" -- bash scripts/tool-tests.sh issue/95-itg --integration --base origin/issue/95-itg
     # 카드 — 통합 시험 새 실패 · 확인 못 함은 🟡 만(막지 않음) · 새 실패 0 은 ✅
     cat > "$stub/gh" <<'STUBEOF'
 #!/usr/bin/env bash

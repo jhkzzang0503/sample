@@ -11,7 +11,7 @@
 #   --print-bundles  돌릴 묶음만 출력하고 끝냄
 #   --integration  통합 시험 (#920) — 묶음은 이슈 브랜치가 바꾼 scripts 로 고르되 돌리는 코드는 dev 판의 AI 도구 경로만(scripts · docs · AGENTS.md · README.md · 이슈 · PR 틀 — 앱 파일은 내려받지 않음). 한 줄만 출력:
 #               통합 시험(dev <커밋>): 묶음 n · 통과 n · 새 실패 n   (새 실패 = dev 판에서만 실패 · 기준 prod 와 이름 비교)
-#               막지 않음 — 못 읽거나 못 돌면 「통합 시험 확인 못 함 (이유)」 한 줄 · 종료 코드는 항상 0 (인자 오류만 2)
+#               막지 않음 — 못 읽거나 못 돌면 「통합 시험 확인 못 함 (이유)」 한 줄 · 종료 코드는 0 (이슈 브랜치 · 기준을 못 찾는 등 인자 오류만 2)
 #   --dev-ref   통합 시험의 dev 위치 (기본 origin/dev)
 #   TOOL_TESTS_JOBS  동시에 돌릴 시험 수 (기본 PC 코어 수)
 #   TOOL_TESTS_NO_CACHE=1  저장해 둔 결과를 쓰지 않고 다시 돌림 (우연한 실패가 저장됐을 때)
@@ -50,6 +50,8 @@ if [ "$INTEG" = 1 ]; then
   for p in $TOOLPATHS; do [ -z "$(git ls-tree --name-only "$SRCREF" -- "$p")" ] || PATHS_IN="$PATHS_IN $p"; done
   [ -n "$(git ls-tree --name-only "$SRCREF" -- scripts/test-scripts.sh)" ] || unknown "$DEVREF 에 scripts/test-scripts.sh 가 없음"
 fi
+# 통합 시험에서는 이 아래의 읽기 · 내려받기 오류도 종료 2 가 아니라 「확인 못 함 (이유)」 한 줄 + 종료 0 (막지 않음 — 이유가 한 줄에 보임)
+die() { [ "$INTEG" = 0 ] || unknown "$1"; printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 # 전체 묶음 = 이슈 브랜치의 scripts/tests/*.sh (common.sh 제외) · 「묶음순서」 순 — test-scripts.sh 와 같은 규칙 (#470)
 ALL="$(git ls-tree --name-only "$SRCREF" scripts/tests/ | while IFS= read -r f; do
     b="${f##*/}"; case "$b" in common.sh) continue ;; *.sh) ;; *) continue ;; esac
@@ -146,7 +148,7 @@ run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>
   shift
   for b in "$@"; do
     if cache_read "$side" "$b"; then
-      if [ "$side" = branch ]; then echo "(재사용) 이슈 브랜치 · $b — scripts 트리 ${IKEY:0:9}" >&2
+      if [ "$side" = branch ]; then if [ "$INTEG" = 1 ]; then echo "(재사용) dev 판 · $b — 도구 경로 열쇠 ${IKEY:0:9}" >&2; else echo "(재사용) 이슈 브랜치 · $b — scripts 트리 ${IKEY:0:9}" >&2; fi
       else echo "(재사용) 기준 · $b — prod $BSHA" >&2; fi
     else run="$run $b"; fi
   done
