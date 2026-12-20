@@ -18,6 +18,12 @@
 #   bash scripts/guide-inject.sh msg-out [--session <ID>] [--role origin|issue]
 #       세션 간 메시지를 받았을 때(msg-in · 🟦) · 보낸 직후(msg-out · 🟧) 목록의 @msg-in · @msg-out 줄 안내를 출력하고 종료 11 (#679).
 #       연결이 「세션 간 메시지가 들어올 때만」 · 「메시지를 보낸 뒤」에 부른다 — 사람 입력에는 부르지 않는다(이 스크립트는 입력을 가리지 않음).
+#   bash scripts/guide-inject.sh turn-human --session <ID>
+#   bash scripts/guide-inject.sh open-check  --session <ID> [--role origin|issue]
+#       세션 열기 막기(#919): 연결이 「사람 입력으로 새 턴이 시작될 때」 turn-human 을 부르면 그 세션의 「메시지로 시작한 턴」 기록을 지운다(종료 0).
+#       msg-in(--session 을 주면) 은 그 기록을 남긴다. 세션을 열려고 하기 직전 open-check 를 부르면 기록이 남아 있을 때 [block] 종료 2 +
+#       @open-block 안내(「다음 메시지로 『열어』」). 기록은 새 사람 턴 시작 때만 지운다 — 중간에 끼어든 사람 말로는 지우지 않는다(앱은 턴이 무엇으로 시작했는지만 보고 거절하므로).
+#       기록이 없거나 --session 이 없거나 읽을 수 없으면 통과(종료 0).
 #   bash scripts/guide-inject.sh send-check --role issue (--text-file <파일> | --text "<보내려는 글>")
 #       보내기 전 검사(C3): 글에 @report-shape 의 낱말이 모두 있으면 보고 모양 — 이때 @report-need 의 낱말(「스스로 정한 것」 · 「지우거나 합친 것」 등)이 하나라도 없으면 [block] 종료 2. 「없음」만 적어도 칸 이름이 있으면 통과.
 #   bash scripts/guide-inject.sh ask-check --role origin (--text-file <파일> | --text "<질문 글>")
@@ -28,7 +34,7 @@
 #   절 길이는 9500자까지 — 넘으면 줄여서 보이고 원문 위치를 붙인다(도구의 넣는 글 한도 10000자).
 # 막기를 푸는 길은 사람뿐이다: 사람이 터미널에서 직접 실행하거나, 도구 앱을 시작하는 환경에 GUIDE_INJECT_OFF=1 을 둔다(이 스크립트가 받은 환경에서만 읽는다 — 명령 줄 앞에 붙인 변수는 무효). AI 가 쓰는 한 번 통과는 없다.
 # 막지 않는다(실패는 통과): 목록 · 지침 파일 · 절 · 본 기록 · 판정이 오류이거나 읽지 못하면 조용히 종료 0 으로 통과한다 (종료 10 은 보여 줄 글을 실제로 만들고 본 기록을 남긴 뒤에만).
-# 종료 코드: show 0 · 2 · 10 · 11 / msg-in · msg-out 0 · 11 / send-check · ask-check 0 · 2 / check 0 · 1 / 그 밖 0 (오류도 0)
+# 종료 코드: show 0 · 2 · 10 · 11 / msg-in · msg-out 0 · 11 / turn-human 0 / open-check 0 · 2 / send-check · ask-check 0 · 2 / check 0 · 1 / 그 밖 0 (오류도 0)
 set -u
 HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || exit 0
 ROOT="$(cd "$HERE/.." 2>/dev/null && pwd)" || exit 0
@@ -64,6 +70,10 @@ state_file() {   # 세션 ID 를 파일 이름으로 쓸 수 있게 바꿈
   [ -n "$s" ] || return 1
   mkdir -p "$d" 2>/dev/null || return 1
   printf '%s/seen-%s' "$d" "$s"
+}
+turn_file() {   # 「메시지로 시작한 턴」 기록 파일 — 세션마다 하나 (본 절 기록 seen-<세션> 과 따로 · reset 이 지우지 않음)
+  local f; f="$(state_file)" || return 1
+  printf '%s' "${f%/seen-*}/msgturn-${f##*/seen-}"
 }
 cut_section() {   # cut_section <파일> <절> → 그 절 본문 (없으면 빈 출력)
   local f="$ROOT/$1" key="$2" num sub=""
@@ -225,9 +235,25 @@ case "$sub" in
   msg-in|msg-out)
     [ "${GUIDE_INJECT_OFF:-}" = 1 ] && exit 0
     role_of
+    [ "$sub" = msg-in ] && [ -n "$SESSION" ] && { tf="$(turn_file)" && : > "$tf" 2>/dev/null; }   # 이 턴은 메시지로 시작했다 (#919)
     at_line "@$sub" && [ -n "$A_ALT" ] || exit 0
     echo "[note] $A_ALT${A_WHY:+ (근거: $A_WHY)}"
     exit 11 ;;
+  turn-human)
+    [ -n "$SESSION" ] || exit 0
+    tf="$(turn_file)" && rm -f "$tf" 2>/dev/null
+    exit 0 ;;
+  open-check)
+    [ "${GUIDE_INJECT_OFF:-}" = 1 ] && exit 0
+    [ -n "$SESSION" ] || exit 0
+    tf="$(turn_file)" && [ -e "$tf" ] || exit 0
+    role_of
+    at_line "@open-block" && [ -n "$A_ALT" ] || exit 0
+    ilog "세션 열기 검사" 막음 "메시지로 시작한 턴에서 열기 시도"
+    echo "[block] $A_ALT"
+    [ -z "$A_WHY" ] || echo "근거: $A_WHY"
+    echo "막힘을 푸는 것은 사람만 한다 — 다른 길로 피하지 않고 사람의 다음 메시지(「열어」)를 기다린다."
+    exit 2 ;;
   send-check|ask-check)
     [ "${GUIDE_INJECT_OFF:-}" = 1 ] && exit 0
     role_of
@@ -275,7 +301,7 @@ case "$sub" in
       line="${line%$'\r'}"
       case "$line" in
         ''|'#'*|'@compact :: '*) continue ;;
-        '@msg-in :: '*|'@msg-out :: '*|'@report-shape :: '*|'@report-need :: '*|'@ask-block :: '*)
+        '@msg-in :: '*|'@msg-out :: '*|'@report-shape :: '*|'@report-need :: '*|'@ask-block :: '*|'@open-block :: '*)
           rest="${line#* :: }"; who="${rest%% :: *}"; r2="${rest#* :: }"; words="${r2%% :: *}"; r3="${r2#* :: }"; alt="${r3%% :: *}"; why=""; [ "$r3" = "$alt" ] || why="${r3#* :: }"
           case "$who" in all|origin|issue) ;; *) echo "역할 칸 오류: $line"; bad=$((bad+1)) ;; esac
           case "${line%% :: *}" in @report-*|@ask-block) [ -n "$words" ] && [ "$words" != "-" ] || { echo "낱말 칸 없음: $line"; bad=$((bad+1)); } ;; esac
