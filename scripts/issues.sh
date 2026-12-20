@@ -287,14 +287,14 @@ EPIC_FAILS=() EPIC_ON=""
 epic_done_one() {   # epic_done_one <번호> <YYYY-MM-DD> — 에픽이 없으면 조용히 지나감 · 실패는 EPIC_FAILS 에 모음
   local out rc
   EPIC_ON="$2"
-  out="$(bash "$HERE/epic.sh" done "$1" --on "$2" --yes 2>&1)"; rc=$?
+  out="$(bash "$HERE/epic.sh" done "$1" ${2:+--on "$2"} --yes 2>&1)"; rc=$?
   if [ "$rc" != 0 ]; then EPIC_FAILS+=("$1"); echo "  #$1 에픽 줄 옮기기 실패(종료 $rc) — 완료 처리는 계속:"; printf '%s\n' "$out" | tail -3 | sed 's/^/    /'; return 0; fi
   grep -qF '에픽 없음 — 할 일 없음' <<< "$out" && return 0
   printf '%s\n' "$out" | grep -E '^  - |^닫을 수 있음' | sed "s/^/  #$1 에픽: /; s/에픽:   - /에픽: /"
   return 0
 }
 epic_fail_notice() {
-  [ "${#EPIC_FAILS[@]}" = 0 ] || { echo "주의: 에픽 줄 옮기기 실패 ${#EPIC_FAILS[@]}건(#${EPIC_FAILS[*]// /, #}) — 완료 처리는 끝남. 다시: $(for f in "${EPIC_FAILS[@]}"; do printf 'bash scripts/epic.sh done %s --on %s --yes ; ' "$f" "$EPIC_ON"; done)"; }
+  [ "${#EPIC_FAILS[@]}" = 0 ] || { echo "주의: 에픽 줄 옮기기 실패 ${#EPIC_FAILS[@]}건(#${EPIC_FAILS[*]// /, #}) — 완료 처리는 끝남. 다시: $(for f in "${EPIC_FAILS[@]}"; do printf 'bash scripts/epic.sh done %s %s--yes ; ' "$f" "${EPIC_ON:+--on $EPIC_ON }"; done)"; }
   return 0
 }
 
@@ -723,8 +723,6 @@ status|now)
         [ -n "$n" ] || continue
         row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
         [ -n "$row" ] && can_change "$row" || continue
-        # 받아 둔 이슈 목록으로 먼저 거름(#763) — 닫혔고 배포 마일스톤이 없으면 도구 변경 완료 처리된 이슈 → git 조회 없이 뺌.
-        [ "$(col "$row" 2)" = closed ] && [ -z "$(col "$row" 11)" ] && continue
         ! issue_tool_only_in_prod "$n" "$ptag" || continue   # AI 도구 변경은 대상 아님(체크 시점이 다름 · 3.14-7)
         if ! body="$(body_fetch "$n")"; then echo "  #$n $(col "$row" 12) — 확인 못 함 (이슈 본문을 읽지 못함)"; unc=$((unc+1)); continue; fi
         k="$(printf '%s\n' "$body" | tr -d '\r' | awk '/^## /{ s = ($0 ~ /^## 완료 조건/) } s && /^[ \t]*[-*] \[ \]/{ c++ } END{ print c+0 }')"
@@ -1164,8 +1162,8 @@ tool-done|finish)
     echo "  #$NUM 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod $PSHA)"
   fi
   gh_board_move "$NUM" "Done" || true   # 보드 Status 칸 → Done (#642 · 막지 않음)
-  gh_board_date "$NUM" "종료일" 덮어씀 || true   # 보드 종료일 → 오늘 (#809)
-  epic_done_one "$NUM" "$(kst +%F)"
+  [ "$ALREADY" = 1 ] || gh_board_date "$NUM" "종료일" 덮어씀 || true   # 보드 종료일 → 오늘 (#809 · 이미 완료 처리된 이슈를 정리만 다시 돌릴 때는 날짜를 밀지 않음 · #913)
+  epic_done_one "$NUM" "$([ "$ALREADY" = 1 ] || kst +%F)"   # 이미 완료 처리된 이슈의 정리만 다시 돌릴 때는 --on 없이 불러 옮기기만 재시도하고 이미 있는 날짜는 그대로 둔다(#913)
   echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
   skipped=0
   cleanup_one "$NUM" || { skipped=1; echo "정리 건너뜀 — 완료 처리는 끝남. 위 안내대로 정리한 뒤 bash scripts/issues.sh cleanup 으로 다시 정리 (기록해 둠)"; }

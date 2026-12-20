@@ -157,4 +157,50 @@ EOF
   export PATH="$PATHBAK"
 }
 
-bundle_release() { t_release; before=$FAIL; t_releasetool; t_releaseaccept; }
+# release.sh PROD --accept — 미리보기 뒤 구간(태그 · 빌드 · 릴리스 기록 · 이슈 댓글) 가짜 gh 로 끝까지 (#913) — 실제 레포 · 실제 릴리스 아님(레포 밖 임시 레포)
+#  · 릴리스 기록의 「사람 확인으로 포함」 줄 · 이슈 댓글 문구(사람 확인 / PR 번호)
+#  · 번호를 준 릴리스에서 이슈의 운영 PR 이 둘(재작업)이고 하나가 기준 시점 뒤면 시점 안의 PR 로 「포함」 기록 (#913 항목 8)
+t_releaseacceptreal() {
+  echo "[release] PROD --accept 실제 구간 — 릴리스 기록 · 이슈 댓글 (가짜 gh · #913)"
+  mkrepo rb || { bad "시험 레포 준비 실패"; return; }
+  local R="$W/rb/work" stub="$W/rb/stub" c81 c83 c85 PATHBAK="$PATH" before="$FAIL"
+  mkdir -p "$stub"
+  cat > "$stub/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "issue view") echo "제목-$3" ;;
+  "pr list") cat "$STUB_PRS" ;;
+  "issue comment") echo "COMMENT $3 $5" >> "$STUB_LOG" ;;
+  "release create") n=""; for a in "$@"; do [ "$n" = 1 ] && cp "$a" "$STUB_LOG.notes"; n=0; [ "$a" = --notes-file ] && n=1; done; exit 0 ;;
+  "release view") f="$(printf '%s ' "$@" | grep -oE 'board-demo-[a-z.-]+\.(jar|tar\.gz)' | head -1)"; wc -c < "$STUB_OUT/$f" | tr -d ' ' ;;
+  *) exit 0 ;;
+esac
+EOF
+  chmod +x "$stub/gh"
+  (
+    cd "$R" || exit 1
+    git checkout -q prod
+    printf '#!/bin/sh\nmkdir -p build/libs; echo jar > build/libs/b.jar; exit 0\n' > backend/gradlew; chmod +x backend/gradlew; git add -A; git commit -qm "빌드 도우미"
+    echo a81 >> backend/src/main/java/A.java; git commit -qam "#81 앱 변경"; c81="$(git rev-parse HEAD)"
+    echo a84 >> backend/src/main/java/A.java; git commit -qam "#84 prod PR 없이 들어옴"
+    echo a83 >> backend/src/main/java/A.java; git commit -qam "#83 앱 변경"; c83="$(git rev-parse HEAD)"
+    git tag -a QAS-20261215-01 -m q; git push -q origin prod QAS-20261215-01 || exit 1
+    echo a81b >> backend/src/main/java/A.java; git commit -qam "#81 재작업"; c85="$(git rev-parse HEAD)"; git push -q origin prod || exit 1
+    export PATH="$stub:$PATH" STUB_PRS="$W/rb/prs.tsv" STUB_LOG="$W/rb/log" STUB_OUT="$R/build/prod"
+    : > "$STUB_LOG"
+    # #81 의 운영 PR 이 둘 — 81(시점 앞) · 91(시점 뒤 재작업)
+    printf '81\tissue/81-x\t%s\tMERGED\t%s\n91\tissue/81-r\t%s\tMERGED\t%s\n83\tissue/83-x\t%s\tMERGED\t%s\n' "$c81" "$c81" "$c85" "$c85" "$c83" "$c83" > "$STUB_PRS"
+    check "PROD 83 --accept 84 실제 — 태그 · 빌드 · Release 기록까지 끝남" 0 "완료: PROD-20261215-01" "" -- bash scripts/release.sh PROD 83 --accept 84 20261215
+    grep -qF -e "- 사람 확인으로 포함: #84 (prod PR 없음 · 검수 태그 포함은 확인)" "$STUB_LOG.notes" && ok "릴리스 기록 — 「사람 확인으로 포함」 줄" || bad "릴리스 기록에 「사람 확인으로 포함」 줄이 없음" "$(cat "$STUB_LOG.notes" 2>/dev/null)"
+    grep -qF "COMMENT 84 prod 반영 완료 — 사람 확인으로 포함(prod PR 없음) · 태그 PROD-20261215-01" "$STUB_LOG" && ok "이슈 댓글 — 사람 확인으로 포함한 #84" || bad "#84 댓글 문구가 다름" "$(cat "$STUB_LOG")"
+    grep -qF "COMMENT 83 prod 반영 완료 — PR #83 · 태그 PROD-20261215-01" "$STUB_LOG" && ok "이슈 댓글 — PR 번호가 있는 #83" || bad "#83 댓글 문구가 다름" "$(cat "$STUB_LOG")"
+    grep -qF "COMMENT 81 prod 반영 완료 — PR #81 · 태그" "$STUB_LOG" && ! grep -qF "PR #91" "$STUB_LOG" "$STUB_LOG.notes" && ok "재작업 PR 이 둘이면 기준 시점 안의 PR(#81)로 기록 — 시점 뒤 PR #91 아님(항목 8)" || bad "#81 의 PR 이 시점 뒤 PR 로 기록됨" "$(cat "$STUB_LOG"; cat "$STUB_LOG.notes")"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/rb/pass"
+  ) || { bad "release PROD --accept 실제 구간 시험"; return; }
+  PASS="$(cat "$W/rb/pass")"
+  export PATH="$PATHBAK"
+}
+
+bundle_release() { t_release; before=$FAIL; t_releasetool; t_releaseaccept; t_releaseacceptreal; }
