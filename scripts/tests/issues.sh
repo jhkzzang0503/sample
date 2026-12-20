@@ -1,7 +1,7 @@
 # 시험 묶음 issues — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh issues 로
 # shellcheck shell=bash
 # 묶음순서: 60
-# 설명: issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap · scope 범위 변경(#381) · status 상황판(#290) · prod 머지 완료 조건 미체크 구역(#618) · 완료 처리 재실행 · 도구 변경 완료 표시 · 되돌린 이슈 정리(#620) (가짜 gh)
+# 설명: issues.sh — 구역 나눈 목록 · 진행 단계 · 기간 조회 · 범위 밖 · 담당자 변경 · can-work · 배포 마일스톤 · 완료 처리 · 완료 처리 뒤 정리(작업 폴더 · 브랜치 · 작업지시서 · 미커밋 · 잠김 · prod 미머지 건너뜀 · #243) · 페이지 처리 · overlap · scope 범위 변경(#381) · status 상황판(#290) · 운영 · 검수 릴리스 준비 구역(#852) · prod 머지 완료 조건 미체크 구역(#618) · 완료 처리 재실행 · 도구 변경 완료 표시 · 되돌린 이슈 정리(#620) (가짜 gh)
 # ============================================================ issues
 # 가짜 epic.sh (#726) — milestone close · tool-done 이 부르는 「epic.sh done」 인자를 log 에 남기고 STUB_EPIC_RC 로 끝난다(작업 폴더의 scripts/ 에 둠)
 mkfake_epic() {   # mkfake_epic <스텁 폴더>
@@ -116,6 +116,19 @@ t_issues() {
     for b in issue/9-prod issue/10-auto issue/8-done issue/1-run; do printf '%s\t%s\n' "$b" "$(git rev-parse "$b")"; done > "$stub/refs.tsv"
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
+    # 운영 · 검수 릴리스 준비 구역(#852)용 가짜 release.sh — FAKE_REL 로 판정을 고름(ok · none · blocked · fail · slow). 기본은 ok · 실제 release.sh 는 시험하지 않음(release 묶음)
+    cat > "$stub/release-fake.sh" <<'FAKE'
+#!/usr/bin/env bash
+case "$1:${FAKE_REL:-ok}" in
+  PROD:ok) echo "[PROD] 기준 origin/prod @ abcd1234 · 직전 운영 PROD-20261215-01 · 포함: #5 #6 #7 "; exit 0 ;;
+  QAS:ok) printf '[QAS] 기준 origin/qa @ abcd1234 · 직전 검수 QAS-20261215-01\n  이번 신규: #8 #9 \n  qa 에만 있음(이전부터): #2 \n'; exit 0 ;;
+  *:none) echo "ERROR: prod 가 직전 운영 PROD-20261215-01 이후 바뀌지 않았습니다 — 새 $1 를 만들 필요 없음" >&2; exit 1 ;;
+  *:blocked) echo "ERROR: #53 prod PR 이 없습니다 — pr.sh <이슈 브랜치> 53 prod 로 올리고 브리핑 · 승인 · 머지 먼저" >&2; exit 1 ;;
+  *:fail) echo "ERROR: git fetch 실패 (GitHub 연결 확인)" >&2; exit 2 ;;
+  *:slow) sleep 10; exit 0 ;;
+esac
+FAKE
+    export RELEASE_SH="$stub/release-fake.sh"
     I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
     mkfake_epic "$stub"
     # ---- status (#290) — 상황판 · 읽기 전용 · 시험 레포: #9 · #1 prod+PROD · #2 qa · #3 dev · #20 · #21 브랜치만 · #4 착수 전 ----
@@ -224,6 +237,17 @@ y
     check "status — (#726) 번호를 지정해도 #70 에 「배포 마일스톤에 넣기」" 0 "#70 미체크 앱 이슈(마일스톤 없음)" "" -- $R $I status 70
     grep -qF "다음: 배포 마일스톤에 넣기 → " <<< "$OUT" && ok "status <번호> — (#726) 다음 할 일에 마일스톤 넣기" || bad "지정 조회에 안 나옴" "$OUT"
     check "status — (#726) 마일스톤이 있는 이슈 #9 에는 붙지 않음" 0 "#9 " "배포 마일스톤에 넣기" -- $R $I status 9
+    # ---- (#852) 운영 · 검수 릴리스 준비 구역 — release.sh --dry-run 판정을 그대로 한 줄 · 실패는 「확인 못 함」 · 상황판은 안 멈춤 ----
+    check "status — (#852) 정상: 운영 준비됨 · 직전 PROD 태그 · 지난 날 수 · 나갈 이슈 3건" 0 "[운영 릴리스 준비]" "" -- $R $I status
+    grep -qE '^  직전 PROD-20261215-01 \([0-9]+일 전\) · 준비됨 · 지금 나갈 이슈 3건$' <<< "$OUT" && ok "status — (#852) 운영 한 줄 모양" || bad "운영 한 줄 이상" "$OUT"
+    grep -qE '^  직전 QAS-.* 준비됨 · 신규 이슈 2건 \(이전부터 qa 에만 있음 1건\)$|^  직전 QAS 태그 없음 · 준비됨 · 신규 이슈 2건 \(이전부터 qa 에만 있음 1건\)$' <<< "$OUT" && ok "status — (#852) 검수 한 줄(신규 2건 · 이전부터 1건)" || bad "검수 한 줄 이상" "$OUT"
+    check "status — (#852) 경계: 직전 태그 뒤 나갈 것이 없으면 「나갈 것 없음」" 0 "  직전 PROD-20261215-01" "" -- $R env FAKE_REL=none $I status
+    grep -qE '^  직전 PROD-.* · 나갈 것 없음$' <<< "$OUT" && ok "status — (#852) 운영 나갈 것 없음" || bad "나갈 것 없음 표시 이상" "$OUT"
+    check "status — (#852) 막히면 첫 막힘 이유와 이슈 번호(#53)" 0 "· 막힘 — #53 prod PR 이 없습니다" "준비됨" -- $R env FAKE_REL=blocked $I status
+    check "status — (#852) 예외: 판정이 실패(종료 2)해도 「확인 못 함」 · 상황판은 계속(종료 0 · 이슈 줄 나옴)" 0 "· 확인 못 함 — 판정 실패(종료 2)" "" -- $R env FAKE_REL=fail $I status
+    grep -qF "[배포-20261215 (배포일 2026-12-15)]" <<< "$OUT" && ok "status — (#852) 판정 실패여도 이슈 구역은 그대로" || bad "판정 실패 때 이슈 구역 없음" "$OUT"
+    check "status — (#852) 예외: 시간 초과면 「확인 못 함」 · 시간 초과" 0 "· 확인 못 함 — 시간 초과(1초)" "" -- $R env FAKE_REL=slow RELEASE_TIMEOUT=1 $I status
+    check "status — (#852) 번호를 지정하면 릴리스 준비 구역은 생략" 0 "#9 " "릴리스 준비" -- $R $I status 9
     : > "$stub/log"; $R $I status > /dev/null 2>&1; cmp -s "$stub/issues.tsv" "$stub/issues.bak" && ok "status — (#618) 쓰기 없음" || true
     ptags="$(git for-each-ref --format='%(refname) %(objectname)' 'refs/tags/PROD-*')"
     while read -r r _; do git update-ref -d "$r"; done <<< "$ptags"
