@@ -27,7 +27,7 @@
 # prod PR 사전 확인 (PR 을 만들기 전): ① 이슈 브랜치(issue/…)가 최신 QAS- 태그에 들어 있어야 함 (핫픽스는 해당 없음)
 #   ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않고 멈춤
 #   → 충돌이면 지침 3.15-5 순서: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod
-# qa · prod PR 을 올린 뒤 마지막 줄 「다음: …」 — 계정이 릴리스 담당(maintain)이면 바로 PR 브리핑 선택 창, 개발자(write)면 PR 요청까지.
+# qa · prod PR 을 올린 뒤 마지막 줄 「다음: …」 — 계정이 릴리스 담당(maintain)이면 PR 을 쌓아 두고 「검수 카드 올려」 요청 때 확인사항 → PR 브리핑 선택 창, 개발자(write)면 PR 요청까지.
 #   릴리스(QAS · PROD)는 「검수 · 운영 릴리스 만들어줘」 요청이 있을 때만 (지침 0장 · 3.10).
 # 열린 PR 이 이미 있으면(재실행 #403) 본문의 검사 · 시험 줄(혼입 · 보안 · 빌드 확인 · 스크립트 시험)만 이번 결과로 바꿔 쓴다 — 그 밖의 본문은 그대로
 # 「머지 후 브랜치 삭제」: conflict 임시 브랜치는 켬, 그 밖은 끔 (qa · prod 머지의 삭제 규칙은 review.sh 가 적용).
@@ -199,7 +199,7 @@ if [ "$TGT" = qa+prod ]; then
   R_STAGE="prod PR"
   PR_REPORT_OUT="$TMP/rep.prod" PR_NO_NEXT=1 bash "$0" "$B" "$N" prod "${SUBA[@]+"${SUBA[@]}"}" || { R_WHY="prod PR 단계 실패 — qa PR 은 이미 올라감"; echo "prod PR 단계 실패 — qa PR 은 이미 올라감 (원인 해결 뒤 같은 명령을 다시 실행하면 열린 PR 은 그대로 씀)" >&2; exit 1; }
   [ "$DRY" = 1 ] && exit 0
-  echo "다음: qa PR · prod PR 을 올림 — 릴리스 담당(maintain)이면 「PR 브리핑」 카드 한 장(qa + prod)에서 사람이 고른 것만 review.sh approve qa+prod (AI 가 고르지 않음 · 지침 3.10) · 개발자면 PR 요청까지"
+  echo "다음: qa PR · prod PR 을 올림 — 릴리스 담당(maintain)이면 쌓아 두었다가 「검수 카드 올려」 때 확인사항 → 「PR 브리핑」 카드 한 장(qa + prod)에서 사람이 고른 것만 review.sh approve qa+prod (AI 가 고르지 않음 · 지침 3.10) · 개발자면 PR 요청까지"
   echo "QAS · PROD 릴리스는 만들지 않음 — 완료는 prod 머지 뒤 issues.sh tool-done $N (지침 3.14-7)"
   exit 0
 fi
@@ -520,7 +520,7 @@ if [ "$MERGE" != 1 ]; then
   # 다음 할 일은 지시한 계정의 권한으로 정한다 — AI 가 승인하지 않는다 (지침 0장 · 3.10)
   ROLE="$(gh_ api "repos/$(gh_repo)" --jq '.permissions | if (.admin or .maintain) then "maintain" else "write" end' 2>/dev/null)"
   if [ "$ROLE" = maintain ]; then
-    echo "다음: 이 계정은 릴리스 담당(maintain) — 지금 「PR 브리핑」 선택 창을 띄워 사람이 고른 것만 승인 · 머지 (review.sh brief --dialog · AI 가 고르지 않음 · 지침 3.10)"
+    echo "다음: 이 계정은 릴리스 담당(maintain) — PR 은 쌓아 두고 「검수 카드 올려」 요청 때 확인사항 → 「PR 브리핑」 선택 창에서 사람이 고른 것만 승인 · 머지 (review.sh brief --dialog · AI 가 고르지 않음 · 지침 3.10)"
   else
     echo "다음: PR 요청까지 — 릴리스 담당의 브리핑 · 승인을 기다림 (이 계정은 qa · prod 승인 권한 없음 · 지침 3.10)"
   fi
