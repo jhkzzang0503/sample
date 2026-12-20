@@ -176,6 +176,16 @@ FAKE
     : > "$stub/gql"
     check "status — 번호 없으면 열린 배포 마일스톤 전체 · 열린 이슈 없는 마일스톤은 안내 · 완료 처리 안내" 0 "[배포-20261208 (배포일 2026-12-08)]" "" -- $R $I status
     [ "$(wc -l < "$stub/gql")" = 1 ] && cmp -s "$stub/issues.tsv" "$stub/issues.bak" && [ ! -s "$stub/log" ] && ok "status — 열린 PR 은 한 번만 조회 · 쓰기(PATCH · 댓글) 없음" || bad "status — PR 조회 횟수 또는 쓰기 이상" "$(cat "$stub/gql" "$stub/log")"
+    # ---- now (#890) — 지금 사람이 할 일만 최대 세 줄 · 읽기 전용 ----
+    check "now — (정상) 승인 대기 qa PR 이 맨 앞 · 세 줄까지 · 넘치면 「그 밖 n건」" 0 "· 승인 대기 — #35 (이슈 #1) qa 선택 창" "" -- $R $I now
+    [ "$(grep -c '^· ' <<< "$OUT")" -le 3 ] && ! grep -qE '^\[|릴리스 준비|릴리스 대기' <<< "$OUT" && ok "now — 최대 세 줄 · 상황판 구역 · 릴리스 대기 없음" || bad "now 출력 모양 이상" "$OUT"
+    check "now — (정상) 내 몫이 없으면 「지금 할 일 없음」" 0 "지금 할 일 없음" "· 승인 대기" -- env STUB_PERM=write STUB_ME=dev3 $I now
+    check "now — (예외) 이슈 조회 실패는 「확인 못 함」 한 줄 · 종료 0" 0 "확인 못 함 — GitHub 에서 이슈" "지금 할 일 없음" -- env STUB_PERM=maintain STUB_ME=rel STUB_ISSUES_FAIL=1 $I now
+    [ "$(grep -c '^확인 못 함' <<< "$OUT")" = 1 ] && ! grep -q '^  ' <<< "$OUT" && ok "now — 조회 실패는 「확인 못 함」 한 줄" || bad "now 조회 실패 줄 수 이상" "$OUT"
+    check "now — (예외) 열린 PR 조회 실패도 「확인 못 함」 한 줄 · 종료 0" 0 "확인 못 함 — 열린 PR" "지금 할 일 없음" -- env STUB_PERM=maintain STUB_ME=rel STUB_PRS_FAIL=1 $I now
+    check "now — 인자는 받지 않음" 1 "now 는 인자가 없습니다" "" -- $R $I now 3
+    : > "$stub/log"
+    $R $I now >/dev/null 2>&1; [ ! -s "$stub/log" ] && cmp -s "$stub/issues.tsv" "$stub/issues.bak" && ok "now — 쓰기(PATCH · 댓글) 없음" || bad "now 가 뭔가 씀" "$(cat "$stub/log")"
     # 커밋 기준으로 판정 못 하는 경우(#290 보완) — dev 에만 커밋 · qa 에는 다른 이슈 커밋이 같은 파일 내용(#30) 또는 번호 언급(#32). 시험 뒤 원래 ref 로 되돌림
     dev0="$(git rev-parse refs/remotes/origin/dev)"; qa0="$(git rev-parse refs/remotes/origin/qa)"
     blob="$(echo c | git hash-object -w --stdin)"
