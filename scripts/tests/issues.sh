@@ -38,7 +38,10 @@ case "$m $p" in
   "GET repos/test/sample/issues?state=open"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; awk -F'\t' '$2 == "open"' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
   "GET repos/test/sample/issues?state=all"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p" ;;
   "GET repos/test/sample/milestones?"*) page "$D/ms.tsv" "$p" ;;
-  "POST graphql")   # 열린 PR 한 번 조회(status · #290) — prs.tsv 가 jq 를 거친 결과(번호 · 대상 · 브랜치 · 초안 · mergeable · 보류) · STUB_PRS_FAIL=1 이면 실패
+  "POST graphql")
+    case "$*" in *"issue(number"*)   # 새 사람 댓글 한 번 조회(#868) — cw.tsv 가 jq 를 거친 결과(키 · STATE · 상태 / 키 · 댓글 id · 날짜 · 작성자 · 첫 줄) · STUB_CW_FAIL=1 이면 실패
+      echo CW >> "$D/cwq"; [ "${STUB_CW_FAIL:-0}" != 1 ] || exit 1; cat "$D/cw.tsv" 2>/dev/null; exit 0 ;; esac
+    # 열린 PR 한 번 조회(status · #290) — prs.tsv 가 jq 를 거친 결과(번호 · 대상 · 브랜치 · 초안 · mergeable · 보류) · STUB_PRS_FAIL=1 이면 실패
     [ "${STUB_PRS_FAIL:-0}" != 1 ] || exit 1; echo GRAPHQL >> "$D/gql"; cat "$D/prs.tsv" ;;
   "GET repos/test/sample/git/matching-refs/heads/"*)   # 원격 브랜치 = refs.tsv (브랜치 \t SHA) · STUB_REFS_FAIL=1 이면 실패
     [ "${STUB_REFS_FAIL:-0}" != 1 ] || exit 1
@@ -270,6 +273,32 @@ y
     check "status --stage — 시작 전(브랜치 없음)" 0 "시작 전" "" -- $R $I status --stage 4
     check "status --stage — 이슈 번호가 하나여야 함" 1 "status --stage <번호>" "" -- $R $I status --stage
     check "--stage 는 status 에만" 1 "--stage 는 status 에만" "" -- $R $I list --stage
+    # ---- (#868) 새 사람 댓글 — 작업 폴더 · 작업지시서가 있는 이슈(#9 · #10 · #1)만 · 기준(issue-seen) 뒤 · 내 댓글(rel) · 도구 댓글 · 「댓글 확인」 앞 제외 · 읽기만 ----
+    local SB CW="$stub/cw.tsv" cwl; SB="$(git rev-parse --path-format=absolute --git-common-dir)/issue-seen"; mkdir -p "$SB"
+    printf 'c1 2026-12-01T00:00:00Z\n' > "$SB/9"; printf 'c1 2026-12-01T00:00:00Z\n' > "$SB/10"; rm -f "$SB/1"
+    cwl() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5"; }   # 키 id 날짜 작성자 첫 줄
+    { printf 'i9\tSTATE\tOPEN\n'; cwl i9 c0 2026-11-30T00:00:00Z pm '옛 댓글'; cwl i9 c1 2026-12-01T00:00:00Z pm '기준 댓글'; cwl i9 c2 2026-12-02T00:00:00Z pm '하지 말아 주세요'
+      cwl i9 c3 2026-12-02T01:00:00Z rel '내가 단 댓글'; cwl i9 c4 2026-12-02T02:00:00Z rel '작업 시작 — 브랜치 issue/9-prod'; cwl i9 c5 2026-12-02T03:00:00Z pm '두 번째 새 댓글'
+      printf 'i10\tSTATE\tCLOSED\n'; cwl i10 c8 2026-12-02T00:00:00Z pm '닫힌 이슈 댓글'
+      printf 'i1\tSTATE\tOPEN\n'; cwl i1 c7 2026-12-02T00:00:00Z pm '기준 없는 이슈 댓글'; } > "$CW"
+    cp -r "$SB" "$stub/seen.bak"; rm -f "$stub/cwq"
+    check "comments — (정상 #868) 작업 폴더가 있는 이슈의 새 사람 댓글을 이슈별로 · 3건 조회가 아니라 한 번" 0 "🟡 새 댓글 2건 — 이슈 #9" "" -- $R $I comments
+    [ "$(wc -l < "$stub/cwq")" = 1 ] && ok "comments — (#868) 조회는 한 번(이슈마다 부르지 않음)" || bad "(#868) 조회 횟수" "$(cat "$stub/cwq")"
+    OUT="$($R $I comments 2>&1)"
+    grep -qF "  - 2026-12-02 pm: 하지 말아 주세요" <<< "$OUT" && grep -qF "두 번째 새 댓글" <<< "$OUT" && ! grep -qE '옛 댓글|기준 댓글|내가 단 댓글|작업 시작|닫힌 이슈 댓글|기준 없는 이슈' <<< "$OUT" && ok "comments — (정상 #868) 작성자 · 날짜 · 첫 줄 · 기준 앞 · 내 댓글 · 도구 댓글 · 닫힌 이슈 · 기준 없는 이슈는 뺌" || bad "(#868) 새 댓글 내용" "$OUT"
+    check "comments — (#868) 번호를 주면 그 이슈만" 0 "내 진행 중 이슈 1건" "#1 " -- $R $I comments 9
+    [ "$(diff -r "$SB" "$stub/seen.bak" && echo same)" = same ] && ok "comments — (#868) 기준(issue-seen)을 옮기지 않음 · 몇 번 돌려도 같음" || bad "(#868) 기준이 바뀜" "$(diff -r "$SB" "$stub/seen.bak")"
+    cwl i9 c6 2026-12-03T00:00:00Z rel '2026-12-03 댓글 확인 — 반영함' >> "$CW"; cwl i9 c9 2026-12-04T00:00:00Z pm '확인 뒤 새 댓글' >> "$CW"
+    OUT="$($R $I comments 2>&1)"
+    grep -qF "🟡 새 댓글 1건 — 이슈 #9" <<< "$OUT" && grep -qF "확인 뒤 새 댓글" <<< "$OUT" && ! grep -qE '하지 말아 주세요|두 번째 새 댓글' <<< "$OUT" && ok "comments — (정상 #868) 「댓글 확인」 댓글 앞은 새 댓글에서 뺌" || bad "(#868) 댓글 확인 기준" "$OUT"
+    check "status — (정상 #868) [새 댓글] 구역: 이슈 번호 · 건수 · 첫 줄" 0 "  #9 1건 — 확인 뒤 새 댓글" "" -- $R $I status
+    check "status <번호> — (#868) 번호를 지정하면 [새 댓글] 구역은 생략" 0 "#9 " "[새 댓글" -- $R $I status 9
+    grep -v 'i9.*확인 뒤 새 댓글' "$CW" > "$stub/.t" && mv "$stub/.t" "$CW"
+    check "comments — (경계 #868) 새 댓글이 없으면 「새 댓글 없음」" 0 "새 댓글 없음" "🟡" -- $R $I comments
+    check "status — (경계 #868) 새 댓글이 없으면 구역 생략" 0 "[열린 PR]" "[새 댓글" -- $R $I status
+    check "comments — (예외 #868) 조회 실패는 「확인 못 함」 한 줄 · 멈추지 않음(종료 0)" 0 "#9 — 확인 못 함 (이슈 조회 실패)" "" -- env STUB_CW_FAIL=1 STUB_PERM=maintain STUB_ME=rel $I comments
+    check "status — (예외 #868) 조회 실패여도 상황판은 계속 · [새 댓글] 에 「확인 못 함」" 0 "  #9 — 확인 못 함 (이슈 조회 실패)" "" -- env STUB_CW_FAIL=1 STUB_PERM=maintain STUB_ME=rel $I status
+    check "comments — (예외 #868) 번호가 아니면 사용법 오류" 1 "comments 인자는 이슈 번호" "" -- $R $I comments abc
     check "list — (#726) 본문 「에픽: #n」 이 있는 이슈 줄에 「에픽 #90」" 0 "#3 개발 반영된 일 · dev 반영" "" -- env STUB_ME=dev2 $I list
     grep -qE '^#3 .* · 에픽 #90$' <<< "$OUT" && ok "list — (#726) 줄 끝에 에픽 표시" || bad "에픽 표시 없음" "$OUT"
     ! grep -E '^#[0-9]+ ' <<< "$OUT" | grep -v '^#3 ' | grep -q '에픽 #' && ok "list — (#726) 에픽 줄이 없는 이슈는 그대로(표시 없음)" || bad "에픽 없는 이슈에 표시가 붙음" "$OUT"
