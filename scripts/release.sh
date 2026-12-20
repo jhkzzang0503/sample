@@ -7,6 +7,8 @@
 #
 #   bash scripts/release.sh QAS [<번호>] [YYYYMMDD]    번호 없음 = qa 최신 · 번호 = 그 이슈가 qa 에 마지막으로 머지된 시점으로 검수 릴리스
 #   bash scripts/release.sh PROD [<번호>] [YYYYMMDD]   번호 없음 = prod 최신 · 번호 = 그 이슈가 prod 에 마지막으로 머지된 시점으로 운영 릴리스
+#   --accept <번호>   (PROD 만 · 여러 번 가능) 사람이 확인한 이슈만 prod PR 확인을 넘김 — 동기화에 섞여 prod PR 없이 들어간 이슈용(#853).
+#                     검수 확인은 그대로(그 이슈의 범위 안 커밋 전부가 어느 QAS- 태그에든 들어 있어야 함) · 「사람 확인으로 포함: #n」을 남김
 #   --dry-run   GitHub · git · 빌드를 바꾸지 않음 — 기준 커밋 · 포함 · 자동 포함 · 다음 릴리스로 남음 · 태그 이름만 출력
 #   YYYYMMDD    배포일 (기본: 오늘)
 #   예) bash scripts/release.sh QAS 20261204
@@ -29,13 +31,14 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; }
 
-KIND="" DAY="" DRY=0 NUMS=()
+KIND="" DAY="" DRY=0 NUMS=() ACC=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --dry-run) DRY=1; shift ;;
+    --accept) [ $# -ge 2 ] || die "--accept 뒤에 이슈 번호를 적으세요"; n="${2#\#}"; [[ "$n" =~ ^[0-9]+$ ]] || die "--accept 는 이슈 번호(숫자)만: $2"; ACC+=("$n"); shift 2 ;;
     QAS|PROD) [ -z "$KIND" ] || die "종류는 하나만"; KIND="$1"; shift ;;
     [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) [ -z "$DAY" ] || die "날짜는 하나만"; DAY="$1"; shift ;;
     \#[0-9]*|[0-9]*) n="${1#\#}"; [[ "$n" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자만: $1"; NUMS+=("$n"); shift ;;
@@ -43,6 +46,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$KIND" ] || { usage; die "QAS 또는 PROD 를 적으세요"; }
+[ "${#ACC[@]}" -eq 0 ] || [ "$KIND" = PROD ] || die "--accept 는 PROD 에서만 쓸 수 있습니다"
 DAY="${DAY:-$(date +%Y%m%d)}"
 
 git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
@@ -116,7 +120,7 @@ fi
 LIMIT="${PREV:+$PREV..}$POINT"; [ "$KIND" = QAS ] && LIMIT="origin/prod..$POINT"
 INC="$(issues "$LIMIT")"
 [ -n "$INC" ] || die "$BR 의 기준 시점까지 ${PREVWORD:+$PREVWORD 이후 }새로 들어간 이슈가 없습니다" 1
-TOOLRL="" REVL=""
+TOOLRL="" REVL="" ACCL="" ACCNOTE=""
 if [ "$KIND" = PROD ]; then
   # 검수 포함 확인 — 포함 이슈의 이슈 브랜치 PR 이 어느 QAS- 태그에든 들어 있어야 한다 (최신 QAS 만이 아니라)
   git fetch --quiet origin '+refs/tags/QAS-*:refs/tags/QAS-*' 2>/dev/null || true
@@ -128,7 +132,19 @@ if [ "$KIND" = PROD ]; then
     if case " ${NUMS[*]} " in *" $x "*) false ;; *) true ;; esac && issue_tool_only_in_prod "$x" "${PREV:-}"; then TOOLRL="$TOOLRL${TOOLRL:+ }#$x"; continue; fi
     NEWINC="$NEWINC${NEWINC:+ }$x"
     row="$(awk -F'\t' -v n="$x" '$2 ~ "^(issue|hotfix)/" n "-" && $4=="MERGED"' "$TMP/brprs.tsv" | sort -n | tail -1)"
-    [ -n "$row" ] || die "#$x prod PR 이 없습니다 — pr.sh <이슈 브랜치> $x prod 로 올리고 브리핑 · 승인 · 머지 먼저" 1
+    if case " ${ACC[*]:-} " in *" $x "*) true ;; *) false ;; esac; then
+      if [ -n "$row" ]; then ACCNOTE="$ACCNOTE  --accept #$x 는 필요 없음 — prod PR 이 있어 그대로 확인합니다"$'\n'
+      else
+        # 사람이 확인해 prod PR 확인을 넘긴 이슈 (#853) — 검수 확인은 그대로: 범위 안 커밋 전부가 어느 QAS- 태그에든 들어 있어야 한다
+        cs="$(git log --no-merges --format='%H %s' "$LIMIT" | awk -v n="#$x" '{ if ($2==n) print $1 }')"
+        [ -n "$cs" ] || die "#$x 의 커밋을 기준 범위에서 찾지 못했습니다 — --accept 를 쓸 수 없음, 보고" 1
+        for c in $cs; do
+          [ -n "$(git tag --list 'QAS-*' --contains "$c")" ] || die "#$x 커밋 ${c:0:8} 이 어느 QAS- 태그에도 들어 있지 않았습니다 — --accept 로도 넘길 수 없음(검수 없이 prod 에 들어감), 보고" 1
+        done
+        ACCL="$ACCL${ACCL:+ }#$x"; continue
+      fi
+    fi
+    [ -n "$row" ] || die "#$x prod PR 이 없습니다 — pr.sh <이슈 브랜치> $x prod 로 올리고 브리핑 · 승인 · 머지 먼저 (사람이 확인했고 검수 태그에 들어 있으면 --accept $x 로 넘길 수 있음)" 1
     IFS=$'\t' read -r prn hr hsha _ _ <<<"$row"
     git merge-base --is-ancestor "$hsha" origin/prod 2>/dev/null || die "#$x PR #$prn 커밋이 origin/prod 에 없습니다" 1
     PRNO[$x]="$prn"
@@ -138,6 +154,14 @@ if [ "$KIND" = PROD ]; then
     esac
   done
   INC="$NEWINC"
+  for a in "${ACC[@]:-}"; do
+    [ -n "$a" ] || continue
+    case " $ACCL " in *" #$a "*) continue ;; esac
+    case "$ACCNOTE" in *"#$a 는 필요 없음"*) continue ;; esac
+    ACCNOTE="$ACCNOTE  --accept #$a 는 필요 없음 — 이번 포함 이슈가 아니거나 확인 대상이 아닙니다"$'\n'
+  done
+  [ -z "$ACCNOTE" ] || printf '%s' "$ACCNOTE"
+  [ -z "$ACCL" ] || echo "사람 확인으로 포함: $ACCL (prod PR 확인을 사람이 넘김 · 검수 태그 포함은 확인함)"
   [ -z "$TOOLRL" ] || echo "AI 도구 변경 · 릴리스 없이 반영: $TOOLRL (범위 밖으로 보지 않음)"
   [ -z "$REVL" ] || echo "되돌려져 빠짐: $REVL (prod 에 커밋은 있으나 직전 운영 대비 내용 변경 없음 — prod PR · 검수 확인 건너뜀)"
   [ -n "$INC" ] || die "포함할 이슈가 없습니다 (AI 도구 변경만 있음 — 릴리스 없이 반영됨)" 1
@@ -246,6 +270,7 @@ else CHG="  - (원격 첫 $KIND 태그)"; fi
   [ "$KIND" = PROD ] && echo "- 빠짐:${LEFT:- 없음}"
   [ "$KIND" = PROD ] && [ -n "${TOOLRL:-}" ] && echo "- AI 도구 변경 · 릴리스 없이 반영: $TOOLRL"
   [ "$KIND" = PROD ] && [ -n "${REVL:-}" ] && echo "- 되돌려져 빠짐: $REVL"
+  [ "$KIND" = PROD ] && [ -n "${ACCL:-}" ] && echo "- 사람 확인으로 포함: $ACCL (prod PR 없음 · 검수 태그 포함은 확인)"
   echo "- 혼입 검사: 통과 · 보안 검사: 통과 · 빌드: 성공"
   echo "- 변경 내역:"; echo "$CHG"
   echo "- 산출물"; echo "  - $A1"; echo "  - $A2"
@@ -284,7 +309,7 @@ for n in $INC; do
   if [ "$KIND" = QAS ]; then
     note "$n" "검수 릴리스 $TAG 에 포함 (qa @ $SHA8). 릴리스 담당: 검수 환경 반영"
   else
-    note "$n" "prod 반영 완료 — PR #${PRNO[$n]:-?} · 태그 $TAG · Release 기록. 릴리스 담당: 운영 반영 · 확인 (이슈 닫기는 배포 완료 처리)"
+    note "$n" "prod 반영 완료 — $(case " $ACCL " in *" #$n "*) echo "사람 확인으로 포함(prod PR 없음)" ;; *) echo "PR #${PRNO[$n]:-?}" ;; esac) · 태그 $TAG · Release 기록. 릴리스 담당: 운영 반영 · 확인 (이슈 닫기는 배포 완료 처리)"
   fi
 done
 
