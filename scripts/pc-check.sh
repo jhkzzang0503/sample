@@ -126,7 +126,7 @@ sheet() {   # sheet <묶음> <정한 것> <사실> <켜는 법> <빠진 것 문�
 }
 sheet "기본" "필수" "$F_BASIC" "계정에 레포 쓰기(write) 역할 — 레포 관리자에게 요청" "기본 묶음 권한(write) — 워크플로를 쓸 수 없음"
 sheet "릴리스" "$(decide RELEASE)" "$F_REL" "계정에 maintain 역할 — 레포 관리자에게 요청 · 안 쓰면 local.env 에 USE_RELEASE=0" "릴리스 묶음 권한(maintain) — qa · prod 는 릴리스 담당 승인 대기로 보고됨"
-sheet "보드" "$(decide BOARD)" "$F_BOARD" "사람이 로그인 범위에 project 를 더함(README 「권한 묶음」) · 안 쓰면 USE_BOARD=0" "보드 묶음 권한(project 범위) — 보드 일정 칸은 건너뜀"
+sheet "보드" "$(decide BOARD)" "$F_BOARD" "사람이 로그인 범위에 project 를 더함(README 「권한 묶음」) · 안 쓰면 USE_BOARD=0" "보드 묶음 권한(project 범위) — 보드 Status · 시작일 · 종료일 칸은 건너뜀"
 sheet "위키" "$(decide WIKI)" "$F_WIKI" "레포 설정에서 위키를 켬 · 안 쓰면 USE_WIKI=0" "위키 묶음 — 위키가 꺼져 있음, 사람이 문안을 붙임"
 sheet "도구 연결" "$D_TOOLS" "$F_TOOLS" "README 「새 PC 점검」 · 안 쓰면 USE_TOOLS=0" ""
 

@@ -568,6 +568,21 @@ do_start() {
   bash "$HERE/start.sh" "${args[@]}"; exit $?
 }
 
+# 「끝난 일」에 이미 있는지 — 표가 있으면 이슈 칸으로만 본다(다른 칸 · 절 글의 #번호는 세지 않음) · 표가 없거나 이슈 칸이 없으면 절 글에서 찾는 옛 방식 (#913)
+done_has() {   # done_has <본문파일> <번호>
+  local hd; hd="$(table_header "$1" "끝난 일")"
+  if [ -n "$hd" ] && [ -n "$(issue_col "$hd")" ]; then row_of "$1" "끝난 일" "$2" >/dev/null; else sec_has "$1" "끝난 일" "$2"; fi
+}
+# 「끝난 일」 줄의 운영 반영 칸이 날짜(YYYY-MM-DD)면 그 날짜를 $3 으로 바꾼 줄을 출력 — 칸이 없거나 날짜가 아니면 줄 그대로
+op_date_fix() {   # op_date_fix <본문파일> <줄> <날짜>
+  local hd c old
+  hd="$(table_header "$1" "끝난 일")"; [ -n "$hd" ] || { printf '%s\n' "$2"; return 0; }
+  c="$(printf '%s' "$hd" | awk -F'|' '{ for (i = 2; i < NF; i++) if ($i ~ /운영 반영/) { print i - 1; exit } }')"
+  [ -n "$c" ] || { printf '%s\n' "$2"; return 0; }
+  old="$(cell "$2" "$c")"
+  [[ "$old" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { printf '%s\n' "$2"; return 0; }
+  printf '%s\n' "$2" | awk -F'|' -v OFS='|' -v c="$((c + 1))" -v d="$3" '{ $c = " " d " "; print }'
+}
 # ---- done ----
 do_done() {
   local n="${ARGS[0]}" e
@@ -577,7 +592,13 @@ do_done() {
   need_open_epic "$e"
   local nb="$TMP/nb"; cp "$TMP/body.$e" "$nb"
   local lines=() rc=0 row what col others rt
-  if sec_has "$nb" "끝난 일" "$n"; then lines+=("#$n 는 「끝난 일」에 이미 있음 — 바꾸지 않음")
+  if done_has "$nb" "$n"; then
+    lines+=("#$n 는 「끝난 일」에 이미 있음 — 바꾸지 않음")
+    # --on 을 준 호출(완료 처리가 배포일을 줌)만 먼저 넣은 날짜를 고친다 — 손으로 한 done(날짜 없음)은 그대로 둔다 (#913)
+    if [ -n "$ON" ] && drow="$(row_of "$nb" "끝난 일" "$n")" && dnew="$(op_date_fix "$nb" "$drow" "$ON")" && [ "$dnew" != "$drow" ]; then
+      awk -v o="$drow" -v n="$dnew" '$0 == o && !d { print n; d = 1; next } { print }' "$nb" > "$nb.n" && mv "$nb.n" "$nb"
+      lines+=("「끝난 일」 #$n 줄의 운영 반영 날짜를 $ON 로 고침(먼저 넣은 날짜 → 배포일)")
+    fi
   elif ! row="$(row_of "$nb" "남은 일" "$n")"; then lines+=("「남은 일」 표에 #$n 줄이 없음 — 옮길 줄 없음")
   else
     col="$(issue_col "$(table_header "$nb" "남은 일")")"

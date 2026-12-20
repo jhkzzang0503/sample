@@ -360,6 +360,12 @@ t_epic_ops() {
   grep -qF "체크 안 된 것:" <<< "$out" && grep -qF -e "- [ ] 하나" <<< "$out" && ! grep -qF -e "- [x] 둘" <<< "$out" && ! grep -qF "닫을 수 있음" <<< "$out" && ok "done — 체크 안 된 완료 조건을 글 그대로 보이고 「닫을 수 있음」은 없음" || bad "알림이 다름" "$out"
   check "done — 같은 이슈에 다시 돌려도 그대로(종료 0)"              0 "「끝난 일」에 이미 있음" "" -- op_run done 31 --yes
   [ "$(grep -c '^EDIT 30$' "$S/log")" = 1 ] && [ "$(grep -c '끝남(#31)' "$S/body-30.md")" = 1 ] && ok "done — 두 번 돌려도 줄 · 경과가 한 번만" || bad "두 번 생김" "$(cat "$S/log")"
+  # (#913) 「끝난 일」 판정은 이슈 칸으로만 — 다른 칸 글의 #번호는 세지 않음 · 먼저 넣은 날짜는 --on 을 줄 때만 고침
+  out="$(op_run done 31 --on 2026-11-02 --yes 2>&1)"
+  grep -q "^| 일 A | — | #31 | 2026-11-02 |$" "$S/body-30.md" && grep -qF "운영 반영 날짜를 2026-11-02 로 고침" <<< "$out" && ok "done --on — (#913) 이미 있는 줄의 운영 반영 날짜를 배포일로 고침" || bad "날짜가 안 고쳐짐" "$out"
+  [ "$(grep -c '^| 일 A | — | #31 |' "$S/body-30.md")" = 1 ] && ok "done --on — 줄이 하나 그대로(두 번 생기지 않음)" || bad "줄이 둘" "$(grep '#31' "$S/body-30.md")"
+  sed -i 's/^| 일 A | — | #31 | 2026-11-02 |$/| 일 X | (#31 뒤) | #99 | 2026-01-01 |/; s/^| 일 C | 왜 C | 시작 전 | — |$/| 일 A | 왜 A | 개발 | #31 |\n&/' "$S/body-30.md"
+  check "done — (#913) 「끝난 일」 다른 칸 글에 「#31」이 있어도 이슈 칸에 없으면 「남은 일」 줄을 옮김" 0 "「남은 일」의 #31 줄을 「끝난 일」로 옮김: 일 A" "" -- op_run done 31 --yes
   cp "$S/body-30.md" "$W/epic2-30.before"
   check "done — 줄에 다른 열린 이슈가 있으면 옮기지 않음"            0 "다른 이슈(#33)도 있음" "" -- op_run done 32 --yes
   cmp -s "$S/body-30.md" "$W/epic2-30.before" && ok "done — 다른 이슈가 남은 줄은 그대로" || bad "줄이 바뀜"
@@ -566,6 +572,10 @@ B
   check "new --from-issue — 그 이슈의 에픽을 물려받고 줄을 더함" 0 "에픽 #10 에 이슈 #99 을 묶음" "" -- sn t4 --title "딸린 일" --body-file "$F" --assignee none --from-issue 12 --from abc12345
   [ "$(head -1 "$S/created.md")" = "에픽: #10" ] && grep -q '^| 딸린 일 | #12 에서 나온 일 | 시작 전 | #99 |$' "$S/body-10.md" && ok "new --from-issue — 본문 맨 위 「에픽: #10」 · 「남은 일」 끝에 새 줄" || bad "본문 · 줄이 다름" "$(head -2 "$S/created.md"; sed -n '/## 남은 일/,/## 끝난/p' "$S/body-10.md")"
   rm -f "$S/created.md"; git -C "$X/work" worktree remove --force "$X/wt/99" 2>/dev/null; git -C "$X/work" branch -q -D issue/99-t4 2>/dev/null; git -C "$X/work" push -q origin --delete issue/99-t4 2>/dev/null
+  sed -i '/| #99 |$/d' "$S/body-10.md"   # 앞 시험이 묶은 #99 줄을 빼 다시 묶을 줄이 있게
+  out="$(STUB_FAIL_EDIT=10 sn t7 --title "딸린 일 셋" --body-file "$F" --assignee none --from-issue 12 --from abc12345 2>&1)"; rc=$?
+  if [ "$rc" = 2 ] && grep -qF 'epic.sh link 10 99 --add-row 딸린\ 일\ 셋\ \|\ #12\ 에서\ 나온\ 일 --yes' <<< "$out"; then ok "new — (#913) 다시 할 명령의 공백 · 파이프가 따옴표(백슬래시)로 살아 그대로 붙여 넣어 돔"; else bad "다시 할 명령의 따옴표가 풀림" "$out"; fi
+  rm -f "$S/created.md"; git -C "$X/work" worktree remove --force "$X/wt/99" 2>/dev/null; git -C "$X/work" branch -q -D issue/99-t7 2>/dev/null; git -C "$X/work" push -q origin --delete issue/99-t7 2>/dev/null
   check "new --from-issue — 그 이슈가 「에픽: 없음」이면 에픽 없이 만듦" 0 "에픽 없음" "" -- sn t5 --title "딸린 일 둘" --body-file "$F" --assignee none --from-issue 14 --from abc12345
   [ "$(head -1 "$S/created.md")" = "에픽: 없음" ] && ok "new --from-issue — 「에픽: 없음」을 물려받음" || bad "첫 줄이 다름" "$(head -2 "$S/created.md")"
   rm -f "$S/created.md"; git -C "$X/work" worktree remove --force "$X/wt/99" 2>/dev/null; git -C "$X/work" branch -q -D issue/99-t5 2>/dev/null; git -C "$X/work" push -q origin --delete issue/99-t5 2>/dev/null

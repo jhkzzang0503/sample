@@ -742,7 +742,7 @@ if [ "$N" = new ]; then
     if [ "$ADDROW" = 1 ]; then ELINK=(link "$EPIC" "$N" --add-row "$TITLE | #$FROMISSUE 에서 나온 일" --yes)
     elif [ -n "$EPICROW" ]; then ELINK=(link "$EPIC" "$N" --row "$EPICROW" --yes); else ELINK=(link "$EPIC" "$N" --yes); fi
     if bash "$HERE/epic.sh" "${ELINK[@]}" 2>&1 | sed 's/^/  /'; [ "${PIPESTATUS[0]}" = 0 ]; then echo "에픽 #$EPIC 에 이슈 #$N 을 묶음"
-    else EPIC_FAIL="bash scripts/epic.sh ${ELINK[*]}"; echo "주의: 에픽 #$EPIC 에 묶지 못함 — 이슈 · 브랜치는 그대로 두고 계속합니다(끝에 다시 할 명령)" >&2; fi
+    else EPIC_FAIL="bash scripts/epic.sh $(printf '%q ' "${ELINK[@]}")"; EPIC_FAIL="${EPIC_FAIL% }"; echo "주의: 에픽 #$EPIC 에 묶지 못함 — 이슈 · 브랜치는 그대로 두고 계속합니다(끝에 다시 할 명령)" >&2; fi
   fi
 else
   load_issue "$N" || die "이슈 #$N 을 읽지 못했습니다"

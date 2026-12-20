@@ -78,7 +78,7 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
   "api repos/"*"/pulls/43/reviews") exit 0 ;;
-  "api repos/"*"/issues/41") echo "${STUB_ASSIGNEE-reviewer}" ;;   # (#816) 이슈 담당자
+  "api repos/"*"/issues/41") [ "${STUB_ASSIGNEE_FAIL:-0}" != 1 ] || exit 1; echo "${STUB_ASSIGNEE-reviewer}" ;;   # (#816) 이슈 담당자
   "api repos/"*) echo maintain ;;
   "pr view")
     case "$*" in
@@ -122,7 +122,11 @@ EOF
     grep -qF "릴리스 담당 쪽: 그 뒤 완료 처리 bash scripts/issues.sh tool-done 41" <<< "$OUT" && grep -qF "bash scripts/issues.sh cleanup 41" <<< "$OUT" && ok "(#816) 릴리스 담당 쪽 tool-done · 개발자 cleanup 안내" || bad "역할별 안내가 다름" "$OUT"
     rm -f "$W/pm/ax-wt/handoff-41.md"
     check "(#816) 담당자 = 승인한 계정이어도 이 PC 에 작업지시서가 없으면 담당 개발자 쪽" 0 "담당 개발자 쪽(담당 reviewer" "" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
-    check "(#816) 담당자를 읽지 못하면(미지정) 지금 문구 그대로" 0 "이슈 세션 마무리 지시: bash scripts/start.sh next 41 close → 보고를 받고 완료 조건 체크 → 완료 처리" "담당 개발자 쪽" -- env STUB_ASSIGNEE= bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    check "(#816 · #913) 담당자가 없고 이 PC 에 작업지시서도 없으면 담당 개발자 쪽(담당 미지정)" 0 "담당 개발자 쪽(담당 미지정" "" -- env STUB_ASSIGNEE= bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    echo x > "$W/pm/ax-wt/handoff-41.md"
+    check "(#816 · #913) 담당자가 없어도 이 PC 에 작업지시서가 있으면 지금 문구 그대로(담당 개발자 쪽 없음)" 0 "이슈 세션 마무리 지시: bash scripts/start.sh next 41 close → 보고를 받고 완료 조건 체크 → 완료 처리" "담당 개발자 쪽" -- env STUB_ASSIGNEE= bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    rm -f "$W/pm/ax-wt/handoff-41.md"
+    check "(#816) 이슈를 읽지 못하면 지금 문구 그대로" 0 "이슈 세션 마무리 지시: bash scripts/start.sh next 41 close → 보고를 받고 완료 조건 체크 → 완료 처리" "담당 개발자 쪽" -- env STUB_ASSIGNEE_FAIL=1 bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     : > "$STUB_LOG"
     # conflict/ 는 #100 그대로 — 체크아웃돼 있으면 멈춤 · 없으면 브랜치 삭제 켬
     git worktree add -q -b conflict/41-qa "$W/pm/ax-wt/c41" prod || exit 1
