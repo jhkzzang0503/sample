@@ -7,6 +7,7 @@
 # 설명: prod 머지 뒤 qa · dev 동기화(#667) — 내용 변경 0 만 머지 · 이미 포함이면 PR 없음 · 내용 변경 · 충돌 판정은 보고만 (실제 git · 가짜 gh)
 # 설명: prod 머지(#243) — 이슈 작업 폴더 · 브랜치를 남김 · --dry-run 에 정리 예정 없음 · 미커밋 변경은 경고만 · conflict/ 점검 · 삭제는 그대로 (실제 worktree · 가짜 gh)
 # 설명: 기존 시험 지움 · 고침(#698) — test-change.sh 글 비교(지움 · 고침 · 더하기만 · 안 건드림 · 분기 뒤 prod 사례) · 카드 🟡 · 건드린 PR 에서만 부름 · pr.sh 안내 · 막지 않음 (실제 git · 가짜 gh)
+# 설명: 통합 시험(#920) — dev 판 도구 경로만으로 바뀐 묶음을 한 번 더 · 앱 파일은 안 보임 · 못 읽으면 「확인 못 함」 · 새 실패도 막지 않음 · 같은 도구 상태는 재사용 · pr.sh 본문 줄 (실제 git · 가짜 실행기)
 # ============================================================ brief
 t_brief() {
   echo "[brief] 브리핑 참고 줄 — prod 머지 · PROD 태그 없음"
@@ -1026,4 +1027,107 @@ STUBEOF
   PASS="$(cat "$W/tcg/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_corerules; before=$FAIL; t_testchange; }
+
+# 통합 시험 (#920) — dev 판으로 한 번 더 · 앱 파일은 내려받지 않음 · 막지 않음 · 재사용 · 카드 🟡 (실제 git · 가짜 실행기 · 가짜 gh)
+t_integ() {
+  echo "[brief] 통합 시험 (#920) — dev 판 · 도구 경로만 · 막지 않음 · 재사용 · 카드 🟡"
+  mkrepo itg || { bad "통합 시험 레포 준비 실패"; return; }
+  local work="$W/itg/work" stub="$W/itg/stub" sp ok_line
+  mkdir -p "$stub"
+  (
+    cd "$work" && git checkout -q prod || exit 1
+    export STUB_RUNS="$W/itg/runs"; : > "$STUB_RUNS"
+    # 가짜 실행기 — 어디서 돌았는지(디렉터리 이름) · 앱 파일이 보였는지 기록
+    cat > scripts/test-scripts.sh <<'STUBEOF'
+echo "$(basename "$PWD") $1 $([ -d backend ] && echo app-seen || echo no-app)" >> "$STUB_RUNS"
+echo "  ✅ 통과 사례"
+
+echo "결과: 끝"
+STUBEOF
+    git add -A && git commit -qm "#1 가짜 실행기" && git push -q origin prod && git push -q origin prod:dev || exit 1
+    git checkout -q -b issue/95-itg prod && echo '# 95' >> scripts/x.sh && git add -A && git commit -qm "#95 스크립트" && git push -q origin issue/95-itg 2>/dev/null || exit 1
+    git checkout -q prod && git fetch -q origin
+    TT="bash scripts/tool-tests.sh issue/95-itg --integration"
+    check "통합 시험 — (예외) 이슈 브랜치가 dev 에 아직 없으면 「확인 못 함」 · 종료 0" 0 "통합 시험 확인 못 함 (이슈 브랜치가 아직 origin/dev 에 없음)" "통합 시험(dev" -- $TT
+    check "통합 시험 — (예외) dev 를 못 읽으면 「확인 못 함」 · 종료 0" 0 "통합 시험 확인 못 함 (origin/없음 를 읽지 못함)" "통합 시험(dev" -- $TT --dev-ref origin/없음
+    # dev = 이슈 머지 + 다른 이슈의 앱 변경(승인 전)
+    git checkout -q -b devwork origin/dev && git merge -q --no-ff origin/issue/95-itg -m "머지 #95" && echo '// 앱 변경' >> backend/src/main/java/A.java && git commit -qam "#96 앱 변경" && git push -q origin devwork:dev || exit 1
+    git fetch -q origin; git checkout -q prod
+    : > "$STUB_RUNS"
+    check "통합 시험 — (정상) dev 판으로 한 줄 · 묶음 1 · 새 실패 0" 0 "통합 시험(dev " "확인 못 함" -- env TOOL_TESTS_NO_CACHE=1 $TT
+    grep -qE '^통합 시험\(dev [0-9a-f]{9}\): 묶음 1 · 통과 1 · 새 실패 0$' <<< "$OUT" && ok "통합 시험 — 출력은 줄 하나 · 형식대로" || bad "통합 시험 줄 형식 이상" "$OUT"
+    grep -q '^branch judge no-app$' "$STUB_RUNS" && ok "통합 시험 — (경계) dev 판의 앱 파일(backend)은 내려받지 않아 시험에 안 보임" || bad "앱 파일이 시험에 보이거나 실행 기록이 다름" "$(cat "$STUB_RUNS")"
+    : > "$STUB_RUNS"
+    check "통합 시험 — (정상) 같은 도구 상태면 재사용 · 돌리지 않음" 0 "(재사용) dev 판 · judge" "스크립트 시험을 돌립니다" -- $TT
+    [ ! -s "$STUB_RUNS" ] && ok "통합 시험 — 재사용하면 실행기를 부르지 않음" || bad "재사용인데 실행기가 돌았음" "$(cat "$STUB_RUNS")"
+    git checkout -q devwork && echo '// 앱 또 변경' >> backend/src/main/java/A.java && git commit -qam "#97 앱 또 변경" && git push -q origin devwork:dev && git fetch -q origin && git checkout -q prod || exit 1
+    check "통합 시험 — (경계) 앱 파일만 바뀐 dev 는 같은 열쇠로 재사용(결과가 흔들리지 않음)" 0 "(재사용) dev 판 · judge" "스크립트 시험을 돌립니다" -- $TT
+    # dev 에서만 실패 → 새 실패 · 종료 0 (막지 않음)
+    git checkout -q devwork && sed -i 's/^echo "결과: 끝"$/echo "  ❌ 앞 이슈가 깬 사례"\necho "결과: 끝"/' scripts/test-scripts.sh && git commit -qam "#98 앞 이슈 변경" && git push -q origin devwork:dev && git fetch -q origin && git checkout -q prod || exit 1
+    check "통합 시험 — (예외) dev 판에서만 실패하면 새 실패 1 · 그래도 종료 0(막지 않음)" 0 "묶음 1 · 통과 1 · 새 실패 1" "" -- $TT
+  ) || { bad "통합 시험 시험 준비 · 실행"; return; }
+  # pr.sh — 본문 줄 · 카드
+  ( cd "$work" || exit 1
+    check "pr.sh — (정상) 통합 시험 줄이 prod PR 본문에 들어감(--dry-run · 줄을 넘겨 받음)" 0 "- 통합 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" "" -- env INTEG_LINE="통합 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" TOOL_TEST_LINES="스크립트 시험: judge 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" bash scripts/pr.sh issue/95-itg 95 prod --dry-run
+    check "pr.sh — (정상) dev PR(머지 없음)에는 통합 시험 줄 없음" 0 "[--dry-run] PR:" "통합 시험" -- bash scripts/pr.sh issue/95-itg 95 dev --dry-run
+    # 실제 integ_line 경로 (INTEG_LINE 을 넣지 않음 · 가짜 gh · dev 머지 끝 블록 → tool-tests.sh --integration 을 실제로 부름)
+    mkdir -p "$W/itg/stub2"; cat > "$W/itg/stub2/gh" <<'GHEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "issue view") echo "제목" ;;
+  "pr list") exit 0 ;;
+  "pr create") echo "https://github.com/t/s/pull/77" ;;
+  "pr view") case "$*" in *mergeable*) echo MERGEABLE ;; *) echo "https://github.com/t/s/pull/77" ;; esac ;;
+  *) exit 0 ;;
+esac
+GHEOF
+    chmod +x "$W/itg/stub2/gh"
+    git checkout -q -b issue/96-itg2 prod && echo '# 96' >> scripts/y.sh && git add -A && git commit -qm "#96 스크립트" && git push -q origin issue/96-itg2 2>/dev/null && git checkout -q prod && git fetch -q origin || exit 1
+    PRI=(env "PATH=$W/itg/stub2:$PATH" NO_FETCH=1 PR_JUDGE_TRIES=2 PR_JUDGE_SLEEP=0 TOOL_TESTS_NO_CACHE=1)
+    check "pr.sh dev 머지 끝 — (정상) 실제 경로로 통합 시험을 돌려 줄을 보고 틀에 냄 · 새 실패도 종료 0" 0 "- [dev] 통합 시험(dev " "" -- "${PRI[@]}" bash scripts/pr.sh issue/95-itg 95 dev --merge
+    grep -qE -- '- \[dev\] 통합 시험\(dev [0-9a-f]{9}\): 묶음 1 · 통과 1 · 새 실패 1$' <<< "$OUT" && ok "pr.sh dev 머지 끝 — dev 판에서만 실패한 사례가 새 실패 1 로 나옴" || bad "dev 머지 끝 통합 시험 줄 이상" "$OUT"
+    check "pr.sh dev 머지 끝 — (예외) 이슈가 dev 에 아직 없으면 「확인 못 함」 · 막지 않음(종료 0)" 0 "- [dev] 통합 시험 확인 못 함 (이슈 브랜치가 아직 origin/dev 에 없음)" "" -- "${PRI[@]}" bash scripts/pr.sh issue/96-itg2 96 dev --merge
+    check "통합 시험 — (예외) 바뀐 scripts 가 없어 묶음을 못 고르면 die 가 아니라 「확인 못 함」 · 종료 0" 0 "통합 시험 확인 못 함 (scripts/ 를 바꾼 것이 없습니다)" "ERROR" -- bash scripts/tool-tests.sh issue/95-itg --integration --base origin/issue/95-itg
+    # 카드 — 통합 시험 새 실패 · 확인 못 함은 🟡 만(막지 않음) · 새 실패 0 은 ✅
+    cat > "$stub/gh" <<'STUBEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api graphql")
+    case "$*" in
+      *pullRequests*) cat "$STUB_PRS" ;;
+      *issueOrPullRequest*) printf '@@@@ISS 95\ntitle=도구\n@@\n## 배경\n통합.\n' ;;
+    esac ;;
+  "api repos/"*"/pulls/"*"/reviews") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "pr view")
+    case "$*" in
+      *"--json body"*) printf '%s\n' "${STUB_BODY:-}" ;;
+      *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_SHA" ;;
+      *) printf 'OPEN\tqa\t%s\t%s\tfalse\n' "$STUB_HR" "$STUB_SHA" ;;
+    esac ;;
+  "pr merge") exit 0 ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+    chmod +x "$stub/gh"
+    export PATH="$stub:$PATH" STUB_PRS="$W/itg/prs.txt"
+    sha="$(git rev-parse origin/issue/95-itg)"
+    pr_kv4() {   # pr_kv4 <통합 시험 줄>
+      printf '@@@@PR qa 43\ntitle=#95 제목\nauthor=dev\ndate=12/21\nhead=issue/95-itg\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/43\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=\ncore=\ntests=\ninteg=%s\nhold=\ncommits=변경\nfile=scripts/x.sh\n' "$sha" "$1"
+    }
+    pr_kv4 "통합 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" > "$STUB_PRS"
+    check "카드 — (정상) 통합 시험 새 실패 0 이면 ✅ 한 줄" 0 "✅ 통합 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" "🟡 통합 시험" -- bash scripts/review.sh brief qa
+    pr_kv4 "통합 시험(dev abc123456): 묶음 2 · 통과 5 · 새 실패 1" > "$STUB_PRS"
+    check "카드 — (예외) 통합 시험 새 실패는 🟡 확인 후 · 막지 않음" 0 "🟡 통합 시험(dev abc123456): 묶음 2 · 통과 5 · 새 실패 1" "" -- bash scripts/review.sh brief qa
+    grep -qF "🟡 확인 후" <<< "$OUT" && ! grep -qF "🔴 보류" <<< "$OUT" && ok "카드 — 통합 시험 새 실패 → 🟡 확인 후 · 🔴 아님" || bad "통합 시험 새 실패 카드의 의견이 이상함" "$OUT"
+    pr_kv4 "통합 시험 확인 못 함 (이슈 브랜치가 아직 origin/dev 에 없음)" > "$STUB_PRS"
+    check "카드 — (예외) 통합 시험 확인 못 함도 🟡 · 막지 않음" 0 "🟡 통합 시험 확인 못 함" "🔴 보류" -- bash scripts/review.sh brief qa
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/itg/pass"
+  ) || { bad "통합 시험 pr.sh 시험"; return; }
+  PASS="$(cat "$W/itg/pass")"
+}
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_corerules; before=$FAIL; t_testchange; before=$FAIL; t_integ; }
