@@ -2,6 +2,7 @@ package demo.board;
 
 import java.util.Map;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -9,6 +10,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
 
 /** 입력 검증 실패(400)에 안내 문구를 담아 돌려준다 (#133). */
 @RestControllerAdvice
@@ -33,5 +35,18 @@ public class ApiExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public Map<String, String> typeMismatch(MethodArgumentTypeMismatchException e) {
         return Map.of("message", "요청 값이 올바르지 않습니다");
+    }
+
+    /**
+     * 코드에 적어 둔 문구(글이 없습니다 · page 범위 등)를 그대로 싣는다 (#577).
+     * 서버 오류(5xx)이거나 문구가 비어 있으면 내용을 싣지 않고 상태 코드만 돌려준다.
+     */
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, String>> status(ResponseStatusException e) {
+        String reason = e.getReason();
+        if (e.getStatusCode().is5xxServerError() || reason == null || reason.isBlank()) {
+            return ResponseEntity.status(e.getStatusCode()).build();
+        }
+        return ResponseEntity.status(e.getStatusCode()).body(Map.of("message", reason));
     }
 }
