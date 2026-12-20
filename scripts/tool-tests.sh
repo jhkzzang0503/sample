@@ -9,10 +9,10 @@
 #   --base      기준 (기본 origin/prod)
 #   --bundles   묶음을 직접 지정(시험 · 시간 줄이기용) — 기본은 바꾼 스크립트로 고름
 #   --print-bundles  돌릴 묶음만 출력하고 끝냄
-#   --integration  통합 시험 (#920) — 묶음은 이슈 브랜치가 바꾼 scripts 로 고르되 돌리는 코드는 dev 판의 AI 도구 경로만(scripts · docs · AGENTS.md · README.md · 이슈 · PR 틀 — 앱 파일은 내려받지 않음). 한 줄만 출력:
-#               통합 시험(dev <커밋>): 묶음 n · 통과 n · 새 실패 n   (새 실패 = dev 판에서만 실패 · 기준 prod 와 이름 비교)
-#               막지 않음 — 못 읽거나 못 돌면 「통합 시험 확인 못 함 (이유)」 한 줄 · 종료 코드는 0 (이슈 브랜치 · 기준을 못 찾는 등 인자 오류만 2)
-#   --dev-ref   통합 시험의 dev 위치 (기본 origin/dev)
+#   --dev-version  dev 판 시험 (#920) — 묶음은 이슈 브랜치가 바꾼 scripts 로 고르되 돌리는 코드는 dev 판의 AI 도구 경로만(scripts · docs · AGENTS.md · README.md · 이슈 · PR 틀 — 앱 파일은 내려받지 않음). 한 줄만 출력:
+#               dev 판 시험(dev <커밋>): 묶음 n · 통과 n · 새 실패 n   (새 실패 = dev 판에서만 실패 · 기준 prod 와 이름 비교)
+#               막지 않음 — 못 읽거나 못 돌면 「dev 판 시험 확인 못 함 (이유)」 한 줄 · 종료 코드는 0 (이슈 브랜치 · 기준을 못 찾는 등 인자 오류만 2)
+#   --dev-ref   dev 판 시험의 dev 위치 (기본 origin/dev)
 #   TOOL_TESTS_JOBS  동시에 돌릴 시험 수 (기본 PC 코어 수)
 #   TOOL_TESTS_NO_CACHE=1  저장해 둔 결과를 쓰지 않고 다시 돌림 (우연한 실패가 저장됐을 때)
 # 결과 재사용 (#385): 묶음 결과를 git 공용 폴더(tool-tests-cache/)에 저장 — 이슈 브랜치 쪽은 scripts/ 트리 해시, 기준 쪽은 기준 커밋별.
@@ -23,14 +23,14 @@
 # 종료 코드: 0 줄을 만듦(처음 난 새 실패는 있어도 0 — 판정은 tool_tests_ok) · 1 직전 새 실패 묶음이 또 새 실패 · 2 인자 · git · 시험 실행 오류
 set -uo pipefail
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
-B="" BASE="origin/prod" BUNDLES="" PRINT=0 INTEG=0 DEVREF="origin/dev"
+B="" BASE="origin/prod" BUNDLES="" PRINT=0 DEVVER=0 DEVREF="origin/dev"
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
     --bundles) [ $# -ge 2 ] || die "--bundles 뒤에 묶음을 적으세요"; BUNDLES="$2"; shift 2 ;;
     --print-bundles) PRINT=1; shift ;;
-    --integration) INTEG=1; shift ;;
+    --dev-version) DEVVER=1; shift ;;
     --dev-ref) [ $# -ge 2 ] || die "--dev-ref 뒤에 위치를 적으세요"; DEVREF="$2"; shift 2 ;;
     -*) die "알 수 없는 옵션: $1" ;;
     *) [ -z "$B" ] || die "인자가 너무 많습니다: $1"; B="${1#origin/}"; shift ;;
@@ -39,19 +39,19 @@ done
 [ -n "$B" ] || die "이슈 브랜치가 필요합니다"
 git rev-parse --verify --quiet "origin/$B" >/dev/null || die "origin/$B 를 찾을 수 없습니다 (push 먼저)"
 git rev-parse --verify --quiet "$BASE" >/dev/null || die "기준 $BASE 를 찾을 수 없습니다"
-# 통합 시험 (#920) — 돌리는 코드는 dev 판 · 막지 않는다(읽거나 돌리지 못하면 한 줄로 알리고 종료 0)
+# dev 판 시험 (#920) — 돌리는 코드는 dev 판 · 막지 않는다(읽거나 돌리지 못하면 한 줄로 알리고 종료 0)
 SRCREF="origin/$B"; TOOLPATHS="scripts docs AGENTS.md README.md .github/ISSUE_TEMPLATE .github/pull_request_template.md"; PATHS_IN=""
-unknown() { printf '통합 시험 확인 못 함 (%s)\n' "$1"; exit 0; }
-if [ "$INTEG" = 1 ]; then
-  [ "$PRINT" = 0 ] || die "--integration 과 --print-bundles 는 함께 쓰지 않습니다"
+unknown() { printf 'dev 판 시험 확인 못 함 (%s)\n' "$1"; exit 0; }
+if [ "$DEVVER" = 1 ]; then
+  [ "$PRINT" = 0 ] || die "--dev-version 과 --print-bundles 는 함께 쓰지 않습니다"
   SRCREF="$DEVREF"
   git rev-parse --verify --quiet "$DEVREF^{commit}" >/dev/null || unknown "$DEVREF 를 읽지 못함"
   git merge-base --is-ancestor "origin/$B" "$DEVREF" 2>/dev/null || unknown "이슈 브랜치가 아직 $DEVREF 에 없음"
   for p in $TOOLPATHS; do [ -z "$(git ls-tree --name-only "$SRCREF" -- "$p")" ] || PATHS_IN="$PATHS_IN $p"; done
   [ -n "$(git ls-tree --name-only "$SRCREF" -- scripts/test-scripts.sh)" ] || unknown "$DEVREF 에 scripts/test-scripts.sh 가 없음"
 fi
-# 통합 시험에서는 이 아래의 읽기 · 내려받기 오류도 종료 2 가 아니라 「확인 못 함 (이유)」 한 줄 + 종료 0 (막지 않음 — 이유가 한 줄에 보임)
-die() { [ "$INTEG" = 0 ] || unknown "$1"; printf 'ERROR: %s\n' "$1" >&2; exit 2; }
+# dev 판 시험에서는 이 아래의 읽기 · 내려받기 오류도 종료 2 가 아니라 「확인 못 함 (이유)」 한 줄 + 종료 0 (막지 않음 — 이유가 한 줄에 보임)
+die() { [ "$DEVVER" = 0 ] || unknown "$1"; printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 # 전체 묶음 = 이슈 브랜치의 scripts/tests/*.sh (common.sh 제외) · 「묶음순서」 순 — test-scripts.sh 와 같은 규칙 (#470)
 ALL="$(git ls-tree --name-only "$SRCREF" scripts/tests/ | while IFS= read -r f; do
     b="${f##*/}"; case "$b" in common.sh) continue ;; *.sh) ;; *) continue ;; esac
@@ -59,7 +59,7 @@ ALL="$(git ls-tree --name-only "$SRCREF" scripts/tests/ | while IFS= read -r f; 
     echo "${n:-999999} ${b%.sh}"
   done | LC_ALL=C sort -k1,1n -k2,2 | cut -d' ' -f2 | tr '\n' ' ')"
 ALL="${ALL% }"
-[ -n "$ALL" ] || { [ "$INTEG" = 0 ] || unknown "$SRCREF 의 scripts/tests/ 에 시험 묶음이 없음"; die "origin/$B 의 scripts/tests/ 에 시험 묶음이 없습니다"; }
+[ -n "$ALL" ] || { [ "$DEVVER" = 0 ] || unknown "$SRCREF 의 scripts/tests/ 에 시험 묶음이 없음"; die "origin/$B 의 scripts/tests/ 에 시험 묶음이 없습니다"; }
 
 # 바꾼 스크립트(scripts/ 아래 경로) → 부르는 묶음 (test-scripts.sh 가 그 스크립트를 부르는 묶음 · 지침 3.18). 새 스크립트는 여기에 더한다.
 bundles_for() {
@@ -95,7 +95,7 @@ if [ -z "$BUNDLES" ]; then
   while IFS= read -r f; do for b in $(bundles_for "${f#scripts/}"); do BUNDLES="$BUNDLES $b"; done; done <<< "$changed"
   BUNDLES="$(for b in $ALL; do case " $BUNDLES " in *" $b "*) echo "$b" ;; esac; done | tr '\n' ' ')"
 fi
-if [ "$INTEG" = 1 ]; then   # dev 에서 없어진 묶음은 건너뜀
+if [ "$DEVVER" = 1 ]; then   # dev 에서 없어진 묶음은 건너뜀
   BUNDLES="$(for b in $BUNDLES; do case " $ALL " in *" $b "*) echo "$b" ;; esac; done | tr '\n' ' ')"
   [ -n "${BUNDLES// /}" ] || unknown "dev 판에 시험할 묶음이 없음"
 else for b in $BUNDLES; do case " $ALL " in *" $b "*) ;; *) die "알 수 없는 묶음: $b" ;; esac; done; fi
@@ -105,7 +105,7 @@ else for b in $BUNDLES; do case " $ALL " in *" $b "*) ;; *) die "알 수 없는 
 BSHA="$(git rev-parse --short=9 "$BASE")"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 BKEY="$(git rev-parse --verify --quiet "$BASE^{commit}")" || die "기준 $BASE 의 커밋을 읽지 못했습니다"
-if [ "$INTEG" = 1 ]; then   # 재사용 열쇠 — AI 도구 경로의 트리 목록만(앱 파일이 바뀌어도 같음)
+if [ "$DEVVER" = 1 ]; then   # 재사용 열쇠 — AI 도구 경로의 트리 목록만(앱 파일이 바뀌어도 같음)
   # shellcheck disable=SC2086
   IKEY="$(git ls-tree "$SRCREF" -- $PATHS_IN | git hash-object --stdin)" || unknown "$SRCREF 의 도구 파일 목록을 읽지 못함"
 else IKEY="$(git rev-parse --verify --quiet "origin/$B:scripts")" || die "origin/$B 에 scripts/ 가 없습니다"; fi
@@ -148,17 +148,17 @@ run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>
   shift
   for b in "$@"; do
     if cache_read "$side" "$b"; then
-      if [ "$side" = branch ]; then if [ "$INTEG" = 1 ]; then echo "(재사용) dev 판 · $b — 도구 경로 열쇠 ${IKEY:0:9}" >&2; else echo "(재사용) 이슈 브랜치 · $b — scripts 트리 ${IKEY:0:9}" >&2; fi
+      if [ "$side" = branch ]; then if [ "$DEVVER" = 1 ]; then echo "(재사용) dev 판 · $b — 도구 경로 열쇠 ${IKEY:0:9}" >&2; else echo "(재사용) 이슈 브랜치 · $b — scripts 트리 ${IKEY:0:9}" >&2; fi
       else echo "(재사용) 기준 · $b — prod $BSHA" >&2; fi
     else run="$run $b"; fi
   done
   [ -n "$run" ] || return 0
   local ap=""
-  if [ "$side" = branch ]; then ref="$SRCREF"; what="이슈 브랜치"; [ "$INTEG" = 0 ] || { what="dev 판(도구 경로만)"; ap="$PATHS_IN"; }; fi
+  if [ "$side" = branch ]; then ref="$SRCREF"; what="이슈 브랜치"; [ "$DEVVER" = 0 ] || { what="dev 판(도구 경로만)"; ap="$PATHS_IN"; }; fi
   # 레포 밖 폴더에 내려받아 그쪽의 test-scripts.sh 로 돌린다
   mkdir -p "$TMP/$side"
   # shellcheck disable=SC2086
-  git archive "$ref" ${ap:+-- $ap} | tar -x -C "$TMP/$side" || { [ "$INTEG" = 0 ] || [ "$side" != branch ] || unknown "$ref 를 내려받지 못함"; die "$ref 를 내려받지 못했습니다"; }
+  git archive "$ref" ${ap:+-- $ap} | tar -x -C "$TMP/$side" || { [ "$DEVVER" = 0 ] || [ "$side" != branch ] || unknown "$ref 를 내려받지 못함"; die "$ref 를 내려받지 못했습니다"; }
   [ -f "$TMP/$side/scripts/test-scripts.sh" ] || die "$ref 에 scripts/test-scripts.sh 가 없습니다"
   if [ "$side" = base ]; then   # 기준에 아직 없는 새 묶음은 돌릴 것이 없음 — 기준 실패 0
     local have=""
@@ -177,7 +177,7 @@ run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>
   for b in $run; do
     lg="$TMP/$side.$b.log"
     if ! grep -qE '^  (✅|❌) ' "$lg" 2>/dev/null; then
-      echo "시험 실행 오류 — $side · $b 묶음 결과 줄이 없음:" >&2; tail -5 "$lg" 2>/dev/null | sed 's/^/  /' >&2; save_log "$side" "$b"; [ "$INTEG" = 0 ] || unknown "$side · $b 묶음 결과 줄이 없음"; exit 2
+      echo "시험 실행 오류 — $side · $b 묶음 결과 줄이 없음:" >&2; tail -5 "$lg" 2>/dev/null | sed 's/^/  /' >&2; save_log "$side" "$b"; [ "$DEVVER" = 0 ] || unknown "$side · $b 묶음 결과 줄이 없음"; exit 2
     fi
     grep -cE '^  ✅ ' "$lg" > "$TMP/$side.$b.pass"
     fails_of "$lg" > "$TMP/$side.$b.fails"
@@ -199,15 +199,15 @@ new_fails() {   # new_fails <묶음> — 이슈 브랜치에서만 실패한 사
 }
 report_new() { new_fails "$1" | sed "s/^/  새 실패 [$1]: /" >&2; }
 
-# 통합 시험 (#920) — 새 실패 기록(#406)은 쓰지 않고 한 줄만 낸다. 새 실패가 있어도 막지 않음(종료 0 · 판정은 PR 카드 🟡)
-if [ "$INTEG" = 1 ]; then
+# dev 판 시험 (#920) — 새 실패 기록(#406)은 쓰지 않고 한 줄만 낸다. 새 실패가 있어도 막지 않음(종료 0 · 판정은 PR 카드 🟡)
+if [ "$DEVVER" = 1 ]; then
   run_bundles $BUNDLES
   TP=0 TN=0 NB=0
   for b in $BUNDLES; do
     TP=$((TP + $(cat "$TMP/branch.$b.pass"))); nn="$(new_fails "$b" | grep -c . || true)"; TN=$((TN + nn)); NB=$((NB + 1))
     [ "$nn" = 0 ] || report_new "$b"
   done
-  echo "통합 시험(dev $(git rev-parse --short=9 "$SRCREF")): 묶음 $NB · 통과 $TP · 새 실패 $TN"
+  echo "dev 판 시험(dev $(git rev-parse --short=9 "$SRCREF")): 묶음 $NB · 통과 $TP · 새 실패 $TN"
   exit 0
 fi
 
