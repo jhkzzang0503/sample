@@ -49,6 +49,8 @@ bundles_for() {
     check-build.sh) echo "judge check" ;;
     check-mix.sh|check-security.sh) echo "check thread" ;;
     conflict-merge.sh) echo "conflict" ;;
+    gate-log.sh) echo "gatelog" ;;
+    guide-inject.sh) echo "inject gatelog" ;;
     gh-lib.sh) echo "release brief wiki issues prepush epic init" ;;
     epic.sh) echo "epic init" ;;
     install-hooks.sh) echo "prepush pccheck" ;;

@@ -52,6 +52,12 @@ role_of() {   # 이슈 브랜치면 issue · 아니면 origin
   case "$ROLE" in origin|issue) return 0 ;; esac
   case "$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null)" in issue/*) ROLE=issue ;; *) ROLE=origin ;; esac
 }
+ilog() {   # ilog <검사> <막음|확인 필요> <사유> — 잡은 것 기록 (#891) · 출력 · 종료 코드를 바꾸지 않음(모두 버림 · 실패는 통과)
+  [ -f "$HERE/gate-log.sh" ] || return 0
+  local b iss=""; b="$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null)"
+  case "$b" in issue/[0-9]*|conflict/[0-9]*|hotfix/[0-9]*) iss="${b#*/}"; iss="${iss%%-*}" ;; esac
+  bash "$HERE/gate-log.sh" add guide-inject.sh "$1" "$iss" "$2" "$3" >/dev/null 2>&1 || true
+}
 state_file() {   # 세션 ID 를 파일 이름으로 쓸 수 있게 바꿈
   local d="${GUIDE_INJECT_STATE:-${HOME:-/tmp}/.local/state/sample-guide-inject}" s
   s="$(printf '%s' "$SESSION" | tr -c 'A-Za-z0-9_.-' '_')"
@@ -191,6 +197,7 @@ case "$sub" in
                 sf="$(state_file)" || { skip=1; continue; }
                 grep -qxF -- "rec:${act#need:}" "$sf" 2>/dev/null && { skip=1; continue; } ;;
             esac
+            ilog "block ${line%% :: *}" 막음 "$alt"
             echo "[block] $alt"
             echo "근거: $why"
             if [ "${act#need:}" != "$act" ]; then echo "먼저 필요한 일($(printf '%s' "${act#need:}")) 기록이 이 세션에 없다."; fi
@@ -207,6 +214,7 @@ case "$sub" in
             [ -n "$body" ] || { skip=1; continue; }
             printf '%s\n' "$key" >> "$sf" 2>/dev/null || { skip=1; continue; }
             grep -qxF -- "$key" "$sf" 2>/dev/null || { skip=1; continue; }
+            ilog "show $key" "확인 필요" "처음 보는 절을 보임"
             echo "[show] 지침 $sec (명령을 실행하기 직전에 볼 절 · 이 세션에서 한 번만 · 다시 실행하면 통과) — 원문 $file"
             printf '%s\n' "$body" | trim_text "$file $sec"
             exit 10 ;;
@@ -231,9 +239,11 @@ case "$sub" in
       words_all "$txt" "$A_WORDS" && exit 0
       missing=""
       while IFS= read -r w; do [ -n "$w" ] && ! grep -qF -- "$w" <<< "$txt" && missing="$missing 「$w」"; done <<< "${A_WORDS// · /$'\n'}"
+      ilog "보고 칸 검사" 막음 "보고에 빠진 칸:$missing"
       echo "[block] $A_ALT — 빠진 칸:$missing"
     else
       at_line "@ask-block" && words_all "$txt" "$A_WORDS" || exit 0
+      ilog "질문 창 검사" 막음 "$A_ALT"
       echo "[block] $A_ALT"
     fi
     [ -z "$A_WHY" ] || echo "근거: $A_WHY"
