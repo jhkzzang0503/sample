@@ -45,3 +45,4 @@ git +(-C +[^ ]+ +)?(switch|checkout) +[^- ] :: note :: origin :: 원래 레포 �
 @report-shape :: issue :: 한 일 · 확인한 것 :: 보고 모양(「한 일」 · 「확인한 것」)의 메시지다 :: AGENTS.md 9
 @report-need :: issue :: 스스로 정한 것 · 지우거나 합친 것 :: 이슈 세션 보고에는 「스스로 정한 것」 · 「지우거나 합친 것」 두 칸이 있어야 한다(없으면 「없음」) :: AGENTS.md 16
 @ask-block :: origin :: 릴리스 · 만들까요 :: 검수 · 운영 릴리스는 「만들까요?」로 묻지 않는다 — 따로 요청받았을 때만 한다 :: docs/ai-work-guide.md 0장
+@open-block :: origin :: - :: 이 턴은 세션 간 메시지로 시작했다 — 새 세션은 열 수 없다(앱이 거절). 시도하지 말고 사람에게 「다음 메시지로 『열어』」 한 줄만 쓴다 :: docs/guide/origin-session.md 3.16-1

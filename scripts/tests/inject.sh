@@ -168,6 +168,7 @@ t_inject3() {
 @report-shape :: issue :: 한 일 · 확인한 것 :: 보고 모양 :: docs/g.md 9
 @report-need :: issue :: 스스로 정한 것 · 지우거나 합친 것 :: 두 칸이 있어야 한다 :: docs/g.md 16
 @ask-block :: origin :: 릴리스 · 만들까요 :: 릴리스는 묻지 않는다 :: docs/g.md 0장
+@open-block :: origin :: - :: 메시지로 시작한 턴이라 못 연다 :: docs/g.md 3.16-1
 X
   export GUIDE_INJECT_STATE="$W/inject3-state"
   local full=$'한 일: x\n확인한 것: y\n스스로 정한 것: 없음\n지우거나 합친 것: 없음'
@@ -175,6 +176,20 @@ X
   echo "$full" > "$r/full.txt"; echo "$nof" > "$r/nof.txt"
 
   check "msg-in — 🟦 안내 한 줄 · 종료 11"            11 "[note] 받음 표시" "" -- bash "$g" msg-in --role issue
+  # (#919) 세션 열기 막기 — msg-in 이 「메시지로 시작한 턴」을 기록 · 새 사람 턴 시작(turn-human)에만 지움 · 기록이 없거나 깨져도 통과
+  check "open-check — 기록 없음이면 통과"            0  "" "[block]" -- bash "$g" open-check --session S919 --role origin
+  check "msg-in(세션 있음) — 기록 남기고 안내 11"      11 "[note] 받음 표시" "" -- bash "$g" msg-in --session S919 --role origin
+  check "open-check — 메시지로 시작한 턴이면 막음(2)"  2  "[block] 메시지로 시작한 턴" "" -- bash "$g" open-check --session S919 --role origin
+  check "open-check — 막힘 안내에 사람만 푼다는 말"     2  "사람의 다음 메시지" "" -- bash "$g" open-check --session S919 --role origin
+  check "open-check — 다른 세션은 영향 없음"          0  "" "[block]" -- bash "$g" open-check --session OTHER --role origin
+  check "open-check — 세션 ID 없으면 통과"            0  "" "[block]" -- bash "$g" open-check --role origin
+  check "open-check — 끼어든 사람 말(기록 안 지움)이면 계속 막음" 2 "[block]" "" -- bash "$g" open-check --session S919 --role origin
+  check "open-check — 끄는 변수면 통과"               0  "" "[block]" -- env GUIDE_INJECT_OFF=1 bash "$g" open-check --session S919 --role origin
+  check "turn-human — 기록 지움 · 종료 0"             0  "" "" -- bash "$g" turn-human --session S919
+  check "open-check — 새 사람 턴 뒤에는 통과"         0  "" "[block]" -- bash "$g" open-check --session S919 --role origin
+  check "msg-in(세션 없음) — 기록 안 남김"            11 "[note] 받음 표시" "" -- bash "$g" msg-in --role origin
+  check "open-check — 기록 없으면 통과(세션 없음 msg-in)" 0 "" "[block]" -- bash "$g" open-check --session NONE --role origin
+  check "turn-human — 세션 ID 없어도 종료 0"          0  "" "" -- bash "$g" turn-human
   check "msg-out — 🟧 안내 한 줄 · 종료 11"           11 "[note] 보냄 표시" "" -- bash "$g" msg-out --role origin
   check "두 칸 없는 보고 — 막음(2) · 빠진 칸을 알림"    2  "빠진 칸: 「지우거나 합친 것」" "" -- bash "$g" send-check --role issue --text "$nof"
   check "두 칸 없는 보고(파일) — 막음"                2  "[block]" "" -- bash "$g" send-check --role issue --text-file "$r/nof.txt"
