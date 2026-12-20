@@ -84,7 +84,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"
 
 # ---- 보고 틀 (#382) — 끝날 때(EXIT) 출력. qa+prod 가 부른 하위 실행은 PR_REPORT_OUT 파일에 자기 줄만 쓰고, 부른 쪽이 모아 한 번 출력 ----
-R_STAGE="본문 확인" R_WHY="" R_PR="" R_STATE="" R_CONF="" SHA="" MIXLINE="" SECLINE="" BUILDLINE="" TESTLINES=""
+R_STAGE="본문 확인" R_WHY="" R_PR="" R_STATE="" R_CONF="" SHA="" MIXLINE="" SECLINE="" BUILDLINE="" TESTLINES="" DEVVERLINE=""
 report_rows() {   # report_rows <종료 코드>
   local t="[$TGT]" l
   if [ -n "$R_PR" ]; then echo "- $t PR: #$R_PR · $R_STATE"; else echo "- $t PR: 없음"; fi
@@ -94,6 +94,7 @@ report_rows() {   # report_rows <종료 코드>
   [ -z "$BUILDLINE" ] || echo "- $t $BUILDLINE"
   if [ -n "$TESTLINES" ]; then while IFS= read -r l; do echo "- $t $l"; done <<< "$TESTLINES"
   else echo "- $t 스크립트 시험: 이 실행에서 돌리지 않음"; fi
+  [ -z "$DEVVERLINE" ] || echo "- $t $DEVVERLINE"
   [ "$1" = 0 ] || echo "- $t 멈춘 단계: $R_STAGE — ${R_WHY:-위 오류 출력 참고} (종료 코드 $1)"
 }
 report() {   # report <종료 코드>
@@ -150,6 +151,19 @@ tool_test_lines() {   # tool_test_lines <이슈 브랜치>
   printf '%s\n' "$TESTLINES" | sed 's/^/  /'
 }
 
+# dev 판 시험 줄 (#920) — AI 도구 변경이 scripts/ 를 바꿨으면 dev 판(앞서 머지된 다른 도구 변경이 합쳐진 상태)으로 바뀐 묶음을 한 번 더 돌린다. 결과는 DEVVERLINE · 막지 않음.
+#   dev 머지 직후에는 출력 · 캐시만 하고(아래 머지 끝), 본문 줄은 qa · prod PR 을 만들 때 적는다. DEVVER_LINE 이 있으면(qa+prod 가 하위 실행에 넘김) 그대로 쓴다.
+#   못 읽거나 못 돌면 「dev 판 시험 확인 못 함 (이유)」 한 줄 — 시험 실행기는 origin/prod 판이라 이 기능이 prod 에 들어가기 전에는 옵션이 없어 이 줄이 된다.
+devver_line() {   # devver_line <이슈 브랜치>
+  DEVVERLINE="${DEVVER_LINE:-}"; [ -z "$DEVVERLINE" ] || return 0
+  prod_judge is_tool_only "$1" "${BASE:-origin/prod}" && prod_judge tool_scripts_changed "$1" "${BASE:-origin/prod}" || return 0
+  if [ "$DRY" = 1 ]; then DEVVERLINE="(--dry-run 이라 dev 판 시험을 돌리지 않음 — 실제 실행에서는 tool-tests.sh --dev-version 이 「dev 판 시험(dev …):」 줄을 만듦)"; return 0; fi
+  [ "${NO_FETCH:-}" = 1 ] || git fetch --quiet origin dev 2>/dev/null || true
+  DEVVERLINE="$(bash "$(prod_script tool-tests.sh)" "$1" ${BASE:+--base "$BASE"} --dev-version | head -1)" || DEVVERLINE=""
+  case "$DEVVERLINE" in "dev 판 시험(dev "*|"dev 판 시험 확인 못 함 ("*) ;; *) DEVVERLINE="dev 판 시험 확인 못 함 (시험 도구가 dev 판 시험 줄을 만들지 못함)" ;; esac
+  printf '  %s\n' "$DEVVERLINE"
+}
+
 # 기존 시험 지움 · 고침 줄 (#698) — scripts/tests 를 건드린 AI 도구 변경이면 test-change.sh 가 글만 비교해 한 줄을 만든다(막지 않음 · 시험을 돌리지 않음). 결과는 TESTCHG · 바뀐 것이 없으면 비움.
 #   TEST_CHANGE_LINES 가 있으면(qa+prod 가 하위 실행에 넘김) 그대로 쓴다.
 test_change_lines() {   # test_change_lines <이슈 브랜치>
@@ -190,6 +204,7 @@ if [ "$TGT" = qa+prod ]; then
   fi
   echo "AI 도구 변경 — qa · prod PR 을 함께 올림 (QAS · PROD 릴리스 없음 · 승인은 카드 한 장 · 지침 3.4-7)"
   R_STAGE="스크립트 시험"; tool_test_lines "$B"; export TOOL_TEST_LINES="$TESTLINES"
+  devver_line "$B"; export DEVVER_LINE="$DEVVERLINE"
   guide_lines "$B"; export GUIDE_CHECK_LINES="$GUIDELINES"
   test_change_lines "$B"; export TEST_CHANGE_LINES="$TESTCHG"
   SUBA=(); [ "$DRY" = 0 ] || SUBA+=(--dry-run); [ -z "$BASE" ] || SUBA+=(--base "$BASE"); [ -z "$TITLE" ] || SUBA+=(--title "$TITLE")
@@ -346,10 +361,11 @@ fi
 # 스크립트 시험 줄 (#334) — 사전 확인(충돌 · 최신 QAS)을 다 통과한 뒤에 돌린다 (qa+prod 는 위에서 한 번 돌려 TOOL_TEST_LINES 로 넘김)
 R_STAGE="스크립트 시험"
 TESTLINES=""; { [ "$TGT" = prod ] || [ -n "${TOOL_TEST_LINES:-}" ]; } && case "$B" in issue/*) tool_test_lines "$B" ;; esac
+DEVVERLINE=""; { [ "$TGT" = qa ] || [ "$TGT" = prod ] || [ -n "${DEVVER_LINE:-}" ]; } && case "$B" in issue/*) devver_line "$B" ;; esac
 GUIDELINES=""; { [ "$TGT" = prod ] || [ -n "${GUIDE_CHECK_LINES:-}" ]; } && case "$B" in issue/*) guide_lines "$B" ;; esac
 TESTCHG=""; { [ "$TGT" = prod ] || [ -n "${GUIDE_CHECK_LINES:-}" ]; } && case "$B" in issue/*) test_change_lines "$B" ;; esac
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
-DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${TESTLINES:+$'\n'$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')}${GUIDELINES:+$'\n'$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')}${TESTCHG:+$'\n'- $TESTCHG}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
+DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${TESTLINES:+$'\n'$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')}${DEVVERLINE:+$'\n'- $DEVVERLINE}${GUIDELINES:+$'\n'$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')}${TESTCHG:+$'\n'- $TESTCHG}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
 REPSEC="$(rep_section "$(rep_quote "$DECIDED")" "$(rep_quote "$REMOVED")")"
 [ -z "$REPSEC" ] || DESC="$DESC"$'\n\n'"$REPSEC"
 
@@ -394,9 +410,10 @@ body_merge() {   # body_merge <새 줄 파일> <옛 본문 파일>
       if (index(l, "- 핵심 규칙:") == 1) return "c"
       if (index(l, "- 지침 변경:") == 1) return "w"
       if (index(l, "- 기존 시험:") == 1) return "x"
+      if (index(l, "- dev 판 시험") == 1) return "i"
       return ""
     }
-    function missing(   i, k) { for (i = 1; i <= 9; i++) { k = substr("msbtzgcwx", i, 1); if ((k in new) && !(k in seen)) print new[k] } }
+    function missing(   i, k) { for (i = 1; i <= 10; i++) { k = substr("msbtzgcwxi", i, 1); if ((k in new) && !(k in seen)) print new[k] } }
     NR == FNR { k = kind($0); new[k] = (k in new) ? new[k] "\n" $0 : $0; next }
     { line[++n] = $0; l = $0; sub(/\r$/, "", l)
       if (index(l, "## ") == 1) { sec = (l == "## 검사 결과"); if (sec) anchor = n }
@@ -442,6 +459,7 @@ if [ -n "$PRN" ]; then
   LINES_NOW="- $MIXLINE"$'\n'"- $SECLINE"
   [ "$TGT" != qa ] || LINES_NOW="$LINES_NOW"$'\n'"- 빌드 확인: qa 머지 결과 · 확인 전"   # 옛 커밋의 빌드 결과를 남기지 않음 — 아래 빌드 확인이 다시 씀
   [ -z "$TESTLINES" ] || LINES_NOW="$LINES_NOW"$'\n'"$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')"
+  [ -z "$DEVVERLINE" ] || LINES_NOW="$LINES_NOW"$'\n'"- $DEVVERLINE"
   [ -z "$GUIDELINES" ] || LINES_NOW="$LINES_NOW"$'\n'"$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')"
   [ -z "$TESTCHG" ] || LINES_NOW="$LINES_NOW"$'\n'"- $TESTCHG"
   body_refresh "$LINES_NOW" || die "PR #$PRN 본문의 검사 · 시험 줄을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
@@ -548,3 +566,8 @@ MC="$(gh_ pr view "$PRN" --json mergeCommit --jq '.mergeCommit.oid // empty')"
 R_STATE="머지 완료 (머지 커밋 ${MC:-확인 못 함})"
 note "PR #$PRN ($SRC → $TGT) 머지 완료 · 머지 커밋 ${MC:0:9}"$'\n'"$MIXLINE · $SECLINE${BUILDLINE:+ · $BUILDLINE}"
 echo "머지 완료: PR #$PRN → $TGT · 머지 커밋 ${MC:0:9}$([ "$REMOVE" = 1 ] && echo " · 소스 브랜치 $SRC 삭제")"
+# ---- dev 판 시험 (#920) — dev 머지 직후 한 번: 앞서 머지된 도구 변경이 합쳐진 dev 판으로 바뀐 묶음을 돌려 결과를 출력하고 캐시한다(막지 않음 · 본문 줄은 qa · prod PR 을 만들 때) ----
+if [ "$TGT" = dev ]; then
+  R_STAGE="dev 판 시험"
+  case "$B" in issue/*) devver_line "$B" ;; esac
+fi
