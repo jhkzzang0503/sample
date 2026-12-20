@@ -132,11 +132,7 @@ FAKE
     I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
     mkfake_epic "$stub"
     # ---- status (#290) — 상황판 · 읽기 전용 · 시험 레포: #9 · #1 prod+PROD · #2 qa · #3 dev · #20 · #21 브랜치만 · #4 착수 전 ----
-    printf '31	qa	issue/3-x	false	CONFLICTING	false
-32	dev	issue/4-y	true	MERGEABLE	false
-33	prod	issue/2-b	false	MERGEABLE	true
-35	qa	issue/1-run	false	MERGEABLE	false
-' > "$stub/prs.tsv"
+    printf '31\tqa\tissue/3-x\tfalse\tCONFLICTING\tfalse\t%s\n32\tdev\tissue/4-y\ttrue\tMERGEABLE\tfalse\t%s\n33\tprod\tissue/2-b\tfalse\tMERGEABLE\ttrue\n35\tqa\tissue/1-run\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n' "$(TZ=KST-9 date -d '5 days ago' +%Y-%m-%dT03:00:00Z)" "$(TZ=KST-9 date -d '9 days ago' +%Y-%m-%dT03:00:00Z)" "$today" > "$stub/prs.tsv"
     : > "$stub/log"; cp "$stub/issues.tsv" "$stub/issues.bak"; cp "$stub/ms.tsv" "$stub/ms.bak"
     # ---- 「마일스톤 없음」 목록 (#472) — 나와야 할 번호와 나오면 안 되는 번호 (닫힌 #10 · 마일스톤 있는 #1 · dev 만 #3) ----
     awk -F'\t' -v OFS='\t' '$1 == 2 || $1 == 9 || $1 == 10 { $11 = "" } { print }' "$stub/issues.bak" > "$stub/issues.tsv"
@@ -248,6 +244,18 @@ y
     grep -qF "[배포-20261215 (배포일 2026-12-15)]" <<< "$OUT" && ok "status — (#852) 판정 실패여도 이슈 구역은 그대로" || bad "판정 실패 때 이슈 구역 없음" "$OUT"
     check "status — (#852) 예외: 시간 초과면 「확인 못 함」 · 시간 초과" 0 "· 확인 못 함 — 시간 초과(1초)" "" -- $R env FAKE_REL=slow RELEASE_TIMEOUT=1 $I status
     check "status — (#852) 번호를 지정하면 릴리스 준비 구역은 생략" 0 "#9 " "릴리스 준비" -- $R $I status 9
+    # ---- (#869) 오래 멈춘 것 — 기준 일수(STALE_DAYS) 이상 그대로인 것을 담당자별로 · 미만은 안 보임 · 날짜를 못 읽으면 그 줄만 「확인 못 함」 ----
+    check "status — (#869) 정상: qa PR #31 은 5일째 그대로(담당 dev2 · 이슈 #3)" 0 "[오래 멈춘 것 — 3일 이상 그대로" "" -- $R $I status
+    grep -qE '^    PR #31 → qa \(이슈 #3\) \[충돌\] — 마지막 변경 뒤 5일째 그대로$' <<< "$OUT" && ok "status — (#869) PR 줄 모양(5일 · 충돌 표시)" || bad "PR 줄 이상" "$OUT"
+    awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE '^  dev2$' && ok "status — (#869) 담당자(dev2)별로 묶음" || bad "담당자 묶음 이상" "$OUT"
+    ! awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE 'PR #35|PR #32' && ok "status — (#869) 경계: 오늘 바뀐 PR #35 · dev 대상 PR #32 는 안 보임" || bad "기준 미만 · dev PR 이 보임" "$OUT"
+    awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE '^    PR #33 → prod \(이슈 #2\) \[보류\] — 확인 못 함' && ok "status — (#869) 예외: 날짜가 없는 PR #33 만 「확인 못 함」" || bad "확인 못 함 줄 이상" "$OUT"
+    check "status — (#869) 이슈: 검수에만 있는 #2 는 기준 0일이면 보임(qa 에 직접 커밋한 날 = 오늘)" 0 "#2 검수 중인 일 — QAS 릴리스 대기 · 0일째 그대로" "" -- $R env STALE_DAYS=0 $I status
+    check "status — (#869) 경계: 기준 3일이면 오늘 들어간 이슈는 안 보임" 0 "[오래 멈춘 것" "QAS 릴리스 대기 · 0일째" -- $R $I status
+    check "status — (#869) 기준 일수가 숫자가 아니면 거부" 1 "STALE_DAYS" "" -- $R env STALE_DAYS=abc $I status
+    : > "$stub/prs.tsv"
+    check "status — (#869) 경계: 멈춘 것이 하나도 없으면 구역 생략" 0 "[열린 PR]" "[오래 멈춘 것" -- $R $I status
+    check "status — (#869) 번호를 지정하면 구역 생략" 0 "#9 " "[오래 멈춘 것" -- $R env STALE_DAYS=0 $I status 9
     : > "$stub/log"; $R $I status > /dev/null 2>&1; cmp -s "$stub/issues.tsv" "$stub/issues.bak" && ok "status — (#618) 쓰기 없음" || true
     ptags="$(git for-each-ref --format='%(refname) %(objectname)' 'refs/tags/PROD-*')"
     while read -r r _; do git update-ref -d "$r"; done <<< "$ptags"
