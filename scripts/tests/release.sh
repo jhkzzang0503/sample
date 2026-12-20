@@ -119,4 +119,42 @@ EOF
   PASS="$(cat "$W/rt/pass")"
 }
 
-bundle_release() { t_release; before=$FAIL; t_releasetool; }
+# release.sh PROD --accept — 사람이 확인한 이슈만 prod PR 확인을 넘김 · 검수 태그 포함 확인은 그대로 (#853) — 실제 git · 가짜 gh
+t_releaseaccept() {
+  echo "[release] PROD --accept — prod PR 확인만 넘김 (#853)"
+  mkrepo ra || { bad "시험 레포 준비 실패"; return; }
+  local R="$W/ra/work" stub="$W/ra/stub" s83 s85 PATHBAK="$PATH"
+  mkdir -p "$stub"
+  cat > "$stub/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "pr list") cat "$STUB_PRS" ;;
+  "issue view") echo "제목-$3" ;;
+  *) exit 0 ;;
+esac
+EOF
+  chmod +x "$stub/gh"
+  (
+    cd "$R" || exit 1
+    git checkout -q prod
+    echo a81 >> backend/src/main/java/A.java; git commit -qam "#81 동기화로 들어옴(prod PR 없음)"
+    echo a83 >> backend/src/main/java/A.java; git commit -qam "#83 앱 변경"; s83="$(git rev-parse HEAD)"
+    git tag -a QAS-20261215-01 -m q; git push -q origin prod QAS-20261215-01 || exit 1
+    echo a84 >> backend/src/main/java/A.java; git commit -qam "#84 검수 없이 들어옴"
+    echo a85 >> backend/src/main/java/A.java; git commit -qam "#85 앱 변경"; s85="$(git rev-parse HEAD)"; git push -q origin prod || exit 1
+    export PATH="$stub:$PATH" STUB_PRS="$W/ra/prs.tsv"
+    printf '83\tissue/83-x\t%s\tMERGED\t%s\n' "$s83" "$s83" > "$STUB_PRS"
+    check "PROD 83 — prod PR 없는 #81 은 --accept 없으면 멈춤 · 안내에 옵션" 1 "--accept 81" "" -- bash scripts/release.sh PROD 83 20261215 --dry-run
+    check "PROD 83 --accept 81 — 넘기고 「사람 확인으로 포함」 표시" 0 "사람 확인으로 포함: #81" "prod PR 이 없습니다" -- bash scripts/release.sh PROD 83 --accept 81 20261215 --dry-run
+    check "PROD 83 --accept 83 — prod PR 이 있는 번호는 알림만(멈추지 않음)" 0 "--accept #83 는 필요 없음" "" -- bash scripts/release.sh PROD 83 --accept 81 --accept 83 20261215 --dry-run
+    check "PROD 83 --accept 99 — 포함 이슈가 아닌 번호도 알림만" 0 "--accept #99 는 필요 없음" "" -- bash scripts/release.sh PROD 83 --accept 81 --accept 99 20261215 --dry-run
+    printf '83\tissue/83-x\t%s\tMERGED\t%s\n85\tissue/85-x\t%s\tMERGED\t%s\n' "$s83" "$s83" "$s85" "$s85" > "$STUB_PRS"
+    check "PROD 85 --accept 84 — 어느 QAS- 태그에도 없으면 넘겨도 멈춤" 1 "#84 커밋" "" -- bash scripts/release.sh PROD 85 --accept 81 --accept 84 20261215 --dry-run
+    check "QAS --accept — PROD 에서만 쓸 수 있음" 2 "PROD 에서만" "" -- bash scripts/release.sh QAS --accept 81 20261215 --dry-run
+  ) || { bad "release PROD --accept 시험"; return; }
+  export PATH="$PATHBAK"
+}
+
+bundle_release() { t_release; before=$FAIL; t_releasetool; t_releaseaccept; }
