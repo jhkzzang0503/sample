@@ -1163,7 +1163,7 @@ tool-done|finish)
   fi
   gh_board_move "$NUM" "Done" || true   # 보드 Status 칸 → Done (#642 · 막지 않음)
   [ "$ALREADY" = 1 ] || gh_board_date "$NUM" "종료일" 덮어씀 || true   # 보드 종료일 → 오늘 (#809 · 이미 완료 처리된 이슈를 정리만 다시 돌릴 때는 날짜를 밀지 않음 · #913)
-  epic_done_one "$NUM" "$(kst +%F)"
+  [ "$ALREADY" = 1 ] || epic_done_one "$NUM" "$(kst +%F)"   # 이미 완료 처리된 이슈의 정리만 다시 돌릴 때는 에픽 날짜도 밀지 않음(#913)
   echo "이슈 정리 (작업 폴더 → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일):"
   skipped=0
   cleanup_one "$NUM" || { skipped=1; echo "정리 건너뜀 — 완료 처리는 끝남. 위 안내대로 정리한 뒤 bash scripts/issues.sh cleanup 으로 다시 정리 (기록해 둠)"; }

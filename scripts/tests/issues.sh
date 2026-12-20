@@ -500,15 +500,16 @@ t_tooldone() {
     check "tool-done — 배포 마일스톤에 든 이슈는 거부" 1 "배포 마일스톤(배포-20261215)에 들어 있음" "" -- $R $I tool-done 92 --yes
     check "tool-done — --yes 없으면 미리보기만(종료 4) · 코멘트 문구 · 릴리스 없음" 4 "코멘트 「운영 반영 완료 · AI 도구 변경 · 릴리스 없음 · prod " "" -- $R $I tool-done 90
     [ ! -s "$stub/log" ] && ok "미리보기 — GitHub 을 바꾸지 않음" || bad "미리보기인데 기록이 있음" "$(cat "$stub/log")"
-    check "tool-done --yes — 코멘트 · 닫기 · 정리" 0 "#90 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod " "" -- $R $I tool-done 90 --yes
+    check "tool-done --yes — 코멘트 · 닫기 · 정리 (에픽 고치기는 실패시킴 · #913 재실행이 에픽 날짜를 안 밀게 되어 실패 알림은 처음 실행에서 봄)" 0 "#90 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod " "" -- env STUB_EPIC_RC=1 $R $I tool-done 90 --yes
     grep -q '^COMMENT 90 운영 반영 완료 · AI 도구 변경 · 릴리스 없음 · prod ' "$stub/log" && grep -q '^PATCH 90 .*"state":"closed".*completed' "$stub/log" && ok "완료 코멘트 · 닫기(completed)" || bad "코멘트 · 닫기 기록이 다름" "$(cat "$stub/log")"
     grep -qF "EPICDONE done 90 --on $today --yes" "$stub/log" && ok "tool-done --yes — (#726) 완료 처리 뒤 epic.sh done(운영 반영 칸 = 오늘)" || bad "epic.sh done 호출이 없음" "$(cat "$stub/log")"
-    check "tool-done — (#726) 에픽 고치기가 실패해도 완료 처리는 계속 · 끝에 알림(종료 0)" 0 "에픽 줄 옮기기 실패 1건(#90)" "" -- env STUB_EPIC_RC=1 $R $I tool-done 90 --yes
+    grep -qF "에픽 줄 옮기기 실패 1건(#90)" <<< "$OUT" && ok "tool-done — (#726) 에픽 고치기가 실패해도 완료 처리는 계속 · 끝에 알림" || bad "에픽 실패 알림이 없음" "$OUT"
     grep -qF "bash scripts/epic.sh done 90 --on $today --yes" <<< "$OUT" && ok "tool-done — (#726) 실패하면 다시 할 명령을 알림" || bad "다시 할 명령 없음" "$OUT"
     ! grep -q 'MILESTONE\|PATCH-MS' "$stub/log" && ok "마일스톤은 건드리지 않음" || bad "마일스톤을 건드림"
     [ ! -d "$AX/90" ] && ! git rev-parse --verify --quiet refs/heads/issue/90-doc >/dev/null && [ ! -e "$AX/handoff-90.md" ] && grep -qx "DELETE-REF issue/90-doc" "$stub/log" && ok "작업 폴더 · 브랜치 · 원격 · 작업지시서 정리" || bad "정리가 안 됨" "$OUT"
     : > "$stub/log"
     check "다시 실행 — 이미 완료 코멘트가 있으면 코멘트 없이 정리만" 0 "이미 완료 코멘트가 있음" "" -- $R $I tool-done 90 --yes
+    ! grep -q '^EPICDONE' "$stub/log" && ok "두 번째 실행 — 에픽 줄 옮기기(날짜)도 다시 하지 않음(#913)" || bad "두 번째 실행이 epic.sh done 을 부름" "$(cat "$stub/log")"
     ! grep -q '^COMMENT' "$stub/log" && ok "두 번째 실행 — 코멘트를 다시 남기지 않음" || bad "코멘트를 또 남김" "$(cat "$stub/log")"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/td/pass"
   ) || { bad "tool-done 시험"; return; }
@@ -649,10 +650,12 @@ t_finish() {
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
     I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
+    mkfake_epic "$stub"
     check "finish — 릴리스 담당이 아니면 거부(종료 3)" 3 "릴리스 담당만" "" -- env STUB_PERM=write STUB_ME=dev1 $I finish 90 --yes
     check "finish — --yes 없으면 미리보기(종료 4) · 빈 폴더 지움 안내" 4 "비어 있는 작업 폴더" "" -- $R $I finish 90
     [ ! -s "$stub/log" ] && [ -d "$AX/90" ] && ok "미리보기 — 아무것도 바꾸지 않음" || bad "미리보기인데 바뀜" "$(cat "$stub/log")"
     check "finish --yes — 완료 처리 · 정리" 0 "#90 완료 처리 (AI 도구 변경 · 릴리스 없음 · prod " "" -- $R $I finish 90 --yes
+    grep -q "^EPICDONE done 90 --on " "$stub/log" && ok "finish 처음 — 에픽 줄 옮기기(epic.sh done)를 부름(#913 대조)" || bad "finish 처음인데 epic.sh done 호출이 없음" "$(cat "$stub/log")"
     [ -s "$stub/boardend" ] && ok "finish 처음 — 보드 종료일 칸을 건드림(#913 대조)" || bad "finish 처음인데 보드 종료일 호출이 없음"
     grep -q '^COMMENT 90 운영 반영 완료 · AI 도구 변경' "$stub/log" && grep -q '^PATCH 90 .*"state":"closed"' "$stub/log" && [ ! -e "$AX/90" ] && [ ! -e "$AX/handoff-90.md" ] && ok "코멘트 · 닫기 · 작업 폴더 · 작업지시서 정리 · 폴더 없음" || bad "finish 결과가 다름" "$OUT"
     check "finish — 세션이 폴더를 잡고 있어(미커밋 변경) 정리가 건너뛰어져도 완료 처리는 끝나고 알림" 0 "정리 건너뜀" "" -- $R $I finish 91 --yes
@@ -663,6 +666,7 @@ t_finish() {
     : > "$stub/log"
     rm -f "$stub/boardend"
     check "finish 다시 — 완료 코멘트가 있으면 코멘트 없이 정리 + 빈 폴더 지움" 0 "빈 작업 폴더 지움" "" -- $R $I finish 92 --yes
+    ! grep -q '^EPICDONE' "$stub/log" && ok "finish 다시(이미 완료 처리됨) — 에픽 「운영 반영」 날짜도 다시 쓰지 않음(epic.sh done 호출 없음 · #913)" || bad "finish 다시인데 epic.sh done 을 부름" "$(cat "$stub/log")"
     [ ! -s "$stub/boardend" ] && ok "finish 다시(이미 완료 처리됨) — 보드 종료일을 다시 쓰지 않음(#913)" || bad "finish 다시인데 보드 종료일을 건드림" "$(cat "$stub/boardend")"
     [ ! -e "$AX/92" ] && ! grep -q '^COMMENT' "$stub/log" && ok "빈 폴더만 지움 · 코멘트를 또 남기지 않음" || bad "다시 실행 결과" "$OUT"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/fn/pass"
