@@ -405,6 +405,7 @@ if [ "$CMD" = brief ]; then
       "build=\(nr | [scan("빌드 확인: [^\n]*")] | first // "")",
       "core=\(nr | [scan("핵심 규칙: [^\n]*")] | first // "")",
       "tests=\(nr | [scan("스크립트 시험: [^\n]*")] | join(" ¦ "))",
+      "integ=\(nr | [scan("통합 시험[(]dev [^\n]*|통합 시험 확인 못 함 [(][^\n]*")] | first // "")",
       "decided=\(part("스스로 정한 것"))",
       "removed=\(part("지우거나 합친 것"))",
       "hold=\([.comments.nodes[]?, .reviews.nodes[]? | .body | select(startswith("릴리스 담당 보류")) | gsub("\n"; " ")] | last // "")",
@@ -633,14 +634,14 @@ if [ "$CMD" = brief ]; then
     for n in $nums; do
       cnt_all=$((cnt_all+1))
       [ -s "$TMP/pr-$n.kv" ] || { echo "PR #$n: 읽지 못함" >&2; continue; }
-      title="" author="" date="" head="" sha="" mg="" draft="" add="" del="" url="" demo="" mix="" sec="" build="" core="" tests="" hold="" commits="" files="" decided="" removed=""
+      title="" author="" date="" head="" sha="" mg="" draft="" add="" del="" url="" demo="" mix="" sec="" build="" core="" tests="" integ="" hold="" commits="" files="" decided="" removed=""
       while IFS= read -r l; do
         case "$l" in
           title=*) title="${title:-${l#title=}}" ;; author=*) author="${author:-${l#author=}}" ;; date=*) date="${date:-${l#date=}}" ;;
           head=*) head="${head:-${l#head=}}" ;; sha=*) sha="${sha:-${l#sha=}}" ;; mg=*) mg="${mg:-${l#mg=}}" ;;
           draft=*) draft="${draft:-${l#draft=}}" ;; add=*) add="${add:-${l#add=}}" ;; del=*) del="${del:-${l#del=}}" ;;
           url=*) url="${url:-${l#url=}}" ;; demo=*) demo="${demo:-${l#demo=}}" ;; mix=*) mix="${mix:-${l#mix=}}" ;;
-          sec=*) sec="${sec:-${l#sec=}}" ;; build=*) build="${build:-${l#build=}}" ;; core=*) core="${core:-${l#core=}}" ;; tests=*) tests="${tests:-${l#tests=}}" ;; hold=*) hold="${hold:-${l#hold=}}" ;;
+          sec=*) sec="${sec:-${l#sec=}}" ;; build=*) build="${build:-${l#build=}}" ;; core=*) core="${core:-${l#core=}}" ;; tests=*) tests="${tests:-${l#tests=}}" ;; integ=*) integ="${integ:-${l#integ=}}" ;; hold=*) hold="${hold:-${l#hold=}}" ;;
           decided=*) decided="${decided:-${l#decided=}}" ;; removed=*) removed="${removed:-${l#removed=}}" ;;
           commits=*) commits="${commits:-${l#commits=}}" ;; file=*) files="$files${files:+$'\n'}${l#file=}" ;;
         esac
@@ -797,6 +798,13 @@ if [ "$CMD" = brief ]; then
       if [ -n "$tcmb" ] && ! git diff --quiet "$tcmb" "$sha" -- scripts/tests 2>/dev/null; then
         tcl="$(bash "$HERE/test-change.sh" "$sha" --base origin/prod 2>/dev/null)" || tcl=""
         [ -z "$tcl" ] || { add_chk "⚠ ${tcl} — 정당한 수정인지 확인 (막지 않음)"; warn=1; }
+      fi
+      # 통합 시험 (#920) — PR 본문의 「통합 시험(dev …)」 줄(pr.sh 가 dev 판으로 돌려 씀). 새 실패 · 확인 못 함은 🟡 확인만 하고 막지 않음(앞 이슈 탓일 수 있음)
+      if [ -n "$integ" ]; then
+        if [[ "$integ" =~ ^통합\ 시험\(dev\ [0-9a-f]+\):\ 묶음\ [0-9]+\ ·\ 통과\ [0-9]+\ ·\ 새\ 실패\ ([0-9]+)$ ]]; then
+          if [ "${BASH_REMATCH[1]}" = 0 ]; then add_chk "✅ $integ"
+          else add_chk "🟡 $integ — 앞서 dev 에 머지된 다른 도구 변경 탓일 수 있음 · 확인 후 승인 (막지 않음 · 지침 3.10)"; warn=1; fi
+        else add_chk "🟡 ${integ} — 통합 시험을 확인하지 못함 (막지 않음)"; warn=1; fi
       fi
       # AI 도구 변경 짝 (#327) — qa 카드 한 장에 prod PR 도 묶는다 (prod PR 의 충돌 · 검사 · 시험 결과까지 이 카드의 의견에 반영). 일반 이슈는 PP 가 비어 그대로.
       PP=""; tl="$t"; apline="$t · PR #$n · HEAD $sha"
