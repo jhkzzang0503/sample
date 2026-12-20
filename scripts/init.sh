@@ -251,7 +251,7 @@ cmd_project() {
   say "[요약] 있음 $HAVE · $([ "$YES" = 1 ] && echo "만듦 $MADE" || echo "만들 것 $NEW") · 다름(그대로 둠) $DIFF · 못 한 것 $FAILN"
   if [ "$FAILN" -gt 0 ]; then
     say "못 한 것:"; for p in "${FAILS[@]}"; do say "  - $p"; done
-    say "다시 실행: bash scripts/init.sh project --yes${BOARDN:+ --board $BOARDN}   (이미 만든 것은 건너뜁니다)"
+    say "다시 실행: bash scripts/init.sh project --yes${BOARDN:+ --board $BOARDN}   $([ "${RECORD_NOLABEL:-0}" = 1 ] && echo "(이미 만든 것은 건너뜁니다 — 단 개선 기록 에픽은 위 「사람이 할 일」로 라벨 개선기록 을 먼저 붙여야 합니다 · 안 붙이고 다시 실행하면 하나 더 생김)" || echo "(이미 만든 것은 건너뜁니다)")"
   fi
   if [ "$YES" = 1 ] && [ "$MADE" -gt 0 ]; then
     say "[화면에서 할 일] 보드 주소: ${PURL:-(보드 없음)}"
@@ -312,9 +312,11 @@ EOF
   fi
   printf '%s\n' "$out" | grep '^보드' | sed 's/^/  /'
   num="$(printf '%s\n' "$out" | sed -n 's/.*\/issues\/\([0-9][0-9]*\).*/\1/p' | tail -1)"
+  RECORD_NOLABEL=1   # 이 아래에서 실패하면 에픽은 있고 라벨만 없다 — 같은 명령을 다시 돌리면 하나 더 생기므로 끝 안내가 달라진다(#913)
   [ -n "$num" ] || { failed "개선 기록 에픽은 만들어졌으나 번호를 읽지 못함 — 사람이 할 일: 그 이슈에 라벨 개선기록 을 붙임(다시 실행하면 하나 더 생김)"; return 1; }
   if "$GH" issue edit "$num" --add-label 개선기록 >/dev/null 2>"$TMP/err"; then MADE=$((MADE + 1)); say "  만듦: 개선 기록 에픽 #$num (라벨 에픽 + 개선기록)"
   else failed "개선 기록 에픽 #$num 은 만들어졌으나 라벨 개선기록 을 못 붙임 — 사람이 할 일: #$num 에 라벨 붙임(다시 실행하면 하나 더 생김) · $(errline "$TMP/err")"; return 1; fi
+  RECORD_NOLABEL=0
 }
 
 "cmd_$CMD"

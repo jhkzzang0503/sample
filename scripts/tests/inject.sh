@@ -186,6 +186,11 @@ X
   check "만들까요만 있는 질문 — 통과"                  0  "" "[block]" -- bash "$g" ask-check --role origin --text "PR 을 만들까요?"
   check "이슈 세션의 질문 — 검사 안 함"                0  "" "[block]" -- bash "$g" ask-check --role issue --text "릴리스 만들까요"
   check "끄는 변수(환경) — 통과"                       0  "" "[block]" -- env GUIDE_INJECT_OFF=1 bash "$g" ask-check --role origin --text "릴리스 만들까요"
+  # (#913) 보고 틀(pr.sh)이 실제 guide-inject.list 의 보고 조건 낱말을 모두 칸으로 가진다 — 틀에서 칸을 지워도 「보고 모양 아님」으로 지나가던 틈
+  local shape w miss=""
+  shape="$(awk -F' :: ' '$1 == "@report-shape" { print $3 }' "$HERE/guide-inject.list")"
+  while IFS= read -r w; do [ -z "$w" ] || grep -qE "echo \"$w( |:)" "$HERE/pr.sh" || miss="$miss $w"; done < <(printf '%s\n' "$shape" | sed 's/ · /\n/g')
+  [ -n "$shape" ] && [ -z "$miss" ] && ok "pr.sh 보고 틀 — 보고 조건 낱말($shape)이 모두 칸으로 있음(#913)" || bad "pr.sh 보고 틀에 없는 칸:${miss:- (조건 줄을 못 읽음)}" "$shape"
   # 깨져도 막지 않는다
   check "글 없음 — 통과"                               0  "" "[block]" -- bash "$g" send-check --role issue
   check "없는 글 파일 — 통과"                          0  "" "[block]" -- bash "$g" send-check --role issue --text-file "$r/없음.txt"
