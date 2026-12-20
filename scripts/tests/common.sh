@@ -7,6 +7,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file
 # 시험 모드 — gh-lib.sh 가 진짜 gh 설치를 확인하지 않음(시험은 PATH 의 가짜 gh · WSL 에 gh 불필요)
 export GH_LIB_TEST=1
+# 잡은 것 기록 (#891) — 시험이 이 PC 의 실제 기록 파일에 쓰지 않게 임시 폴더로
+export GATE_LOG_FILE="$W/gate-log.tsv"
 PASS=0 FAIL=0
 SKIPF="$W/skip"   # 기본에서 뺀 사례 하나당 한 줄 (하위 셸 · thread 의 W 재지정에도 안전하게 절대 경로를 따로 둠)
 F() { [ "$FULL" = 1 ]; }
