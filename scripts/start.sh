@@ -378,7 +378,8 @@ first_body() {
   if [ "$DRY" = 0 ] && [ -n "$ISSUE_BODY" ]; then
     body_hash_save "$2" "$ISSUE_BODY" || echo "주의: 이슈 본문 기록 실패" >&2
     # 그때의 마지막 댓글을 기록 (#727) — 이 뒤에 달린 사람 댓글을 단계 지시(next)가 알린다. 댓글이 없으면 지금 시각
-    issue_seen_save "$2" "$(raw_seen_line "$CMT_MARK"$'\n'"$ISSUE_CMT")" 2>/dev/null || true
+    # 기준이 이미 있으면 덮어쓰지 않는다(#868) — 세션을 다시 열 때(open --new) 덮으면 그 사이 사람 댓글을 놓친다. 기준은 처음 시작과 next 에서만 만들고 옮긴다 · 에픽 기준(둘째 줄)도 그대로
+    [ -n "$(issue_seen_line "$2" 1)" ] || issue_seen_save "$2" "$(raw_seen_line "$CMT_MARK"$'\n'"$ISSUE_CMT")" 2>/dev/null || true
   fi
   print_handoff ""
   echo "원래 세션 ID: $FROMV"
