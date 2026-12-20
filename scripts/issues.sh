@@ -18,6 +18,7 @@
 #   bash scripts/issues.sh status [<번호>…]               원래 세션 상황판(읽기 전용 · #290) — 이슈별 dev · qa · QAS · prod · PROD · 다음 할 일 + prod 머지 · 완료 조건 미체크(#618) + 열린 PR · 사람 결정 대기 · 닫을 세션
 #        번호 없으면 열린 배포 마일스톤 전체(닫힌 이슈 포함 · 릴리스 담당 아니면 조회 범위 안만) · 번호를 주면 그 이슈만 · 읽지 못한 것은 「확인 못 함」으로 적고 0 으로 끝남
 #        (#852) 헤더 아래 [운영 릴리스 준비] · [검수 릴리스 준비] — release.sh PROD · QAS --dry-run 판정을 그대로 한 줄씩(직전 태그 · 지난 날 · 나갈 이슈 수 · 막히면 첫 이유 · 실패 · 시간 초과(RELEASE_TIMEOUT 기본 60초)는 「확인 못 함」 · 번호를 주면 생략)
+#        (#869) [사람 결정 대기] 뒤 [오래 멈춘 것] — 열린 qa · prod PR(마지막 변경 뒤) · QAS · PROD 릴리스 · 완료 처리 대기 · 검수에만 있는 이슈가 STALE_DAYS(기본 3)일 이상 그대로면 담당자별 「n일째 그대로」(한국 날짜 · 날짜를 못 읽으면 그 줄만 「확인 못 함」 · 없으면 구역 생략 · 알리거나 권하지 않음 · 번호를 주면 생략)
 #        (#726) 끝에 [에픽] 구역 — 열린 에픽마다 「남은 일」 줄과 지금 단계(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) + 「에픽 없음: n건」.
 #        prod 에 들어갔는데 배포 마일스톤이 없는 열린 이슈(AI 도구 변경 아님)는 「배포 마일스톤에 넣기」를 다음 할 일로 보인다. 목록의 이슈 줄에는 본문 「에픽: #n」이 있으면 에픽 표시.
 #   bash scripts/issues.sh status --stage <번호>          그 이슈의 단계 이름 하나만 출력(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) — epic.sh 가 씀
@@ -45,19 +46,20 @@
 #        없는 번호 · 중복 · 이미 체크된 번호면 아무것도 바꾸지 않고 알림(종료 1). --yes 없으면 미리보기(종료 4). 체크 표시만 바꾸므로 범위 변경이 아님 · 근거 판단은 호출한 쪽 몫(자동 판정 없음)
 #   bash scripts/issues.sh cleanup [<번호>…] [--yes]        정리를 건너뛴 이슈(번호를 주면 그 이슈만 · 닫힌 이슈 · 되돌린 이슈 포함 #620)를 한 번에 다시 정리 (릴리스 담당 · 개발자는 닫힌 내 이슈의 내 PC 것만 · 원격 브랜치는 릴리스 담당 #816 · --yes 없으면 미리보기 · 종료 4)
 #        milestone close · tool-done 이 건너뛴 번호는 git 공용 폴더 cleanup-pending 에 남는다 · 다시 건너뛰면 그대로 남김 · 다시 열린 이슈는 정리하지 않음
-# 환경: ISSUES_PER_PAGE(기본 100 · 시험용으로 줄임)
+# 환경: ISSUES_PER_PAGE(기본 100 · 시험용으로 줄임) · STALE_DAYS(오래 멈춘 것 기준 일수 · 기본 3 · #869)
 #
 # 상태 칸: 완료(배포-YYYYMMDD) — 배포 완료 처리로 닫힘 · 닫힘(그 밖의 이유) · prod 반영 · qa 반영 · dev 반영 · 작업 중(이슈 브랜치 있음) · 미착수
 #   prod · qa · dev 에 「#<번호> …」 비머지 커밋이 들어갔는지로 본다. prod 반영만으로는 완료가 아니다 — 완료 처리 전까지 열려 있다.
 # 종료 코드: 0 성공 · 1 사용법 · 입력 오류(멤버 아님 · 후보 여럿 포함) · 2 GitHub · git 연결 · 조회 실패 · 3 권한 없음(조회 범위 밖 포함) · 4 확인 필요(미리보기만 함)
 set -uo pipefail
+STALE_DAYS="${STALE_DAYS:-3}"; [[ "$STALE_DAYS" =~ ^[0-9]+$ ]] || { printf 'ERROR: STALE_DAYS 는 숫자: %s\n' "$STALE_DAYS" >&2; exit 1; }   # 상황판 「오래 멈춘 것」 기준 일수 — 한 곳 설정 (#869)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; exit 2
 fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 deny() { printf '%s\n' "$1" >&2; exit 3; }
-usage() { sed -n '2,51p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|status|comments|milestone|tool-done|finish|check|cleanup|notice) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
@@ -432,9 +434,9 @@ status)
     echo "확인 못 함 — GitHub 에서 이슈 · 마일스톤을 읽지 못했습니다. 잠시 뒤 다시 실행하세요."; sed 's/^/  /' "$TMP/err"; exit 0
   fi
   PRS_OK=1
-  gh_ api graphql -f query='query($o:String!,$r:String!){repository(owner:$o,name:$r){pullRequests(states:OPEN,first:100){nodes{number headRefName baseRefName isDraft mergeable comments(last:30){nodes{body}} reviews(last:30){nodes{body}}}}}}' \
+  gh_ api graphql -f query='query($o:String!,$r:String!){repository(owner:$o,name:$r){pullRequests(states:OPEN,first:100){nodes{number updatedAt headRefName baseRefName isDraft mergeable comments(last:30){nodes{body}} reviews(last:30){nodes{body}}}}}}' \
     -F o="${REPO%%/*}" -F r="${REPO#*/}" \
-    --jq '.data.repository.pullRequests.nodes[] | [.number, .baseRefName, .headRefName, (.isDraft | tostring), .mergeable, (([.comments.nodes[]?, .reviews.nodes[]? | .body | select(startswith("릴리스 담당 보류"))] | length > 0) | tostring)] | @tsv' \
+    --jq '.data.repository.pullRequests.nodes[] | [.number, .baseRefName, .headRefName, (.isDraft | tostring), .mergeable, (([.comments.nodes[]?, .reviews.nodes[]? | .body | select(startswith("릴리스 담당 보류"))] | length > 0) | tostring), .updatedAt] | @tsv' \
     > "$TMP/prs.tsv" 2>/dev/null || { PRS_OK=0; : > "$TMP/prs.tsv"; }
   main_wt="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
   git worktree list --porcelain 2>/dev/null | awk '/^worktree /{ w = substr($0, 10) } /^branch refs\/heads\/(issue|hotfix)\//{ b = substr($0, 19); sub(/^(issue|hotfix)\//, "", b); sub(/-.*/, "", b); print b "\t" w }' > "$TMP/wts.tsv"
@@ -702,6 +704,74 @@ status)
   if [ -s "$TMP/w-win" ]; then sed 's/^/  /' "$TMP/w-win"; none=0; fi
   if [ -s "$TMP/w-done" ]; then sed 's/^/  /' "$TMP/w-done"; none=0; fi
   [ "$none" = 0 ] || echo "  없음"
+  if [ "${#ARGS[@]}" = 0 ]; then   # 오래 멈춘 것 (#869) — 기준 일수(STALE_DAYS) 이상 그대로인 것을 담당자별로. 읽기만 · 알리거나 권하지 않음
+    : > "$TMP/stale.tsv"; today_n=$(( ($(kst_date +%s) + 32400) / 86400 ))   # 한국 날짜 번호(KST = UTC+9)
+    stale_days() {   # stale_days <날짜 또는 ISO 시각> → 한국 날짜 기준 지난 날 수(못 읽으면 빈 값 · date 한 번)
+      local e
+      [ -n "${1:-}" ] || return 0
+      e="$(kst_date -d "$1" +%s 2>/dev/null)" || return 0
+      echo $(( today_n - (e + 32400) / 86400 ))
+    }
+    # 이슈가 qa · prod 에 들어간 날 = 그 이슈 끝 커밋이 처음 들어온 first-parent 커밋의 시각(커밋 로그 한 번 훑기)
+    declare -A MDATE
+    for b in qa prod; do
+      git rev-parse --verify --quiet "origin/$b" >/dev/null || continue
+      while read -r mb mn md; do MDATE["$mb:$mn"]="$md"; done < <(git log --format='%H %P|%cI' "origin/$b" 2>/dev/null | awk -v b="$b" '
+        NR == FNR { want[$2] = $1; next }
+        { split($0, a, "|"); k = split(a[1], f, " "); h = f[1]; date[h] = a[2]; np[h] = k - 1; for (i = 2; i <= k; i++) par[h, i - 1] = f[i]; if (first == "") first = h }
+        END {
+          c = 0; for (h = first; h != "" && !(h in seen); h = par[h, 1]) { seen[h] = 1; chain[++c] = h }
+          for (i = c; i >= 1; i--) { m = chain[i]; sp = 0; st[++sp] = m
+            while (sp > 0) { x = st[sp--]; if (x in mark) continue; mark[x] = 1
+              if (x in want) print b, want[x], date[m]
+              for (j = 1; j <= np[x]; j++) st[++sp] = par[x, j] } }
+        }' "$TMP/tipsorted" -)
+    done
+    TOOLSET=""; TOOLSET_DONE=0
+    tool_set() {   # AI 도구 변경 이슈 번호 목록을 prod 로그 한 번으로 만든다(gh-lib 의 tool_only_files 와 같은 기준 · 이슈마다 git 을 띄우지 않음 · 처음 필요할 때 한 번)
+      # gh-lib tool_only_files 와 같은 기준 — 같이 고칠 것
+      [ "$TOOLSET_DONE" = 0 ] || return 0
+      TOOLSET_DONE=1
+      TOOLSET=" $(git log --no-merges --format='%x01%s' --name-only origin/prod 2>/dev/null | tr -d '\r' | awk '
+        substr($0, 1, 1) == "\001" { s = substr($0, 2); cur = ""; if (match(s, /^#[0-9]+ /)) cur = substr(s, 2, RLENGTH - 2); next }
+        $0 == "" || cur == "" { next }
+        { files[cur] = 1; f = $0
+          if (f == "scripts/build.sh" || !(f == "AGENTS.md" || f == "README.md" || f ~ /^docs\// || f ~ /^scripts\// || f ~ /^\.github\/ISSUE_TEMPLATE\// || f == ".github/pull_request_template.md")) bad[cur] = 1 }
+        END { for (k in files) if (!(k in bad)) print k }' | tr '\n' ' ') "
+    }
+    stale_add() {   # stale_add <담당 줄칸> <지난 날 수(빈 값 = 못 읽음)> <앞 글> <뒤 글> — 기준 미만은 건너뜀 · 날짜를 못 읽으면 「확인 못 함」
+      local who="${1%%,*}" dd="$2"
+      [ -n "$who" ] || who="미지정"
+      if [ -z "$dd" ]; then printf '%s\t-1\t%s — 확인 못 함 (날짜를 읽지 못함)\n' "$who" "$3" >> "$TMP/stale.tsv"
+      elif [ "$dd" -ge "$STALE_DAYS" ]; then printf '%s\t%s\t%s — %s%s일째 그대로\n' "$who" "$dd" "$3" "$4" "$dd" >> "$TMP/stale.tsv"; fi
+    }
+    while IFS= read -r row; do   # 이슈 줄을 바로 읽음(이슈마다 awk 를 띄우지 않음) — 열린 일반 이슈 중 qa · prod 에 들어간 것만
+      n="${row%%$'\t'*}"   # 부분 문자열 치환만 써서 이슈마다 서브셸을 띄우지 않음
+      [ -n "${TIP[$n]:-}" ] || continue
+      if [ -n "${INPROD[$n]:-}" ]; then d0="${MDATE[prod:$n]:-}"; elif [ -n "${INQA[$n]:-}" ]; then d0="${MDATE[qa:$n]:-}"; else continue; fi
+      dd="$(stale_days "$d0")"
+      [ -z "$dd" ] || [ "$dd" -ge "$STALE_DAYS" ] || continue   # 기준 미만이면 더 보지 않음
+      can_change "$row" || continue
+      if [ -n "${INPROD[$n]:-}" ]; then
+        if [ "${PTAG[$n]:--}" = - ]; then kind="PROD 릴리스 대기"; else kind="배포 완료 처리 대기"; fi
+        tool_set; case "$TOOLSET" in *" $n "*) kind="AI 도구 변경 완료 처리 대기" ;; esac
+      elif [ "${QTAG[$n]:--}" = - ]; then kind="QAS 릴리스 대기"; else kind="검수에만 있음"; fi
+      stale_add "$(col "$row" 4)" "$dd" "#$n $(col "$row" 12)" "$kind · "
+    done < <(awk -F'\t' '$2 == "open" && ("," $5 ",") !~ /,에픽,/ && ("," $5 ",") !~ /,시험,/' "$TMP/issues.tsv")
+    if [ "$PRS_OK" = 1 ]; then
+      while IFS=$'\t' read -r pn pb ph pd pm pk pu; do
+        [ "$pb" = qa ] || [ "$pb" = prod ] || continue
+        pin="$(printf '%s' "$ph" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
+        prow=""; [ -z "$pin" ] || prow="$(awk -F'\t' -v n="$pin" '$1 == n' "$TMP/issues.tsv")"
+        tg="$(pr_note "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$pn" "$pb" "$ph" "$pd" "$pm" "$pk")")"
+        stale_add "$(col "$prow" 4)" "$(stale_days "$pu")" "PR #$pn → $pb${pin:+ (이슈 #$pin)}${tg:+ [$tg]}" "마지막 변경 뒤 "
+      done < "$TMP/prs.tsv"
+    fi
+    if [ -s "$TMP/stale.tsv" ]; then
+      echo; echo "[오래 멈춘 것 — ${STALE_DAYS}일 이상 그대로 · 한국 날짜 · 담당자별 · 읽기만]"
+      sort -t$'\t' -k1,1 -k2,2nr "$TMP/stale.tsv" | awk -F'\t' '$1 != w { w = $1; print "  " w } { print "    " $3 }'
+    fi
+  fi
   if [ "${#ARGS[@]}" = 0 ]; then   # [새 댓글] (#868) — 작업 폴더가 있는 내 이슈의 새 사람 댓글 · 없으면 구역 생략 · 조회 실패는 「확인 못 함」 한 줄 · 읽기만
     watch_wait; : > "$TMP/w-cmt"
     for n in ${WATCH_N[@]+"${WATCH_N[@]}"}; do
