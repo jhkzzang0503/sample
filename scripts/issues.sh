@@ -879,6 +879,15 @@ status|now)
   if [ "$NOW" = 1 ]; then   # (#890) 지금 사람이 할 일 — 같은 판정이 만든 재료를 순서대로: ① 승인 대기 qa · prod PR ② 마일스톤 완료 처리 ③ 확인 필요 이슈(내 담당) ④ 오래 멈춘 것(내 몫 · 릴리스 대기는 뺌) · 나머지는 「그 밖」
     exec 1>&3
     : > "$TMP/now-mine"; : > "$TMP/now-other"
+    # 열린 qa · prod PR 은 이슈가 배포 마일스톤 안에 있는지와 상관없이 본다(AI 도구 변경 · 마일스톤 없는 이슈의 PR 도) — 상황판 st_one 이 이미 올린 PR 은 건너뜀 · 초안 · 충돌 · 보류 표시 판정은 pr_note 그대로
+    while IFS=$'\t' read -r pn pb ph pd pm pk pu; do
+      [ "$pb" = qa ] || [ "$pb" = prod ] || continue
+      grep -q "^#$pn " "$TMP/w-win" 2>/dev/null && continue
+      [ -z "$(pr_note "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$pn" "$pb" "$ph" "$pd" "$pm" "$pk")")" ] || continue
+      pin="$(printf '%s' "$ph" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
+      if [ -n "$pin" ]; then prow="$(awk -F'\t' -v n="$pin" '$1 == n' "$TMP/issues.tsv")"; if [ -n "$prow" ]; then can_change "$prow" || continue; fi; fi
+      printf '#%s%s %s 선택 창\n' "$pn" "${pin:+ (이슈 #$pin)}" "$pb" >> "$TMP/w-win"
+    done < "$TMP/prs.tsv"
     [ ! -s "$TMP/w-win" ] || sed 's/^/승인 대기 — /' "$TMP/w-win" >> "$TMP/now-mine"
     [ ! -s "$TMP/w-done" ] || sed 's/^/완료 처리 대기 — /' "$TMP/w-done" >> "$TMP/now-mine"
     awk -F'\t' -v me="$ME" '$4 ~ /^확인 필요/ { l = "확인 필요 — " $1 " " $2; if ($3 == me) print l > "'"$TMP/now-mine"'"; else print l > "'"$TMP/now-other"'" }' "$TMP/now-rows" 2>/dev/null || true

@@ -184,6 +184,10 @@ FAKE
     [ "$(grep -c '^확인 못 함' <<< "$OUT")" = 1 ] && ! grep -q '^  ' <<< "$OUT" && ok "now — 조회 실패는 「확인 못 함」 한 줄" || bad "now 조회 실패 줄 수 이상" "$OUT"
     check "now — (예외) 열린 PR 조회 실패도 「확인 못 함」 한 줄 · 종료 0" 0 "확인 못 함 — 열린 PR" "지금 할 일 없음" -- env STUB_PERM=maintain STUB_ME=rel STUB_PRS_FAIL=1 $I now
     check "now — 인자는 받지 않음" 1 "now 는 인자가 없습니다" "" -- $R $I now 3
+    cp "$stub/prs.tsv" "$stub/prs.bak"; printf '36\tprod\tissue/777-tool\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n37\tqa\tissue/778-held\tfalse\tMERGEABLE\ttrue\t%sT01:00:00Z\n' "$today" "$today" >> "$stub/prs.tsv"
+    check "now — (정상) 배포 마일스톤 밖 · 이슈 목록에 없는 이슈의 열린 prod PR(#36)도 승인 대기로 나옴" 0 "승인 대기 — #36 (이슈 #777) prod 선택 창" "" -- $R $I now
+    ! grep -q '#37' <<< "$OUT" && grep -c '#35 (이슈 #1) qa 선택 창' <<< "$OUT" | grep -qx 1 && ok "now — 보류 PR(#37)은 안 나오고 마일스톤 안 #35 는 한 번만" || bad "now PR 줄 이상" "$OUT"
+    cp "$stub/prs.bak" "$stub/prs.tsv"
     : > "$stub/log"
     $R $I now >/dev/null 2>&1; [ ! -s "$stub/log" ] && cmp -s "$stub/issues.tsv" "$stub/issues.bak" && ok "now — 쓰기(PATCH · 댓글) 없음" || bad "now 가 뭔가 씀" "$(cat "$stub/log")"
     # 커밋 기준으로 판정 못 하는 경우(#290 보완) — dev 에만 커밋 · qa 에는 다른 이슈 커밋이 같은 파일 내용(#30) 또는 번호 언급(#32). 시험 뒤 원래 ref 로 되돌림
