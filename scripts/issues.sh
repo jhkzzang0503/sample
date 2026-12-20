@@ -17,6 +17,7 @@
 #   bash scripts/issues.sh can-work <번호>                 그 이슈의 작업(시작 · dev · qa · 핫픽스)을 요청자가 해도 되는지 — 담당자만 통과
 #   bash scripts/issues.sh status [<번호>…]               원래 세션 상황판(읽기 전용 · #290) — 이슈별 dev · qa · QAS · prod · PROD · 다음 할 일 + prod 머지 · 완료 조건 미체크(#618) + 열린 PR · 사람 결정 대기 · 닫을 세션
 #        번호 없으면 열린 배포 마일스톤 전체(닫힌 이슈 포함 · 릴리스 담당 아니면 조회 범위 안만) · 번호를 주면 그 이슈만 · 읽지 못한 것은 「확인 못 함」으로 적고 0 으로 끝남
+#        (#852) 헤더 아래 [운영 릴리스 준비] · [검수 릴리스 준비] — release.sh PROD · QAS --dry-run 판정을 그대로 한 줄씩(직전 태그 · 지난 날 · 나갈 이슈 수 · 막히면 첫 이유 · 실패 · 시간 초과(RELEASE_TIMEOUT 기본 60초)는 「확인 못 함」 · 번호를 주면 생략)
 #        (#726) 끝에 [에픽] 구역 — 열린 에픽마다 「남은 일」 줄과 지금 단계(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) + 「에픽 없음: n건」.
 #        prod 에 들어갔는데 배포 마일스톤이 없는 열린 이슈(AI 도구 변경 아님)는 「배포 마일스톤에 넣기」를 다음 할 일로 보인다. 목록의 이슈 줄에는 본문 「에픽: #n」이 있으면 에픽 표시.
 #   bash scripts/issues.sh status --stage <번호>          그 이슈의 단계 이름 하나만 출력(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) — epic.sh 가 씀
@@ -451,6 +452,41 @@ status)
     exit 0
   fi
   : > "$TMP/w-qas"; : > "$TMP/w-prod"; : > "$TMP/w-win"; : > "$TMP/w-done"; : > "$TMP/w-close"; : > "$TMP/w-prs"
+  # 운영 · 검수 릴리스 준비 (#852) — release.sh --dry-run 판정을 그대로 읽는다(판정을 두 벌로 만들지 않음 · 읽기만).
+  # 이슈 줄을 계산하는 동안 백그라운드로 돌려 늘어나는 시간을 줄인다. 시간 초과(RELEASE_TIMEOUT · 기본 60초) · 실패는 「확인 못 함」.
+  RELSH="${RELEASE_SH:-$HERE/release.sh}"; RELPIDS=()
+  if [ "${#ARGS[@]}" = 0 ]; then
+    for k in PROD QAS; do
+      ( timeout "${RELEASE_TIMEOUT:-60}" bash "$RELSH" "$k" --dry-run > "$TMP/rel-$k.out" 2>&1 < /dev/null; echo $? > "$TMP/rel-$k.rc" ) &
+      RELPIDS+=($!)
+    done
+  fi
+  rel_section() {   # rel_section <PROD|QAS> — 구역 제목 + 한 줄
+    local k="$1" out="$TMP/rel-$1.out" rc tag td ts days="" tl what msg n m
+    rc="$(cat "$TMP/rel-$k.rc" 2>/dev/null)"
+    tag="$(git tag -l "$k-*" 2>/dev/null | grep -E "^$k-[0-9]{8}-[0-9]{2}$" | sort | tail -1)"
+    if [ -n "$tag" ]; then
+      td="${tag#*-}"; td="${td%-*}"
+      ts="$(date -d "${td:0:4}-${td:4:2}-${td:6:2}" +%s 2>/dev/null)" && days="$(( ($(date +%s) - ts) / 86400 ))"
+      tl="직전 $tag${days:+ (${days}일 전)}"
+    else tl="직전 $k 태그 없음"; fi
+    [ "$k" = PROD ] && what="운영" || what="검수"
+    echo; echo "[$what 릴리스 준비]"
+    if [ "$rc" = 0 ]; then
+      if [ "$k" = PROD ]; then
+        n="$(grep -m1 '^\[PROD\]' "$out" | sed -n 's/.*포함: //p' | grep -oE '#[0-9]+' | wc -l | tr -d ' ')"
+        msg="준비됨 · 지금 나갈 이슈 ${n}건"
+      else
+        n="$(sed -n 's/^  이번 신규: //p' "$out" | grep -oE '#[0-9]+' | wc -l | tr -d ' ')"
+        m="$(sed -n 's/^  qa 에만 있음(이전부터): //p' "$out" | grep -oE '#[0-9]+' | wc -l | tr -d ' ')"
+        msg="준비됨 · 신규 이슈 ${n}건 (이전부터 qa 에만 있음 ${m}건)"
+      fi
+    elif [ "$rc" = 1 ] && grep -qE '바뀌지 않았습니다|새로 들어간 이슈가 없습니다|포함할 이슈가 없습니다' "$out"; then msg="나갈 것 없음"
+    elif [ "$rc" = 1 ] && grep -qm1 '^ERROR: ' "$out"; then msg="막힘 — $(grep -m1 '^ERROR: ' "$out" | sed 's/^ERROR: //')"
+    elif [ "$rc" = 124 ]; then msg="확인 못 함 — 시간 초과(${RELEASE_TIMEOUT:-60}초)"
+    else msg="확인 못 함 — 판정 실패(종료 ${rc:-?})${rc:+ · release.sh $k --dry-run 으로 직접 확인}"; fi
+    echo "  $tl · $msg"
+  }
   pr_of() {   # pr_of <번호> <대상> → PR 줄(번호 · 대상 · 브랜치 · 초안 · 충돌 · 보류) 하나
     awk -F'\t' -v n="$1" -v b="$2" '$2 == b && match($3, /^(issue|hotfix|conflict)\/[0-9]+-/) { s = substr($3, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); if (s == n) print }' "$TMP/prs.tsv" | head -1
   }
@@ -546,6 +582,7 @@ status)
   }
   echo "요청자 $ME($ROLE) · 읽기 전용 · origin/dev · qa · prod 와 태그 기준"
   [ "$PRS_OK" = 1 ] || echo "주의: 열린 PR 을 읽지 못함(확인 못 함) — PR 열림 · 충돌 · 초안 · 보류 표시 없음"
+  if [ "${#RELPIDS[@]}" -gt 0 ]; then wait "${RELPIDS[@]}" 2>/dev/null; rel_section PROD; rel_section QAS; fi
   shown=0
   one() {   # one <번호> — 조회 범위 확인 후 출력
     local n="${1#\#}" row
