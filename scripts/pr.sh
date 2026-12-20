@@ -42,6 +42,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { R_WHY="$1"; printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
+glog() { [ "$DRY" = 0 ] && [ -f "$HERE/gate-log.sh" ] && bash "$HERE/gate-log.sh" add pr.sh "$1" "${N:-}" 막음 "$2" || true; }   # 잡은 것 기록 (#891) — 검사로 멈출 때 한 줄 · 실패해도 멈추지 않음
 usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0 DECIDED="" REMOVED=""
@@ -143,7 +144,7 @@ tool_test_lines() {   # tool_test_lines <이슈 브랜치>
   TESTLINES="${TOOL_TEST_LINES:-}"; [ -z "$TESTLINES" ] || return 0
   prod_judge is_tool_only "$1" "${BASE:-origin/prod}" && prod_judge tool_scripts_changed "$1" "${BASE:-origin/prod}" || return 0
   if [ "$DRY" = 1 ]; then TESTLINES="(--dry-run 이라 스크립트 시험을 돌리지 않음 — 실제 실행에서는 tool-tests.sh 가 「스크립트 시험:」 줄을 만듦)"; return 0; fi
-  TESTLINES="$(bash "$(prod_script tool-tests.sh)" "$1" ${BASE:+--base "$BASE"})" || die "스크립트 시험을 돌리지 못했습니다 — PR 을 만들지 않음 (위 출력 참고)"
+  TESTLINES="$(bash "$(prod_script tool-tests.sh)" "$1" ${BASE:+--base "$BASE"})" || { [ $? != 1 ] || glog "시험 새 실패" "$TGT PR · 새 실패 묶음이 또 새 실패"; die "스크립트 시험을 돌리지 못했습니다 — PR 을 만들지 않음 (위 출력 참고)"; }
   [ -n "$TESTLINES" ] || die "스크립트 시험 결과가 비었습니다 — PR 을 만들지 않음"
   printf '%s\n' "$TESTLINES" | sed 's/^/  /'
 }
@@ -214,7 +215,7 @@ fi
 CM=("$B" "$N"); [ -z "$BASE" ] || CM+=(--base "$BASE"); [ -z "$T" ] || CM+=(--temp "$T" --target "$TGT")
 R_STAGE="혼입 검사"
 bash "$(prod_script check-mix.sh)" "${CM[@]}" | tee "$TMP/mix.txt"; rc="${PIPESTATUS[0]}"
-case "$rc" in 0) ;; 1) MIXLINE="$(tail -1 "$TMP/mix.txt")"; R_WHY="혼입 검사 실패"; exit 1 ;; *) die "혼입 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
+case "$rc" in 0) ;; 1) MIXLINE="$(tail -1 "$TMP/mix.txt")"; R_WHY="혼입 검사 실패"; glog 혼입 "$TGT PR · 혼입 검사 실패"; exit 1 ;; *) die "혼입 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
 MIXLINE="$(tail -1 "$TMP/mix.txt")"
 SRC="${T:-$B}"
 SHA="$(git rev-parse "origin/$SRC")" || die "origin/$SRC 를 찾을 수 없습니다"
@@ -224,7 +225,7 @@ R_STAGE="보안 검사"
 CS="$(prod_script check-security.sh)"
 if [ -f "$CS" ]; then
   NO_FETCH=1 bash "$CS" "$B" --base "${BASE:-origin/prod}" | tee "$TMP/sec.txt"; rc="${PIPESTATUS[0]}"
-  case "$rc" in 0) ;; 1) SECLINE="$(tail -1 "$TMP/sec.txt")"; R_WHY="보안 검사 실패"; echo "보안 검사 실패 — PR 을 만들지 않고 보고 (docs/secure-coding.md)" >&2; exit 1 ;;
+  case "$rc" in 0) ;; 1) SECLINE="$(tail -1 "$TMP/sec.txt")"; R_WHY="보안 검사 실패"; glog 보안 "$TGT PR · 보안 검사 실패"; echo "보안 검사 실패 — PR 을 만들지 않고 보고 (docs/secure-coding.md)" >&2; exit 1 ;;
     *) die "보안 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
   SECLINE="$(tail -1 "$TMP/sec.txt")"
 else
@@ -243,7 +244,7 @@ case "$B" in
       if [ "$rc" = 1 ] && [[ "$csum" == "핵심 규칙: 목록 파일 없음"* ]] && [[ "$csum" != *"기준에는 있음"* ]]; then echo "핵심 규칙 검사: 이 레포는 목록(scripts/core-rules.list)이 없어 건너뜀"
       elif [ "$rc" = 1 ]; then
         grep -E '^    [A-Za-z0-9]+  |^핵심 규칙: ' "$TMP/core.txt" | grep -v '^    [-+] ' >&2
-        R_WHY="핵심 규칙 검사 실패 — 없음 · 읽는 파일 밖 (위 규칙 번호)"
+        R_WHY="핵심 규칙 검사 실패 — 없음 · 읽는 파일 밖 (위 규칙 번호)"; glog "핵심 규칙" "$TGT PR · 없음 · 읽는 파일 밖"
         echo "핵심 규칙 검사 실패 — PR 을 만들지 않고 멈춤. 걸린 규칙 번호의 문구를 되살리거나 읽는 파일로 옮기고 다시 (bash scripts/guide-check.sh core --ref origin/$B · 지침 3.10-4)" >&2; exit 1
       elif [ "$rc" != 0 ]; then sed 's/^/  /' "$TMP/core.txt" >&2; die "핵심 규칙 검사를 실행하지 못했습니다 (종료 코드 $rc)"
       else echo "핵심 규칙 검사: ${csum:-통과}"; fi
@@ -497,7 +498,7 @@ if [ "$TGT" = qa ]; then
     if gh_ pr ready "$PRN" >/dev/null; then R_STATE="열림 · 머지 전"; else echo "주의: 초안 해제 실패" >&2; fi
   else
     tail -30 "$TMP/build.log" >&2
-    BUILDLINE="빌드 확인: qa 머지 결과 실패"; R_WHY="qa 머지 결과 빌드 실패"
+    BUILDLINE="빌드 확인: qa 머지 결과 실패"; R_WHY="qa 머지 결과 빌드 실패"; glog 빌드 "qa 머지 결과 빌드 실패"
     body_refresh "- $BUILDLINE" || echo "주의: PR 본문 갱신 실패" >&2
     note "PR #$PRN ($SRC → qa) 초안 · qa 머지 결과 빌드 실패 — 보고하고 멈춤"
     echo "빌드 확인: qa 머지 결과 실패 — PR 은 초안으로 두고 보고" >&2; exit 1

@@ -75,6 +75,14 @@ fi
 [ "${#TGTS[@]}" -gt 0 ] || [ "$PAIR" = 1 ] || TGTS=(qa prod)
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+rlog() { [ -f "$HERE/gate-log.sh" ] && bash "$HERE/gate-log.sh" add review.sh "$1" "$2" "$3" "$4" --once || true; }   # 잡은 것 기록 (#891) — rlog <검사> <이슈> <막음|확인 필요> <사유> · 같은 날 같은 줄은 한 번만 · 실패해도 멈추지 않음
+card_gate() {   # card_gate <이슈> <확인할 점 글> — 카드의 ❌ → 막음 · ⚠ ❔ 🟡 → 확인 필요 (충돌 · draft · 보류 · 시연용은 세지 않음)
+  local t="$2" r lbl
+  case "$t" in ❌*) r=막음 ;; ⚠*|❔*|🟡*) r="확인 필요" ;; *) return 0 ;; esac
+  case "$t" in *충돌*|*draft*|*시연용*) return 0 ;; esac
+  lbl="${t#* }"; lbl="${lbl%% — *}"; lbl="${lbl%% (*}"; lbl="${lbl%%:*}"; lbl="${lbl:0:30}"
+  rlog "카드 $lbl" "$1" "$r" "$t"
+}
 TMP="$(mktemp -d)"
 # 임시 폴더 정리 (#102) — 남은 백그라운드 작업을 기다리고, 다른 프로세스가 폴더를 잠깐 잡고 있으면(Windows: Device or resource busy)
 # 0.5초 간격으로 다시 지운다. 끝내 못 지우면 주의 한 줄만 낸다. 종료 코드는 바꾸지 않는다.
@@ -249,7 +257,7 @@ if [ "$PAIR" = 1 ]; then
   pinfo() { gh_ pr view "$1" --json state,baseRefName,headRefName,headRefOid,labels --jq '[.state,.baseRefName,.headRefName,.headRefOid,([.labels[].name] | index("시연용") != null | tostring)]|@tsv'; }
   IFS=$'\t' read -r qst qbase qhr qsha qdemo <<<"$(pinfo "$QPR")" || die "PR #$QPR 을 읽지 못했습니다"
   IFS=$'\t' read -r pst pbase phr psha pdemo <<<"$(pinfo "$PPR")" || die "PR #$PPR 을 읽지 못했습니다"
-  pbad() { echo "qa+prod: $1 — 아무것도 머지하지 않음 (다시 브리핑 · 한 카드로 묶이지 않으면 qa · prod 를 따로 승인)" >&2; exit 1; }
+  pbad() { rlog "qa+prod 확인" "${PIS:-}" 막음 "$1"; echo "qa+prod: $1 — 아무것도 머지하지 않음 (다시 브리핑 · 한 카드로 묶이지 않으면 qa · prod 를 따로 승인)" >&2; exit 1; }
   [ "$qbase" = qa ] && [ "$pbase" = prod ] || pbad "PR #$QPR 은 qa · PR #$PPR 은 prod 대상이어야 함 (지금 $qbase · $pbase)"
   TEMPQ=0
   if [ "$qhr" = "$phr" ] && [[ "$qhr" =~ ^issue/([0-9]+)- ]]; then PIS="${BASH_REMATCH[1]}"
@@ -689,7 +697,7 @@ if [ "$CMD" = brief ]; then
       case "$build" in *성공*) ck="$ck ✅ 빌드" ;; *생략*) ck="$ck ➖ 빌드 생략" ;; *실패*) ck="$ck ❌ 빌드"; bad=1 ;; esac
       # 확인할 점 (규칙으로만)
       chk=""
-      add_chk() { chk="$chk${chk:+ / }$1"; }
+      add_chk() { chk="$chk${chk:+ / }$1"; card_gate "${iss:-}" "$1"; }
       [ -z "${SUMFAIL[$n]:-}" ] || { add_chk "❔ 파일 요약 확인 못 함(GitHub 값)"; warn=1; }
       [ "$demo" = true ] && add_chk "시연용 PR — 승인 · 머지하지 않음"
       [ -n "$hold" ] && { add_chk "⏸ 보류 중: $(printf '%s' "$hold" | sed 's/^릴리스 담당 보류 ([^)]*)//; s/^ — 사유: //; s/ — 자기 PR.*$//')"; warn=1; }
@@ -974,6 +982,7 @@ for n in "${PRS[@]}"; do
     || { echo "PR #$n: 읽지 못함" >&2; fail=1; continue; }
   IFS=$'\t' read -r st base author hr sha demo title <<<"$info"
   if [ "$CMD" = approve ] && { [ "$st" != OPEN ] || [ "$base" != "${TGTS[0]}" ] || [ "$sha" != "$EXPECTED_HEAD" ]; }; then
+    rlog "승인 전 확인" "${iss:-}" 막음 "브리핑의 PR 상태 · 대상 · HEAD 와 다름"
     echo "PR #$n: 브리핑의 PR 상태·대상 브랜치·HEAD와 다릅니다 — 승인하지 않음 (다시 브리핑)" >&2; fail=1; continue
   fi
   [ "$st" = OPEN ] || { echo "PR #$n: 열려 있지 않음($st) — 건너뜀" >&2; fail=1; continue; }
@@ -1006,6 +1015,7 @@ for n in "${PRS[@]}"; do
   if [ "$src" = 0 ]; then
     pbody="$(gh_ pr view "$n" --json body --jq "$JQ_REP"'nr' 2>/dev/null)" || { echo "#${iss:-?} → prod (PR #$n): PR 본문을 읽지 못함 — 승인하지 않음" >&2; fail=1; continue; }
     if ! tool_tests_ok "$pbody"; then
+      rlog "시험 새 실패" "${iss:-}" 막음 "스크립트 시험 줄이 없거나 새 실패 0 이 아님"
       echo "#${iss:-?} → prod (PR #$n): scripts/ 를 바꾼 AI 도구 변경인데 PR 본문에 스크립트 시험 통과 결과가 없거나 실패($TOOL_TESTS_WHY) — 승인 · 머지하지 않음 (지침 3.18 · pr.sh 가 시험을 돌려 쓴 「스크립트 시험:」 줄 · 새 실패 0)" >&2; fail=1; continue
     fi
   fi
@@ -1025,6 +1035,7 @@ for n in "${PRS[@]}"; do
       || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
   fi
   if [ "$CMD" = approve ] && ! recheck "$n" "$base" "$hr" "$sha"; then
+    rlog "승인 전 재확인" "${iss:-}" 막음 "$RECHECK_WHY"
     echo "#${iss:-?} → $base (PR #$n): $RECHECK_WHY — 승인 · 머지하지 않음" >&2; fail=1; continue
   fi
   if [ "$DRY" = 1 ]; then echo "[--dry-run] #${iss:-?} → $base (PR #$n) · $title · $(case "$CMD" in approve) echo "승인$([ "$MERGE" = 1 ] && echo ' · 머지')" ;; reject) echo 취소 ;; hold) echo 보류 ;; esac)$WHY"; continue; fi
