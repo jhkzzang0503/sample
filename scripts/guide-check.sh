@@ -176,7 +176,7 @@ cmd_data() {   # cmd_data <폴더>
     function seg(t, after,   s, p) {   # 코드 조각 하나
       if (after ~ /^ ?(는|은|이|가)? ?(없|거부)/) return      # 「`pr.sh --tests` 는 없다」 — 없다고 적은 것
       cur = t
-      if (t ~ /^--[a-z]/) { lone(t); return }
+      if (t ~ /^--[a-z]/) { if (!skipl) lone(t); return }   # 줄 끝에 「<!-- guide-check: git 옵션 설명 -->」 표지가 있는 줄만 면제 (#892)
       while (match(t, /[A-Za-z0-9_.-]+\.sh/)) { s = substr(t, RSTART, RLENGTH); t = substr(t, RSTART + RLENGTH)
         if (!(s in file)) { if (s ~ /^[a-z]/) hit("없는 스크립트 " s, cur); continue }
         p = match(t, /[A-Za-z0-9_.-]+\.sh/) ? substr(t, 1, RSTART - 1) : t
@@ -184,7 +184,7 @@ cmd_data() {   # cmd_data <폴더>
     NR == FNR { if ($1 == "F") file[$2] = 1; else if ($1 == "I") inc[$2] = inc[$2] " " $3
       else if ($1 == "O") { opt[$2, $3] = $5; any[$3] = 1 } else if ($1 == "W") { wd[$2, $3, $5] = 1; has[$2, $5] = 1 } next }
     FNR == 1 { code = 0; sh = (FILENAME ~ /\.sh$/) }
-    { sub(/\r$/, "") }
+    { sub(/\r$/, ""); skipl = ($0 ~ /<!-- guide-check: git 옵션 설명 -->[ \t|]*$/) }
     sh { if ($0 ~ /^[ \t]*#/) next     # 스크립트가 출력하는 안내문의 명령 (실제 실행은 $HERE/… 모양이라 걸리지 않음)
       l = $0; gsub(/\\"[^"]*\\"/, "<>", l); gsub(/\\`/, "`", l)
       while (match(l, /bash scripts\//)) { l = substr(l, RSTART + RLENGTH); t = l; sub(/["\047`].*/, "", t); if (match(t, /bash scripts\//)) t = substr(t, 1, RSTART - 1); seg(t, "") }
