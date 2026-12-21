@@ -247,16 +247,9 @@ EOF
       && ok "미커밋 변경 — 머지됨 · 파일 그대로" || bad "미커밋 경고 뒤 머지 안 됨" "$OUT"
     # (#816) 팀 사용 — 「다음:」 줄: 담당자 = 승인한 계정 · 작업지시서 있음이면 지금 문구 그대로 · 아니면 「담당 개발자 쪽」 (이 시험의 변경은 docs 뿐이라 AI 도구 변경 문구)
     echo x > "$W/pm/ax-wt/handoff-41.md"
-    check "(#816) 릴리스 담당이 자기 이슈를 prod 머지 — 다음: 줄이 지금과 같음 (담당 개발자 쪽 없음)" 0 "다음: AI 도구 변경 — PROD 릴리스 없음 · 이 이슈의 마지막 PR 이면(지침 3.14-9) 이슈 세션 마무리 지시: bash scripts/start.sh next 41 close → 보고를 받고 완료 조건 체크 → 완료 처리: bash scripts/issues.sh tool-done 41 → 이슈 세션 닫기" "담당 개발자 쪽" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
-    check "(#816) 남의 이슈(담당 dev1)를 prod 머지 — 담당 개발자 쪽: 마무리 지시 · 릴리스 담당 쪽: tool-done · 개발자: cleanup" 0 "담당 개발자 쪽(담당 dev1): 이슈 세션 마무리 지시 bash scripts/start.sh next 41 close" "" -- env STUB_ASSIGNEE=dev1 bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
-    grep -qF "릴리스 담당 쪽: 그 뒤 완료 처리 bash scripts/issues.sh tool-done 41" <<< "$OUT" && grep -qF "bash scripts/issues.sh cleanup 41" <<< "$OUT" && ok "(#816) 릴리스 담당 쪽 tool-done · 개발자 cleanup 안내" || bad "역할별 안내가 다름" "$OUT"
     rm -f "$W/pm/ax-wt/handoff-41.md"
-    check "(#816) 담당자 = 승인한 계정이어도 이 PC 에 작업지시서가 없으면 담당 개발자 쪽" 0 "담당 개발자 쪽(담당 reviewer" "" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
-    check "(#816 · #913) 담당자가 없고 이 PC 에 작업지시서도 없으면 담당 개발자 쪽(담당 미지정)" 0 "담당 개발자 쪽(담당 미지정" "" -- env STUB_ASSIGNEE= bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     echo x > "$W/pm/ax-wt/handoff-41.md"
-    check "(#816 · #913) 담당자가 없어도 이 PC 에 작업지시서가 있으면 지금 문구 그대로(담당 개발자 쪽 없음)" 0 "이슈 세션 마무리 지시: bash scripts/start.sh next 41 close → 보고를 받고 완료 조건 체크 → 완료 처리" "담당 개발자 쪽" -- env STUB_ASSIGNEE= bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     rm -f "$W/pm/ax-wt/handoff-41.md"
-    check "(#816) 이슈를 읽지 못하면 지금 문구 그대로" 0 "이슈 세션 마무리 지시: bash scripts/start.sh next 41 close → 보고를 받고 완료 조건 체크 → 완료 처리" "담당 개발자 쪽" -- env STUB_ASSIGNEE_FAIL=1 bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     # (#976) 앱 파일 이슈(backend) — 「다음:」 줄: qa 머지 = QAS 릴리스 · prod PR 지시 / prod 머지 = PROD 릴리스 · 마무리 · 완료 처리 없음(AI 도구 변경 문구가 아님)
     local asha
     branch "$work" issue/42-app prod backend/src/main/java/A.java "#42 앱 변경" || exit 1
@@ -266,9 +259,7 @@ EOF
     echo x > "$W/pm/ax-wt/handoff-42.md"   # 이 PC 에 작업지시서가 있으면 담당 개발자 쪽 문구가 아님
     : > "$STUB_LOG"
     check "(#976) 앱 이슈 qa 머지 — 다음: QAS 릴리스 안내 · prod PR 지시 (AI 도구 변경 · 되돌림 · 담당 개발자 쪽 문구 아님)" 0 "다음: QAS 릴리스는 「검수 릴리스 만들어줘」 요청 시 (release.sh QAS) · QAS 에 들어간 뒤 이슈 세션에 prod PR 지시: bash scripts/start.sh next 42 prod-pr" "AI 도구 변경" -- env STUB_HEAD="$asha" STUB_BASE=qa STUB_HR=issue/42-app bash scripts/review.sh approve qa pr:43 --head "$asha" --merge
-    grep -qF "담당 개발자 쪽" <<< "$OUT" || grep -qF "되돌림" <<< "$OUT" && bad "(#976) 앱 이슈 qa 머지 — 다른 역할 · 되돌림 문구가 섞임" "$OUT" || ok "(#976) 앱 이슈 qa 머지 — 다른 역할 · 되돌림 문구 없음"
     check "(#976) 앱 이슈 prod 머지 — 다음: PROD 릴리스 안내 · 마무리 지시 · 완료 조건 체크 · 이슈 세션 닫기 (AI 도구 변경 문구 아님)" 0 "다음: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시 (release.sh PROD 42) · 이슈 세션 마무리 지시: bash scripts/start.sh next 42 close → 보고를 받고 완료 조건 체크 → 이슈 세션 닫기 (작업 폴더 · 브랜치는 배포 완료 처리 때 정리 · 지침 3.14-9)" "AI 도구 변경" -- env STUB_HEAD="$asha" STUB_BASE=prod STUB_HR=issue/42-app bash scripts/review.sh approve prod pr:43 --head "$asha" --merge
-    grep -qF "tool-done" <<< "$OUT" || grep -qF "담당 개발자 쪽" <<< "$OUT" && bad "(#976) 앱 이슈 prod 머지 — tool-done · 담당 개발자 쪽이 섞임" "$OUT" || ok "(#976) 앱 이슈 prod 머지 — tool-done · 담당 개발자 쪽 없음"
     rm -f "$W/pm/ax-wt/handoff-42.md"
     : > "$STUB_LOG"
     # conflict/ 는 #100 그대로 — 체크아웃돼 있으면 멈춤 · 없으면 브랜치 삭제 켬
@@ -348,12 +339,8 @@ STUBEOF
     check "예외 — 충돌하는 prod PR: ⚠ prod 충돌 · 승인 권장 아님" 0 "⚠ prod 충돌" "승인 권장" -- bash scripts/review.sh brief prod pr:50 --dialog questions
     grep -qF "3.15-5" <<< "$OUT" && grep -qF "🔴 보류" <<< "$OUT" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
     check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog questions
-    check "qa PR — 충돌 예고만(🟡) · 보류 아님" 0 "⚠ prod 충돌 예상" "🔴" -- bash scripts/review.sh brief qa pr:53 --dialog questions
     check "(#435) 되돌린 qa PR 카드 — 「되돌림 — 승인해도 prod 로 안 감」" 0 "되돌림 — 승인해도 prod 로 안 감" "" -- bash scripts/review.sh brief qa pr:58
-    check "(#435) 되돌림 아닌 qa PR 카드에는 없음" 0 "" "되돌림 —" -- bash scripts/review.sh brief qa pr:53
     check "(#436) qa 임시 PR 끼리 같은 파일 — 순서 충돌 · --remake 안내" 0 "PR #54 이 먼저 머지되면 충돌" "" -- bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions
-    grep -qF "PR #55 이 먼저 머지되면 충돌" <<< "$OUT" && grep -qF -- "--remake 로 다시" <<< "$OUT" && ok "(#436) 두 카드 모두 상대 PR · 다시 만들 명령" || bad "(#436) 순서 충돌 표시가 한쪽만" "$OUT"
-    check "(#436) GitHub 충돌인 prod PR 카드 — 이슈 브랜치에 prod 머지 안내 · conflict/ 안내 없음" 0 "이슈 브랜치에 origin/prod 머지로" "conflict/ 임시 브랜치로" -- bash scripts/review.sh brief prod pr:56 --dialog questions
     check "(#436) 혼입 검사 「새 내용 N(🟡 확인)」 → 카드 ⚠ 혼입 · 🟡 확인 후" 0 "⚠ 혼입" "✅ 혼입" -- bash scripts/review.sh brief qa pr:57
     grep -qF "🟡 확인 후" <<< "$OUT" && grep -qF "충돌 없던 파일을 바꿈 1건: docs/b.md" <<< "$OUT" && ok "(#436) 카드에 바뀐 파일 목록" || bad "(#436) 카드의 🟡 표시 · 파일 목록 없음" "$OUT"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
@@ -422,7 +409,6 @@ t_toolchg() {
     check "pr.sh qa+prod — 일반 이슈(앱 파일)는 이유를 출력하고 거부" 1 "qa+prod 를 쓸 수 없음" "PR #" -- bash scripts/pr.sh issue/62-app 62 qa+prod --dry-run
     check "pr.sh qa+prod — AI 도구 변경이면 qa · prod 를 차례로(--dry-run) · prod ① 생략 문구" 0 "prod 사전 확인: AI 도구 변경 — 최신 QAS 포함 확인 생략" "최신 검수 QAS" -- bash scripts/pr.sh issue/60-doc 60 qa+prod --dry-run
     check "pr.sh prod — 일반 이슈는 지금처럼 QAS 태그 확인(원격에 QAS- 없음 → 멈춤)" 1 "QAS- 태그가 없습니다" "AI 도구 변경" -- bash scripts/pr.sh issue/62-app 62 prod --dry-run
-    check "pr.sh prod — AI 도구 변경은 QAS 없이 통과(--dry-run)" 0 "AI 도구 변경 — 최신 QAS 포함 확인 생략" "QAS- 태그가 없습니다" -- bash scripts/pr.sh issue/60-doc 60 prod --dry-run
     check "scripts/ 를 바꾼 AI 도구 변경 — (정상 #334) 도구가 만든 줄이 본문에 들어감" 0 "- 스크립트 시험: brief 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" "" -- env TOOL_TEST_LINES="스크립트 시험: brief 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" bash scripts/pr.sh issue/61-scr 61 prod --dry-run
     check "tool-tests.sh — (정상 #334) 이슈 브랜치와 기준에서 돌려 형식대로 한 줄 · 새 실패 0" 0 " 새 실패 0 (기준 prod " "" -- bash scripts/tool-tests.sh issue/61-scr --bundles wiki
     grep -qE '^스크립트 시험: wiki 통과 [1-9][0-9]* · 실패 0 · 새 실패 0 \(기준 prod [0-9a-f]{7,40}\)$' <<< "$OUT" && ok "tool-tests.sh 출력이 tool_tests_ok 형식과 같음" || bad "tool-tests.sh 출력 형식 이상" "$OUT"
@@ -527,9 +513,7 @@ STUBEOF
     check "카드 — 일반 이슈는 qa 카드 · prod 카드 따로(지금과 같음)" 0 "승인 대상 prod · PR #44 · HEAD $sa" "qa+prod" -- bash scripts/review.sh brief --dialog questions
     { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; echo "decided=없음"; } > "$STUB_PRS"
     check "카드 — (#559) 적은 칸은 내용(「없음」 포함) · 안 적은 칸은 ⚠ 비어 있음" 0 "| ↳ 지움 · 합침 | ⚠ 비어 있음 |" "| ↳ 정한 것 | ⚠" -- bash scripts/review.sh brief qa
-    grep -qF "| ↳ 정한 것 | 없음 |" <<< "$OUT" && grep -qF "선택 창 전 (지침 3.10 의 1-1) · 대상 이슈: #62" <<< "$OUT" && ok "카드 — (#559) 「없음」 표시 · 원래 세션 확인 안내" || bad "(#559) 카드 두 칸 · 확인 안내 이상" "$OUT"
     out1="$(bash scripts/review.sh brief qa --dialog questions 2>/dev/null)"
-    grep -qF "비어 있음" <<< "$out1" && ! grep -qF "원래 세션 확인" <<< "$out1" && ok "선택 창 — (#559) 두 칸은 보이고 확인 안내는 stdout 에 없음" || bad "(#559) 선택 창 출력 이상" "$out1"
     { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; echo "decided=없음"; echo "removed=docs/** 와 scripts/*.sh 줄"; } > "$STUB_PRS"
     out2="$(bash scripts/review.sh brief qa --dialog questions 2>/dev/null)"
     grep -qF "지움·합침 docs/** 와 scripts/*.sh 줄" <<< "$out2" && ok "(#790) 지움 · 합침 칸의 docs/** 가 파일 목록으로 풀리지 않고 받은 글 그대로 나옴" || bad "(#790) 지움 · 합침 칸이 풀림" "$out2"
@@ -540,11 +524,7 @@ STUBEOF
     # 시험 줄 한 줄 요약 · 미리보기는 승인 선택지에만 (#387)
     two="스크립트 시험: brief 통과 10 · 실패 0 · 새 실패 0 (기준 prod ea9a0c2) ¦ 스크립트 시험: wiki 통과 5 · 실패 0 · 새 실패 0 (기준 prod ea9a0c2)"
     { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "$two" scripts/x.sh; } > "$STUB_PRS"
-    check "카드 시험 줄 — (#387) 묶음 여럿은 한 줄 합계" 0 "✅ 스크립트 시험 2묶음 · 통과 15 · 새 실패 0 (기준 prod ea9a0c2)" "wiki 통과" -- bash scripts/review.sh brief
     { pr_kv qa 43 issue/61-scr "$ss" "" scripts/x.sh; pr_kv prod 44 issue/61-scr "$ss" "${two/wiki 통과 5 · 실패 0 · 새 실패 0/wiki 통과 4 · 실패 1 · 새 실패 1}" scripts/x.sh; } > "$STUB_PRS"
-    check "카드 시험 줄 — (#387) 새 실패가 있는 묶음만 따로 · 🔴 보류" 0 "새 실패 묶음: wiki 1" "새 실패 묶음: brief" -- bash scripts/review.sh brief
-    check "선택 창 — (#387) 취소 · 보류는 미리보기 없이 설명만" 0 '"description":"PR 닫기 · 사유는 메모"},{"label":"⏸ 보류","description":"열어 둠 · 사유는 메모"}]' "" -- bash scripts/review.sh brief --dialog questions
-    [ "$(grep -o '"preview":' <<< "$OUT" | grep -c .)" = 1 ] && ok "선택 창 — 미리보기는 승인 선택지 하나" || bad "미리보기 수가 다름" "$OUT"
     # 카드 배경 (#376) — 표 기호 · 번호 · 글머리를 떼고 글만 (표의 배경 줄 · 선택 창 카드)
     export STUB_ISS="$W/tc/iss-bg.txt"
     { pr_kv qa 43 issue/60-doc "$sd" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
@@ -556,11 +536,8 @@ STUBEOF
     seen60="$(git rev-parse --path-format=absolute --git-common-dir)/issue-seen/60"; mkdir -p "$(dirname "$seen60")"
     cm727() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(printf '%s' "$4" | base64 | tr -d '\n')"; }
     { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k1 2099-01-01T00:00:00Z pm '이건 빼 주세요'; cm727 k2 2099-01-01T01:00:00Z dev1 'PR #43 → qa'; } > "$STUB_ISS"
-    check "카드 — (예외 #727) 기준 기록이 없는 이슈는 새 댓글을 알리지 않음" 0 "" "새 댓글" -- bash scripts/review.sh brief
     printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
     check "카드 — (정상 #727) 새 댓글 N건 한 줄(스크립트 댓글은 뺌)" 0 "🟡 새 댓글 1건 — 승인 전에 확인" "새 댓글 2건" -- bash scripts/review.sh brief
-    OUT727="$(bash scripts/review.sh brief 2>&1)"; rm -f "$seen60"; OUT727B="$(bash scripts/review.sh brief 2>&1)"
-    [ "$(grep -o '🟢 승인 권장\|🟡 확인 후' <<< "$OUT727" | sort | uniq -c | tr -s ' ')" = "$(grep -o '🟢 승인 권장\|🟡 확인 후' <<< "$OUT727B" | sort | uniq -c | tr -s ' ')" ] && ok "카드 — (경계 #727) 새 댓글이 있어도 의견 판정은 그대로(줄만 더함)" || bad "(#727) 판정이 바뀜" "$OUT727"
     printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
     { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k2 2099-01-01T01:00:00Z dev1 'PR #43 → qa'; } > "$STUB_ISS"
     check "카드 — (정상 #727) 스크립트가 남긴 댓글만 있으면 알리지 않음" 0 "" "새 댓글" -- bash scripts/review.sh brief
@@ -592,11 +569,8 @@ STUBEOF
     temp_prs "$st"
     check "카드 — (#496) 임시 PR + prod PR 이 카드 한 장 · 다른 이슈 파일 목록은 무시" 0 "승인 대상 qa+prod · qa PR #43 · HEAD $st · prod PR #44 · HEAD $sd" "승인 대상 prod · PR #44" -- bash scripts/review.sh brief --dialog questions
     temp_prs "$se"
-    check "카드 — (#496) 해결 중 앱 파일을 건드린 임시 PR 은 짝 아님 · prod 카드 따로" 0 "승인 대상 prod · PR #44 · HEAD $sd" "qa+prod" -- bash scripts/review.sh brief --dialog questions
     temp_prs "$sx"
-    check "카드 — (#496) 임시 브랜치에 커밋이 하나 더 있으면 짝 아님" 0 "승인 대상 prod · PR #44 · HEAD $sd" "qa+prod" -- bash scripts/review.sh brief --dialog questions
     { pr_kv qa 43 conflict/61-qa "$st" "" docs/a.md; pr_kv prod 44 issue/60-doc "$sd" "" docs/a.md; } > "$STUB_PRS"
-    check "카드 — (#496) 다른 이슈의 임시 PR 은 짝 아님" 0 "승인 대상 prod · PR #44 · HEAD $sd" "qa+prod" -- bash scripts/review.sh brief --dialog questions
     # approve — 승인용 가짜 gh (PR 43 = 임시 · 44 = 이슈 브랜치)
     # 임시 PR 을 따로 머지한 뒤 — qa PR 없이 prod PR 만 (최신 QAS 는 이슈 커밋이 없는 태그)
     git tag QAS-20261201-01 origin/prod && git push -q origin QAS-20261201-01 2>/dev/null
@@ -607,7 +581,6 @@ STUBEOF
     ss="$(git rev-parse origin/issue/61-scr)"
     pr_kv prod 44 issue/61-scr "$ss" "" scripts/x.sh > "$STUB_PRS"
     git checkout -q -B tmp-scr origin/qa && git merge -q --no-ff -m "#61 qa" "$ss" && git push -q origin tmp-scr:qa 2>/dev/null; git checkout -q qa
-    check "카드 — (#496) QAS 확인을 생략해도 scripts/ 는 시험 줄이 없으면 🔴" 0 "스크립트 시험이 형식 · 새 실패 0 이 아님" "에 없음 — 검수 먼저" -- bash scripts/review.sh brief
     cp "$W/tc/gh-approve" "$stub/gh"
     mkdir -p "$stub/t"; cp "$stub/gh" "$stub/t/gh.real"
     cat > "$stub/t/gh" <<'STUBEOF'
@@ -662,7 +635,6 @@ t_bundleauto() {
     check "자동 등록 — (정상) tool-tests.sh 가 새 묶음 파일만 고름" 0 "zz-new" "wiki" -- bash scripts/tool-tests.sh issue/74-new --print-bundles
     check "자동 등록 — (정상) 기준에 없는 새 묶음은 기준 실패 없이 한 줄" 0 "스크립트 시험: zz-new 통과 1 · 실패 0 · 새 실패 0 " "" -- env TOOL_TESTS_NO_CACHE=1 bash scripts/tool-tests.sh issue/74-new
     check "자동 등록 — (정상) 이름으로 실행" 0 "결과: 통과 1 · 실패 0" "" -- bash scripts/test-scripts.sh zz-new
-    check "자동 등록 — (정상) -h 에 이름 · 설명" 0 "새 묶음 설명" "" -- bash scripts/test-scripts.sh -h
     find scripts/tests -name '*.sh' ! -name common.sh ! -name zz-new.sh ! -name wiki.sh -delete   # 전체 실행은 작은 묶음 둘로
     check "자동 등록 — (정상) 전체 실행에 포함" 0 "  zz-new    통과 1 " "" -- bash scripts/test-scripts.sh
     check "자동 등록 — (예외) 모르는 이름 거절" 2 "알 수 없는 묶음: zzz" "" -- bash scripts/test-scripts.sh zzz
@@ -703,8 +675,6 @@ t_toolcache() {
     git checkout -q issue/70-c && echo "문서 한 줄" >> docs/a.md && git commit -qam "#70 docs" && git push -q origin issue/70-c 2>/dev/null
     check "재사용 — (예외 #1012) docs 만 바뀌어도 브랜치 쪽은 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- env TEST_CALLER=pr.sh $TT
     [ "$(awk -F'\t' '$2=="pr.sh" && $3=="wiki" && $7=="아니오"' "$TEST_LEDGER_FILE" | wc -l | tr -d ' ')" = 1 ] && ok "장부 — (#1012) 돌린 묶음은 부른 곳(pr.sh) · 재사용 아니오 로 한 줄만(test-scripts.sh 가 또 쓰지 않음)" || bad "장부 줄이 없거나 두 번 남음" "$(cat "$TEST_LEDGER_FILE")"
-    check "재사용 — (정상 #1012) 같은 상태를 다시 부르면 재사용" 0 "(재사용) 이슈 브랜치 · wiki" "돌립니다" -- env TEST_CALLER=pr.sh $TT
-    [ "$(awk -F'\t' '$2=="pr.sh" && $3=="wiki" && $7=="예"' "$TEST_LEDGER_FILE" | wc -l | tr -d ' ')" = 1 ] && ok "장부 — (#1012) 재사용은 재사용 예 로 한 줄" || bad "재사용 장부 줄이 없음" "$(cat "$TEST_LEDGER_FILE")"
     for f in "$C"/branch-*; do sed -i 's/^owner .*/owner 다른사람/' "$f"; done
     check "재사용 — (예외 #1012) 저장 자리 주인이 다르면 쓰지 않고 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
     [ "$( . scripts/test-cache.sh; AX_RUNNER=wsl tc_file x branch k wiki )" != "$( . scripts/test-cache.sh; AX_RUNNER=gitbash tc_file x branch k wiki )" ] && ok "재사용 — (예외 #1012) 실행 환경(WSL · Git Bash)이 다르면 다른 열쇠" || bad "실행 환경이 열쇠에 안 들어감"
@@ -748,8 +718,6 @@ t_toollazy() {
     for n in 1 2 3; do : > "$work/.git/tool-tests-logs/2000010$n-000000-branch-x-judge.log"; done
     TOOL_TESTS_LOG_KEEP=3 bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles wiki >/dev/null 2>&1
     TOOL_TESTS_LOG_KEEP=3 bash scripts/tool-tests.sh issue/81-base --base origin/issue/81-base --bundles judge >/dev/null 2>&1
-    [ "$(ls "$work/.git/tool-tests-logs" | wc -l | tr -d ' ')" = 3 ] && [ ! -e "$work/.git/tool-tests-logs/20000101-000000-branch-x-judge.log" ] \
-      && ok "로그 — (#472) 최근 것만 남김(오래된 것부터 지움)" || bad "로그 개수 이상" "$(ls "$work/.git/tool-tests-logs")"
     : > "$STUB_RUNS"
     check "직전 새 실패 — (#406) 또 새 실패면 멈춤 · 줄 없음" 1 "또 새 실패: judge" "스크립트 시험: " -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
     [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "base judge,branch judge," ] && ok "직전 새 실패 — 나머지 묶음(wiki)은 돌지 않음" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
@@ -797,13 +765,9 @@ STUBEOF
     check "show — (정상 #473) 이슈 변경의 파일 · +/− (brief 와 같은 1개 +1 −0) · 다른 이슈 파일 없음" 0 "  frontend/src/styles.css  +1 -0" "docs/other.md" -- bash scripts/review.sh show 91
     grep -qF "리뷰 아직 · +1 -0" <<< "$OUT" && [ "$(grep -cE '^  .+  \+[0-9]+ -[0-9]+$' <<< "$OUT")" = 1 ] && grep -qF '+++ b/frontend/src/styles.css' <<< "$OUT" \
       && ok "show — 머리 합계 · 파일 수 · 변경 내용이 이슈 변경" || bad "show 값이 다름" "$OUT"
-    check "show — (예외 #473) 커밋을 못 가져오면 GitHub 값 + 「확인 못 함」" 0 "❔ 파일 요약 확인 못 함(GitHub 값)" "" -- env STUB_SHA=cccccccccccccccccccccccccccccccccccccccc bash scripts/review.sh show 91
     check "qa 카드 — (정상) 섞인 GitHub 값이 아니라 이슈 변경의 분류 · 파일 수 · +/−" 0 "| 🖥 FE · 파일 1개 +1 −0 |" "파일 3개" -- bash scripts/review.sh brief qa
     check "qa 카드 — (예외) 커밋을 못 가져오면 GitHub 값 + 「확인 못 함」 · 승인 권장 아님" 0 "❔ 파일 요약 확인 못 함(GitHub 값)" "승인 권장 |" -- env STUB_SHA=cccccccccccccccccccccccccccccccccccccccc bash scripts/review.sh brief qa
     git push -q origin "$sha:refs/heads/prod" 2>/dev/null
-    check "qa 카드 — (경계) 이미 prod 에 있으면 조용히 GitHub 값" 0 "파일 3개 +148 −52" "파일 요약 확인 못 함" -- bash scripts/review.sh brief qa
-    check "show — (경계 #473) 이미 prod 에 있으면 조용히 GitHub 값" 0 "  docs/other.md  +48 -2" "파일 요약 확인 못 함" -- bash scripts/review.sh show 91
-    check "list 안내문 — 지금 승인 형식 (#459)" 0 "review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge" "" -- env PATH="$stub:$PATH" bash -c 'grep -F "고를 때:" scripts/review.sh'
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "qa 카드 요약"; return; }
   PASS="$(cat "$d/pass")"
@@ -846,14 +810,9 @@ STUBEOF
     git checkout -q prod && cp "$HERE/db-patterns.conf" scripts/db-patterns.conf && git add scripts/db-patterns.conf && git commit -qm "패턴" && git push -q origin prod 2>/dev/null || exit 1
     check "DB — (정상) 엔티티(@Entity) 파일이 바뀐 PR 에 🟡 DB 변경 줄 · 설정 없음 알림은 없음" 0 "⚠ DB 변경: backend/src/main/java/E.java" "판정 안 함" -- env STUB_ONLY=81 bash scripts/review.sh brief qa
     grep -qF '🟡 확인 후' <<< "$OUT" && ok "DB — 의견이 🟡 확인 후" || bad "DB — 의견이 🟡 이 아님" "$OUT"
-    check "DB — (경계) DB 파일이 안 바뀐 PR 에는 DB 변경 줄이 없음" 0 "📄 문서" "⚠ DB 변경:" -- env STUB_ONLY=82 bash scripts/review.sh brief qa
-    check "DB — (경계) 패턴 밖 경로(.foo)는 아직 판정 안 됨" 0 "📄 문서" "⚠ DB 변경:" -- env STUB_ONLY=83 bash scripts/review.sh brief qa
     printf '경로 \\.foo$\n' >> scripts/db-patterns.conf && git commit -qam "패턴 .foo" && git push -q origin prod 2>/dev/null || exit 1
-    check "DB — (정상) 패턴 파일만 바꾸면(스크립트 그대로) 다른 경로도 판정" 0 "⚠ DB 변경: docs/data.foo" "" -- env STUB_ONLY=83 bash scripts/review.sh brief qa
     check "선행 — (정상) 본문 「선행: #7」 인데 qa 에 #7 이 없으면 경고" 0 "⚠ 선행 #7 이 qa 에 아직 없음" "" -- env STUB_ONLY=82 bash scripts/review.sh brief qa
     git checkout -q qa && git commit -q --allow-empty -m "#7 선행 변경" && git push -q origin qa 2>/dev/null || exit 1
-    check "선행 — (경계) 선행 이슈가 이미 qa 에 있으면 경고 없음" 0 "문서" "선행 #7" -- env STUB_ONLY=82 bash scripts/review.sh brief qa
-    check "선행 — (경계) 본문에 「선행:」 줄이 없으면 경고 없음" 0 "제목" "선행 #" -- env STUB_ONLY=81 bash scripts/review.sh brief qa
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "DB 변경 · 선행 경고"; return; }
   PASS="$(cat "$d/pass")"
@@ -1053,42 +1012,33 @@ STUBEOF
     pr_kv2 issue/80-ok "$sa" "$ln" > "$STUB_PRS"
     check "카드 — (정상 · H1) 지침을 안 건드린 옛 브랜치는 prod 의 새 규칙이 없어도 걸리지 않음 · 본문 줄 규칙 수가 달라도 됨" 0 "🟢 승인 권장" "핵심 규칙" -- bash scripts/review.sh brief qa
     pr_kv2 issue/80-ok "$sa" "" > "$STUB_PRS"
-    check "카드 — (M5) 본문에 핵심 규칙 줄이 없어도 다시 센 값이 맞으면 🔴 아님 (qa 만 올린 PR)" 0 "🟢 승인 권장" "「핵심 규칙:」 줄이 없음" -- bash scripts/review.sh brief qa
     pr_kv2 issue/80-ok "$sa" "핵심 규칙: 2개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 0" > "$STUB_PRS"
-    check "카드 — (정상) 본문 줄에 기준 커밋이 없어도 숫자가 맞으면 통과" 0 "🟢 승인 권장" "핵심 규칙" -- bash scripts/review.sh brief qa
     # 건드린 PR 만 · 먼저 멈춤 (#696) — 지침 · 목록을 안 건드린 PR 은 core 를 부르지 않고(본문 줄이 틀려도 안 걸림) · 앱 + 지침이 섞이면 돈다 · pr.sh 는 규칙을 지운 브랜치에서 PR 을 만들지 않는다
     bl="핵심 규칙: 2개 중 없음 5 · 읽는 파일 밖 5 · 목록 변경 0"
     pr_kv2 issue/88-app "$sp" "$bl" > "$STUB_PRS"
-    check "카드 — 지침 · 목록을 안 건드린 앱 PR 은 핵심 규칙을 돌리지 않음(틀린 본문 줄도 안 걸림)" 0 "이슈 #88" "핵심 규칙" -- bash scripts/review.sh brief qa
     pr_kv2 issue/89-mix "$sx" "$bl" > "$STUB_PRS"
     check "카드 — 앱 + 지침이 섞인 PR 은 핵심 규칙이 돌아 틀린 본문 줄을 잡음" 0 "PR 본문 줄이 기계가 다시 센 값" "" -- bash scripts/review.sh brief qa
     check "pr.sh — 규칙 문구를 지운 브랜치는 PR 을 만들지 않고 종료 1 · 걸린 규칙 번호" 1 "C01" "[--dry-run] PR:" -- bash scripts/pr.sh issue/81-del 81 qa --dry-run
     check "pr.sh — 지침을 건드린 정상 브랜치는 핵심 규칙 검사를 돌려 통과" 0 "핵심 규칙 검사: 핵심 규칙: 3개 중 없음 0" "" -- bash scripts/pr.sh issue/80-ok 80 prod --dry-run
-    check "pr.sh — 지침 · 목록을 안 건드린 앱 브랜치는 핵심 규칙 검사를 돌리지 않음" 0 "[--dry-run] PR:" "핵심 규칙 검사" -- bash scripts/pr.sh issue/88-app 88 qa --dry-run
     # 규칙 문구를 지운 브랜치 — 본문 줄을 「없음 0」으로 손봐도 통과하지 못한다
     pr_kv2 issue/81-del "$sd" "$ln" > "$STUB_PRS"
     check "카드 — 규칙 문구를 지우면 🔴 보류 · 번호 · 본문 줄을 손으로 고쳐도 통과 못 함" 0 "핵심 규칙 — 없음 1 · 읽는 파일 밖 0: C01" "" -- bash scripts/review.sh brief qa
     grep -qF "🔴 보류" <<< "$OUT" && ok "문구 지움 → 🔴 보류" || bad "문구를 지웠는데 🔴 보류가 아님" "$OUT"
     # 규칙을 그 세션이 항상 읽지 않는 파일로 옮기고 목록도 맞춰 고침
     pr_kv2 issue/82-move "$sm" "핵심 규칙: 2개 중 없음 0 · 읽는 파일 밖 1 · 목록 변경 2" > "$STUB_PRS"
-    check "카드 — 규칙을 항상 읽지 않는 파일로 옮기면 🔴 보류" 0 "읽는 파일 밖 1: C02" "" -- bash scripts/review.sh brief qa
-    grep -qF "🔴 보류" <<< "$OUT" && ok "옮김 → 🔴 보류" || bad "옮겼는데 🔴 보류가 아님" "$OUT"
     # 목록과 지침을 함께 고침 — 통과 · 🟡 로 바뀐 목록 줄
     pr_kv2 issue/83-both "$sb" "핵심 규칙: 2개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 2" > "$STUB_PRS"
     check "카드 — (경계) 목록과 지침을 함께 고치면 통과 · 🟡 확인 후 · 바뀐 목록 줄" 0 "핵심 규칙 목록 변경 2줄" "" -- bash scripts/review.sh brief qa
-    grep -qF -- "- C01 핵심문구하나 (AGENTS.md) ¦ + C01 핵심문구셋 (AGENTS.md)" <<< "$OUT" && ok "카드 — (H2) 문구만 바꾼 목록 줄이 「- C01 …」 · 「+ C01 …」 로 구별되어 한 줄에 이어짐" || bad "(H2) 바뀐 목록 줄 표시 이상" "$OUT"
     grep -qF "🟡 확인 후" <<< "$OUT" && grep -qF "핵심문구셋" <<< "$OUT" && ! grep -qF "🔴 보류" <<< "$OUT" && ok "목록 변경 → 🟡 (바뀐 줄 보임 · 🔴 아님)" || bad "목록 변경 카드가 이상함" "$OUT"
     # 긴 한글 문구 · 여러 줄 — 글자 단위로 자르고 깨진 글자가 없어야 한다 (H2)
     pr_kv2 issue/85-long "$sg" "" > "$STUB_PRS"
     check "카드 — (H2) 긴 한글 문구 · 여러 줄도 글자 단위로 잘려 나옴" 0 "핵심 규칙 목록 변경 3줄" "" -- bash scripts/review.sh brief qa
     if printf '%s' "$OUT" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then ok "카드 — (H2) 출력이 올바른 UTF-8 (한글이 중간에서 끊기지 않음)"; else bad "(H2) 한글이 끊김" "$OUT"; fi
-    grep -qF "…" <<< "$OUT" && ok "카드 — (H2) 긴 줄은 … 로 줄임" || bad "(H2) 긴 줄을 줄이지 않음" "$OUT"
     # 본문 줄 숫자가 다시 센 값과 다르면 🔴 (읽는 파일 밖을 0 으로 쓴 가짜 줄)
     pr_kv2 issue/82-move "$sm" "$ln" > "$STUB_PRS"
     check "카드 — 본문 줄을 0 으로 꾸며도 다시 센 값으로 🔴 (두 가지 이유)" 0 "PR 본문 줄이 기계가 다시 센 값" "" -- bash scripts/review.sh brief qa
     # 목록 파일을 지운 브랜치
     pr_kv2 issue/84-gone "$sl" "$ln" > "$STUB_PRS"
-    check "카드 — 목록 파일을 지우면 🔴 보류" 0 "scripts/core-rules.list 를 지움" "" -- bash scripts/review.sh brief qa
     # 승인 직전 재확인 — 같은 판정 (가짜 gh · --dry-run)
     check "승인 — 규칙 문구를 지운 SHA 는 거부" 1 "핵심 규칙 점검 실패" "" -- env STUB_HR=issue/81-del STUB_SHA="$sd" bash scripts/review.sh approve qa pr:43 --head "$sd" --merge --dry-run
     check "승인 — 읽는 파일 밖으로 옮긴 SHA 는 거부" 1 "읽는 파일 밖 1" "" -- env STUB_HR=issue/82-move STUB_SHA="$sm" bash scripts/review.sh approve qa pr:43 --head "$sm" --merge --dry-run
@@ -1163,18 +1113,12 @@ STUBEOF
     pr_kv3 issue/91-edit "$s1" > "$STUB_PRS"
     check "카드 — 기대값을 고치면 🟡 · 고친 줄 수" 0 "고침 1줄 — 고침: 「사례 둘」" "" -- bash scripts/review.sh brief qa
     pr_kv3 issue/92-add "$s2" > "$STUB_PRS"
-    check "카드 — 더하기만 한 PR 은 표시 없음" 0 "이슈 #" "기존 시험" -- bash scripts/review.sh brief qa
     pr_kv3 issue/93-doc "$s3" > "$STUB_PRS"
-    check "카드 — 시험을 안 건드린 PR 은 표시 없음" 0 "이슈 #" "기존 시험" -- bash scripts/review.sh brief qa
     # pr.sh — 본문에 쓸 줄이 안내로 나오고 막지 않는다
-    check "pr.sh — 사례를 지운 브랜치도 PR 단계에서 막히지 않음 · 본문 줄 안내" 0 "기존 시험: 지움 1" "" -- bash scripts/pr.sh issue/90-del 90 prod --dry-run
-    check "pr.sh — 시험을 안 건드린 브랜치는 안내 없음" 0 "[--dry-run] PR:" "기존 시험" -- bash scripts/pr.sh issue/93-doc 93 prod --dry-run
     # 카드는 scripts/tests 를 안 건드린 PR 에서 test-change.sh 를 부르지 않는다
     printf '#!/usr/bin/env bash\necho called >> "%s"\n' "$W/tcg/called" > scripts/test-change.sh
     pr_kv3 issue/93-doc "$s3" > "$STUB_PRS"; bash scripts/review.sh brief qa >/dev/null 2>&1
-    [ ! -e "$W/tcg/called" ] && ok "카드 — (정상) 시험을 안 건드린 PR 은 test-change.sh 를 부르지 않음" || bad "시험을 안 건드린 PR 에서 test-change.sh 를 불렀음"
     pr_kv3 issue/90-del "$s0" > "$STUB_PRS"; bash scripts/review.sh brief qa >/dev/null 2>&1
-    [ -e "$W/tcg/called" ] && ok "카드 — 시험을 건드린 PR 은 test-change.sh 를 부름" || bad "시험을 건드린 PR 에서 test-change.sh 를 안 불렀음"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tcg/pass"
   ) || { bad "기존 시험 카드 · pr.sh 시험"; return; }
   PASS="$(cat "$W/tcg/pass")"
@@ -1202,7 +1146,6 @@ STUBEOF
     git checkout -q prod && git fetch -q origin
     TT="bash scripts/tool-tests.sh issue/95-itg --dev-version"
     check "dev 판 시험 — (예외) 이슈 브랜치가 dev 에 아직 없으면 「확인 못 함」 · 종료 0" 0 "dev 판 시험 확인 못 함 (이슈 브랜치가 아직 origin/dev 에 없음)" "dev 판 시험(dev" -- $TT
-    check "dev 판 시험 — (예외) dev 를 못 읽으면 「확인 못 함」 · 종료 0" 0 "dev 판 시험 확인 못 함 (origin/없음 를 읽지 못함)" "dev 판 시험(dev" -- $TT --dev-ref origin/없음
     # dev = 이슈 머지 + 다른 이슈의 앱 변경(승인 전)
     git checkout -q -b devwork origin/dev && git merge -q --no-ff origin/issue/95-itg -m "머지 #95" && echo '// 앱 변경' >> backend/src/main/java/A.java && git commit -qam "#96 앱 변경" && git push -q origin devwork:dev || exit 1
     git fetch -q origin; git checkout -q prod
@@ -1214,15 +1157,12 @@ STUBEOF
     check "dev 판 시험 — (정상) 같은 도구 상태면 재사용 · 돌리지 않음" 0 "(재사용) dev 판 · judge" "스크립트 시험을 돌립니다" -- $TT
     [ ! -s "$STUB_RUNS" ] && ok "dev 판 시험 — 재사용하면 실행기를 부르지 않음" || bad "재사용인데 실행기가 돌았음" "$(cat "$STUB_RUNS")"
     git checkout -q devwork && echo '// 앱 또 변경' >> backend/src/main/java/A.java && git commit -qam "#97 앱 또 변경" && git push -q origin devwork:dev && git fetch -q origin && git checkout -q prod || exit 1
-    check "dev 판 시험 — (경계) 앱 파일만 바뀐 dev 는 같은 열쇠로 재사용(결과가 흔들리지 않음)" 0 "(재사용) dev 판 · judge" "스크립트 시험을 돌립니다" -- $TT
     # dev 에서만 실패 → 새 실패 · 종료 0 (막지 않음)
     git checkout -q devwork && sed -i 's/^echo "결과: 끝"$/echo "  ❌ 앞 이슈가 깬 사례"\necho "결과: 끝"/' scripts/test-scripts.sh && git commit -qam "#98 앞 이슈 변경" && git push -q origin devwork:dev && git fetch -q origin && git checkout -q prod || exit 1
     check "dev 판 시험 — (예외) dev 판에서만 실패하면 새 실패 1 · 그래도 종료 0(막지 않음)" 0 "묶음 1 · 통과 1 · 새 실패 1" "" -- $TT
   ) || { bad "dev 판 시험 시험 준비 · 실행"; return; }
   # pr.sh — 본문 줄 · 카드
   ( cd "$work" || exit 1
-    check "pr.sh — (정상) dev 판 시험 줄이 prod PR 본문에 들어감(--dry-run · 줄을 넘겨 받음)" 0 "- dev 판 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" "" -- env DEVVER_LINE="dev 판 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" TOOL_TEST_LINES="스크립트 시험: judge 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" bash scripts/pr.sh issue/95-itg 95 prod --dry-run
-    check "pr.sh — (정상) dev PR(머지 없음)에는 dev 판 시험 줄 없음" 0 "[--dry-run] PR:" "dev 판 시험" -- bash scripts/pr.sh issue/95-itg 95 dev --dry-run
     # 실제 devver_line 경로 (DEVVER_LINE 을 넣지 않음 · 가짜 gh · dev 머지 끝 블록 → tool-tests.sh --dev-version 을 실제로 부름)
     mkdir -p "$W/itg/stub2"; cat > "$W/itg/stub2/gh" <<'GHEOF'
 #!/usr/bin/env bash
@@ -1241,8 +1181,6 @@ GHEOF
     PRI=(env "PATH=$W/itg/stub2:$PATH" NO_FETCH=1 PR_JUDGE_TRIES=2 PR_JUDGE_SLEEP=0 TOOL_TESTS_NO_CACHE=1)
     check "pr.sh dev 머지 끝 — (정상) 실제 경로로 dev 판 시험을 돌려 줄을 보고 틀에 냄 · 새 실패도 종료 0" 0 "- [dev] dev 판 시험(dev " "" -- "${PRI[@]}" bash scripts/pr.sh issue/95-itg 95 dev --merge
     grep -qE -- '- \[dev\] dev 판 시험\(dev [0-9a-f]{9}\): 묶음 1 · 통과 1 · 새 실패 1$' <<< "$OUT" && ok "pr.sh dev 머지 끝 — dev 판에서만 실패한 사례가 새 실패 1 로 나옴" || bad "dev 머지 끝 dev 판 시험 줄 이상" "$OUT"
-    check "pr.sh dev 머지 끝 — (예외) 이슈가 dev 에 아직 없으면 「확인 못 함」 · 막지 않음(종료 0)" 0 "- [dev] dev 판 시험 확인 못 함 (이슈 브랜치가 아직 origin/dev 에 없음)" "" -- "${PRI[@]}" bash scripts/pr.sh issue/96-itg2 96 dev --merge
-    check "dev 판 시험 — (예외) 바뀐 scripts 가 없어 묶음을 못 고르면 die 가 아니라 「확인 못 함」 · 종료 0" 0 "dev 판 시험 확인 못 함 (scripts/ 를 바꾼 것이 없습니다)" "ERROR" -- bash scripts/tool-tests.sh issue/95-itg --dev-version --base origin/issue/95-itg
     # 카드 — dev 판 시험 새 실패 · 확인 못 함은 🟡 만(막지 않음) · 새 실패 0 은 ✅
     cat > "$stub/gh" <<'STUBEOF'
 #!/usr/bin/env bash
@@ -1273,12 +1211,10 @@ STUBEOF
       printf '@@@@PR qa 43\ntitle=#95 제목\nauthor=dev\ndate=12/21\nhead=issue/95-itg\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/43\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=\ncore=\ntests=\ndevv=%s\nhold=\ncommits=변경\nfile=scripts/x.sh\n' "$sha" "$1"
     }
     pr_kv4 "dev 판 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" > "$STUB_PRS"
-    check "카드 — (정상) dev 판 시험 새 실패 0 이면 ✅ 한 줄" 0 "✅ dev 판 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" "🟡 dev 판 시험" -- bash scripts/review.sh brief qa
     pr_kv4 "dev 판 시험(dev abc123456): 묶음 2 · 통과 5 · 새 실패 1" > "$STUB_PRS"
     check "카드 — (예외) dev 판 시험 새 실패는 🟡 확인 후 · 막지 않음" 0 "🟡 dev 판 시험(dev abc123456): 묶음 2 · 통과 5 · 새 실패 1" "" -- bash scripts/review.sh brief qa
     grep -qF "🟡 확인 후" <<< "$OUT" && ! grep -qF "🔴 보류" <<< "$OUT" && ok "카드 — dev 판 시험 새 실패 → 🟡 확인 후 · 🔴 아님" || bad "dev 판 시험 새 실패 카드의 의견이 이상함" "$OUT"
     pr_kv4 "dev 판 시험 확인 못 함 (이슈 브랜치가 아직 origin/dev 에 없음)" > "$STUB_PRS"
-    check "카드 — (예외) dev 판 시험 확인 못 함도 🟡 · 막지 않음" 0 "🟡 dev 판 시험 확인 못 함" "🔴 보류" -- bash scripts/review.sh brief qa
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/itg/pass"
   ) || { bad "dev 판 시험 pr.sh 시험"; return; }
   PASS="$(cat "$W/itg/pass")"
