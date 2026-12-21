@@ -9,6 +9,7 @@ export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file
 export GH_LIB_TEST=1
 # 잡은 것 기록 (#891) — 시험이 이 PC 의 실제 기록 파일에 쓰지 않게 임시 폴더로
 export GATE_LOG_FILE="$W/gate-log.tsv"
+export TEST_LEDGER_FILE="$W/test-ledger.tsv"   # 시험 장부 (#1012) — 시험이 이 PC 의 실제 장부에 쓰지 않게
 PASS=0 FAIL=0
 SKIPF="$W/skip"   # 기본에서 뺀 사례 하나당 한 줄 (하위 셸 · thread 의 W 재지정에도 안전하게 절대 경로를 따로 둠)
 F() { [ "$FULL" = 1 ]; }
