@@ -31,7 +31,7 @@
 
 **WSL 실행기** (`scripts/wsl-run.sh` · 설치는 README)
 
-- Windows 에 쓸 수 있는 WSL 이 있으면 `test-scripts.sh` 가 같은 폴더를 WSL 에서 돌리고, 어디서 돌았는지 「실행: …」 한 줄로 알린다. 끄기는 `NO_WSL=1`, 점검은 `bash scripts/wsl-run.sh check`. `release` 묶음은 항상 Git Bash 다.
+- Windows 에 쓸 수 있는 WSL 이 있으면 `test-scripts.sh` 가 같은 폴더를 WSL 에서 돌리고, 어디서 돌았는지 「실행: …」 한 줄로 알린다. 점검은 `bash scripts/wsl-run.sh check`. `release` 묶음은 항상 Git Bash 다. Git Bash 로만 돌리는 것은 PROD 릴리스 뒤 한 번(release.md 3.7-6) `bash scripts/test-scripts.sh --gitbash` — WSL 이 없는 PC 는 스스로 건너뛴다.
 - WSL 환경 실패만 Git Bash 로 다시 돌린다. 시험 실패는 다시 돌리지 않는다.
 - **사람 · AI 가 `ALLOW_WSL` 을 직접 설정하지 않는다** — WSL 에서 운영 스크립트를 직접 돌리면 멈추는 안전장치다.
 - WSL 로 옮기는 것은 GitHub 로그인이 필요 없고 파일을 바꾸지 않는 일만이다. 이슈 · PR · 머지 · 릴리스 · 작업 폴더(`start.sh` · 충돌 해결) · 빌드는 옮기지 않는다.
