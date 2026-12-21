@@ -210,6 +210,7 @@ t_releaseqasrev() {
   mkrepo rq2 || { bad "시험 레포 준비 실패"; return; }
   mkrepo rq3 || { bad "시험 레포 준비 실패"; return; }
   mkrepo rq4 || { bad "시험 레포 준비 실패"; return; }
+  mkrepo rq5 || { bad "시험 레포 준비 실패"; return; }
   local stub="$W/rq/stub" PATHBAK="$PATH" mj=backend/src/main/java
   mkdir -p "$stub"
   printf '#!/usr/bin/env bash\ncase "$1 $2" in\n  "auth status") exit 0 ;;\n  "api repos/"*) echo maintain ;;\n  *) exit 0 ;;\nesac\n' > "$stub/gh"; chmod +x "$stub/gh"
@@ -243,6 +244,16 @@ t_releaseqasrev() {
     echo "int again97 = 97;" > $mj/H.java; git add -A; git commit -qm "#97 앱 변경"; git rm -q $mj/H.java; git commit -qm "#97 되돌림: 앱 변경"
     echo "int again97 = 97;" > $mj/H.java; git add -A; git commit -qm "#97 되돌림 취소 — 다시 넣음"; git push -q origin qa || exit 1
     check "QAS — 되돌림을 취소해 내용이 다시 있는 #97 은 대상에 남음(빠짐 아님)" 0 "이번 신규: #97 " "되돌려져 빠짐" -- bash scripts/release.sh QAS 20261215 --dry-run
+    # prod 와 qa 의 갈라진 지점이 둘(핫픽스를 prod · qa 에 따로 머지) — 후보 하나에서만 되돌려진 이슈(#98: 한 파일만 되돌림 · 다른 파일은 qa 에 남음)는 빠지지 않음
+    cd "$W/rq5/work" || exit 1
+    git checkout -q qa; echo "int x98 = 98;" > $mj/X.java; echo "int y98 = 98;" > $mj/Y.java; git add -A; git commit -qm "#98 앱 변경 둘"
+    echo "int hotfixqa = 99;" > $mj/K.java; git add -A; git commit -qm "#99 핫픽스 qa"; git push -q origin qa
+    git checkout -q prod; echo "int hotfixprod = 100;" > $mj/L.java; git add -A; git commit -qm "#100 핫픽스 prod"
+    git merge -q --no-edit origin/qa; git push -q origin prod
+    git checkout -q qa; git merge -q --no-edit origin/prod~1 2>/dev/null || git merge -q --no-edit "$(git rev-parse origin/prod^1)"
+    git rm -q $mj/Y.java; git commit -qm "#98 일부만 되돌림: Y"; git push -q origin qa || exit 1
+    [ "$(git merge-base --all origin/prod origin/qa | wc -l | tr -d ' ')" = 2 ] && ok "시험 준비 — 갈라진 지점이 둘" || bad "시험 준비 — 갈라진 지점이 둘이 아님" "$(git merge-base --all origin/prod origin/qa)"
+    check "QAS — 갈라진 지점이 둘이면 후보 전부에서 되돌려졌을 때만 뺌: #98 은 대상에 남음" 0 "이번 신규: #98 " "되돌려져 빠짐" -- bash scripts/release.sh QAS 20261215 --dry-run
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/rq/pass"
   ) || { bad "release QAS 되돌림 시험"; return; }
   PASS="$(cat "$W/rq/pass")"

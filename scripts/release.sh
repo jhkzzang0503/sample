@@ -124,10 +124,15 @@ TOOLRL="" REVL="" ACCL="" ACCNOTE=""
 if [ "$KIND" = QAS ]; then
   # 되돌려져 빠짐(#975 · 지침 3.19) — qa 에서 되돌려 prod 와 갈라진 지점(merge-base) 대비 qa 에 그 이슈 내용이 없는 이슈는 대상으로 세지 않음(일부만 되돌림 · 내용 남음 · 되돌림 취소는 그대로 대상) · 지정한 번호는 건너뛰지 않음
   # 기준을 직전 QAS 로 하면 첫 QAS(빈 기준)에서 지운 줄만 있는 이슈가 잘못 빠지고 · 되돌림 취소가 빠짐으로 표시되므로 prod 와의 merge-base 를 쓴다
-  QMB="$(git merge-base origin/prod "$POINT" 2>/dev/null)"
+  # 갈라진 지점이 둘 이상(핫픽스를 prod · qa 에 따로 머지 등)이면 후보 전부에서 되돌려졌을 때만 뺀다
+  QMBS=(); while IFS= read -r c; do [ -n "$c" ] && QMBS+=("$c"); done < <(git merge-base --all origin/prod "$POINT" 2>/dev/null)
+  qas_reverted() {   # qas_reverted <번호> <범위 끝> — 0 되돌려짐 (후보가 없으면 1 — 거르지 않음)
+    local m; [ "${#QMBS[@]}" -gt 0 ] || return 1
+    for m in "${QMBS[@]}"; do issue_reverted_in_prod "$1" "$m" "$2" || return 1; done
+  }
   NEWINC=""
   for x in $INC; do
-    if [ -n "$QMB" ] && case " ${NUMS[*]} " in *" $x "*) false ;; *) true ;; esac && issue_reverted_in_prod "$x" "$QMB" "$POINT"; then REVL="$REVL${REVL:+ }#$x"; continue; fi
+    if case " ${NUMS[*]} " in *" $x "*) false ;; *) true ;; esac && qas_reverted "$x" "$POINT"; then REVL="$REVL${REVL:+ }#$x"; continue; fi
     NEWINC="$NEWINC${NEWINC:+ }$x"
   done
   INC="$NEWINC"
@@ -198,7 +203,7 @@ if [ "$NUMMODE" = 1 ]; then
   for x in $AFTER; do
     case " $INC " in *" $x "*) continue ;; esac
     [ "$KIND" = PROD ] && issue_tool_only_in_prod "$x" "${PREV:-}" && continue   # AI 도구 변경은 릴리스 없이 반영됨
-    if [ "$KIND" = QAS ]; then [ -n "${QMB:-}" ] && issue_reverted_in_prod "$x" "$QMB" "origin/$BR" && continue   # (#975 · 기준 = prod 와의 merge-base)
+    if [ "$KIND" = QAS ]; then qas_reverted "$x" "origin/$BR" && continue   # (#975 · 기준 = prod 와의 merge-base 후보 전부)
     else issue_reverted_in_prod "$x" "${PREV:-}" "origin/$BR" && continue; fi   # 되돌려져 빠짐 — 다음 릴리스로 남지 않음
     NEXTL="$NEXTL${NEXTL:+ }$x"
   done
