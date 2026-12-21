@@ -1,12 +1,16 @@
 spring:
   datasource:
-    url: jdbc:h2:mem:board;DB_CLOSE_DELAY=-1
-    username: sa
-    password: ""
+    # 파일 DB — 경로 · 계정은 환경변수 키 이름으로만 받는다 (비밀번호 기본값 비움 · SEC-010)
+    url: jdbc:h2:file:${BOARD_DB_PATH:./data/board}
+    username: ${BOARD_DB_USER:sa}
+    password: ${BOARD_DB_PASSWORD:}
   jpa:
     hibernate:
-      ddl-auto: create-drop
+      ddl-auto: validate
     open-in-view: false
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
   h2:
     console:
       enabled: false
