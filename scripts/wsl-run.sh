@@ -20,6 +20,7 @@
 WSL_RUN_FWD_RE='^(TOOL_TESTS_|CHECK_)[A-Za-z0-9_]*='
 # Windows 전용 묶음 — 항상 Git Bash 로 (#448 원래 세션 결정 2026-12-16)
 #   release: build.sh 가 Windows 쪽 tools/(JDK · Node)로 산출물을 만드는 것을 시험 — WSL 의 리눅스 npm 으로 돌리면 시험 대상이 달라짐
+#            — 빌드가 도는 사례(--dry-run 없이 release.sh 를 부르는 곳)만 release 묶음에 있고, dry-run 만 쓰는 사례는 releasedry 묶음(WSL)이다 (#1016)
 WSL_RUN_WINDOWS_ONLY="release"
 wsl_windows_only() { case " $WSL_RUN_WINDOWS_ONLY " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
