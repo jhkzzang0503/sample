@@ -70,6 +70,12 @@ t_conflict() {
     [ -n "$(git ls-remote --heads origin conflict/2-qa)" ] && grep -q '^<<<<<<< ' <<< "$(git show conflict/2-qa:docs/c.md)" && [ -n "$(git rev-list --merges issue/2-a..conflict/2-qa)" ] && ok "(#945) 시험 준비 — 표시가 든 머지 커밋이 push 됨" || bad "(#945) 시험 준비 실패 (표시 커밋)"
     check "(#945) 충돌 표시가 든 머지 커밋을 push 한 임시 브랜치 — 이미 끝남 아님 · 멈춤 (종료 1)" 1 "작업 폴더가 없습니다" "이미 끝남" -- $CM 2 qa --finish --no-pr
     git push -q origin --delete conflict/2-qa 2>/dev/null; git branch -q -D conflict/2-qa
+    # 충돌 없이 origin/qa 를 머지한 커밋이 있지만 push 하지 않은 임시 브랜치 → 이미 끝남 아님
+    git checkout -q -b issue/18-n prod && echo n18 > docs/n18.md && git add docs/n18.md && git commit -qm "#18 n18" && git push -q origin issue/18-n 2>/dev/null
+    git checkout -q -b conflict/18-qa issue/18-n && git merge -q --no-edit origin/qa >/dev/null 2>&1; git checkout -q issue/2-a
+    [ -n "$(git rev-list --merges issue/18-n..conflict/18-qa)" ] && [ -z "$(git ls-remote --heads origin conflict/18-qa)" ] && ok "(#945) 시험 준비 — 충돌 없는 머지 커밋 · push 안 됨" || bad "(#945) 시험 준비 실패 (push 안 된 머지 커밋)"
+    check "(#945) 충돌 없는 머지 커밋이 있어도 push 하지 않았으면 — 이미 끝남 아님 · 멈춤 (종료 1)" 1 "작업 폴더가 없습니다" "이미 끝남" -- $CM 18 qa --finish --no-pr
+    git branch -q -D conflict/18-qa
     # (위 --finish 통과 = 충돌하지 않은 docs/s.md 의 밑줄 제목 ======= 은 정상)
     git checkout -q -b issue/7-h prod && echo "line=mine7" > docs/c.md && git commit -qam "#7 mine" && git push -q origin issue/7-h 2>/dev/null
     $CM 7 dev >/dev/null 2>&1
