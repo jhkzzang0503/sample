@@ -122,14 +122,16 @@ INC="$(issues "$LIMIT")"
 [ -n "$INC" ] || die "$BR 의 기준 시점까지 ${PREVWORD:+$PREVWORD 이후 }새로 들어간 이슈가 없습니다" 1
 TOOLRL="" REVL="" ACCL="" ACCNOTE=""
 if [ "$KIND" = QAS ]; then
-  # 되돌려져 빠짐(#975 · 지침 3.19) — 직전 검수 이후 qa 에서 되돌려 직전 검수 대비 내용 변경이 없는 이슈는 대상으로 세지 않음(일부만 되돌림 · 내용 남음은 그대로 대상) · 지정한 번호는 건너뛰지 않음
+  # 되돌려져 빠짐(#975 · 지침 3.19) — qa 에서 되돌려 prod 와 갈라진 지점(merge-base) 대비 qa 에 그 이슈 내용이 없는 이슈는 대상으로 세지 않음(일부만 되돌림 · 내용 남음 · 되돌림 취소는 그대로 대상) · 지정한 번호는 건너뛰지 않음
+  # 기준을 직전 QAS 로 하면 첫 QAS(빈 기준)에서 지운 줄만 있는 이슈가 잘못 빠지고 · 되돌림 취소가 빠짐으로 표시되므로 prod 와의 merge-base 를 쓴다
+  QMB="$(git merge-base origin/prod "$POINT" 2>/dev/null)"
   NEWINC=""
   for x in $INC; do
-    if case " ${NUMS[*]} " in *" $x "*) false ;; *) true ;; esac && issue_reverted_in_prod "$x" "${PREV:-}" "$POINT"; then REVL="$REVL${REVL:+ }#$x"; continue; fi
+    if [ -n "$QMB" ] && case " ${NUMS[*]} " in *" $x "*) false ;; *) true ;; esac && issue_reverted_in_prod "$x" "$QMB" "$POINT"; then REVL="$REVL${REVL:+ }#$x"; continue; fi
     NEWINC="$NEWINC${NEWINC:+ }$x"
   done
   INC="$NEWINC"
-  [ -n "$INC" ] || die "${REVL:+되돌려져 빠진 이슈($REVL)만 있고 }포함할 이슈가 없습니다${REVL:+ — 직전 검수 대비 내용 변경 없음}" 1
+  [ -n "$INC" ] || die "${REVL:+되돌려져 빠진 이슈($REVL)만 있고 }포함할 이슈가 없습니다${REVL:+ — qa 에 그 내용이 남아 있지 않음}" 1
 fi
 if [ "$KIND" = PROD ]; then
   # 검수 포함 확인 — 포함 이슈의 이슈 브랜치 PR 이 어느 QAS- 태그에든 들어 있어야 한다 (최신 QAS 만이 아니라)
@@ -196,7 +198,8 @@ if [ "$NUMMODE" = 1 ]; then
   for x in $AFTER; do
     case " $INC " in *" $x "*) continue ;; esac
     [ "$KIND" = PROD ] && issue_tool_only_in_prod "$x" "${PREV:-}" && continue   # AI 도구 변경은 릴리스 없이 반영됨
-    issue_reverted_in_prod "$x" "${PREV:-}" "origin/$BR" && continue   # 되돌려져 빠짐 — 다음 릴리스로 남지 않음 (QAS · PROD · #975)
+    if [ "$KIND" = QAS ]; then [ -n "${QMB:-}" ] && issue_reverted_in_prod "$x" "$QMB" "origin/$BR" && continue   # (#975 · 기준 = prod 와의 merge-base)
+    else issue_reverted_in_prod "$x" "${PREV:-}" "origin/$BR" && continue; fi   # 되돌려져 빠짐 — 다음 릴리스로 남지 않음
     NEXTL="$NEXTL${NEXTL:+ }$x"
   done
 fi
@@ -205,7 +208,7 @@ if [ "$KIND" = QAS ]; then
   echo "[$KIND] 기준 origin/$BR @ ${POINT:0:8}${POINTN:+ (#$POINTN 머지 시점)} · $PREVWORD ${PREV:-없음}"
   echo "  이번 신규: $(nums $NEW)"
   echo "  qa 에만 있음(이전부터): $(nums $OLD)"
-  [ -z "$REVL" ] || echo "  되돌려져 빠짐: $REVL (직전 검수 대비 내용 변경 없음)"
+  [ -z "$REVL" ] || echo "  되돌려져 빠짐: $REVL (prod 대비 qa 에 내용 없음)"
 else
   echo "[$KIND] 기준 origin/$BR @ ${POINT:0:8}${POINTN:+ (#$POINTN 머지 시점)} · $PREVWORD ${PREV:-없음} · 포함: $(nums $INC)"
 fi

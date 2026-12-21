@@ -208,6 +208,8 @@ t_releaseqasrev() {
   echo "[release] QAS 되돌려져 빠짐 (#975)"
   mkrepo rq || { bad "시험 레포 준비 실패"; return; }
   mkrepo rq2 || { bad "시험 레포 준비 실패"; return; }
+  mkrepo rq3 || { bad "시험 레포 준비 실패"; return; }
+  mkrepo rq4 || { bad "시험 레포 준비 실패"; return; }
   local stub="$W/rq/stub" PATHBAK="$PATH" mj=backend/src/main/java
   mkdir -p "$stub"
   printf '#!/usr/bin/env bash\ncase "$1 $2" in\n  "auth status") exit 0 ;;\n  "api repos/"*) echo maintain ;;\n  *) exit 0 ;;\nesac\n' > "$stub/gh"; chmod +x "$stub/gh"
@@ -220,16 +222,27 @@ t_releaseqasrev() {
     echo "int normal93 = 93;" > $mj/E.java; git add -A; git commit -qm "#93 앱 변경"; git push -q origin qa || exit 1
     check "QAS — qa 에서 되돌려 내용 변경 없는 #91 은 「되돌려져 빠짐」 · 포함에서 빠짐" 0 "되돌려져 빠짐: #91 " "#91 #92" -- bash scripts/release.sh QAS 20261215 --dry-run
     check "QAS — 일부만 되돌려 내용이 남은 #92 는 지금처럼 대상에 남음" 0 "이번 신규: #92 #93 " "되돌려져 빠짐: #92" -- bash scripts/release.sh QAS 20261215 --dry-run
-    # 직전 검수에 들어 있던 이슈를 그 뒤 되돌림 — 직전 검수 대비 내용이 바뀌므로 이번 신규로 남음
+    # 직전 검수에 들어 있던 이슈를 그 뒤 되돌림 — qa 에 내용이 없으므로(prod 대비) 되돌려져 빠짐 줄에 나옴
     echo "int tagged94 = 94;" > $mj/F.java; git add -A; git commit -qm "#94 앱 변경"; git push -q origin qa
     git tag -a QAS-20261215-01 -m q; git push -q origin QAS-20261215-01 || exit 1
     git rm -q $mj/F.java; git commit -qm "#94 되돌림: 앱 변경"; git push -q origin qa
-    check "QAS — 직전 검수에 있던 #94 를 뒤에 되돌리면 신규로 남음(직전 검수 대비 내용 변경 있음)" 0 "이번 신규: #94 " "되돌려져 빠짐: #94" -- bash scripts/release.sh QAS 20261216 --dry-run
+    check "QAS — 직전 검수에 있던 #94 를 뒤에 되돌리면 「되돌려져 빠짐」(기준은 prod 와의 merge-base)" 0 "되돌려져 빠짐: #91 #94 " "이번 신규: #94" -- bash scripts/release.sh QAS 20261216 --dry-run
     # 되돌려져 빠진 이슈만 있으면 멈춤
     cd "$W/rq2/work" || exit 1
     git checkout -q qa
     echo "int reverted95 = 95;" > $mj/B.java; git add -A; git commit -qm "#95 앱 변경"; git rm -q $mj/B.java; git commit -qm "#95 되돌림: 앱 변경"; git push -q origin qa || exit 1
     check "QAS — 되돌려져 빠진 이슈만 있으면 포함할 이슈가 없어 멈춤(종료 1)" 1 "되돌려져 빠진 이슈(#95)만 있고" "" -- bash scripts/release.sh QAS 20261215 --dry-run
+    # 첫 QAS(직전 검수 없음)에서 prod 에 있던 줄을 지우기만 한 이슈 — 지운 줄이 qa 에 반영돼 있으니 빠지지 않음(빈 기준으로 비교하면 잘못 빠졌음)
+    cd "$W/rq3/work" || exit 1
+    git checkout -q prod; echo "int legacy96 = 96;" > $mj/G.java; git add -A; git commit -qm "초기 코드"; git push -q origin prod
+    git checkout -q qa; git merge -q --no-edit prod; git rm -q $mj/G.java; git commit -qm "#96 옛 코드 삭제 · 되돌림 정리"; git push -q origin qa || exit 1
+    check "QAS — 첫 QAS 에서 지운 줄만 있는 #96 은 빠지지 않고 대상에 남음" 0 "이번 신규: #96 " "되돌려져 빠짐" -- bash scripts/release.sh QAS 20261215 --dry-run
+    # 되돌렸다가 되돌림을 취소해 내용이 다시 qa 에 있는 이슈 — 빠짐으로 표시하지 않음
+    cd "$W/rq4/work" || exit 1
+    git checkout -q qa
+    echo "int again97 = 97;" > $mj/H.java; git add -A; git commit -qm "#97 앱 변경"; git rm -q $mj/H.java; git commit -qm "#97 되돌림: 앱 변경"
+    echo "int again97 = 97;" > $mj/H.java; git add -A; git commit -qm "#97 되돌림 취소 — 다시 넣음"; git push -q origin qa || exit 1
+    check "QAS — 되돌림을 취소해 내용이 다시 있는 #97 은 대상에 남음(빠짐 아님)" 0 "이번 신규: #97 " "되돌려져 빠짐" -- bash scripts/release.sh QAS 20261215 --dry-run
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/rq/pass"
   ) || { bad "release QAS 되돌림 시험"; return; }
   PASS="$(cat "$W/rq/pass")"
