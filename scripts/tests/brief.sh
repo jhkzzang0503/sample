@@ -46,7 +46,7 @@ case "$1 $2" in
     case "$*" in
       *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_HEAD" ;;
       *state,headRefOid*) printf '%s\t%s\n' "${STUB_VIEWSTATE:-OPEN}" "${STUB_VIEWHEAD:-$STUB_HEAD}" ;;   # 머지 일시 오류 뒤 다시 읽기(#943)
-      *comments*) printf '%s\n' "${STUB_COMMENTS:-}" ;;
+      *comments*) printf '%b\n' "${STUB_COMMENTS:-}" ;;   # 줄: 작성자 \t 본문(#943)
       *) printf '%s\t%s\t%s\tissue/41-demo\t%s\tfalse\t제목\n' "${STUB_STATE:-OPEN}" "${STUB_BASE:-qa}" "${STUB_AUTHOR:-author}" "$STUB_HEAD" ;;
     esac ;;
   "pr comment") echo COMMENT >> "${STUB_CALLS:-/dev/null}" ;;
@@ -82,11 +82,14 @@ EOF
     check "(예외 #943) 일시 오류가 아닌 실패(충돌 등)는 다시 시도하지 않고 멈춤" 1 "머지 실패 — 보고하고 멈춤" "" -- env STUB_MERGE_ERR="Pull request is not mergeable" STUB_VIEWSTATE=MERGED bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     [ "$(grep -c MERGE "$STUB_CALLS")" = 1 ] && ok "(예외 #943) 일시 오류가 아니면 머지 시도 1회" || bad "(예외 #943) 시도 횟수" "$(cat "$STUB_CALLS")"
     : > "$STUB_CALLS"
-    check "(정상 #943) 자기 PR · 같은 HEAD 승인 기록이 있으면 다시 쓰지 않음" 0 "이미 있음" "" -- env STUB_AUTHOR=reviewer STUB_COMMENTS="릴리스 담당 승인 (reviewer · 2026-12-21 10:00) — 자기 PR 이라 리뷰 승인 대신 기록 · HEAD $sha" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    check "(정상 #943) 자기 PR · 같은 HEAD 승인 기록이 있으면 다시 쓰지 않음" 0 "이미 있음" "" -- env STUB_AUTHOR=reviewer STUB_COMMENTS="reviewer\t릴리스 담당 승인 (reviewer · 2026-12-21 10:00) — 자기 PR 이라 리뷰 승인 대신 기록 · HEAD $sha" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     [ ! -s <(grep COMMENT "$STUB_CALLS") ] && ok "(정상 #943) 승인 기록 댓글을 새로 달지 않음" || bad "(정상 #943) 댓글이 또 달림" "$(cat "$STUB_CALLS")"
     : > "$STUB_CALLS"
-    check "(정상 #943) 자기 PR · 다른 HEAD 의 기록만 있으면 새로 기록" 0 "댓글로 승인 기록" "" -- env STUB_AUTHOR=reviewer STUB_COMMENTS="릴리스 담당 승인 (reviewer · 2026-12-21 10:00) — 기록 · HEAD $other" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    check "(정상 #943) 자기 PR · 다른 HEAD 의 기록만 있으면 새로 기록" 0 "댓글로 승인 기록" "" -- env STUB_AUTHOR=reviewer STUB_COMMENTS="reviewer\t릴리스 담당 승인 (reviewer · 2026-12-21 10:00) — 기록 · HEAD $other" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     grep -q COMMENT "$STUB_CALLS" && ok "(정상 #943) 새 HEAD 는 승인 기록을 씀" || bad "(정상 #943) 기록 안 씀" "$(cat "$STUB_CALLS")"
+    : > "$STUB_CALLS"
+    check "(정상 #943) 자기 PR · 같은 문구 · 같은 HEAD 여도 작성자가 다른 계정이면 새로 기록" 0 "댓글로 승인 기록" "" -- env STUB_AUTHOR=reviewer STUB_COMMENTS="someone\t릴리스 담당 승인 (reviewer · 2026-12-21 10:00) — 자기 PR 이라 리뷰 승인 대신 기록 · HEAD $sha" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    grep -q COMMENT "$STUB_CALLS" && ok "(정상 #943) 다른 계정의 같은 문구는 내 기록으로 안 셈" || bad "(정상 #943) 다른 계정 문구를 내 기록으로 셈" "$(cat "$STUB_CALLS")"
     : > "$STUB_CALLS"
     check "(정상 #943) 타인 PR · 같은 HEAD 의 내 승인이 이미 있으면 다시 승인하지 않음" 0 "이미 있음" "" -- env STUB_REVIEWS="reviewer\tAPPROVED\t$sha" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     ! grep -q APPROVE "$STUB_CALLS" && ok "(정상 #943) 리뷰 승인을 또 달지 않음" || bad "(정상 #943) 승인이 또 달림" "$(cat "$STUB_CALLS")"
@@ -108,10 +111,11 @@ EOF
 t_mergeretry() {
   echo "[brief] merge_retry — 마지막 읽기 · 소스 브랜치 삭제 확인 (#943)"
   mkrepo mr || { bad "merge_retry 시험 레포 준비 실패"; return; }
-  local R="$W/mr/work" cnt="$W/mr/viewcount"
+  local R="$W/mr/work" cnt="$W/mr/viewcount" mcnt="$W/mr/mergecount"
   (
     cd "$R" || exit 1
     git checkout -q -b conflict/41-qa && git commit -q --allow-empty -m "#41 임시" && git push -q origin conflict/41-qa || exit 1
+    HX="$(git rev-parse HEAD)"
     export GH_LIB_TEST=1; TMP="$W/mr/tmp"; mkdir -p "$TMP"; MERGE_RETRY_WAIT=0
     # shellcheck disable=SC1091
     eval "$(sed -n '/^merge_retry() {/,/^}/p' "$HERE/review.sh")"
@@ -119,24 +123,39 @@ t_mergeretry() {
     gh_repo() { echo test/sample; }
     gh_() {
       case "$1 $2" in
-        "pr merge") echo "HTTP 502: Bad Gateway" >&2; return 1 ;;
+        "pr merge") local m; m="$(cat "$mcnt" 2>/dev/null)"; m="${m:-0}"; echo $((m + 1)) > "$mcnt"
+          if [ "$m" = 0 ] || [ "${STUB_ALLTRANSIENT:-1}" = 1 ]; then echo "HTTP 502: Bad Gateway" >&2; else echo "Pull request is not mergeable" >&2; fi; return 1 ;;
         "pr view") local c; c="$(cat "$cnt" 2>/dev/null)"; c="${c:-0}"; echo $((c + 1)) > "$cnt"
-          if [ "$c" -lt "${STUB_OPEN_READS:-0}" ]; then printf 'OPEN\tHEADX\n'; else printf 'MERGED\tHEADX\n'; fi ;;
+          if [ "$c" -lt "${STUB_OPEN_READS:-0}" ]; then printf 'OPEN\t%s\n' "$HX"; else printf 'MERGED\t%s\n' "$HX"; fi ;;
         "api -X") [ "${STUB_DELETE_FAIL:-0}" = 1 ] && return 1; git push -q origin --delete "$hr" ;;
         *) return 1 ;;
       esac
     }
-    : > "$cnt"; MERGE_TRIES=2 STUB_OPEN_READS=1
-    merge_retry 43 HEADX >/dev/null; rc=$?
+    reset() { : > "$cnt"; : > "$mcnt"; }
+    reset; MERGE_TRIES=2 STUB_OPEN_READS=1
+    merge_retry 43 "$HX" >/dev/null; rc=$?
     [ "$rc" = 0 ] && ok "(정상 #943) 마지막(2번째) 시도 뒤에도 다시 읽어 MERGED 면 성공" || bad "(정상 #943) 마지막 읽기를 안 함 (rc=$rc)"
-    [ "$MERGE_DEL_FAIL" = 0 ] && ! git ls-remote --exit-code --heads origin conflict/41-qa >/dev/null 2>&1 && ok "(정상 #943) 이미 머지된 뒤 남은 conflict/ 원격 브랜치를 지움" || bad "(정상 #943) 원격 브랜치가 남음 · 실패 표시" "fail=$MERGE_DEL_FAIL"
+    [ "$MERGE_DEL_FAIL" = 0 ] && ! git ls-remote --exit-code --heads origin conflict/41-qa >/dev/null 2>&1 && ok "(정상 #943) 이미 머지된 뒤 남은 conflict/ 원격 브랜치(머지한 HEAD 와 같음)를 지움" || bad "(정상 #943) 원격 브랜치가 남음 · 실패 표시" "fail=$MERGE_DEL_FAIL"
     git push -q origin conflict/41-qa 2>/dev/null
-    : > "$cnt"; STUB_OPEN_READS=0 STUB_DELETE_FAIL=1; export STUB_DELETE_FAIL
-    merge_retry 43 HEADX >/dev/null
+    reset; STUB_OPEN_READS=0 STUB_DELETE_FAIL=1; export STUB_DELETE_FAIL
+    merge_retry 43 "$HX" >/dev/null
     [ "$MERGE_DEL_FAIL" = 1 ] && ok "(예외 #943) 브랜치를 못 지우면 MERGE_DEL_FAIL=1 (삭제했다고 쓰지 않음)" || bad "(예외 #943) 삭제 실패를 못 알림"
-    : > "$cnt"; MERGE_TRIES=2 STUB_OPEN_READS=9; STUB_DELETE_FAIL=0
-    merge_retry 43 HEADX >/dev/null; rc=$?
+    reset; MERGE_TRIES=2 STUB_OPEN_READS=9; STUB_DELETE_FAIL=0
+    merge_retry 43 "$HX" >/dev/null; rc=$?
     [ "$rc" = 1 ] && ok "(예외 #943) 끝까지 OPEN 이면 정한 횟수 뒤 실패" || bad "(예외 #943) 끝까지 OPEN 인데 성공 처리 (rc=$rc)"
+    # 502 → OPEN → 2번째 시도는 일시 오류가 아닌 「not mergeable」(그 사이 GitHub 머지가 끝남) → 읽기 MERGED → 성공 (#940 흐름)
+    reset; MERGE_TRIES=4 STUB_OPEN_READS=1 STUB_ALLTRANSIENT=0
+    merge_retry 43 "$HX" >/dev/null; rc=$?
+    [ "$rc" = 0 ] && ok "(정상 #943) 다시 시도한 뒤의 일시 오류 아닌 실패도 상태를 읽어 MERGED · 같은 HEAD 면 성공" || bad "(정상 #943) 2번째 시도 실패를 바로 실패로 봄 (rc=$rc)"
+    reset; STUB_OPEN_READS=9 STUB_ALLTRANSIENT=0
+    merge_retry 43 "$HX" >/dev/null; rc=$?
+    [ "$rc" = 1 ] && [ "$(cat "$mcnt")" = 2 ] && ok "(예외 #943) 다시 시도 뒤 실패 · 읽어도 OPEN 이면 멈춤(머지 시도 2회)" || bad "(예외 #943) 멈추지 않음 (rc=$rc · 시도 $(cat "$mcnt"))"
+    # 원격 conflict/ 브랜치가 머지한 HEAD 와 다르면 지우지 않고 알림
+    git push -q origin conflict/41-qa 2>/dev/null
+    git commit -q --allow-empty -m "#41 그 뒤 커밋" && git push -q origin conflict/41-qa
+    reset; STUB_OPEN_READS=0 STUB_DELETE_FAIL=0
+    merge_retry 43 "$HX" >/dev/null
+    [ "$MERGE_DEL_FAIL" = 1 ] && git ls-remote --exit-code --heads origin conflict/41-qa >/dev/null 2>&1 && ok "(예외 #943) 원격 브랜치가 머지한 HEAD 와 다르면 지우지 않고 알림" || bad "(예외 #943) 다른 HEAD 의 브랜치를 지움 · 알리지 않음" "fail=$MERGE_DEL_FAIL"
   ) || bad "merge_retry 시험"
 }
 
