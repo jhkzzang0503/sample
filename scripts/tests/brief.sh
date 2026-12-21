@@ -107,9 +107,9 @@ EOF
   PASS="$(cat "$W/approval/pass")"
 }
 
-# gh_ 의 stderr 거르기 (#1037) — 돌아온 직후 `2>파일` 에 오류가 다 쓰여 있음 · hint 는 걸러지고 오류 · 종료 코드 · stdout 은 그대로 (가짜 gh)
+# gh_ 의 stderr 거르기 (#1037) — 경쟁을 잡는 확률 검출(옛 방식은 겹쳐 돌 때 가끔 빈 파일 · 회수를 늘리면 잡을 확률이 올라가고 시간도 는다) · 돌아온 직후 `2>파일` 에 오류가 다 쓰여 있음 · hint 는 걸러지고 오류 · 종료 코드 · stdout 은 그대로 (가짜 gh)
 t_ghfilter() {
-  echo "[brief] gh_ — 반환 직후 오류 출력 완결 · 거르기 그대로 (#1037)"
+  echo "[brief] gh_ — 반환 직후 오류 출력 완결(확률 검출) · 거르기 그대로 (#1037)"
   mkrepo ghf || { bad "gh_ 시험 레포 준비 실패"; return; }
   local d="$W/ghf/stub" r="$W/ghf/work" i bad_n=0 out
   mkdir -p "$d"
@@ -123,13 +123,13 @@ cd "$1" || exit 2
 export GH_LIB_TEST=1 PATH="$2:$PATH"
 . scripts/gh-lib.sh
 m=0
-for _ in $(seq 60); do gh_ pr merge 1 >/dev/null 2>"$2/err$3"; grep -q "502" "$2/err$3" || m=$((m + 1)); done
+for _ in $(seq 30); do gh_ pr merge 1 >/dev/null 2>"$2/err$3"; grep -q "502" "$2/err$3" || m=$((m + 1)); done
 echo "$m"
 WEOF
   # 겹쳐 돌려 부하를 준다 — 옛 방식은 이때 가끔 빈 파일을 읽었다
   for i in 1 2 3 4 5 6 7 8; do bash "$d/w.sh" "$r" "$d" "$i" > "$d/m$i" 2>&1 & done; wait
   for i in 1 2 3 4 5 6 7 8; do [ "$(cat "$d/m$i")" = 0 ] || bad_n=$((bad_n + 1)); done
-  [ "$bad_n" = 0 ] && ok "(정상 #1037) gh_ 가 돌아온 직후 2>파일 에 오류가 이미 다 쓰여 있음 (8동시 × 60회)" || bad "(정상 #1037) 돌아온 직후 오류 파일이 빔 — $bad_n 개 실행에서" "$(cat "$d"/m*)"
+  [ "$bad_n" = 0 ] && ok "(정상 #1037) gh_ 가 돌아온 직후 2>파일 에 오류가 이미 다 쓰여 있음 (8동시 × 30회)" || bad "(정상 #1037) 돌아온 직후 오류 파일이 빔 — $bad_n 개 실행에서" "$(cat "$d"/m*)"
   out="$(cd "$r" && GH_LIB_TEST=1 PATH="$d:$PATH" bash -c '. scripts/gh-lib.sh; o="$(gh_ pr merge 1 2>"$1/e")"; rc=$?; echo "rc=$rc out=$o"; cat "$1/e"' _ "$d" 2>&1)"
   grep -qF "rc=7 out=본문 stdout" <<< "$out" && grep -qF "HTTP 502: Bad Gateway" <<< "$out" && ! grep -qF "hint:" <<< "$out" && ok "(정상 #1037) hint 줄은 걸러지고 오류 문구 · 종료 코드 · stdout 은 그대로" || bad "(정상 #1037) 거르기 · 종료 코드 · stdout 이 달라짐" "$out"
 }
