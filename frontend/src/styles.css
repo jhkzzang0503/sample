@@ -6,6 +6,7 @@ form.card { display: grid; gap: 8px; }
 input, textarea { font: inherit; padding: 8px 10px; border: 1px solid #cdd2db; border-radius: 6px; }
 .row { display: flex; gap: 8px; }
 .row input { flex: 1; }
+.row .field { flex: 1; }
 button { font: inherit; padding: 8px 14px; border: 0; border-radius: 6px; background: #2556c4; color: #fff; cursor: pointer; }
 button.ghost { background: transparent; color: #c53030; padding: 4px 0; }
 button.title { background: none; color: inherit; padding: 0; font-weight: 700; text-align: left; overflow-wrap: anywhere; }
