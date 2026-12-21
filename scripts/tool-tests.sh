@@ -72,11 +72,11 @@ bundles_for() {
     conflict-merge.sh) echo "conflict" ;;
     gate-log.sh) echo "gatelog" ;;
     guide-inject.sh) echo "inject gatelog" ;;
-    gh-lib.sh) echo "release brief wiki issues prepush epic init" ;;
+    gh-lib.sh) echo "release releasedry brief wiki issues prepush epic init" ;;
     epic.sh) echo "epic init" ;;
     install-hooks.sh) echo "prepush pccheck" ;;
     issues.sh) echo "issues handoff brief" ;;
-    next-tag.sh|release.sh) echo "release" ;;
+    next-tag.sh|release.sh) echo "release releasedry" ;;
     pr.sh) echo "brief conflict handoff" ;;
     review.sh) echo "brief" ;;
     start.sh) echo "handoff brief" ;;

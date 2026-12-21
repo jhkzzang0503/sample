@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 # 묶음순서: 100
 # 설명: wsl-run.sh WSL 실행기 — WSL 경로 · Git Bash 경로 · 환경 실패면 Git Bash 로 다시 · 시험 실패는 다시 안 돌림 · NO_WSL · 배포 고르기 · 점검 (가짜 wsl.exe · #448)
-# 설명: WSL 이 있으면 묶음을 WSL 에서 돌린다(「실행: WSL」 한 줄 · 없거나 --gitbash 면 Git Bash · release 는 항상 Git Bash) — 시험은 실제 네트워크에 접속하지 않음
+# 설명: WSL 이 있으면 묶음을 WSL 에서 돌린다(「실행: WSL」 한 줄 · 없거나 --gitbash 면 Git Bash · release(빌드 사례) 는 항상 Git Bash · releasedry 는 WSL) — 시험은 실제 네트워크에 접속하지 않음
 # ============================================================ runner (#448)
 # WSL 실행기(wsl-run.sh) — 가짜 wsl.exe(WSL_EXE)로 Windows · WSL 두 경로를 같은 PC 에서 돌린다. 진짜 WSL 은 쓰지 않는다.
 t_runner() {
@@ -73,8 +73,10 @@ EOF
   reset
   check "WSL_DISTRO 로 배포 지정" 0 "실행: WSL (Debian)" "" -- drv "FAKE_DISTROS=Ubuntu Debian" WSL_DISTRO=Debian
   check "점검 명령 — 빠진 것 출력" 0 "없음: git" "" -- env WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$R/probe" FAKE_DISTROS=docker-desktop FAKE_BAD=docker-desktop bash "$HERE/wsl-run.sh" check
-  # Windows 전용 묶음(release · build.sh 가 Windows tools/ 로 산출물) — 항상 Git Bash
-  ( . "$HERE/wsl-run.sh" && wsl_windows_only release && ! wsl_windows_only brief ) && ok "release 는 Windows 전용 묶음(Git Bash) · brief 는 아님" || bad "Windows 전용 묶음 목록 이상"
+  # Windows 전용 묶음(release · build.sh 가 Windows tools/ 로 산출물) — 항상 Git Bash · dry-run 만 쓰는 releasedry 는 WSL (#1016)
+  ( . "$HERE/wsl-run.sh" && wsl_windows_only release && ! wsl_windows_only brief && ! wsl_windows_only releasedry ) && ok "release 는 Windows 전용 묶음(Git Bash) · brief · releasedry 는 아님" || bad "Windows 전용 묶음 목록 이상"
+  # WSL 에서 도는 releasedry 는 빌드가 도는 호출(--dry-run 없는 release.sh)을 갖지 않는다 — WSL 에는 Windows 의 node · npm 이 없음 (#1016)
+  [ -f "$HERE/tests/releasedry.sh" ] && [ "$(grep -cE -- '-- bash scripts/release\.sh' "$HERE/tests/releasedry.sh")" -gt 0 ] && ! grep -E -- '-- bash scripts/release\.sh' "$HERE/tests/releasedry.sh" | grep -qv -- '--dry-run' && ok "releasedry 묶음의 release.sh 호출은 모두 --dry-run" || bad "releasedry 에 빌드가 도는 release.sh 호출이 있거나 묶음 파일이 없음"
   # --gitbash (#1011) — test-scripts.sh 사본 + 가짜 묶음 · 가짜 wsl.exe. WSL 이 있어도 wsl.exe 를 부르지 않고 Git Bash · 하위 묶음도 이어받음 · WSL 이 없으면 건너뜀(종료 0)
   local S="$R/scripts"
   mkdir -p "$S/tests" && cp "$HERE/test-scripts.sh" "$HERE/wsl-run.sh" "$S/" && cp "$HERE/tests/common.sh" "$S/tests/" || { bad "--gitbash 시험 폴더 준비 실패"; return; }
