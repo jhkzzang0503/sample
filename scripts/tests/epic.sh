@@ -35,7 +35,7 @@ case "$m $p" in
   "POST repos/test/sample/issues/"*"/sub_issues") [ "${STUB_SUB_FAIL:-0}" != 1 ] || { echo "sub-issues 실패" >&2; exit 1; }; echo "SUB $p $*" >> "$D/log" ;;
   "GET repos/test/sample/issues/"*)
     n="${p##*/}"; [ -f "$D/body-$n.md" ] || exit 1
-    case "$*" in *@tsv*) awk -F'\t' -v n="$n" '$1==n' "$D/direct.tsv" ;; *.id*) echo "$((1000 + n))" ;; *) cat "$D/body-$n.md" ;; esac ;;
+    case "$*" in *@tsv*) { awk -F"\t" -v n="$n" "\$1==n" "$D/direct.tsv" 2>/dev/null; awk -F"\t" -v n="$n" "\$1==n" "$D/all.tsv"; } | head -1 ;; *.id*) echo "$((1000 + n))" ;; *) cat "$D/body-$n.md" ;; esac ;;
   *) echo "가짜 gh: 모르는 api $m $p" >&2; exit 1 ;;
 esac
 STUB
@@ -627,4 +627,161 @@ t_epic_780() {
   out="$(epic_run link 10 12 --row 2 --yes 2>&1)"
   [ "$(grep -c '| #12 |' "$S/body-10.md")" = 1 ] && ! grep -q '^| 셋째 일' "$S/body-10.md" && ok "link --row — 「끝난 일」에 이미 있으면 줄을 더하지 않고 남은 줄만 뺌" || bad "중복이 생김" "$out"
 }
-bundle_epic() { t_epic; t_epic_ops; t_epic_start; t_start_new; t_epic_780; }
+
+# ---- #977 시작 시간 줄이기 — 이슈 전체 목록 안 받기 · 여러 줄 한 번에 · 에픽 본문 한 번 ----
+t_epic_many() {
+  echo "[epic] #977 — start 는 이슈 전체 목록을 받지 않음 · 여러 줄 한 번에(이슈 만들기 동시 · 에픽 본문 한 번 · 하나 실패해도 나머지) · link --rows · verify"
+  local S="$W/epic977-stub" R="$W/epic977-repo" SC="$W/epic977-scripts" DR="$W/epic977-drafts" out rc F2 F3 F4
+  mkepic_stub "$S"
+  mkdir -p "$SC" "$R" && cp "$HERE/epic.sh" "$HERE/gh-lib.sh" "$SC/" && git -C "$R" init -q && git -C "$R" remote add origin https://github.com/test/sample.git
+  # 가짜 start.sh — prep · new 를 기록하고, 이슈 번호를 요약 이름으로 정해 「이슈 #n 생성」 한 줄을 낸다. 동시에 돌았는지 봄(running 파일). bad-* 는 이슈를 만들지 못하고 실패
+  cat > "$SC/start.sh" <<STUBSH
+#!/usr/bin/env bash
+S="$S"
+if [ "\$1" = prep ]; then echo prep >> "\$S/start-log"; exit 0; fi
+echo "\$*" >> "\$S/start-log"
+echo "EPIC_VERIFIED=\${EPIC_VERIFIED:-} START_BATCH=\${START_BATCH:-}" >> "\$S/start-env"
+case "\$2" in
+  one-a) k=71 ;; two-b) k=72 ;; three-c) k=73 ;; bad-d) echo "ERROR: push 실패" >&2; exit 2 ;; *) k=79 ;;
+esac
+touch "\$S/running.\$2"; sleep 1; [ "\$(ls "\$S"/running.* | wc -l)" -le 1 ] || echo yes > "\$S/overlapped"; rm -f "\$S/running.\$2"
+echo "이슈 #\$k 생성: \$4 · 담당 dev1 · 에픽 #\${10}"
+exit 0
+STUBSH
+  chmod +x "$SC/start.sh"
+  cat > "$S/body-30.md" <<'B'
+종류: 끝이 있는 기능
+
+## 개요
+
+시작 에픽.
+
+## 남은 일
+
+| 할 일 | 왜 | 지금 | 이슈 |
+|---|---|---|---|
+| 이미 일 | 이유 | 개발 | #41 |
+| 일 하나 | 이유 하나 | 시작 전 | — |
+| 일 둘 | 이유 둘 | 시작 전 | — |
+| 일 셋 | 이유 셋 | 시작 전 | — |
+| 일 넷 | 이유 넷 | 시작 전 | — |
+
+## 끝난 일
+
+아직 없다.
+
+## 경과
+
+- 2026-12-01 만듦(#30)
+
+## 완료 조건
+
+- [ ] 하나
+B
+  printf '30\topen\t-\t-\t에픽\t시작 에픽\n71\topen\t-\t30\t기능\t일 하나\n72\topen\t-\t30\t기능\t일 둘\n73\topen\t-\t30\t기능\t일 셋\n' >> "$S/all.tsv"
+  for k in 71 72 73; do printf '에픽: #30\n\n## 목적\n\n본문.\n' > "$S/body-$k.md"; done
+  F2="$W/e977-2.md"; F3="$W/e977-3.md"; F4="$W/e977-4.md"; printf '## 목적\n\n본문.\n' > "$F2"; cp "$F2" "$F3"; cp "$F2" "$F4"
+  mr() { ( cd "$R" && PATH="$S:$PATH" GH_LIB_TEST=1 EPIC_DRAFT_DIR="$DR" bash "$SC/epic.sh" "$@" ); }
+  # 한 줄 시작도 이슈 전체 목록을 받지 않는다
+  : > "$S/calls"
+  : > "$S/calls"; rm -f "$S/start-log" "$S/start-env" "$S/overlapped"
+  out="$(mr start 30 2 one-a --assignee dev1 --body-file "$F2" 2>&1)"; rc=$?
+  [ "$rc" = 0 ] && ! grep -q 'issues?state=all' "$S/calls" && ok "start 한 줄 — 이슈 전체 목록을 받지 않음(단건 조회만)" || bad "목록을 받았거나 실패 (종료 $rc)" "$(cat "$S/calls")"
+  grep -q 'EPIC_VERIFIED=1' "$S/start-env" && ok "start 한 줄 — start.sh 에 「에픽 확인 끝」을 알려 start.sh 가 다시 읽지 않게 함" || bad "EPIC_VERIFIED 없음" "$(cat "$S/start-env" 2>/dev/null)"
+  # 여러 줄 — 1번 줄은 이미 이슈가 있어 시작 안 함 · 2 · 3번 줄은 시작
+  : > "$S/calls"; : > "$S/log"; rm -f "$S/start-log" "$S/start-env" "$S/overlapped"
+  out="$(mr start 30 1 skip-x "$F2" 2 one-a "$F2" 3 two-b "$F3" --assignee dev1 2>&1)"; rc=$?
+  [ "$rc" = 1 ] && grep -qF "줄 1 시작 안 함" <<< "$out" && grep -qF "이미 이슈가 있음(#41)" <<< "$out" && ok "start 여러 줄 — 걸린 줄(이미 이슈)은 시작 안 함·알림 · 종료 1" || bad "걸린 줄 처리가 다름 (종료 $rc)" "$out"
+  [ "$(grep -c '^new ' "$S/start-log")" = 2 ] && [ "$(grep -c '^prep' "$S/start-log")" = 1 ] && ok "start 여러 줄 — 통과한 두 줄만 start.sh new · 준비(prep)는 한 번" || bad "start.sh 호출이 다름" "$(cat "$S/start-log")"
+  grep -qF -- "--epic 30 --epic-row 2 --no-epic-link" "$S/start-log" && grep -qF -- "--epic 30 --epic-row 3 --no-epic-link" "$S/start-log" && ok "start 여러 줄 — 줄마다 에픽 · 줄 순번을 넘기고 에픽 묶기는 맡기지 않음(--no-epic-link)" || bad "인자가 다름" "$(cat "$S/start-log")"
+  [ -f "$S/overlapped" ] && ok "start 여러 줄 — 이슈 만들기는 동시에 돎" || bad "동시에 돌지 않음(차례로 돌았음)"
+  grep -q 'START_BATCH=1' "$S/start-env" && ok "start 여러 줄 — START_BATCH=1(worktree · git 설정 · push 는 start.sh 가 차례로)" || bad "START_BATCH 없음"
+  ! grep -q 'issues?state=all' "$S/calls" && ok "start 여러 줄 — 이슈 전체 목록을 받지 않음" || bad "목록을 받았음" "$(grep 'state=all' "$S/calls")"
+  [ "$(grep -c '^EDIT 30$' "$S/log")" = 1 ] && grep -q '^| 일 하나 | 이유 하나 | 시작 전 | #71 |$' "$S/body-30.md" && grep -q '^| 일 둘 | 이유 둘 | 시작 전 | #72 |$' "$S/body-30.md" && ok "start 여러 줄 — 에픽 본문은 한 번만 고치고 두 줄에 번호가 모두 들어감(덮어쓰지 않음)" || bad "에픽 본문 고치기가 다름" "$(cat "$S/log"; sed -n '/## 남은 일/,/## 끝난/p' "$S/body-30.md")"
+  [ "$(grep -c '^SUB ' "$S/log")" = 2 ] && ok "start 여러 줄 — 서비스 하위 이슈 연결도 두 건" || bad "하위 이슈 연결 수가 다름" "$(cat "$S/log")"
+  # 하나가 실패해도(이슈를 못 만든 줄) 나머지는 진행 · 실패는 알림
+  sed -i 's/^| 일 하나 | 이유 하나 | 시작 전 | #71 |$/| 일 하나 | 이유 하나 | 시작 전 | — |/; s/^| 일 둘 | 이유 둘 | 시작 전 | #72 |$/| 일 둘 | 이유 둘 | 시작 전 | — |/' "$S/body-30.md"
+  : > "$S/log"; rm -f "$S/start-log" "$S/overlapped"
+  out="$(mr start 30 2 bad-d "$F2" 3 two-b "$F3" 4 three-c "$F4" --assignee dev1 2>&1)"; rc=$?
+  [ "$rc" = 1 ] && grep -qF "줄 2 실패 (종료 코드 2)" <<< "$out" && grep -qF "이슈가 만들어지지 않음" <<< "$out" && ok "start 여러 줄 — 한 줄이 실패하면 알리고 종료 1" || bad "실패 알림이 다름 (종료 $rc)" "$out"
+  grep -q '^| 일 둘 | 이유 둘 | 시작 전 | #72 |$' "$S/body-30.md" && grep -q '^| 일 셋 | 이유 셋 | 시작 전 | #73 |$' "$S/body-30.md" && ! grep -q '^| 일 하나 | 이유 하나 | 시작 전 | #' "$S/body-30.md" && [ "$(grep -c '^EDIT 30$' "$S/log")" = 1 ] && ok "start 여러 줄 — 실패한 줄 말고 나머지는 에픽에 한 번에 묶임" || bad "나머지 처리가 다름" "$(sed -n '/## 남은 일/,/## 끝난/p' "$S/body-30.md")"
+  # 묶기가 실패하면(에픽 고치기 실패) 이슈 · 브랜치는 남고 다시 할 명령 · 종료 2
+  sed -i 's/^| 일 둘 | 이유 둘 | 시작 전 | #72 |$/| 일 둘 | 이유 둘 | 시작 전 | — |/; s/^| 일 셋 | 이유 셋 | 시작 전 | #73 |$/| 일 셋 | 이유 셋 | 시작 전 | — |/' "$S/body-30.md"
+  out="$(STUB_FAIL_EDIT=30 mr start 30 3 two-b "$F3" 4 three-c "$F4" --assignee dev1 2>&1)"; rc=$?
+  [ "$rc" = 2 ] && grep -qF "bash scripts/epic.sh link 30 72 73 --rows 3,4 --yes" <<< "$out" && ok "start 여러 줄 — 에픽 묶기가 실패하면 다시 할 명령(link --rows)을 알리고 종료 2" || bad "묶기 실패 처리가 다름 (종료 $rc)" "$out"
+  # 인자 검사
+  check "start 여러 줄 — 같은 줄 순번을 두 번 쓰면 거절" 1 "같은 줄 순번" "" -- mr start 30 2 one-a "$F2" 2 two-b "$F3" --assignee dev1
+  check "start 여러 줄 — --body-file 과 함께 쓰면 거절" 1 "--body-file 을 쓰지 않습니다" "" -- mr start 30 2 one-a "$F2" 3 two-b "$F3" --assignee dev1 --body-file "$F2"
+  check "start 여러 줄 — 본문 파일이 없으면 거절" 1 "본문 파일이 없거나 비어 있습니다" "" -- mr start 30 2 one-a "$W/no-such.md" 3 two-b "$F3" --assignee dev1
+  check "start 여러 줄 — 모든 줄이 걸리면 시작하는 줄 없음(종료 1)" 1 "시작한 줄 없음" "" -- mr start 30 1 one-a "$F2" 99 two-b "$F3" --assignee dev1
+  # link --rows — 이슈마다 줄을 주고 에픽 본문은 한 번만 고침
+  : > "$S/log"
+  out="$(mr link 10 11 15 --rows 1,2 --yes 2>&1)"; rc=$?
+  [ "$rc" = 0 ] && grep -q '^| 첫째 일 | 이유 하나 | 시작 전 | #11 |$' "$S/body-10.md" && grep -q '^| 둘째 일 | 이유 둘 | 계획 전 | #15 |$' "$S/body-10.md" && [ "$(grep -c '^EDIT 10$' "$S/log")" = 1 ] && ok "link --rows — 이슈마다 그 줄에 번호 · 에픽 본문은 한 번만 고침" || bad "--rows 결과가 다름 (종료 $rc)" "$out"
+  check "link --rows — 순번 수가 이슈 수와 다르면 거절" 1 "순번 수가 이슈 수와 다릅니다" "" -- mr link 10 11 15 --rows 1 --yes
+  check "link --rows — 닫힌 이슈는 거절" 1 "열린 이슈에만" "" -- mr link 10 12 11 --rows 1,2 --yes
+  # verify — 이슈 전체 목록 없이 에픽만 확인
+  : > "$S/calls"
+  check "verify — 에픽이면 통과" 0 "" "" -- mr verify 10
+  ! grep -q 'issues?state=all' "$S/calls" && ok "verify — 이슈 전체 목록을 받지 않음" || bad "목록을 받았음"
+  check "verify — 에픽이 아니면 거절" 1 "에픽(라벨 「에픽」)이 아닙니다" "" -- mr verify 11
+}
+
+# 한 건 시작의 결과물이 고치기 전(origin/prod 판 스크립트)과 같다 — 같은 가짜 gh · 같은 입력으로 두 판을 돌려 이슈 본문 · 에픽 본문 · GitHub 변경 호출 · 작업지시서 · 첫 지시를 비교 (#977)
+t_start_same() {
+  echo "[epic] #977 — 한 건 시작(epic.sh start → start.sh new)의 결과물이 origin/prod 판과 같음"
+  if ! git -C "$HERE" rev-parse --verify -q origin/prod >/dev/null 2>&1 || [ "$(git -C "$HERE" show origin/prod:scripts/epic.sh 2>/dev/null | grep -c 'EPIC_VERIFIED')" != 0 ]; then
+    skip 1; echo "  (origin/prod 가 없거나 이미 이 변경이 들어 있어 비교 건너뜀)"; return
+  fi
+  local v S X F out
+  F="$W/e977s-body.md"; printf '## 목적\n\n본문.\n' > "$F"
+  for v in old new; do
+    S="$W/e977s-$v-stub"; X="$W/e977s-$v"
+    mkepic_stub "$S"
+    mkrepo "e977s-$v" || { bad "시험 레포 준비 실패"; return; }
+    mkdir -p "$X/github.com/test" && mv "$X/origin.git" "$X/github.com/test/sample.git" && git -C "$X/work" remote set-url origin "$X/github.com/test/sample.git"
+    printf '#!/usr/bin/env bash\n[ "${1:-}" = overlap ] && exit 0\nexit 1\n' > "$X/work/scripts/issues.sh"
+    if [ "$v" = old ]; then for f in start.sh epic.sh gh-lib.sh; do git -C "$HERE" show "origin/prod:scripts/$f" > "$X/work/scripts/$f"; done; fi
+    cat > "$S/body-10.md" <<'B'
+종류: 끝이 있는 기능
+
+## 개요
+
+열림 에픽.
+
+## 남은 일
+
+| 할 일 | 왜 | 지금 | 이슈 |
+|---|---|---|---|
+| 첫째 일 | 이유 하나 | 시작 전 | — |
+| 둘째 일 | 이유 둘 | 시작 전 | — |
+
+## 끝난 일
+
+아직 없다.
+
+## 경과
+
+- 2026-12-01 만듦(#10)
+
+## 완료 조건
+
+- [ ] 하나
+B
+    out="$( cd "$X/work" && PATH="$S:$PATH" GH_LIB_TEST=1 WORKTREE_DIR="$X/wt" STUB_CREATE_ROW=1 EPIC_DRAFT_DIR="$X/dr" bash scripts/epic.sh start 10 1 same-slug --assignee none --body-file "$F" --session abc12345 2>&1 )"; local rc=$?
+    [ "$rc" = 0 ] || { bad "$v 판 한 건 시작 실패 (종료 $rc)" "$out"; return; }
+    # 비교용 모음 — 변하는 글(경로 · 커밋 · 날짜 조각)은 바꿔 쓴다
+    norm() { tr '\\' '/' | sed -e "s#e977s-$v#e977s-V#g" -e 's#tmp\.[A-Za-z0-9]\{10\}#tmp.T#g' -e 's/[0-9a-f]\{9\}/<sha>/g' -e 's/[0-9a-f]\{7\}/<sha>/g'; }
+    { echo "# 출력"; printf '%s\n' "$out"
+      echo "# 만든 이슈 본문"; cat "$S/created.md"
+      echo "# 에픽 본문"; cat "$S/body-10.md"
+      echo "# GitHub 변경 호출(순서 무관)"; grep -E '^(CREATE|EDIT|SUB|ICOMMENT|PATCH|COMMENT)' "$S/log" | sort
+      echo "# 작업지시서"; cat "$X/wt/handoff-99.md"
+      echo "# 첫 지시"; cat "$X/wt/first-99.txt"
+      echo "# 브랜치 · 폴더"; git -C "$X/work" for-each-ref --format='%(refname:short)' refs/heads/issue/ | sort; [ -d "$X/wt/99" ] && echo "작업 폴더 있음"; git -C "$X/work" ls-remote --heads origin 'issue/99-*' | sed 's/^[0-9a-f]*\t//'
+    } 2>&1 | norm > "$W/e977s-$v.txt"
+  done
+  if diff <(sed -e '/^# 출력$/,/^# 만든 이슈 본문$/d' "$W/e977s-old.txt") <(sed -e '/^# 출력$/,/^# 만든 이슈 본문$/d' "$W/e977s-new.txt") >"$W/e977s.diff" 2>&1; then ok "한 건 시작 — 만든 이슈 본문 · 에픽 본문 · GitHub 변경 호출 · 작업지시서 · 첫 지시 · 브랜치 · 작업 폴더가 고치기 전과 같음"
+  else bad "결과물이 고치기 전과 다름" "$(head -40 "$W/e977s.diff")"; fi
+}
+bundle_epic() { t_epic; t_epic_ops; t_epic_start; t_start_new; t_epic_780; t_epic_many; t_start_same; }

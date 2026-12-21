@@ -35,6 +35,8 @@
 #                   그것도 없으면 자리표시를 출력하고, 세션을 만드는 AI 가 채운다
 #   --no-worktree   작업 폴더를 만들지 않고 이 폴더에서 브랜치로 바꿈 (미커밋 변경이 있으면 멈춤)
 #   --dry-run       GitHub · git 을 바꾸지 않음 — 만들 이름 · 위치만 출력
+#   --no-epic-link  (new + --epic 번호) 에픽 묶기를 하지 않음 — epic.sh start 여러 줄이 이슈를 모아 에픽 본문을 한 번에 고치려고 씀(#977)
+#   bash scripts/start.sh prep    git fetch · 원래 레포 폴더 prod 맞춤만 한 번 (epic.sh start 여러 줄이 이슈 만들기 전에 부름 · #977)
 #   첫 지시 · 작업지시서에는 「인계 블록」이 자동으로 들어간다 (#208 · 지침 3.16-2) — 목적 · 현재 상태(담당자 · 마일스톤 · 진행 단계) · 범위 ·
 #                   겹치는 열린 이슈(issues.sh overlap) · 사람 승인이 필요한 지점. 첫 지시에는 이슈 본문 · 작업지시서 원문도 붙는다. 사람이 쓸 것은 없음
 #                   첫 지시 뒤에 같은 내용의 「메시지용 재전송 지시문」도 출력 — 첫 지시가 안 들어갔을 때 세션 간 메시지로 그대로 보냄 (#254)
@@ -52,9 +54,9 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,48p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; }
 
-N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY="" MSGONLY=0 NOTEFILE="" LONGNOTE="" EPIC="" EPICROW="" FROMISSUE="" ADDROW=0
+N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY="" MSGONLY=0 NOTEFILE="" LONGNOTE="" EPIC="" EPICROW="" FROMISSUE="" ADDROW=0 NOLINK=0
 ARGS=() PASS_ARGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -74,6 +76,7 @@ while [ $# -gt 0 ]; do
     --epic) [ $# -ge 2 ] || die "--epic 뒤에 에픽 번호(없으면 none)를 적으세요"; EPIC="${2#\#}"; shift 2 ;;
     --from-issue) [ $# -ge 2 ] || die "--from-issue 뒤에 이슈 번호를 적으세요"; FROMISSUE="${2#\#}"; shift 2 ;;
     --epic-row) [ $# -ge 2 ] || die "--epic-row 뒤에 에픽 「남은 일」의 줄 순번을 적으세요"; EPICROW="$2"; shift 2 ;;
+    --no-epic-link) NOLINK=1; shift ;;
     -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
     *) ARGS+=("$1"); shift ;;
   esac
@@ -81,7 +84,7 @@ done
 N="${ARGS[0]:-}"; SLUG="${ARGS[1]:-}"; BATCH=0
 case "$N" in
   next) STEP="${ARGS[2]:-}"; [ "${#ARGS[@]}" -le 3 ] || die "인자가 너무 많습니다: ${ARGS[3]}" ;;
-  new|open|ack) [ "${#ARGS[@]}" -le 2 ] || die "인자가 너무 많습니다: ${ARGS[2]}" ;;
+  new|open|ack|prep) [ "${#ARGS[@]}" -le 2 ] || die "인자가 너무 많습니다: ${ARGS[2]}" ;;
   *) if [ "${#ARGS[@]}" -gt 2 ]; then   # 여러 건 (#382) — <번호> <요약> 쌍
        [ $(( ${#ARGS[@]} % 2 )) = 0 ] || die "여러 건은 <번호> <요약> 쌍으로 적으세요"
        BATCH=1
@@ -116,6 +119,9 @@ elif [ "$BATCH" = 1 ]; then
   [ -z "$TITLE$BODY$ASSIGNEE$EPIC$EPICROW$FROMISSUE" ] || die "--title · --body-file · --assignee · --epic · --epic-row · --from-issue 는 new 에만 씁니다"
   [ "$(for ((i=0;i<${#ARGS[@]};i+=2)); do echo "${ARGS[i]}"; done | sort | uniq -d)" = "" ] || die "같은 이슈 번호를 두 번 적었습니다"
   MODE=batch
+elif [ "$N" = prep ]; then   # 준비만 — git fetch · 원래 레포 폴더 prod 맞춤을 한 번 (epic.sh start 여러 줄이 이슈 만들기 전에 부름 · #977)
+  [ "${#ARGS[@]}" = 1 ] || die "prep 은 인자가 없습니다"
+  MODE=prep
 elif [ "$N" = ack ]; then
   [[ "$SLUG" =~ ^[0-9]+$ ]] || die "ack 뒤에 이슈 번호를 적으세요: ${SLUG:-없음}"
   MODE=ack; N="$SLUG"
@@ -152,7 +158,9 @@ case "${SLUG##*-}" in close|closes|closed|fix|fixes|fixed|resolve|resolves|resol
       exit 4
     fi
     [[ "$EPIC" =~ ^[0-9]+$ || "$EPIC" = none ]] || die "--epic 은 에픽 번호 또는 none: $EPIC"
-    [ "$EPIC" = none ] || bash "$(dirname "$0")/epic.sh" show "$EPIC" >/dev/null 2>"${TMPDIR:-/tmp}/start-epic-err.$$" || { cat "${TMPDIR:-/tmp}/start-epic-err.$$" >&2; rm -f "${TMPDIR:-/tmp}/start-epic-err.$$"; die "--epic #$EPIC 를 에픽으로 읽지 못했습니다 — 이슈를 만들지 않음" 1; }
+    [ "$NOLINK" = 0 ] || { [[ "$EPIC" =~ ^[0-9]+$ ]] || die "--no-epic-link 는 --epic <에픽 번호> 와 함께 씁니다(epic.sh start 여러 줄이 에픽 묶기를 한 번에 하려고 씀)"; }
+    # 에픽 확인 — epic.sh start 에서 왔으면 거기서 이미 읽어 확인했다(EPIC_VERIFIED=1). 아니면 그 에픽 하나만 읽는다(이슈 전체 목록을 받는 show 는 쓰지 않음 · #977)
+    [ "$EPIC" = none ] || [ "${EPIC_VERIFIED:-0}" = 1 ] || bash "$(dirname "$0")/epic.sh" verify "$EPIC" >/dev/null 2>"${TMPDIR:-/tmp}/start-epic-err.$$" || { cat "${TMPDIR:-/tmp}/start-epic-err.$$" >&2; rm -f "${TMPDIR:-/tmp}/start-epic-err.$$"; die "--epic #$EPIC 를 에픽으로 읽지 못했습니다 — 이슈를 만들지 않음" 1; }
     rm -f "${TMPDIR:-/tmp}/start-epic-err.$$"
     if grep -qE '^에픽:' "$BODY"; then
       if [ "$EPIC" = none ]; then grep -qE '^에픽:[[:space:]]*없음[[:space:]]*$' "$BODY" || die "본문 파일의 「에픽:」 줄이 --epic none 과 다릅니다"
@@ -160,6 +168,7 @@ case "${SLUG##*-}" in close|closes|closed|fix|fixes|fixed|resolve|resolves|resol
     fi
   else
     [[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자 또는 new: $N"
+    [ "$NOLINK" = 0 ] || die "--no-epic-link 는 new 에만 씁니다"
     [ -z "$TITLE$BODY$ASSIGNEE$EPIC$EPICROW$FROMISSUE" ] || die "--title · --body-file · --assignee · --epic · --epic-row · --from-issue 는 new 에만 씁니다 (담당자 변경은 scripts/issues.sh assign)"
   fi
 fi
@@ -651,6 +660,13 @@ if [ "$MODE" = open ]; then
   exit 0
 fi
 
+# ---- prep — fetch · prod 맞춤만 한 번 (#977) ----
+if [ "$MODE" = prep ]; then
+  git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
+  sync_main
+  exit 0
+fi
+
 # ---- 여러 건 동시 시작 (#382) — fetch · prod 맞춤은 여기서 한 번, 건마다는 이 스크립트를 다시 실행 ----
 if [ "$MODE" = batch ]; then
   git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
@@ -686,7 +702,7 @@ fi
 LOCK="$COMMON/start-batch.lock" LOCKED=0
 lock() {
   [ "${START_BATCH:-0}" = 1 ] || return 0
-  local i; for ((i=0;i<600;i++)); do mkdir "$LOCK" 2>/dev/null && { LOCKED=1; trap unlock EXIT; return 0; }; sleep 0.2; done
+  local i; for ((i=0;i<600;i++)); do mkdir "$LOCK" 2>/dev/null && { LOCKED=1; return 0; }; sleep 0.2; done
   die "다른 start.sh 실행을 기다리다 시간 초과 — 실행 중인 것이 없으면 이 폴더를 지우세요: $(winpath "$LOCK")"
 }
 unlock() { [ "$LOCKED" = 0 ] || { rmdir "$LOCK" 2>/dev/null; LOCKED=0; }; }
@@ -711,6 +727,22 @@ fi
 
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
+# 겹침 검사가 보는 열린 이슈 목록(느림 · 약 10초)은 이슈를 만들기 전에 받기 시작해 다른 호출과 겹친다 (#977). 여러 건 부모가 이미 받아 넘겼으면(OVERLAP_ISSUES) 그 사본에 새 이슈 줄만 더한다.
+OVF="" OVPID="" OVFLAT=""
+trap 'unlock; [ -z "$OVF" ] || rm -f "$OVF"' EXIT
+if [ -f "$HERE/issues.sh" ]; then
+  if [ -z "${OVERLAP_ISSUES:-}" ]; then
+    OVF="$(mktemp 2>/dev/null)" && { OVERLAP_LIST_ONLY=1 START_OVERLAP=1 NO_FETCH=1 OVERLAP_ISSUES="$OVF" bash "$HERE/issues.sh" overlap 0 >/dev/null 2>&1 & OVPID=$!; } || OVF=""
+  elif [ "$N" = new ] && [ -f "$OVERLAP_ISSUES" ]; then
+    OVF="$(mktemp 2>/dev/null)" && cp "$OVERLAP_ISSUES" "$OVF" 2>/dev/null || OVF=""
+  fi
+fi
+wait_overlap_list() {   # 목록을 기다리고(받는 중이면) 새로 만든 이슈의 줄을 더해 issues.sh overlap 이 쓰게 한다
+  [ -n "$OVF" ] || return 0
+  [ -z "$OVPID" ] || { wait "$OVPID" 2>/dev/null; OVPID=""; }
+  [ -z "$OVFLAT" ] || { printf '%s\t%s\n' "$N" "$OVFLAT" >> "$OVF"; OVFLAT=""; }
+  export OVERLAP_ISSUES="$OVF"
+}
 # 권한을 읽었으면 로그인은 된 것 — auth status 는 실패했을 때만 불러 원인을 가른다 (#431) · 여러 건은 부모가 한 번 확인
 if [ "${START_BATCH:-0}" != 1 ] || [ "${START_GH_OK:-0}" != 1 ]; then
   if ! PERR="$(gh_need_perm write "이슈 · 브랜치 생성" 2>&1)"; then
@@ -736,10 +768,12 @@ if [ "$N" = new ]; then
     { if [ "$EPIC" = none ]; then printf '에픽: 없음\n\n'; else printf '에픽: #%s\n\n' "$EPIC"; fi; cat "$BODY"; } > "$EBODY"
   fi
   URL="$(gh_ issue create --title "$TITLE" --body-file "$EBODY" "${AS[@]}")" || { [ "$EBODY" = "$BODY" ] || rm -f "$EBODY"; die "이슈를 만들지 못했습니다"; }
+  [ -z "$OVF" ] || OVFLAT="$(tr -d '\r' < "$EBODY" | tr '\t' ' ' | awk 'NR > 1 { printf "\037" } { printf "%s", $0 }')"   # 겹침 검사 목록에 더할 새 이슈 본문 한 줄(줄바꿈 = \037)
   [ "$EBODY" = "$BODY" ] || rm -f "$EBODY"
   N="${URL##*/}"; ITITLE="$TITLE"; echo "이슈 #$N 생성: $TITLE · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE") · 에픽 $([ "$EPIC" = none ] && echo 없음 || echo "#$EPIC")"
   # 에픽 줄 채우기 — 실패해도 이슈 · 브랜치는 남기고 끝에서 다시 할 명령을 알린다(종료 2)
-  if [ "$EPIC" != none ]; then
+  if [ "$EPIC" != none ] && [ "$NOLINK" = 1 ]; then echo "에픽 #$EPIC 묶기는 부르는 쪽이 한 번에 합니다(--no-epic-link)"
+  elif [ "$EPIC" != none ]; then
     if [ "$ADDROW" = 1 ]; then ELINK=(link "$EPIC" "$N" --add-row "$TITLE | #$FROMISSUE 에서 나온 일" --yes)
     elif [ -n "$EPICROW" ]; then ELINK=(link "$EPIC" "$N" --row "$EPICROW" --yes); else ELINK=(link "$EPIC" "$N" --yes); fi
     if bash "$HERE/epic.sh" "${ELINK[@]}" 2>&1 | sed 's/^/  /'; [ "${PIPESTATUS[0]}" = 0 ]; then echo "에픽 #$EPIC 에 이슈 #$N 을 묶음"
@@ -774,15 +808,22 @@ else
   DIR="$(git rev-parse --show-toplevel)"
   git switch --quiet --no-track -c "$B" origin/prod || die "브랜치 생성 실패"
 fi
-git -C "$DIR" push --quiet origin "$B" 2>/dev/null || die "push 실패: $B"
-lock; git -C "$DIR" branch --quiet --set-upstream-to="origin/$B" "$B" >/dev/null 2>&1 || echo "주의: 업스트림 설정 실패: $B" >&2; unlock
+# push · 업스트림 설정은 여러 건이어도 차례로(#977 — worktree · git 설정 · push 는 순서대로, GitHub 호출만 동시에)
+lock
+git -C "$DIR" push --quiet origin "$B" 2>/dev/null || { unlock; die "push 실패: $B"; }
+git -C "$DIR" branch --quiet --set-upstream-to="origin/$B" "$B" >/dev/null 2>&1 || echo "주의: 업스트림 설정 실패: $B" >&2
+unlock
 echo "브랜치 $B ← origin/prod @ $BASE_SHA · push 완료"
 
-# ---- 3. 이슈 댓글 ----
-gh_ issue comment "$N" --body "작업 시작 — 브랜치 \`$B\` (origin/prod @ $BASE_SHA)" >/dev/null || echo "주의: 이슈 댓글 실패" >&2
+# ---- 3. 이슈 댓글 · 보드 ---- 서로 기다릴 필요 없는 GitHub 호출 셋을 동시에 하고, 결과 출력은 원래 순서대로 (#977)
+BG="$(mktemp -d)" || die "임시 폴더를 만들 수 없습니다"
+( gh_ issue comment "$N" --body "작업 시작 — 브랜치 \`$B\` (origin/prod @ $BASE_SHA)" >/dev/null || echo "주의: 이슈 댓글 실패" >&2 ) > "$BG/c.out" 2> "$BG/c.err" &
 # 보드 Status 칸 → In Progress (#642 · 막지 않음 — 권한 없음 · 보드에 없음이면 한 줄 건너뜀)
-[ "$DRY" = 1 ] || gh_board_move "$N" "In Progress" || true
-[ "$DRY" = 1 ] || gh_board_date "$N" "시작일" || true   # 보드 시작일 → 오늘 (#809 · 값이 있으면 그대로)
+( [ "$DRY" = 1 ] || gh_board_move "$N" "In Progress" || true ) > "$BG/m.out" 2> "$BG/m.err" &
+( [ "$DRY" = 1 ] || gh_board_date "$N" "시작일" || true ) > "$BG/d.out" 2> "$BG/d.err" &   # 보드 시작일 → 오늘 (#809 · 값이 있으면 그대로)
+wait_overlap_list   # 겹침 검사가 쓸 열린 이슈 목록 — 위에서 이슈를 만들기 전에 받기 시작했다
+wait
+for x in c m d; do cat "$BG/$x.out"; cat "$BG/$x.err" >&2; done; rm -rf "$BG"
 
 # ---- 4. 작업지시서 ----
 HF="$WTBASE/handoff-$N.md"; mkdir -p "$WTBASE"

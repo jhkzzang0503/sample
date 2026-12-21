@@ -283,6 +283,14 @@ ISSUE_SESSION_MODEL=model-x
       && [ "$(git -C "$W/handoff/wt/8" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" = origin/issue/8-eight ] && [ "$(git -C "$W/handoff/wt/9" branch --show-current)" = issue/9-nine ] \
       && ok "여러 건 — 성공한 건은 작업 폴더 · 업스트림 · 첫 지시 파일" || bad "여러 건 결과 이상" "$OUT"
     [ "$(grep -c . "$stub/list.log")" = 1 ] && ok "(정상 #474) 여러 건 — 겹침용 열린 이슈 목록은 한 번만 받음" || bad "(#474) 목록 조회 횟수 이상" "$(cat "$stub/list.log")"
+    # (#977) worktree 만들기 · git 설정 · push 는 여러 건이어도 차례로 — 다른 실행이 잠금을 잡고 있는 동안은 작업 폴더도 push 도 하지 않고 기다린다
+    local LK977 i977; LK977="$(git rev-parse --path-format=absolute --git-common-dir)/start-batch.lock"
+    mkdir "$LK977" && { START_BATCH=1 START_GH_OK=1 NO_FETCH=1 bash scripts/start.sh 10 ten --from abc12345 > "$W/handoff/lock10.out" 2>&1 & }
+    sleep 3
+    if [ ! -d "$W/handoff/wt/10" ] && [ -z "$(git ls-remote --heads origin 'issue/10-*')" ]; then ok "(정상 #977) 잠금이 잡힌 동안 — 작업 폴더도 push 도 하지 않고 기다림"; else bad "(#977) 잠금 중인데 작업 폴더 · push 가 됨" "$(cat "$W/handoff/lock10.out")"; fi
+    rmdir "$LK977"
+    for i977 in $(seq 1 60); do [ -s "$W/handoff/wt/first-10.txt" ] && break; sleep 1; done
+    [ -d "$W/handoff/wt/10" ] && [ -n "$(git ls-remote --heads origin 'issue/10-*')" ] && [ "$(git -C "$W/handoff/wt/10" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" = origin/issue/10-ten ] && [ ! -d "$LK977" ] && ok "(정상 #977) 잠금이 풀리면 차례로 작업 폴더 · push · 업스트림 · 잠금 해제" || bad "(#977) 잠금이 풀린 뒤 이어서 하지 못함" "$(cat "$W/handoff/lock10.out")"
     mv scripts/issues.sh "$W/handoff/issues.sh.bak"
     check "issues.sh 가 없으면 — (회귀 #208) 겹침만 「확인하지 못함」 · 멈추지 않음" 0 "scripts/issues.sh 가 이 브랜치에 없음" "" -- first open 5 --new
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/handoff/pass"

@@ -9,14 +9,19 @@
 #                                                   --epic 은 그 에픽의 하위를 닫힌 것까지. 결정 · 사유는 날짜순 한 표.
 #   bash scripts/epic.sh new --title "제목" --body-file <파일> [--yes]
 #                                                   틀(.github/ISSUE_TEMPLATE/epic.md)의 절 제목 · 차례가 맞으면 에픽을 만든다(라벨 에픽 · 마일스톤 없음 · 브랜치 없음)
-#   bash scripts/epic.sh link <에픽> <이슈…> [--row <순번>] [--yes]
+#   bash scripts/epic.sh link <에픽> <이슈…> [--row <순번> | --rows <순번,순번…>] [--yes]
 #                                                   이미 있는 이슈를 묶는다 — 하위 본문 맨 위 「에픽: #n」 · 에픽 표의 줄 · 서비스의 하위 이슈 연결.
 #                                                   닫힌 이슈는 「끝난 일」에 바로(「운영 반영」 칸 = 닫힌 날 · 다시 열지 않음). --row 는 이슈 하나일 때 「남은 일」의 그 순번 줄에 붙임(닫힌 이슈면 그 줄을 「끝난 일」로 옮김 · 목록에 아직 없는 새 이슈는 단건 조회로 읽음)
+#                                                   --rows 는 이슈마다 그 줄 순번을 이슈 순서대로 쉼표로 줌(이슈 수와 같아야 함 · 에픽 본문은 한 번만 고침 — start 여러 줄이 씀 · #977)
 #                                                   --add-row "할 일 | 왜" 는 이슈 하나일 때 「남은 일」 끝에 새 줄을 더해 그 이슈를 붙임(start.sh new --from-issue 가 씀)
 #   bash scripts/epic.sh start <에픽> <줄 순번> <영문 요약> --assignee <로그인|none> [--body-file <파일>] [--decided] [--session <ID>]
 #                                                   에픽 「남은 일」의 그 줄로 하위 이슈를 만들고 작업을 시작한다(안에서 start.sh new 를 부름 · 이슈 제목 = 줄의 「할 일」 글 · 줄의 이슈 칸 · 서비스 연결까지).
 #                                                   멈춤(--yes 없음 · 본문 파일이 곧 확인): 본문 파일이 없으면 줄의 두 칸으로 「목적」만 채운 초안을 레포 밖에 만들고 종료 4 ·
 #                                                   그 줄에 걸린 「정해야 할 것」이 있으면 이슈를 만들기 전에 보여 주고 종료 4(정해졌으면 --decided) · 초안을 만든 뒤 줄이 바뀌었으면 종료 1 · 이미 번호가 있는 줄이면 종료 1
+#   bash scripts/epic.sh start <에픽> <순번> <영문 요약> <본문파일> <순번> <영문 요약> <본문파일> […] --assignee <로그인|none> [--decided] [--session <ID>]
+#                                                   여러 줄을 한 번에 시작(#977) — 줄마다 위 검사(이미 이슈 · 정해야 할 것 · 줄 바뀜)를 먼저 하고 통과한 줄만 이슈 만들기(GitHub 호출)를 동시에 · worktree · git 설정 · push 는 차례로.
+#                                                   에픽 본문은 마지막에 한 번만 고침(link --rows). 한 줄이 실패해도 나머지는 진행하고 실패한 줄 · 다시 할 명령을 알린다(종료 1 · 묶기 실패는 종료 2). 본문 파일은 줄마다 필요(초안 멈춤은 한 줄일 때만)
+#   bash scripts/epic.sh verify <에픽>              에픽 라벨 · 본문을 읽을 수 있는지만 본다(읽기만 · start.sh new --epic 이 이슈를 만들기 전에 씀 — 하위 목록은 읽지 않음)
 #   bash scripts/epic.sh add <에픽> --row "할 일 | 왜" --by human [--candidate] [--yes]
 #                                                   「남은 일」 끝에 한 줄 + 「경과」 한 줄(--candidate 면 「후보」에). 사람이 말했을 때만 — --by human 이 없으면 멈춘다
 #   bash scripts/epic.sh done <이슈> [--on <YYYY-MM-DD>] [--yes]
@@ -38,17 +43,18 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
-usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
-case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; list|show|gather|new|link|start|add|done|move|check|close) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
-ARGS=() BYEPIC="" TITLE="" BODYF="" ROW="" BY="" CAND=0 YES=0 TO="" FROM="" ASIS=0 ASSIGNEE="" DECIDED=0 ON="" ADDROW="" SESSION=""
+case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; list|show|gather|new|link|start|add|done|move|check|close|verify) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
+ARGS=() BYEPIC="" TITLE="" BODYF="" ROW="" BY="" CAND=0 YES=0 TO="" FROM="" ASIS=0 ASSIGNEE="" DECIDED=0 ON="" ADDROW="" SESSION="" ROWS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --epic) [ $# -ge 2 ] || die "--epic 뒤에 에픽 번호를 적으세요"; BYEPIC="${2#\#}"; shift 2 ;;
     --title) [ $# -ge 2 ] || die "--title 뒤에 제목을 적으세요"; TITLE="$2"; shift 2 ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODYF="$2"; shift 2 ;;
     --row) [ $# -ge 2 ] || die "--row 뒤에 값을 적으세요"; ROW="$2"; shift 2 ;;
+    --rows) [ $# -ge 2 ] || die "--rows 뒤에 순번(쉼표로 나눔)을 적으세요"; ROWS="$2"; shift 2 ;;
     --by) [ $# -ge 2 ] || die "--by 뒤에 human 을 적으세요"; BY="$2"; shift 2 ;;
     --candidate) CAND=1; shift ;;
     --to) [ $# -ge 2 ] || die "--to 뒤에 에픽 번호를 적으세요"; TO="${2#\#}"; shift 2 ;;
@@ -64,12 +70,18 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("${1#\#}"); shift ;;
   esac
 done
-NUMARGS=("${ARGS[@]:-}"); [ "$CMD" != start ] || NUMARGS=("${ARGS[@]:0:2}")   # start 의 셋째 인자는 영문 요약
+NUMARGS=("${ARGS[@]:-}")
+if [ "$CMD" = start ]; then   # start 의 셋째 인자는 영문 요약 · 여러 줄이면 <순번> <요약> <본문파일> 이 이어짐(#977)
+  NUMARGS=("${ARGS[0]:-}")
+  if [ "${#ARGS[@]}" = 3 ]; then NUMARGS+=("${ARGS[1]}"); else for ((i=1;i<${#ARGS[@]};i+=3)); do NUMARGS+=("${ARGS[i]:-}"); done; fi
+fi
 for a in "${NUMARGS[@]}" ${BYEPIC:+"$BYEPIC"} ${TO:+"$TO"} ${FROM:+"$FROM"}; do [ -z "$a" ] || [[ "$a" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자: $a"; done
 [ -z "$BYEPIC" ] || [ "$CMD" = gather ] || die "--epic 은 gather 에만 씁니다"
 [ -z "$TITLE" ] || [ "$CMD" = new ] || die "--title 은 new 에만 씁니다"
 [ -z "$BODYF" ] || [ "$CMD" = new ] || [ "$CMD" = start ] || die "--body-file 은 new · start 에만 씁니다"
 [ -z "$ASSIGNEE$SESSION" ] && [ "$DECIDED" = 0 ] || [ "$CMD" = start ] || die "--assignee · --decided · --session 은 start 에만 씁니다"
+[ -z "$ROWS" ] || [ "$CMD" = link ] || die "--rows 는 link 에만 씁니다"
+[ -z "$ROWS" ] || { [ -z "$ROW$ADDROW" ] && [[ "$ROWS" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]]; } || die "--rows 는 1 이상의 순번을 쉼표로 적고(예: 1,3) --row · --add-row 와 함께 쓰지 않습니다"
 [ -z "$ON" ] || [ "$CMD" = done ] || die "--on 은 done 에만 씁니다"
 [ -z "$ON" ] || { [[ "$ON" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$ON" >/dev/null 2>&1; } || die "--on 은 YYYY-MM-DD 날짜: $ON"
 [ -z "$ADDROW" ] || [ "$CMD" = link ] || die "--add-row 는 link 에만 씁니다"
@@ -89,13 +101,26 @@ case "$CMD" in
        [ -s "$BODYF" ] || die "본문 파일이 없거나 비어 있습니다: $BODYF" ;;
   link) [ "${#ARGS[@]}" -ge 2 ] || die "link <에픽> <이슈…> [--row <순번>] 형식으로 적으세요"
         [ -z "$ADDROW" ] || { [ "${#ARGS[@]}" = 2 ] && case "$ADDROW" in *"|"*) true ;; *) false ;; esac; } || die "--add-row 는 이슈가 하나일 때 \"할 일 | 왜\" 형식으로 적으세요"
-        [ -z "$ROW" ] || { [[ "$ROW" =~ ^[0-9]+$ ]] && [ "$ROW" -ge 1 ] && [ "${#ARGS[@]}" = 2 ]; } || die "--row 는 1 이상의 순번이고 이슈가 하나일 때만 씁니다" ;;
+        [ -z "$ROW" ] || { [[ "$ROW" =~ ^[0-9]+$ ]] && [ "$ROW" -ge 1 ] && [ "${#ARGS[@]}" = 2 ]; } || die "--row 는 1 이상의 순번이고 이슈가 하나일 때만 씁니다"
+        [ -z "$ROWS" ] || [ "$(printf '%s' "$ROWS" | tr ',' '\n' | grep -c .)" = "$(( ${#ARGS[@]} - 1 ))" ] || die "--rows 의 순번 수가 이슈 수와 다릅니다(이슈 순서대로 하나씩)" ;;
   add) [ "${#ARGS[@]}" = 1 ] && [ -n "$ROW" ] || die "add <에픽> --row \"할 일 | 왜\" --by human 형식으로 적으세요"
        [ "$BY" = human ] || die "add 는 사람이 말했을 때만 합니다 — --by human 이 없으면 멈춥니다(AI 가 필요하다고 본 줄은 --candidate 로 「후보」에 적거나 제안만 한다)"
        case "$ROW" in *"|"*) ;; *) die "--row 는 \"할 일 | 왜\" 처럼 | 로 두 칸을 나눠 적으세요" ;; esac ;;
   done) [ "${#ARGS[@]}" = 1 ] || die "done <이슈> 형식으로 적으세요" ;;
-  start) [ "${#ARGS[@]}" = 3 ] && [[ "${ARGS[1]}" =~ ^[0-9]+$ ]] && [ "${ARGS[1]}" -ge 1 ] || die "start <에픽> <줄 순번> <영문 요약> --assignee <로그인|none> [--body-file <파일>] 형식으로 적으세요"
-         [[ "${ARGS[2]}" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "영문 요약은 소문자 · 숫자 · - 만 (예: title-limit): ${ARGS[2]}"
+  verify) [ "${#ARGS[@]}" = 1 ] || die "verify <에픽> 형식으로 적으세요" ;;
+  start) if [ "${#ARGS[@]}" = 3 ]; then
+           [[ "${ARGS[1]}" =~ ^[0-9]+$ ]] && [ "${ARGS[1]}" -ge 1 ] || die "start <에픽> <줄 순번> <영문 요약> --assignee <로그인|none> [--body-file <파일>] 형식으로 적으세요"
+           [[ "${ARGS[2]}" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "영문 요약은 소문자 · 숫자 · - 만 (예: title-limit): ${ARGS[2]}"
+         else   # 여러 줄(#977) — 에픽 다음에 <순번> <영문 요약> <본문파일> 이 둘 이상
+           { [ "${#ARGS[@]}" -ge 7 ] && [ $(( (${#ARGS[@]} - 1) % 3 )) = 0 ]; } || die "start <에픽> <줄 순번> <영문 요약> --assignee <로그인|none> [--body-file <파일>] 형식으로 적으세요(여러 줄은 <순번> <영문 요약> <본문파일> 을 이어 붙임)"
+           [ -z "$BODYF" ] || die "여러 줄 start 에는 --body-file 을 쓰지 않습니다 — 줄마다 <순번> <영문 요약> <본문파일> 로 적으세요"
+           for ((i=1;i<${#ARGS[@]};i+=3)); do
+             [[ "${ARGS[i]}" =~ ^[0-9]+$ ]] && [ "${ARGS[i]}" -ge 1 ] || die "줄 순번은 1 이상의 숫자: ${ARGS[i]}"
+             [[ "${ARGS[i+1]}" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "영문 요약은 소문자 · 숫자 · - 만 (예: title-limit): ${ARGS[i+1]}"
+             [ -s "${ARGS[i+2]}" ] || die "본문 파일이 없거나 비어 있습니다: ${ARGS[i+2]}"
+           done
+           [ -z "$(for ((i=1;i<${#ARGS[@]};i+=3)); do echo "${ARGS[i]}"; done | sort | uniq -d)" ] || die "같은 줄 순번을 두 번 적었습니다"
+         fi
          [ -n "$ASSIGNEE" ] || die "start 에는 --assignee 가 필요합니다 — 담당자를 사람에게 묻고(지침 3.1), 「미지정」이면 --assignee none"
          [ -z "$SESSION" ] || [[ "$SESSION" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{3,127}$ ]] || die "--session 은 원래 세션 ID(영문 · 숫자 · . _ : - · 4~128자)만: $SESSION"
          [ -z "$BODYF" ] || [ -s "$BODYF" ] || die "본문 파일이 없거나 비어 있습니다: $BODYF" ;;
@@ -131,10 +156,19 @@ issue_row_direct() {   # issue_row_direct <번호>
 }
 # 이슈 본문 → $TMP/body.<n>
 read_body() { [ -f "$TMP/body.$1" ] && return 0; local t; t="$(gh_ api "repos/$REPO/issues/$1" --jq '.body // ""' 2>/dev/null)" || return 1; printf '%s\n' "$t" | tr -d '\r' > "$TMP/body.$1"; }
-# 에픽 본문 읽기 · 에픽 라벨 확인
+# 이슈 한 줄(목록 모양) — 이미 읽었으면 그것 · 없으면 단건 조회 (이슈 전체 목록을 받지 않음 · #977)
+issue_row_of() {   # issue_row_of <번호> → 줄 (없으면 빈 글)
+  local r; r="$(awk -F'\t' -v n="$1" '$1==n' "$TMP/all.tsv" 2>/dev/null | tail -1)"
+  if [ -z "$r" ] && issue_row_direct "$1"; then r="$(awk -F'\t' -v n="$1" '$1==n' "$TMP/all.tsv" | tail -1)"; fi
+  printf '%s' "$r"
+}
+# 에픽 본문 읽기 · 에픽 라벨 확인 — start · link · verify 는 이슈 전체 목록 대신 그 에픽 하나만 읽는다(#977)
 read_epic() {
-  all_issues || conn "이슈 목록을 읽지 못했습니다"
-  local row; row="$(awk -F'\t' -v n="$1" '$1==n' "$TMP/all.tsv")"
+  local row
+  case "$CMD" in
+    start|link|verify) row="$(issue_row_of "$1")" ;;
+    *) all_issues || conn "이슈 목록을 읽지 못했습니다"; row="$(awk -F'\t' -v n="$1" '$1==n' "$TMP/all.tsv")" ;;
+  esac
   [ -n "$row" ] || die "#$1 이슈가 없습니다"
   case ",$(printf '%s' "$row" | cut -f5)," in *,에픽,*) ;; *) die "#$1 은 에픽(라벨 「에픽」)이 아닙니다" ;; esac
   read_body "$1" || conn "#$1 본문을 읽지 못했습니다"
@@ -347,19 +381,29 @@ do_new() {
 
 # ---- link ----
 do_link() {
-  local e="${ARGS[0]}" kids=("${ARGS[@]:1}") k row st cd ti ep lb
+  local e="${ARGS[0]}" kids=("${ARGS[@]:1}") k row st cd ti ep lb ki=0 rowsarr=()
   need_open_epic "$e"
+  [ -z "$ROWS" ] || IFS=',' read -r -a rowsarr <<< "$ROWS"
+  # 이슈가 여럿이면 각 이슈의 줄 · 본문을 동시에 읽어 둔다(#977 · 읽기만 — 글 바꾸기는 아래에서 차례로)
+  if [ "${#kids[@]}" -gt 1 ]; then
+    for k in "${kids[@]}"; do
+      ( t="$(gh_ api "repos/$REPO/issues/$k" --jq "select(.pull_request|not) | $ISSUE_TSV_JQ" 2>/dev/null | tr -d '\r')" && [ -n "$t" ] && printf '%s\n' "$t" > "$TMP/pre.row.$k"; read_body "$k" || true ) 2>/dev/null &
+    done
+    wait
+    for k in "${kids[@]}"; do [ ! -s "$TMP/pre.row.$k" ] || { [ -n "$(awk -F'\t' -v n="$k" '$1==n' "$TMP/all.tsv" 2>/dev/null)" ] || cat "$TMP/pre.row.$k" >> "$TMP/all.tsv"; }; done
+  fi
   local nb="$TMP/nb"; cp "$TMP/body.$e" "$nb"
   local seen=" " notes=() skiplines=() plan=() applied=()
   for k in "${kids[@]}"; do
+    [ -z "$ROWS" ] || ROW="${rowsarr[ki]}"; ki=$((ki+1))
     case "$seen" in *" $k "*) die "#$k 이(가) 두 번 적혔습니다" ;; esac; seen="$seen$k "
     [ "$k" != "$e" ] || die "에픽 #$e 자신을 묶을 수 없습니다"
-    row="$(awk -F'\t' -v n="$k" '$1==n' "$TMP/all.tsv")"
-    if [ -z "$row" ] && issue_row_direct "$k"; then row="$(awk -F'\t' -v n="$k" '$1==n' "$TMP/all.tsv" | tail -1)"; fi
+    row="$(issue_row_of "$k")"
     [ -n "$row" ] || die "#$k 이슈가 없습니다"
     IFS=$'\t' read -r _ st cd ep lb ti <<< "$row"
     case ",$lb," in *,에픽,*) die "#$k 는 에픽입니다 — 에픽을 다른 에픽에 묶을 수 없습니다(층은 하나)" ;; esac
     if [ "$ep" != "-" ] && [ "$ep" != "$e" ]; then die "#$k 는 에픽 #$ep 에 있음 — 다른 에픽으로 옮기는 일은 이 명령이 아닙니다"; fi
+    [ -z "$ROWS" ] || [ "$st" != closed ] || die "--rows 는 열린 이슈에만 씁니다(닫힌 이슈는 한 건씩 --row — 줄을 옮기면 뒤 줄 순번이 밀림)"
     read_body "$k" || conn "#$k 본문을 읽지 못했습니다"
     # 1) 하위 본문 맨 위 「에픽: #e」
     if [ "$ep" = "$e" ]; then plan+=("#$k 본문에 이미 「에픽: #$e」 있음 — 본문은 그대로"); else
@@ -528,13 +572,13 @@ epic_alerts() {   # epic_alerts <본문파일>
   return 0
 }
 
-# ---- start (#726) ----
+# ---- start (#726 · 여러 줄 #977) ----
 # 줄 하나의 모양 지문 — 초안을 만든 뒤 그 줄이 바뀌었는지 보는 데 쓴다
 row_hash() { printf '%s' "$1" | cksum | cut -d' ' -f1; }
-do_start() {
-  local e="${ARGS[0]}" n="${ARGS[1]}" slug="${ARGS[2]}"
-  need_open_epic "$e"
-  local b="$TMP/body.$e" row what why isu h
+# 줄 하나의 검사 — 줄이 있는지 · 이미 이슈가 있는지 · 「할 일」 칸 · 걸린 「정해야 할 것」. 통과하면 $TMP/row.<순번>(할 일 · 왜 · 줄 지문) · row.<순번>.hit 를 남긴다
+# 걸리면 die(종료 1) · 멈춤(종료 4)로 끝낸다 — 여러 줄은 이 함수를 하위 셸에서 불러 줄마다 결과를 따로 본다
+start_row_check() {   # start_row_check <에픽> <줄 순번>
+  local e="$1" n="$2" b="$TMP/body.$1" row what why isu h un hit
   row="$(remain_rows "$b" | sed -n "${n}p")"
   [ -n "$row" ] || die "에픽 #$e 「남은 일」에 ${n}번 줄이 없습니다 — show $e 로 순번을 확인하세요"
   what="$(cell "$row" 1)"; why="$(cell "$row" 2)"; isu="$(cell "$row" 4)"
@@ -542,13 +586,21 @@ do_start() {
   { [ -n "$what" ] && [ "$what" != "—" ] && [ "$what" != "-" ]; } || die "에픽 #$e ${n}번 줄의 「할 일」 칸이 비었습니다 — 이슈 제목으로 쓸 글이 없음"
   h="$(row_hash "$row")"
   # 그 줄에 걸린 「정해야 할 것」 — 줄의 「할 일」 글이 든 것 · 「N번 줄」 · 「줄 N」로 가리킨 것. 이슈를 만들기 전에 보여 주고 멈춘다
-  local un hit
   un="$(undecided "$b")"
   hit="$({ printf '%s\n' "$un" | grep -F -e "$what" || true; printf '%s\n' "$un" | grep -E "(^|[^0-9])${n}번 줄|줄 ${n}([^0-9]|\$)" || true; } | awk 'NF && !s[$0]++')"
   if [ -n "$hit" ] && [ "$DECIDED" = 0 ]; then
     echo "[멈춤] 에픽 #$e ${n}번 줄(「$what」)에 걸린 「정해야 할 것」이 있어 이슈를 만들지 않음:"; printf '%s\n' "$hit" | sed 's/^/  /'
     echo "사람이 정했는지 확인한 뒤(정해졌으면 에픽 본문에서 그 항목을 정리) 같은 명령에 --decided 를 붙여 다시 실행"; exit 4
   fi
+  printf '%s\n%s\n%s\n' "$what" "$why" "$h" > "$TMP/row.$n"; printf '%s' "$hit" > "$TMP/row.$n.hit"
+}
+do_start() {
+  [ "${#ARGS[@]}" = 3 ] || { do_start_many; return; }
+  local e="${ARGS[0]}" n="${ARGS[1]}" slug="${ARGS[2]}"
+  need_open_epic "$e"
+  start_row_check "$e" "$n"
+  local what why h hit
+  what="$(sed -n 1p "$TMP/row.$n")"; why="$(sed -n 2p "$TMP/row.$n")"; h="$(sed -n 3p "$TMP/row.$n")"; hit="$(cat "$TMP/row.$n.hit")"
   local dir="${EPIC_DRAFT_DIR:-${TMPDIR:-/tmp}}" draft
   draft="$dir/epic-start-$e-$n-$h.md"
   if [ -z "$BODYF" ]; then
@@ -565,7 +617,72 @@ do_start() {
   [ "$(row_hash "$(remain_rows "$TMP/body.$e" | sed -n "${n}p")")" = "$h" ] || die "에픽 #$e ${n}번 줄이 방금 바뀌었습니다 — 이슈를 만들지 않음. show $e 로 다시 확인"
   local args=(new "$slug" --title "$what" --body-file "$BODYF" --assignee "$ASSIGNEE" --epic "$e" --epic-row "$n")
   [ -z "$SESSION" ] || args+=(--from "$SESSION")
-  bash "$HERE/start.sh" "${args[@]}"; exit $?
+  EPIC_VERIFIED=1 bash "$HERE/start.sh" "${args[@]}"; exit $?   # 에픽은 위에서 읽어 확인했으므로 start.sh 가 다시 읽지 않음(#977)
+}
+# 여러 줄 한 번에 (#977) — ① 줄마다 검사(실패한 줄은 빼고 계속) ② 준비는 한 번(fetch · prod 맞춤 · 권한 · 겹침 목록) ③ 줄마다 start.sh new 를 동시에(GitHub 호출만 겹침 ·
+# worktree · git 설정 · push 는 start.sh 가 START_BATCH 잠금으로 차례로) ④ 에픽 본문은 성공한 줄을 모아 link --rows 로 한 번만 고침
+do_start_many() {
+  local e="${ARGS[0]}" i k n h what rc out
+  local ns=() slugs=() bodies=() okidx=() fails=() pids=() nums=() rows=()
+  for ((i=1;i<${#ARGS[@]};i+=3)); do ns+=("${ARGS[i]}"); slugs+=("${ARGS[i+1]}"); bodies+=("${ARGS[i+2]}"); done
+  need_open_epic "$e"
+  for k in "${!ns[@]}"; do
+    n="${ns[k]}"
+    ( start_row_check "$e" "$n" ) > "$TMP/chk.$n" 2>&1; rc=$?
+    if [ "$rc" != 0 ]; then fails+=("줄 $n 시작 안 함 (종료 $rc):"$'\n'"$(sed 's/^/    /' "$TMP/chk.$n")"); continue; fi
+    h="$(sed -n 3p "$TMP/row.$n")"
+    if [ -f "${bodies[k]}.row" ] && [ "$(tr -d '\r\n' < "${bodies[k]}.row")" != "$h" ]; then fails+=("줄 $n 시작 안 함 (종료 1): 초안을 만든 뒤 줄이 바뀌었습니다 — 줄을 다시 확인하고 초안부터 다시"); continue; fi
+    okidx+=("$k")
+  done
+  if [ "${#okidx[@]}" -gt 0 ]; then   # 이슈를 만들기 직전 한 번 더 — 에픽 본문을 다시 읽어 줄이 바뀌지 않았는지
+    rm -f "$TMP/body.$e"; read_body "$e" || conn "에픽 #$e 본문을 다시 읽지 못했습니다"
+    local keep=()
+    for k in "${okidx[@]}"; do
+      n="${ns[k]}"; h="$(sed -n 3p "$TMP/row.$n")"
+      if [ "$(row_hash "$(remain_rows "$TMP/body.$e" | sed -n "${n}p")")" = "$h" ]; then keep+=("$k"); else fails+=("줄 $n 시작 안 함 (종료 1): 방금 바뀌었습니다 — show $e 로 다시 확인"); fi
+    done
+    okidx=("${keep[@]+"${keep[@]}"}")
+  fi
+  if [ "${#okidx[@]}" = 0 ]; then
+    echo "[시작한 줄 없음] 모든 줄이 걸렸습니다:"; printf '  %s\n' "${fails[@]}"; exit 1
+  fi
+  # 준비는 한 번 — git fetch · 원래 레포 폴더 prod 맞춤 · 권한 · 겹침 검사가 보는 열린 이슈 목록
+  bash "$HERE/start.sh" prep || conn "시작 준비 실패(start.sh prep) — 이슈를 만들지 않음"
+  local perr; perr="$(gh_need_perm write "이슈 · 브랜치 생성" 2>&1)" || { printf '%s\n' "$perr" >&2; exit 2; }
+  if [ -f "$HERE/issues.sh" ]; then
+    OVERLAP_LIST_ONLY=1 START_OVERLAP=1 NO_FETCH=1 OVERLAP_ISSUES="$TMP/open.tsv" bash "$HERE/issues.sh" overlap 0 >/dev/null 2>&1 || :
+  fi
+  SECONDS=0
+  for k in "${okidx[@]}"; do
+    n="${ns[k]}"; what="$(sed -n 1p "$TMP/row.$n")"
+    EPIC_VERIFIED=1 START_BATCH=1 START_GH_OK=1 NO_FETCH=1 OVERLAP_ISSUES="$TMP/open.tsv" \
+      bash "$HERE/start.sh" new "${slugs[k]}" --title "$what" --body-file "${bodies[k]}" --assignee "$ASSIGNEE" --epic "$e" --epic-row "$n" --no-epic-link ${SESSION:+--from "$SESSION"} > "$TMP/out.$n" 2>&1 &
+    pids+=($!)
+  done
+  local sum=() nnum failed=0 linkfail=0 j=0
+  for k in "${okidx[@]}"; do
+    n="${ns[k]}"; wait "${pids[j]}"; rc=$?; j=$((j+1))
+    echo "===================== 에픽 #$e ${n}번 줄 ${slugs[k]} ====================="
+    cat "$TMP/out.$n"; echo
+    nnum="$(sed -n 's/^이슈 #\([0-9][0-9]*\) 생성.*/\1/p' "$TMP/out.$n" | head -1)"
+    if [ -n "$nnum" ]; then nums+=("$nnum"); rows+=("$n"); fi
+    if [ "$rc" = 0 ]; then sum+=("줄 $n 성공 — 이슈 #$nnum")
+    elif [ -n "$nnum" ]; then failed=1; sum+=("줄 $n 실패 (종료 코드 $rc) — 이슈 #$nnum 는 만들어졌음(에픽 줄은 아래에서 묶음) · 위 출력 참고 · 이어서: bash scripts/start.sh open $nnum --new")
+    else failed=1; sum+=("줄 $n 실패 (종료 코드 $rc) — 이슈가 만들어지지 않음 · 위 출력 참고"); fi
+  done
+  local took="$SECONDS"
+  if [ "${#nums[@]}" -gt 0 ]; then   # 에픽 본문은 한 번만 — 성공한 줄을 모아서
+    local rowcsv; rowcsv="$(IFS=,; printf '%s' "${rows[*]}")"
+    echo "===================== 에픽 #$e 묶기 (${#nums[@]}건 · 에픽 본문 한 번) ====================="
+    if ( ARGS=("$e" "${nums[@]}"); ROWS="$rowcsv"; ROW=""; ADDROW=""; YES=1; rm -f "$TMP/body.$e"; do_link ); then :
+    else linkfail=1; echo "주의: 에픽 #$e 에 묶지 못함 — 이슈 · 브랜치는 그대로 두었습니다. 다시 할 명령(이미 된 것은 그대로):" >&2
+      echo "  bash scripts/epic.sh link $e ${nums[*]} --rows $rowcsv --yes" >&2; fi
+  fi
+  echo "===================== 결과 (${#okidx[@]}줄 동시 · 이슈 만들기 ${took}초) ====================="
+  printf '%s\n' "${sum[@]}"
+  [ "${#fails[@]}" = 0 ] || { echo "시작하지 않은 줄:"; printf '  %s\n' "${fails[@]}"; failed=1; }
+  [ "$linkfail" = 0 ] || exit 2
+  exit "$failed"
 }
 
 # 「끝난 일」에 이미 있는지 — 표가 있으면 이슈 칸으로만 본다(다른 칸 · 절 글의 #번호는 세지 않음) · 표가 없거나 이슈 칸이 없으면 절 글에서 찾는 옛 방식 (#913)
@@ -794,4 +911,4 @@ do_close() {
   echo "에픽 #$e 를 닫았습니다"
 }
 
-case "$CMD" in list) do_list ;; show) do_show ;; gather) do_gather ;; new) do_new ;; link) do_link ;; start) do_start ;; add) do_add ;; done) do_done ;; move) do_move ;; check) do_check ;; close) do_close ;; esac
+case "$CMD" in verify) read_epic "${ARGS[0]}" ;; list) do_list ;; show) do_show ;; gather) do_gather ;; new) do_new ;; link) do_link ;; start) do_start ;; add) do_add ;; done) do_done ;; move) do_move ;; check) do_check ;; close) do_close ;; esac
