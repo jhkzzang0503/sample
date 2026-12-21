@@ -39,6 +39,43 @@ t_conflict() {
     [ -n "$(git ls-remote --heads origin conflict/2-dev)" ] && ok "임시 브랜치가 push 됨" || bad "push 안 됨"
     [ "$(git log --merges --format=%s origin/conflict/2-dev -1 2>/dev/null | grep -c .)" = 1 ] && ok "머지 커밋이 하나" || bad "머지 커밋 이상"
     grep -qx "line=resolved" <<< "$(git show origin/conflict/2-dev:docs/c.md)" && ok "해결 내용이 머지 커밋에 있음" || bad "해결 내용 없음"
+    # #945 — --finish 가 push 까지 끝낸 뒤 폴더 정리에서 멈췄다 다시 실행: 이미 끝난 것을 알아보고 남은 정리만 한다
+    check "(#945) 끝난 뒤 --finish 다시 — 이미 끝남 · 다음 pr.sh --temp 안내 · 충돌 있던 파일 · PR 본문에 적을 것 (종료 0)" 0 "PR 본문에 적을 것" "충돌 표시" -- $CM 2 dev --finish --no-pr
+    grep -qF "pr.sh issue/2-a 2 dev --temp conflict/2-dev --merge" <<< "$OUT" && ok "(#945) 다음 명령 안내" || bad "(#945) 다음 명령 없음" "$OUT"
+    grep -qF "  - docs/c.md" <<< "$OUT" && grep -qF "이미 끝남" <<< "$OUT" && ok "(#945) 충돌이 있던 파일 목록" || bad "(#945) 충돌 파일 목록 없음" "$OUT"
+    # 빈 폴더 + worktree 기록이 남은 실제 상태 — 만든 뒤 안의 내용 · .git 만 지운다 (prune 경로 증명)
+    git worktree add -q "$CONFLICT_DIR/2-dev" conflict/2-dev && find "$CONFLICT_DIR/2-dev" -mindepth 1 -delete
+    git worktree list --porcelain | grep -qE '^worktree .*/cw/2-dev$' && ok "(#945) 시험 준비 — 빈 폴더 + worktree 기록 남음" || bad "(#945) 시험 준비 실패 (기록)"
+    # rmdir 실패(그 폴더를 셸이 쓰는 중)를 흉내 — 이미 끝남으로 가지 않고 멈춤
+    rmdir() { return 1; }; export -f rmdir
+    check "(#945) 빈 폴더를 못 지우면 — 「못 지움」 안내로 멈춤 (종료 1) · 브랜치 가 아님 문구 아님" 1 "빈 폴더를 지우지 못했습니다" "가 아닙니다" -- $CM 2 dev --finish --no-pr
+    unset -f rmdir
+    check "(#945) 빈 해결 폴더 + worktree 기록이 남은 채 다시 — 빈 폴더만 치우고 이미 끝남" 0 "이미 끝남" "" -- $CM 2 dev --finish --no-pr
+    [ ! -e "$CONFLICT_DIR/2-dev" ] && ok "(#945) 빈 폴더가 지워짐" || bad "(#945) 빈 폴더가 남음"
+    git worktree list --porcelain | grep -qE '^worktree .*/cw/2-dev$' && bad "(#945) worktree 기록이 남음" || ok "(#945) worktree 기록도 정리됨"
+    mkdir -p "$CONFLICT_DIR/2-dev"; echo keep > "$CONFLICT_DIR/2-dev/x.txt"
+    check "(#945) 해결 폴더에 파일이 있으면 이미 끝남으로 보지 않음 — 멈춤 (종료 1)" 1 "가 아닙니다" "이미 끝남" -- $CM 2 dev --finish --no-pr
+    [ -f "$CONFLICT_DIR/2-dev/x.txt" ] && ok "(#945) 파일이 있는 폴더는 지우지 않음" || bad "(#945) 폴더를 지움"
+    rm -rf "$CONFLICT_DIR/2-dev"
+    git branch conflict/2-qa issue/2-a
+    check "(#945) push 안 된 임시 브랜치 — 이미 끝남 아님 · 멈춤 (종료 1)" 1 "작업 폴더가 없습니다" "이미 끝남" -- $CM 2 qa --finish --no-pr
+    git branch -q -D conflict/2-qa
+    # 머지 커밋 없이 push 만 한 임시 브랜치 → 이미 끝남 아님
+    git branch conflict/2-qa issue/2-a && git push -q origin conflict/2-qa 2>/dev/null
+    [ -n "$(git ls-remote --heads origin conflict/2-qa)" ] && ok "(#945) 시험 준비 — 머지 커밋 없는 임시 브랜치가 push 됨" || bad "(#945) 시험 준비 실패 (push)"
+    check "(#945) 머지 커밋 없이 push 만 한 임시 브랜치 — 이미 끝남 아님 · 멈춤 (종료 1)" 1 "작업 폴더가 없습니다" "이미 끝남" -- $CM 2 qa --finish --no-pr
+    git push -q origin --delete conflict/2-qa 2>/dev/null; git branch -q -D conflict/2-qa
+    # 충돌 표시가 든 머지 커밋을 push 한 임시 브랜치 → 이미 끝남 아님
+    git checkout -q -b conflict/2-qa issue/2-a && git -c rerere.enabled=false merge -q --no-edit origin/qa >/dev/null 2>&1; git add -A && git commit -qm "표시 든 머지" && git push -q origin conflict/2-qa 2>/dev/null; git checkout -q issue/2-a
+    [ -n "$(git ls-remote --heads origin conflict/2-qa)" ] && grep -q '^<<<<<<< ' <<< "$(git show conflict/2-qa:docs/c.md)" && [ -n "$(git rev-list --merges issue/2-a..conflict/2-qa)" ] && ok "(#945) 시험 준비 — 표시가 든 머지 커밋이 push 됨" || bad "(#945) 시험 준비 실패 (표시 커밋)"
+    check "(#945) 충돌 표시가 든 머지 커밋을 push 한 임시 브랜치 — 이미 끝남 아님 · 멈춤 (종료 1)" 1 "작업 폴더가 없습니다" "이미 끝남" -- $CM 2 qa --finish --no-pr
+    git push -q origin --delete conflict/2-qa 2>/dev/null; git branch -q -D conflict/2-qa
+    # 충돌 없이 origin/qa 를 머지한 커밋이 있지만 push 하지 않은 임시 브랜치 → 이미 끝남 아님
+    git checkout -q -b issue/18-n prod && echo n18 > docs/n18.md && git add docs/n18.md && git commit -qm "#18 n18" && git push -q origin issue/18-n 2>/dev/null
+    git checkout -q -b conflict/18-qa issue/18-n && git merge -q --no-edit origin/qa >/dev/null 2>&1; git checkout -q issue/2-a
+    [ -n "$(git rev-list --merges issue/18-n..conflict/18-qa)" ] && [ -z "$(git ls-remote --heads origin conflict/18-qa)" ] && ok "(#945) 시험 준비 — 충돌 없는 머지 커밋 · push 안 됨" || bad "(#945) 시험 준비 실패 (push 안 된 머지 커밋)"
+    check "(#945) 충돌 없는 머지 커밋이 있어도 push 하지 않았으면 — 이미 끝남 아님 · 멈춤 (종료 1)" 1 "작업 폴더가 없습니다" "이미 끝남" -- $CM 18 qa --finish --no-pr
+    git branch -q -D conflict/18-qa
     # (위 --finish 통과 = 충돌하지 않은 docs/s.md 의 밑줄 제목 ======= 은 정상)
     git checkout -q -b issue/7-h prod && echo "line=mine7" > docs/c.md && git commit -qam "#7 mine" && git push -q origin issue/7-h 2>/dev/null
     $CM 7 dev >/dev/null 2>&1
