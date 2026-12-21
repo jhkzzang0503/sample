@@ -10,6 +10,7 @@
 bash scripts/start.sh 3 title-limit --from <원래 세션 ID>                       # 있는 이슈 #3 · 첫 지시 출력
 bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file <파일> --assignee <로그인|none> --epic <번호|none>   # 이슈를 만들고 시작 (에픽의 줄에서는 epic.sh start)
 bash scripts/start.sh 3 title-limit 4 list-sort --from <원래 세션 ID>          # 있는 이슈 여러 건 동시에 (하나가 실패해도 나머지 진행)
+bash scripts/epic.sh start <에픽> 2 title-limit <본문1> 3 list-sort <본문2> --assignee <로그인|none>   # 에픽 줄 여러 개를 한 번에 시작 (줄 순번 · 영문 요약 · 본문 파일을 이어 붙임 · 이슈 만들기는 동시에 · 에픽 본문은 한 번 · 하나가 실패해도 나머지 진행)
 bash scripts/start.sh open 3                                                   # #3 이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
 ```
 
