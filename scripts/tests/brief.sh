@@ -178,7 +178,7 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
   "api repos/"*"/pulls/43/reviews") exit 0 ;;
-  "api repos/"*"/issues/41") [ "${STUB_ASSIGNEE_FAIL:-0}" != 1 ] || exit 1; echo "${STUB_ASSIGNEE-reviewer}" ;;   # (#816) 이슈 담당자
+  "api repos/"*"/issues/4"[12]) [ "${STUB_ASSIGNEE_FAIL:-0}" != 1 ] || exit 1; echo "${STUB_ASSIGNEE-reviewer}" ;;   # (#816) 이슈 담당자
   "api repos/"*) echo maintain ;;
   "pr view")
     case "$*" in
@@ -227,6 +227,19 @@ EOF
     check "(#816 · #913) 담당자가 없어도 이 PC 에 작업지시서가 있으면 지금 문구 그대로(담당 개발자 쪽 없음)" 0 "이슈 세션 마무리 지시: bash scripts/start.sh next 41 close → 보고를 받고 완료 조건 체크 → 완료 처리" "담당 개발자 쪽" -- env STUB_ASSIGNEE= bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     rm -f "$W/pm/ax-wt/handoff-41.md"
     check "(#816) 이슈를 읽지 못하면 지금 문구 그대로" 0 "이슈 세션 마무리 지시: bash scripts/start.sh next 41 close → 보고를 받고 완료 조건 체크 → 완료 처리" "담당 개발자 쪽" -- env STUB_ASSIGNEE_FAIL=1 bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    # (#976) 앱 파일 이슈(backend) — 「다음:」 줄: qa 머지 = QAS 릴리스 · prod PR 지시 / prod 머지 = PROD 릴리스 · 마무리 · 완료 처리 없음(AI 도구 변경 문구가 아님)
+    local asha
+    branch "$work" issue/42-app prod backend/src/main/java/A.java "#42 앱 변경" || exit 1
+    asha="$(git rev-parse origin/issue/42-app)"
+    git tag QAS-20261201-02 "$asha" && git push -q origin QAS-20261201-02 2>/dev/null || exit 1
+    git checkout -q prod
+    echo x > "$W/pm/ax-wt/handoff-42.md"   # 이 PC 에 작업지시서가 있으면 담당 개발자 쪽 문구가 아님
+    : > "$STUB_LOG"
+    check "(#976) 앱 이슈 qa 머지 — 다음: QAS 릴리스 안내 · prod PR 지시 (AI 도구 변경 · 되돌림 · 담당 개발자 쪽 문구 아님)" 0 "다음: QAS 릴리스는 「검수 릴리스 만들어줘」 요청 시 (release.sh QAS) · QAS 에 들어간 뒤 이슈 세션에 prod PR 지시: bash scripts/start.sh next 42 prod-pr" "AI 도구 변경" -- env STUB_HEAD="$asha" STUB_BASE=qa STUB_HR=issue/42-app bash scripts/review.sh approve qa pr:43 --head "$asha" --merge
+    grep -qF "담당 개발자 쪽" <<< "$OUT" || grep -qF "되돌림" <<< "$OUT" && bad "(#976) 앱 이슈 qa 머지 — 다른 역할 · 되돌림 문구가 섞임" "$OUT" || ok "(#976) 앱 이슈 qa 머지 — 다른 역할 · 되돌림 문구 없음"
+    check "(#976) 앱 이슈 prod 머지 — 다음: PROD 릴리스 안내 · 마무리 지시 · 완료 조건 체크 · 이슈 세션 닫기 (AI 도구 변경 문구 아님)" 0 "다음: PROD 릴리스는 「운영 릴리스 만들어줘」 요청 시 (release.sh PROD 42) · 이슈 세션 마무리 지시: bash scripts/start.sh next 42 close → 보고를 받고 완료 조건 체크 → 이슈 세션 닫기 (작업 폴더 · 브랜치는 배포 완료 처리 때 정리 · 지침 3.14-9)" "AI 도구 변경" -- env STUB_HEAD="$asha" STUB_BASE=prod STUB_HR=issue/42-app bash scripts/review.sh approve prod pr:43 --head "$asha" --merge
+    grep -qF "tool-done" <<< "$OUT" || grep -qF "담당 개발자 쪽" <<< "$OUT" && bad "(#976) 앱 이슈 prod 머지 — tool-done · 담당 개발자 쪽이 섞임" "$OUT" || ok "(#976) 앱 이슈 prod 머지 — tool-done · 담당 개발자 쪽 없음"
+    rm -f "$W/pm/ax-wt/handoff-42.md"
     : > "$STUB_LOG"
     # conflict/ 는 #100 그대로 — 체크아웃돼 있으면 멈춤 · 없으면 브랜치 삭제 켬
     git worktree add -q -b conflict/41-qa "$W/pm/ax-wt/c41" prod || exit 1
