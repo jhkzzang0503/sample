@@ -339,6 +339,7 @@ STUBEOF
     check "예외 — 충돌하는 prod PR: ⚠ prod 충돌 · 승인 권장 아님" 0 "⚠ prod 충돌" "승인 권장" -- bash scripts/review.sh brief prod pr:50 --dialog questions
     grep -qF "3.15-5" <<< "$OUT" && grep -qF "🔴 보류" <<< "$OUT" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
     check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog questions
+    check "qa PR — 충돌 예고만(🟡) · 보류 아님" 0 "⚠ prod 충돌 예상" "🔴" -- bash scripts/review.sh brief qa pr:53 --dialog questions
     check "(#435) 되돌린 qa PR 카드 — 「되돌림 — 승인해도 prod 로 안 감」" 0 "되돌림 — 승인해도 prod 로 안 감" "" -- bash scripts/review.sh brief qa pr:58
     check "(#436) qa 임시 PR 끼리 같은 파일 — 순서 충돌 · --remake 안내" 0 "PR #54 이 먼저 머지되면 충돌" "" -- bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions
     check "(#436) 혼입 검사 「새 내용 N(🟡 확인)」 → 카드 ⚠ 혼입 · 🟡 확인 후" 0 "⚠ 혼입" "✅ 혼입" -- bash scripts/review.sh brief qa pr:57
@@ -513,7 +514,6 @@ STUBEOF
     check "카드 — 일반 이슈는 qa 카드 · prod 카드 따로(지금과 같음)" 0 "승인 대상 prod · PR #44 · HEAD $sa" "qa+prod" -- bash scripts/review.sh brief --dialog questions
     { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; echo "decided=없음"; } > "$STUB_PRS"
     check "카드 — (#559) 적은 칸은 내용(「없음」 포함) · 안 적은 칸은 ⚠ 비어 있음" 0 "| ↳ 지움 · 합침 | ⚠ 비어 있음 |" "| ↳ 정한 것 | ⚠" -- bash scripts/review.sh brief qa
-    out1="$(bash scripts/review.sh brief qa --dialog questions 2>/dev/null)"
     { pr_kv qa 43 issue/62-app "$sa" "" backend/src/main/java/A.java; echo "decided=없음"; echo "removed=docs/** 와 scripts/*.sh 줄"; } > "$STUB_PRS"
     out2="$(bash scripts/review.sh brief qa --dialog questions 2>/dev/null)"
     grep -qF "지움·합침 docs/** 와 scripts/*.sh 줄" <<< "$out2" && ok "(#790) 지움 · 합침 칸의 docs/** 가 파일 목록으로 풀리지 않고 받은 글 그대로 나옴" || bad "(#790) 지움 · 합침 칸이 풀림" "$out2"
@@ -580,7 +580,6 @@ STUBEOF
     check "카드 — (#496) qa 에 들어간 도구 변경 prod PR 은 QAS 확인 생략" 0 "QAS 포함 확인 생략" "에 없음 — 검수 먼저" -- bash scripts/review.sh brief
     ss="$(git rev-parse origin/issue/61-scr)"
     pr_kv prod 44 issue/61-scr "$ss" "" scripts/x.sh > "$STUB_PRS"
-    git checkout -q -B tmp-scr origin/qa && git merge -q --no-ff -m "#61 qa" "$ss" && git push -q origin tmp-scr:qa 2>/dev/null; git checkout -q qa
     cp "$W/tc/gh-approve" "$stub/gh"
     mkdir -p "$stub/t"; cp "$stub/gh" "$stub/t/gh.real"
     cat > "$stub/t/gh" <<'STUBEOF'
@@ -717,7 +716,6 @@ t_toollazy() {
       && ok "로그 — (#472) 실패한 묶음만 남기고 경로를 출력 · 임시 폴더가 지워져도 남음" || bad "실패 로그 이상" "$OUT"
     for n in 1 2 3; do : > "$work/.git/tool-tests-logs/2000010$n-000000-branch-x-judge.log"; done
     TOOL_TESTS_LOG_KEEP=3 bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles wiki >/dev/null 2>&1
-    TOOL_TESTS_LOG_KEEP=3 bash scripts/tool-tests.sh issue/81-base --base origin/issue/81-base --bundles judge >/dev/null 2>&1
     : > "$STUB_RUNS"
     check "직전 새 실패 — (#406) 또 새 실패면 멈춤 · 줄 없음" 1 "또 새 실패: judge" "스크립트 시험: " -- bash scripts/tool-tests.sh issue/82-new --base origin/issue/81-base --bundles "judge wiki"
     [ "$(sort "$STUB_RUNS" | tr '\n' ',')" = "base judge,branch judge," ] && ok "직전 새 실패 — 나머지 묶음(wiki)은 돌지 않음" || bad "돌린 것이 다름" "$(cat "$STUB_RUNS")"
@@ -811,6 +809,7 @@ STUBEOF
     check "DB — (정상) 엔티티(@Entity) 파일이 바뀐 PR 에 🟡 DB 변경 줄 · 설정 없음 알림은 없음" 0 "⚠ DB 변경: backend/src/main/java/E.java" "판정 안 함" -- env STUB_ONLY=81 bash scripts/review.sh brief qa
     grep -qF '🟡 확인 후' <<< "$OUT" && ok "DB — 의견이 🟡 확인 후" || bad "DB — 의견이 🟡 이 아님" "$OUT"
     printf '경로 \\.foo$\n' >> scripts/db-patterns.conf && git commit -qam "패턴 .foo" && git push -q origin prod 2>/dev/null || exit 1
+    check "DB — (정상) 패턴 파일만 바꾸면(스크립트 그대로) 다른 경로도 판정" 0 "⚠ DB 변경: docs/data.foo" "" -- env STUB_ONLY=83 bash scripts/review.sh brief qa
     check "선행 — (정상) 본문 「선행: #7」 인데 qa 에 #7 이 없으면 경고" 0 "⚠ 선행 #7 이 qa 에 아직 없음" "" -- env STUB_ONLY=82 bash scripts/review.sh brief qa
     git checkout -q qa && git commit -q --allow-empty -m "#7 선행 변경" && git push -q origin qa 2>/dev/null || exit 1
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
@@ -1012,6 +1011,7 @@ STUBEOF
     pr_kv2 issue/80-ok "$sa" "$ln" > "$STUB_PRS"
     check "카드 — (정상 · H1) 지침을 안 건드린 옛 브랜치는 prod 의 새 규칙이 없어도 걸리지 않음 · 본문 줄 규칙 수가 달라도 됨" 0 "🟢 승인 권장" "핵심 규칙" -- bash scripts/review.sh brief qa
     pr_kv2 issue/80-ok "$sa" "" > "$STUB_PRS"
+    check "카드 — (M5) 본문에 핵심 규칙 줄이 없어도 다시 센 값이 맞으면 🔴 아님 (qa 만 올린 PR)" 0 "🟢 승인 권장" "「핵심 규칙:」 줄이 없음" -- bash scripts/review.sh brief qa
     pr_kv2 issue/80-ok "$sa" "핵심 규칙: 2개 중 없음 0 · 읽는 파일 밖 0 · 목록 변경 0" > "$STUB_PRS"
     # 건드린 PR 만 · 먼저 멈춤 (#696) — 지침 · 목록을 안 건드린 PR 은 core 를 부르지 않고(본문 줄이 틀려도 안 걸림) · 앱 + 지침이 섞이면 돈다 · pr.sh 는 규칙을 지운 브랜치에서 PR 을 만들지 않는다
     bl="핵심 규칙: 2개 중 없음 5 · 읽는 파일 밖 5 · 목록 변경 0"
@@ -1116,9 +1116,6 @@ STUBEOF
     pr_kv3 issue/93-doc "$s3" > "$STUB_PRS"
     # pr.sh — 본문에 쓸 줄이 안내로 나오고 막지 않는다
     # 카드는 scripts/tests 를 안 건드린 PR 에서 test-change.sh 를 부르지 않는다
-    printf '#!/usr/bin/env bash\necho called >> "%s"\n' "$W/tcg/called" > scripts/test-change.sh
-    pr_kv3 issue/93-doc "$s3" > "$STUB_PRS"; bash scripts/review.sh brief qa >/dev/null 2>&1
-    pr_kv3 issue/90-del "$s0" > "$STUB_PRS"; bash scripts/review.sh brief qa >/dev/null 2>&1
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tcg/pass"
   ) || { bad "기존 시험 카드 · pr.sh 시험"; return; }
   PASS="$(cat "$W/tcg/pass")"
@@ -1156,13 +1153,13 @@ STUBEOF
     : > "$STUB_RUNS"
     check "dev 판 시험 — (정상) 같은 도구 상태면 재사용 · 돌리지 않음" 0 "(재사용) dev 판 · judge" "스크립트 시험을 돌립니다" -- $TT
     [ ! -s "$STUB_RUNS" ] && ok "dev 판 시험 — 재사용하면 실행기를 부르지 않음" || bad "재사용인데 실행기가 돌았음" "$(cat "$STUB_RUNS")"
-    git checkout -q devwork && echo '// 앱 또 변경' >> backend/src/main/java/A.java && git commit -qam "#97 앱 또 변경" && git push -q origin devwork:dev && git fetch -q origin && git checkout -q prod || exit 1
     # dev 에서만 실패 → 새 실패 · 종료 0 (막지 않음)
     git checkout -q devwork && sed -i 's/^echo "결과: 끝"$/echo "  ❌ 앞 이슈가 깬 사례"\necho "결과: 끝"/' scripts/test-scripts.sh && git commit -qam "#98 앞 이슈 변경" && git push -q origin devwork:dev && git fetch -q origin && git checkout -q prod || exit 1
     check "dev 판 시험 — (예외) dev 판에서만 실패하면 새 실패 1 · 그래도 종료 0(막지 않음)" 0 "묶음 1 · 통과 1 · 새 실패 1" "" -- $TT
   ) || { bad "dev 판 시험 시험 준비 · 실행"; return; }
   # pr.sh — 본문 줄 · 카드
   ( cd "$work" || exit 1
+    check "pr.sh — (정상) dev 판 시험 줄이 prod PR 본문에 들어감(--dry-run · 줄을 넘겨 받음)" 0 "- dev 판 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" "" -- env DEVVER_LINE="dev 판 시험(dev abc123456): 묶음 1 · 통과 3 · 새 실패 0" TOOL_TEST_LINES="스크립트 시험: judge 통과 3 · 실패 0 · 새 실패 0 (기준 prod abcdef1)" bash scripts/pr.sh issue/95-itg 95 prod --dry-run
     # 실제 devver_line 경로 (DEVVER_LINE 을 넣지 않음 · 가짜 gh · dev 머지 끝 블록 → tool-tests.sh --dev-version 을 실제로 부름)
     mkdir -p "$W/itg/stub2"; cat > "$W/itg/stub2/gh" <<'GHEOF'
 #!/usr/bin/env bash
@@ -1177,7 +1174,6 @@ case "$1 $2" in
 esac
 GHEOF
     chmod +x "$W/itg/stub2/gh"
-    git checkout -q -b issue/96-itg2 prod && echo '# 96' >> scripts/y.sh && git add -A && git commit -qm "#96 스크립트" && git push -q origin issue/96-itg2 2>/dev/null && git checkout -q prod && git fetch -q origin || exit 1
     PRI=(env "PATH=$W/itg/stub2:$PATH" NO_FETCH=1 PR_JUDGE_TRIES=2 PR_JUDGE_SLEEP=0 TOOL_TESTS_NO_CACHE=1)
     check "pr.sh dev 머지 끝 — (정상) 실제 경로로 dev 판 시험을 돌려 줄을 보고 틀에 냄 · 새 실패도 종료 0" 0 "- [dev] dev 판 시험(dev " "" -- "${PRI[@]}" bash scripts/pr.sh issue/95-itg 95 dev --merge
     grep -qE -- '- \[dev\] dev 판 시험\(dev [0-9a-f]{9}\): 묶음 1 · 통과 1 · 새 실패 1$' <<< "$OUT" && ok "pr.sh dev 머지 끝 — dev 판에서만 실패한 사례가 새 실패 1 로 나옴" || bad "dev 머지 끝 dev 판 시험 줄 이상" "$OUT"
@@ -1215,6 +1211,7 @@ STUBEOF
     check "카드 — (예외) dev 판 시험 새 실패는 🟡 확인 후 · 막지 않음" 0 "🟡 dev 판 시험(dev abc123456): 묶음 2 · 통과 5 · 새 실패 1" "" -- bash scripts/review.sh brief qa
     grep -qF "🟡 확인 후" <<< "$OUT" && ! grep -qF "🔴 보류" <<< "$OUT" && ok "카드 — dev 판 시험 새 실패 → 🟡 확인 후 · 🔴 아님" || bad "dev 판 시험 새 실패 카드의 의견이 이상함" "$OUT"
     pr_kv4 "dev 판 시험 확인 못 함 (이슈 브랜치가 아직 origin/dev 에 없음)" > "$STUB_PRS"
+    check "카드 — (예외) dev 판 시험 확인 못 함도 🟡 · 막지 않음" 0 "🟡 dev 판 시험 확인 못 함" "🔴 보류" -- bash scripts/review.sh brief qa
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/itg/pass"
   ) || { bad "dev 판 시험 pr.sh 시험"; return; }
   PASS="$(cat "$W/itg/pass")"
