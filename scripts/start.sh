@@ -365,8 +365,8 @@ guide_base() {
 # 첫 지시 본문 — 실행 인자로 넘길 첫 지시와 메시지용 재전송 지시문이 같은 내용을 쓴다(#254).
 # first_body <폴더> <이슈 번호> <할 일>
 first_body() {
-  local dirw inst; dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"
-  echo "[첫 단계 — 작업 폴더로 이동 (지침 3.16-2)] 이 세션은 원래 레포 폴더 $inst 에서 열렸다. 먼저 세션 폴더 이동 기능으로 세션 폴더를 작업 폴더 $dirw 로 옮기고, 원래 세션에 「#$2 첫 지시 받음 · 이동 요청함」(병렬 여부 한 줄 · 거절되면 오류 원문)만 세션 간 메시지로 보낸 뒤 이 턴을 끝낸다. 이 턴에는 경로 없는 명령을 쓰지 않고 절대 경로 · git -C 만 쓴다. 원래 세션의 「계속」을 받으면 먼저 경로 없이 pwd · git status -sb 로 작업 폴더 · 이슈 브랜치를 확인한 뒤 시작한다. pwd 가 작업 폴더가 아니면 일을 시작하지 않고 원래 세션에 「#$2 이동 대기 — 계속 다시」를 보낸 뒤 이 턴을 끝낸다(이동은 턴이 끝날 때 적용 · 이동이 거절된 경우는 제외 — 그때는 오류 원문을 보고하고 절대 경로 · git -C 로만 작업)."
+  local dirw inst dirs; dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"; dirs="\"${dirw//\\//}\""   # 셸용: 슬래시 + 따옴표 — Git Bash 가 따옴표 없는 역슬래시를 지운다 (#943)
+  echo "[첫 단계 — 작업 폴더로 이동 (지침 3.16-2)] 이 세션은 원래 레포 폴더 $inst 에서 열렸다. 먼저 세션 폴더 이동 기능으로 세션 폴더를 작업 폴더 $dirw 로 옮기고, 원래 세션에 「#$2 첫 지시 받음 · 이동 요청함」(병렬 여부 한 줄 · 거절되면 오류 원문)만 세션 간 메시지로 보낸 뒤 이 턴을 끝낸다. 이 턴에는 경로 없는 명령을 쓰지 않고 절대 경로 · git -C 만 쓴다. 원래 세션의 「계속」을 받으면 먼저 경로 없이 pwd · git status -sb 로 작업 폴더 · 이슈 브랜치를 확인한 뒤 시작한다. pwd 가 작업 폴더가 아니면 먼저 셸에서 cd $dirs 를 한 뒤 **다음 명령에서** pwd · git status -sb 로 다시 확인한다(같은 명령 안에서는 cd 가 보이지 않는다). 그래도 작업 폴더가 아니면 일을 시작하지 않고 원래 세션에 「#$2 이동 대기 — 계속 다시」를 보낸 뒤 이 턴을 끝낸다(이동은 턴이 끝날 때 적용 · 이동이 거절된 경우는 제외 — 그때는 오류 원문을 보고하고 절대 경로 · git -C 로만 작업)."
   echo "[기억] AI 도구의 기억(메모)은 읽지 않는다 — 이 지시와 읽을 파일만 따른다 (지침 3.16-2)."
   echo "작업 폴더: $dirw (이슈 #$2)"
   echo "먼저 원래 레포 폴더 $inst 의 AGENTS.md 를 읽고 따를 것."
@@ -551,7 +551,8 @@ $CLOSE3" ;;
   # 「원래 세션 확인」 첫 줄 (#382 · 지침 3.16-4) — 손으로 쓰지 않고 여기서만 만든다
   CONFIRM=""
   if [ -n "$NOTE" ]; then
-    CTAG="$(date +%F)"; [ "$BY" != human ] || CTAG="$CTAG · 사람 확인 · 질문 창"
+    type kst_date >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1   # 한국 날짜 (#943)
+    CTAG="$(if type kst_date >/dev/null 2>&1; then kst_date +%F; else date +%F; fi)"; [ "$BY" != human ] || CTAG="$CTAG · 사람 확인 · 질문 창"
     CONFIRM="원래 세션 확인($CTAG): $NOTE"
     S4="$CONFIRM"$'\n'"$S4"
   fi
@@ -572,7 +573,7 @@ $CLOSE3" ;;
     fi
   fi
   if [ -n "$NOTE" ]; then
-    if gh_ready && gh_ issue comment "$N" --body "원래 세션 결정 ($(date +%F) · $STEP): ${LONGNOTE:+$'\n\n'}${LONGNOTE:-$NOTE}" >/dev/null 2>&1; then [ "$MSGONLY" = 1 ] || echo "이슈 #$N 댓글 남김 (원래 세션 결정 · $STEP)"
+    if gh_ready && gh_ issue comment "$N" --body "원래 세션 결정 ($(kst_date +%F) · $STEP): ${LONGNOTE:+$'\n\n'}${LONGNOTE:-$NOTE}" >/dev/null 2>&1; then [ "$MSGONLY" = 1 ] || echo "이슈 #$N 댓글 남김 (원래 세션 결정 · $STEP)"
     else echo "주의: 이슈 #$N 댓글을 남기지 못했습니다 — 4장 갱신 · 메시지는 그대로 진행합니다. 결정은 직접 이슈 댓글로 남기세요" >&2; fi
   fi
   [ "$MSGONLY" = 1 ] || echo
