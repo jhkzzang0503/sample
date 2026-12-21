@@ -7,7 +7,7 @@
 #   bash scripts/test-scripts.sh                 전체 기본 시험 (묶음을 동시에 실행 · 묶음별 시간 표)
 #   bash scripts/test-scripts.sh <이름>           해당 묶음만 기본 시험 — 이름은 아래 「묶음」
 #   bash scripts/test-scripts.sh <이름> <이름>…   고른 묶음 여럿을 동시에 (#959) — 출력은 준 순서대로 묶음마다 한 덩어리 · 묶음별 시간 표 · 모르는 이름이 있으면 아무것도 안 돌림
-#   TEST_SCRIPTS_JOBS=<수>                       동시에 돌릴 묶음 수 (기본 PC 코어 수 · 1 이면 차례로 · 숫자가 아니면 기본) — 묶음 여럿 · 전체일 때만 뜻이 있음
+#   TEST_SCRIPTS_JOBS=<수>                       동시에 돌릴 묶음 수 한도 (정하지 않으면 제한 없음 = 전체 실행이 하던 대로 · 1 이면 차례로 · 숫자가 아니면 제한 없음) — 묶음 여럿 · 전체일 때만 뜻이 있음
 #   bash scripts/test-scripts.sh [<이름>] --full  기본에서 뺀 사례까지 전부 (사례를 지우지 않고 --full 에 남김 · #266)
 # 기본 = 명령(하위 명령)마다 정상 한 번 · 닫기 · 지우기 · 머지 · 승인을 막는 거부 · 실제 겪은 버그의 회귀. 문구 · 출력 모양만 보는 사례는 두지 않는다 — 기준 한 줄은 지침 3.18.
 #   지금 있는 사례는 모두 기본 시험이다(#385). 변형을 새로 더할 때만 fcheck · 「if F; then … else skip N; fi」 로 --full 에 둔다
@@ -18,8 +18,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WHAT=all FULL=0
-NAMES=0 SEL=()
-for a in "$@"; do case "$a" in --full) FULL=1 ;; -h|--help) HELP=1 ;; *) WHAT="$a"; NAMES=$((NAMES+1)); case " ${SEL[*]:-} " in *" $a "*) ;; *) SEL+=("$a") ;; esac ;; esac; done
+SEL=()
+for a in "$@"; do case "$a" in --full) FULL=1 ;; -h|--help) HELP=1 ;; *) WHAT="$a"; case " ${SEL[*]:-} " in *" $a "*) ;; *) SEL+=("$a") ;; esac ;; esac; done
 [ "${HELP:-0}" = 1 ] && WHAT=-h     # -h 가 있으면 도움말 우선
 bundles() {   # tests/ 의 묶음 이름 — 「묶음순서」 작은 것부터 · 같거나 없으면 이름순
   local f b n
@@ -50,7 +50,7 @@ MULTI=0; RUNLIST="$BUNDLES"
 if [ "$WHAT" = all ]; then MULTI=1
 elif [ "${#SEL[@]}" -gt 1 ]; then MULTI=1; RUNLIST="${SEL[*]}"
 elif [ "$WHAT" != -h ]; then WHAT="${SEL[0]}"; fi
-JOBS="${TEST_SCRIPTS_JOBS:-$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || JOBS="$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || JOBS=4
+JOBS="${TEST_SCRIPTS_JOBS:-0}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || JOBS=0     # 0 = 제한 없음(전체 실행이 지금까지 하던 대로) · 양수만 한도
 
 # WSL 이 있으면 같은 폴더를 WSL 에서 실행 (#448 · 「실행: …」 한 줄 · 없거나 NO_WSL=1 이면 Git Bash 그대로 · 환경 실패면 Git Bash 로 다시)
 # 묶음 하나씩 정한다 — 전체(all)는 여기서 정하지 않고 아래 묶음마다(나머지는 WSL · Windows 전용 묶음 release 는 Git Bash · 동시)
@@ -73,7 +73,7 @@ fi
 if [ "$MULTI" = 1 ]; then
   mkdir -p "$W/par"; T0=$SECONDS
   for b in $RUNLIST; do
-    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done
+    [ "$JOBS" = 0 ] || while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done
     ( s=$SECONDS; bash "$0" "$b" $([ "$FULL" = 1 ] && echo --full) > "$W/par/$b.log" 2>&1; echo "$? $((SECONDS-s))" > "$W/par/$b.rc" ) &
   done
   wait
@@ -88,7 +88,7 @@ if [ "$MULTI" = 1 ]; then
     TP=$((TP+p)); TF=$((TF+f)); TS=$((TS+sk))
     ROWS+=("$(printf '  %-9s 통과 %-4s 실패 %-3s 기본 제외 %-3s %5ss' "$b" "$p" "$f" "$sk" "$sec")")
   done
-  echo; echo "묶음별 결과 ($([ "$FULL" = 1 ] && echo --full || echo 기본) · $([ "$JOBS" = 1 ] && echo 차례로 || echo "동시 실행 최대 $JOBS") · 전체 $((SECONDS-T0))초):"; printf '%s\n' "${ROWS[@]}"
+  echo; echo "묶음별 결과 ($([ "$FULL" = 1 ] && echo --full || echo 기본) · $(case "$JOBS" in 1) echo 차례로 ;; 0) echo 동시 실행 ;; *) echo "동시 실행 최대 $JOBS" ;; esac) · 전체 $((SECONDS-T0))초):"; printf '%s\n' "${ROWS[@]}"
   echo; echo "결과: 통과 $TP · 실패 $TF$([ "$TS" -gt 0 ] && echo " · 기본 제외 $TS (--full 에서 실행)")"
   [ "$TF" = 0 ]; exit $?
 fi

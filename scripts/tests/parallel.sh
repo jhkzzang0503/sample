@@ -20,7 +20,7 @@ t_parallel() {
   printf '# 묶음순서: 4\nbundle_f1() { bad "f1 일부러 실패"; ok "f1 통과 사례"; }\n' > "$S/tests/f1.sh"
   printf '# 묶음순서: 5\nbundle_f2() { ok "f2 사례"; exit 3; }\n' > "$S/tests/f2.sh"   # 결과 줄 없이 중단
   norm() { sed -E 's/[0-9]+초/N초/; s/ +[0-9]+s$/ Ns/'; }   # 시간만 지움
-  local run="env NO_WSL=1 bash $S/test-scripts.sh"
+  local run="env TEST_SCRIPTS_JOBS=3 NO_WSL=1 bash $S/test-scripts.sh"
 
   check "정상 — 묶음 이름 셋을 주면 준 순서대로 한 덩어리씩 · 합계 · 종료 0" 0 "결과: 통과 4 · 실패 0" "" -- $run p3 p1 p2
   out1="$OUT"
@@ -35,7 +35,7 @@ t_parallel() {
   [ ! -e "$PAR_MARK/p1.saw-p2" ] && [ ! -e "$PAR_MARK/p2.saw-p1" ] && ok "JOBS=1 — 한 번에 한 묶음" || bad "JOBS=1 인데 동시에 돎" "$(ls "$PAR_MARK")"
   [ "$(norm <<< "$out1" | grep -v '묶음별 결과')" = "$(norm <<< "$outN" | grep -v '묶음별 결과')" ] && ok "동시 · 차례로 — 출력(시간 · 표 제목 제외)이 같음" || bad "동시 · 차례로 출력이 다름" "$(diff <(norm <<< "$out1") <(norm <<< "$outN"))"
 
-  check "정상 — TEST_SCRIPTS_JOBS 가 숫자가 아니면 기본값으로 동시" 0 "동시 실행 최대" "" -- env TEST_SCRIPTS_JOBS=abc NO_WSL=1 bash "$S/test-scripts.sh" p3 p1
+  check "정상 — TEST_SCRIPTS_JOBS 가 숫자가 아니면 제한 없이 동시(차례로가 아님)" 0 "동시 실행" "차례로" -- env TEST_SCRIPTS_JOBS=abc NO_WSL=1 bash "$S/test-scripts.sh" p3 p1
   check "정상 — 같은 이름을 두 번 주면 한 번만" 0 "결과: 통과 2 · 실패 0" "" -- $run p3 p3
 
   check "예외 — 한 묶음 실패 · 다른 묶음 중단이어도 나머지 결과가 나오고 전체 실패" 1 "결과: 통과 3 · 실패 2" "" -- $run p3 f1 f2
