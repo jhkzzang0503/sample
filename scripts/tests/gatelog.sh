@@ -70,7 +70,7 @@ t_ledger() {
   mkdir -p "$m/scripts/tests" "$m/docs"
   cp "$HERE/test-scripts.sh" "$HERE/test-cache.sh" "$HERE/wsl-run.sh" "$HERE/gate-log.sh" "$m/scripts/"
   # 진짜 common.sh 처럼 TEST_LEDGER_FILE 을 시험용으로 바꾼다(하위 묶음 실행이 진짜 장부에 남는지 보려고) · W 는 바깥 시험의 임시 폴더 안
-  printf 'W="$MINI_W"; PASS=0 FAIL=0; SKIPF=/없음\nexport TEST_LEDGER_FILE="$W/test-ledger.tsv"\nok() { PASS=$((PASS+1)); echo "  ✅ $1"; }\n' > "$m/scripts/tests/common.sh"
+  printf 'W="$MINI_W"; PASS=0 FAIL=0; SKIPF=/없음\nexport GATE_LOG_FILE="$W/gate-log.tsv" TEST_LEDGER_FILE="$W/test-ledger.tsv"\nok() { PASS=$((PASS+1)); echo "  ✅ $1"; }\n' > "$m/scripts/tests/common.sh"
   printf '# 묶음순서: 1\n# 설명: 시험용\nbundle_zz() { ok "하나"; ok "둘"; }\n' > "$m/scripts/tests/zz.sh"
   printf '# 묶음순서: 2\n# 설명: 시험용 둘\nbundle_zy() { ok "셋"; }\n' > "$m/scripts/tests/zy.sh"
   mkdir -p "$m/.github/ISSUE_TEMPLATE"; echo 'tpl' > "$m/.github/ISSUE_TEMPLATE/a.md"
@@ -100,6 +100,13 @@ t_ledger() {
   : > "$L2"
   check "test-scripts — (정상 #1012) 묶음 여럿도 묶음마다 장부 한 줄"     0 "(재사용) zz" "" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE NO_WSL=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz zy' _ "$m" "$L2"
   check "장부 — 묶음 여럿 실행으로 두 줄(zz · zy)"                       0 "" "" -- bash -c '[ "$(wc -l < "$1")" = 2 ] && [ "$(cut -f3 "$1" | sort | tr "\n" " ")" = "zy zz " ]' _ "$L2"
+  # (#1035) 진짜 장부 자리는 기록 파일(GATE_LOG_FILE) 옆 — common.sh 가 둘 다 임시 폴더로 바꿔도 하위 실행은 진짜 자리에 남기고 시험용 임시 자리에는 안 남긴다
+  mkdir -p "$W/lg-realwt"; : > "$W/lg-realwt/test-ledger.tsv"
+  check "test-scripts — (정상 #1035) 묶음 여럿 · 장부 자리가 기록 파일 옆이어도 묶음마다 한 줄" 0 "결과: 통과 3" "" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE -u TEST_LEDGER_FILE NO_WSL=1 GATE_LOG_FILE="$2/gate-log.tsv" bash scripts/test-scripts.sh zz zy' _ "$m" "$W/lg-realwt"
+  check "장부 — (#1035) 진짜 자리에 두 줄(zz · zy) · 시험용 임시 자리에는 없음" 0 "" "" -- bash -c '[ "$(wc -l < "$1/test-ledger.tsv")" = 2 ] && [ "$(cut -f3 "$1/test-ledger.tsv" | sort | tr "\n" " ")" = "zy zz " ] && [ ! -e "$2/test-ledger.tsv" ]' _ "$W/lg-realwt" "$MINI_W"
+  : > "$W/lg-realwt/test-ledger.tsv"
+  check "test-scripts — (정상 #1035) 전체 실행도 묶음마다 한 줄"          0 "결과: 통과 3" "" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE -u TEST_LEDGER_FILE NO_WSL=1 GATE_LOG_FILE="$2/gate-log.tsv" bash scripts/test-scripts.sh' _ "$m" "$W/lg-realwt"
+  check "장부 — (#1035) 전체 실행으로 두 줄"                              0 "" "" -- bash -c '[ "$(wc -l < "$1/test-ledger.tsv")" = 2 ]' _ "$W/lg-realwt"
   # test-cache.sh 가 없는 사본(일부만 복사한 시험 레포)은 재사용 · 장부 없이 그대로 돈다
   mkdir -p "$W/lg-part/scripts/tests"; cp "$HERE/test-scripts.sh" "$HERE/wsl-run.sh" "$W/lg-part/scripts/"; cp "$m/scripts/tests/common.sh" "$m/scripts/tests/zz.sh" "$W/lg-part/scripts/tests/"
   check "test-scripts — (예외 #1012) test-cache.sh 가 없으면 재사용 없이 그대로 돎" 0 "결과: 통과 2" "(재사용)" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER NO_WSL=1 bash scripts/test-scripts.sh zz' _ "$W/lg-part"
