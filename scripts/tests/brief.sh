@@ -36,16 +36,23 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
   "api repos/"*"/pulls/43/reviews")
-    [[ " $* " == *" event=APPROVE "* && " $* " == *" commit_id=$STUB_HEAD "* ]] || exit 1
+    if [[ " $* " != *" event=APPROVE "* ]]; then [ -n "${STUB_REVIEWS:-}" ] && { echo "$STUB_REVIEWS"; exit 0; }; exit 1; fi   # 읽기(GET) — 내 승인이 이미 있는 사례(#943)
+    [[ " $* " == *" commit_id=$STUB_HEAD "* ]] || exit 1
+    echo APPROVE >> "${STUB_CALLS:-/dev/null}"
     echo "리뷰 SHA 확인" >&2 ;;
   "api repos/"*) echo maintain ;;   # 로컬 origin 으로 바뀐 주소(insteadOf)도 받음
   "pr view")
     [ "$3" = 43 ] || exit 1
     case "$*" in
       *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_HEAD" ;;
-      *) printf '%s\t%s\tauthor\tissue/41-demo\t%s\tfalse\t제목\n' "${STUB_STATE:-OPEN}" "${STUB_BASE:-qa}" "$STUB_HEAD" ;;
+      *state,headRefOid*) printf '%s\t%s\n' "${STUB_VIEWSTATE:-OPEN}" "${STUB_VIEWHEAD:-$STUB_HEAD}" ;;   # 머지 일시 오류 뒤 다시 읽기(#943)
+      *comments*) printf '%s\n' "${STUB_COMMENTS:-}" ;;
+      *) printf '%s\t%s\t%s\tissue/41-demo\t%s\tfalse\t제목\n' "${STUB_STATE:-OPEN}" "${STUB_BASE:-qa}" "${STUB_AUTHOR:-author}" "$STUB_HEAD" ;;
     esac ;;
+  "pr comment") echo COMMENT >> "${STUB_CALLS:-/dev/null}" ;;
   "pr merge")
+    echo MERGE >> "${STUB_CALLS:-/dev/null}"
+    [ -z "${STUB_MERGE_ERR:-}" ] || { echo "$STUB_MERGE_ERR" >&2; exit 1; }
     [[ " $* " == *" --match-head-commit $STUB_HEAD "* ]] || exit 1 ;;
   "issue comment") exit 0 ;;
   *) exit 1 ;;
@@ -62,6 +69,27 @@ EOF
     check "브리핑 PR 대신 다른 PR 탐색 금지" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_STATE=CLOSED bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     check "대상 브랜치 변경 → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_BASE=prod bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     check "브리핑 없이 이슈 번호 승인 금지" 2 "브리핑의 승인 대상" "" -- bash scripts/review.sh approve qa 41 --merge
+    # 머지 일시 오류 재시도 · 승인 기록 중복 방지 (#943) — 대기 0 · 호출 횟수를 STUB_CALLS 에 남김
+    export MERGE_RETRY_WAIT=0 STUB_CALLS="$W/approval/calls"
+    : > "$STUB_CALLS"
+    check "(정상 #943) 머지가 502 로 실패해도 다시 읽으니 같은 HEAD 로 머지됨 → 성공으로 이어 감" 0 "이미 머지됨" "" -- env STUB_MERGE_ERR="HTTP 502: Bad Gateway" STUB_VIEWSTATE=MERGED bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    : > "$STUB_CALLS"
+    check "(예외 #943) 일시 오류가 계속되고 머지 안 됨 → 정한 횟수(4) 뒤 「머지 실패」 멈춤" 1 "머지 실패 — 보고하고 멈춤" "" -- env STUB_MERGE_ERR="Merge already in progress" STUB_VIEWSTATE=OPEN bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    [ "$(grep -c MERGE "$STUB_CALLS")" = 4 ] && ok "(예외 #943) 머지 시도 4회에서 멈춤" || bad "(예외 #943) 머지 시도 횟수" "$(cat "$STUB_CALLS")"
+    : > "$STUB_CALLS"
+    check "(예외 #943) 다른 HEAD 로 머지돼 있으면 성공으로 보지 않음" 1 "머지 실패 — 보고하고 멈춤" "" -- env STUB_MERGE_ERR="HTTP 502: Bad Gateway" STUB_VIEWSTATE=MERGED STUB_VIEWHEAD="$other" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    : > "$STUB_CALLS"
+    check "(예외 #943) 일시 오류가 아닌 실패(충돌 등)는 다시 시도하지 않고 멈춤" 1 "머지 실패 — 보고하고 멈춤" "" -- env STUB_MERGE_ERR="Pull request is not mergeable" STUB_VIEWSTATE=MERGED bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    [ "$(grep -c MERGE "$STUB_CALLS")" = 1 ] && ok "(예외 #943) 일시 오류가 아니면 머지 시도 1회" || bad "(예외 #943) 시도 횟수" "$(cat "$STUB_CALLS")"
+    : > "$STUB_CALLS"
+    check "(정상 #943) 자기 PR · 같은 HEAD 승인 기록이 있으면 다시 쓰지 않음" 0 "이미 있음" "" -- env STUB_AUTHOR=reviewer STUB_COMMENTS="릴리스 담당 승인 (reviewer · 2026-12-21 10:00) — 자기 PR 이라 리뷰 승인 대신 기록 · HEAD $sha" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    [ ! -s <(grep COMMENT "$STUB_CALLS") ] && ok "(정상 #943) 승인 기록 댓글을 새로 달지 않음" || bad "(정상 #943) 댓글이 또 달림" "$(cat "$STUB_CALLS")"
+    : > "$STUB_CALLS"
+    check "(정상 #943) 자기 PR · 다른 HEAD 의 기록만 있으면 새로 기록" 0 "댓글로 승인 기록" "" -- env STUB_AUTHOR=reviewer STUB_COMMENTS="릴리스 담당 승인 (reviewer · 2026-12-21 10:00) — 기록 · HEAD $other" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    grep -q COMMENT "$STUB_CALLS" && ok "(정상 #943) 새 HEAD 는 승인 기록을 씀" || bad "(정상 #943) 기록 안 씀" "$(cat "$STUB_CALLS")"
+    : > "$STUB_CALLS"
+    check "(정상 #943) 타인 PR · 같은 HEAD 의 내 승인이 이미 있으면 다시 승인하지 않음" 0 "이미 있음" "" -- env STUB_REVIEWS=777 bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    ! grep -q APPROVE "$STUB_CALLS" && ok "(정상 #943) 리뷰 승인을 또 달지 않음" || bad "(정상 #943) 승인이 또 달림" "$(cat "$STUB_CALLS")"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/approval/pass"
   ) || { bad "브리핑 대상과 승인 · 머지 연결"; return; }
   PASS="$(cat "$W/approval/pass")"

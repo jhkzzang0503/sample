@@ -145,6 +145,22 @@ cache_owner_ok() {
   [ "$own" = "$PPID" ] && return 0
   up="$(ppid_of "$PPID")"; [ -n "$up" ] && [ "$own" = "$up" ]
 }
+# merge_retry <PR 번호> <SHA> — 머지 명령. GitHub 일시 오류(5xx · Something went wrong · already in progress)로 실패하면 짧게 기다려 PR 상태를 다시 읽는다 (#943)
+#   그 HEAD 로 머지돼 있으면 성공(0) · 아직 열려 있으면 같은 명령을 다시 · 다른 오류(충돌 · 검사 · 권한)나 정한 횟수(MERGE_TRIES · 기본 4) 뒤에도 안 되면 1 (오류 원문은 $TMP/merge.err)
+merge_retry() {
+  local n="$1" want="$2" try=1 max="${MERGE_TRIES:-4}" st="" hd=""
+  while :; do
+    gh_ pr merge "$n" --merge --match-head-commit "$want" "${GH_MERGE_MSG[@]}" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" && return 0
+    grep -qiE 'HTTP 50[0-9]|Something went wrong|already in progress|Bad Gateway|Service Unavailable|Gateway Time-?out' "$TMP/merge.err" || return 1
+    [ "$try" -lt "$max" ] || return 1
+    sleep "$((try * ${MERGE_RETRY_WAIT:-10}))"; try=$((try + 1))
+    IFS=$'\t' read -r st hd <<<"$(gh_ pr view "$n" --json state,headRefOid --jq '[.state,.headRefOid]|@tsv' 2>/dev/null)"
+    if [ "$st" = MERGED ]; then
+      [ "$hd" = "$want" ] || return 1
+      echo "#${iss:-?} → $base (PR #$n): 머지 일시 오류 뒤 다시 읽으니 이미 머지됨 (HEAD ${want:0:7}) — 이어 감"; return 0
+    fi
+  done
+}
 recheck() {
   local n="$1" base="$2" hr="$3" sha="$4" cached=0 ckey res line iss="" ib="" bsha m mbase=origin/prod refs lastq rc out tmpa=()
   RECHECK_WHY=""
@@ -1068,14 +1084,24 @@ for n in "${PRS[@]}"; do
     echo "#${iss:-?} → $base (PR #$n): 보류 (열어 둠) → $base$WHY"; continue
   fi
   if [ "$author" = "$ME" ]; then
-    echo "#${iss:-?} → $base (PR #$n): 자기 PR 은 GitHub 이 승인을 막음 → 댓글로 승인 기록"
-    gh_ pr comment "$n" --body "릴리스 담당 승인 ($ME · $NOW)$WHY — 자기 PR 이라 리뷰 승인 대신 기록 · HEAD $EXPECTED_HEAD" >/dev/null \
-      || { echo "#${iss:-?} → $base (PR #$n): 승인 기록 실패" >&2; fail=1; continue; }
+    # 같은 PR · 같은 HEAD 의 승인 기록이 이미 있으면 다시 쓰지 않는다 (#943 · 머지 재실행 때 댓글이 쌓이던 것) — 읽기 실패는 없는 것으로 보고 쓴다
+    prior="$(gh_ pr view "$n" --json comments --jq '.comments[].body' 2>/dev/null | grep -F "릴리스 담당 승인 ($ME · " || true)"
+    if grep -qF "HEAD $EXPECTED_HEAD" <<<"$prior"; then
+      echo "#${iss:-?} → $base (PR #$n): 같은 HEAD 의 승인 기록이 이미 있음 → 다시 쓰지 않음"
+    else
+      echo "#${iss:-?} → $base (PR #$n): 자기 PR 은 GitHub 이 승인을 막음 → 댓글로 승인 기록"
+      gh_ pr comment "$n" --body "릴리스 담당 승인 ($ME · $NOW)$WHY — 자기 PR 이라 리뷰 승인 대신 기록 · HEAD $EXPECTED_HEAD" >/dev/null \
+        || { echo "#${iss:-?} → $base (PR #$n): 승인 기록 실패" >&2; fail=1; continue; }
+    fi
   else
     repo="$(gh_repo)" || die "origin 주소를 읽지 못했습니다"
-    gh_ api "repos/$repo/pulls/$n/reviews" -f event=APPROVE -f "commit_id=$EXPECTED_HEAD" -f "body=릴리스 담당 승인 ($NOW)$WHY" >/dev/null \
-      || { echo "#${iss:-?} → $base (PR #$n): 승인 실패 (권한 확인)" >&2; fail=1; continue; }
-    echo "#${iss:-?} → $base (PR #$n): 승인 완료 → $base"
+    if [ -n "$(gh_ api "repos/$repo/pulls/$n/reviews" --jq ".[]|select(.user.login==\"$ME\" and .state==\"APPROVED\" and .commit_id==\"$EXPECTED_HEAD\")|.id" 2>/dev/null | head -1)" ]; then
+      echo "#${iss:-?} → $base (PR #$n): 같은 HEAD 의 승인이 이미 있음 → 다시 쓰지 않음"
+    else
+      gh_ api "repos/$repo/pulls/$n/reviews" -f event=APPROVE -f "commit_id=$EXPECTED_HEAD" -f "body=릴리스 담당 승인 ($NOW)$WHY" >/dev/null \
+        || { echo "#${iss:-?} → $base (PR #$n): 승인 실패 (권한 확인)" >&2; fail=1; continue; }
+      echo "#${iss:-?} → $base (PR #$n): 승인 완료 → $base"
+    fi
   fi
   if [ "$MERGE" = 1 ]; then
     # 승인 뒤에 다시 읽는다 — 승인 전 상태로 판단하지 않음 · 확인한 커밋(sha)이 그대로일 때만
@@ -1089,7 +1115,7 @@ for n in "${PRS[@]}"; do
     [ "$WTG" = 0 ] || gh_wt_guard check "$hr" "$IB" \
       || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
     gh_merge_msg "$n" "$base" "$iss"
-    gh_ pr merge "$n" --merge --match-head-commit "$EXPECTED_HEAD" "${GH_MERGE_MSG[@]}" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" \
+    merge_retry "$n" "$EXPECTED_HEAD" \
       || { cat "$TMP/merge.err" >&2; echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤" >&2; fail=1; continue; }
     [ -z "$iss" ] || gh_ issue comment "$iss" --body "#$iss → $base 머지 (PR #$n · $hr) — 릴리스 담당 승인 ($ME · $NOW)$WHY$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
       || echo "주의: #$iss 댓글 실패" >&2
