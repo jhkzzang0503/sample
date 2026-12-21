@@ -14,8 +14,23 @@ function pageItems(current: number, total: number): (number | '…')[] {
 
 // 제목은 100자까지 (#133). 서버와 같게 코드포인트로 센다 — 한글 · 이모지도 한 글자.
 const TITLE_MAX = 100;
+// 내용 4000자 · 작성자 20자 (#940). 내용은 서버 DB 칸이 UTF-16 단위라 그 길이로도 잘라 준다.
+const CONTENT_MAX = 4000;
+const AUTHOR_MAX = 20;
 const countChars = (s: string) => Array.from(s).length;
 const cutChars = (s: string, max: number) => Array.from(s).slice(0, max).join('');
+const cutContent = (s: string) => {
+  const t = cutChars(s, CONTENT_MAX);
+  if (t.length <= CONTENT_MAX) return t;
+  let out = '';
+  for (const ch of Array.from(t)) {
+    if (out.length + ch.length > CONTENT_MAX) break;
+    out += ch;
+  }
+  return out;
+};
+// 내용 칸에서 센 글자 수 — 남은 글자는 코드포인트 · UTF-16 중 더 적게 남은 쪽
+const contentLeft = (s: string) => Math.min(CONTENT_MAX - countChars(s), CONTENT_MAX - s.length);
 
 export default function App() {
   const [posts, setPosts] = useState<Post[]>([]);
@@ -67,9 +82,15 @@ export default function App() {
           <input placeholder="제목" value={form.title} onChange={(e) => setForm({ ...form, title: cutChars(e.target.value, TITLE_MAX) })} />
           <span className="counter">{TITLE_MAX - countChars(form.title)}자 남음</span>
         </div>
-        <textarea placeholder="내용" rows={3} value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} />
+        <div className="field">
+          <textarea placeholder="내용" rows={3} value={form.content} onChange={(e) => setForm({ ...form, content: cutContent(e.target.value) })} />
+          <span className="counter">{contentLeft(form.content)}자 남음</span>
+        </div>
         <div className="row">
-          <input placeholder="작성자" value={form.author} onChange={(e) => setForm({ ...form, author: e.target.value })} />
+          <div className="field">
+            <input placeholder="작성자" value={form.author} onChange={(e) => setForm({ ...form, author: cutChars(e.target.value, AUTHOR_MAX) })} />
+            <span className="counter">{AUTHOR_MAX - countChars(form.author)}자 남음</span>
+          </div>
           <button type="submit">글쓰기</button>
         </div>
         {error && <p className="error">{error}</p>}
