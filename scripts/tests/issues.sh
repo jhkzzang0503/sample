@@ -383,7 +383,6 @@ y
       && ok "스레드 파일 — 다른 번호(#99 · 앞자리가 같은 #90)는 그대로" || bad "다른 번호 스레드 파일이 지워짐" "$(ls "$AX")"
     [ ! -e "$AX/out-9" ] && grep -qF "out-9/" <<< "$CL" && [ -d "$AX/out-99" ] && [ -d "$AX/out-90" ] && [ -d "$AX/out-10" ] \
       && ok "결과물 폴더 삭제 — #9 의 out-9/ 만 (다른 번호 · 건너뛴 #10 것은 그대로)" || bad "결과물 폴더 삭제 이상" "$(ls "$AX")"
-    ! grep -qF "out-1/" <<< "$CL" && [ ! -e "$AX/out-1" ] && ok "결과물 폴더가 없는 번호(#1) — 출력에 out-1/ 없음 · 만들지도 않음" || bad "없는 결과물 폴더가 출력됨" "$CL"
     grep -qF "#10 정리 건너뜀 — 작업 폴더에 미커밋 변경이 있음. 이 폴더는 직접 지우세요:" <<< "$CL" && grep -qF "ax-wt/10" <<< "$CL" \
       && [ -f "$AX/10/wip.txt" ] && git rev-parse --verify --quiet refs/heads/issue/10-auto >/dev/null && [ -e "$AX/handoff-10.md" ] \
       && ok "미커밋 — #10 은 건너뛰고 경로 보고 · 폴더 · 브랜치 · 작업지시서 그대로" || bad "#10 미커밋 건너뜀 이상" "$CL"
@@ -416,6 +415,7 @@ y
     check "cleanup --yes — 잠금 푼 #1 정리" 0 "#1 정리: 작업 폴더" "" -- $R $I cleanup --yes
     [ ! -d "$AX/1" ] && ! git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null && grep -qx "DELETE-REF issue/1-run" "$stub/log" && [ ! -e "$AX/handoff-1.md" ] && [ ! -e "$AX/first-1.txt" ] \
       && ok "cleanup — #1 작업 폴더 · 브랜치 · 원격 · 작업지시서 지움" || bad "cleanup 정리 이상" "$OUT"
+    ! grep -qF "out-1/" <<< "$OUT" && [ ! -e "$AX/out-1" ] && ok "결과물 폴더가 없는 번호(#1)를 실제로 정리 — 출력에 out-1/ 없음 · 만들지도 않음" || bad "없는 결과물 폴더가 출력됨" "$OUT"
     ! grep -qx 1 "$PF" && grep -qx 8 "$PF" && ok "정리된 번호만 기록에서 빠짐" || bad "cleanup 기록 이상" "$(cat "$PF" 2>/dev/null)"
     check "원격 브랜치를 읽지 못하면 — 정리하지 않고 건너뜀 (종료 0)" 0 "원격 브랜치를 읽지 못함" "" -- env STUB_REFS_FAIL=1 $R $I milestone close 배포-20261208 --tag PROD-20261208-01 --yes
     [ -d "$AX/10" ] && ok "원격 조회 실패 — 아무것도 지우지 않음" || bad "조회 실패인데 지움"
