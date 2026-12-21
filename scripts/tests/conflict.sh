@@ -39,6 +39,19 @@ t_conflict() {
     [ -n "$(git ls-remote --heads origin conflict/2-dev)" ] && ok "임시 브랜치가 push 됨" || bad "push 안 됨"
     [ "$(git log --merges --format=%s origin/conflict/2-dev -1 2>/dev/null | grep -c .)" = 1 ] && ok "머지 커밋이 하나" || bad "머지 커밋 이상"
     grep -qx "line=resolved" <<< "$(git show origin/conflict/2-dev:docs/c.md)" && ok "해결 내용이 머지 커밋에 있음" || bad "해결 내용 없음"
+    # #945 — --finish 가 push 까지 끝낸 뒤 폴더 정리에서 멈췄다 다시 실행: 이미 끝난 것을 알아보고 남은 정리만 한다
+    check "(#945) 끝난 뒤 --finish 다시 — 이미 끝남 · 다음 pr.sh --temp 안내 (종료 0)" 0 "이미 끝남" "충돌 표시" -- $CM 2 dev --finish --no-pr
+    grep -qF "pr.sh issue/2-a 2 dev --temp conflict/2-dev --merge" <<< "$OUT" && ok "(#945) 다음 명령 안내" || bad "(#945) 다음 명령 없음" "$OUT"
+    mkdir -p "$CONFLICT_DIR/2-dev"
+    check "(#945) 빈 해결 폴더가 남은 채 다시 — 빈 폴더만 치우고 이미 끝남" 0 "이미 끝남" "" -- $CM 2 dev --finish --no-pr
+    [ ! -e "$CONFLICT_DIR/2-dev" ] && ok "(#945) 빈 폴더가 지워짐" || bad "(#945) 빈 폴더가 남음"
+    mkdir -p "$CONFLICT_DIR/2-dev"; echo keep > "$CONFLICT_DIR/2-dev/x.txt"
+    check "(#945) 해결 폴더에 파일이 있으면 이미 끝남으로 보지 않음 — 멈춤 (종료 1)" 1 "가 아닙니다" "이미 끝남" -- $CM 2 dev --finish --no-pr
+    [ -f "$CONFLICT_DIR/2-dev/x.txt" ] && ok "(#945) 파일이 있는 폴더는 지우지 않음" || bad "(#945) 폴더를 지움"
+    rm -rf "$CONFLICT_DIR/2-dev"
+    git branch conflict/2-qa issue/2-a
+    check "(#945) push 안 된 임시 브랜치 — 이미 끝남 아님 · 멈춤 (종료 1)" 1 "작업 폴더가 없습니다" "이미 끝남" -- $CM 2 qa --finish --no-pr
+    git branch -q -D conflict/2-qa
     # (위 --finish 통과 = 충돌하지 않은 docs/s.md 의 밑줄 제목 ======= 은 정상)
     git checkout -q -b issue/7-h prod && echo "line=mine7" > docs/c.md && git commit -qam "#7 mine" && git push -q origin issue/7-h 2>/dev/null
     $CM 7 dev >/dev/null 2>&1

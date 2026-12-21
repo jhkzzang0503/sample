@@ -149,6 +149,37 @@ if [ "$MODE" = start ]; then
 fi
 
 # ---- --finish ----
+# 이미 끝남 (#945) — 앞의 --finish 가 머지 커밋 · push 까지 하고 해결 폴더를 못 지워 멈춘 뒤의 재실행: 해결 폴더가 없거나 빈 폴더일 때만,
+#   임시 브랜치가 로컬 · 원격에서 같은 커밋이고 이슈 브랜치 + origin/<대상> 머지 커밋을 가졌고 충돌 표시가 없으면 남은 정리(빈 폴더 · worktree 기록)만 하고 끝낸다.
+#   하나라도 아니면 아래 기존 확인으로 그대로 멈춘다.
+if [ ! -d "$DIR" ] || [ -z "$(ls -A "$DIR" 2>/dev/null)" ]; then
+  fin=0
+  lsha="$(git rev-parse --verify --quiet "refs/heads/$CB")" && rsha2="$(git rev-parse --verify --quiet "refs/remotes/origin/$CB")" && [ -n "$IB" ] && [ "$lsha" = "$rsha2" ] \
+    && git merge-base --is-ancestor "$IB" "$CB" && fin=1
+  if [ "$fin" = 1 ]; then  # 머지 커밋 중 둘째 부모가 origin/<대상> 에 있는 것이 있어야 한다
+    fin=0
+    for m in $(git rev-list --merges "$IB..$CB"); do
+      git merge-base --is-ancestor "$m^2" "origin/$TGT" 2>/dev/null && { fin=1; break; }
+    done
+  fi
+  if [ "$fin" = 1 ]; then  # 커밋에 충돌 표시가 들어가 있으면 끝난 것이 아니다
+    fb="$(git merge-base "$CB" "$IB")"
+    while IFS= read -r -d '' f; do
+      git grep -qIE -e '^(<<<<<<<|>>>>>>>) ' "$CB" -- ":(literal)$f" 2>/dev/null && { fin=0; break; }
+    done < <(git diff --no-renames --name-only -z "$fb" "$CB")
+  fi
+  if [ "$fin" = 1 ]; then
+    if [ -d "$DIR" ]; then rmdir "$DIR" 2>/dev/null || fin=0; fi
+    [ "$fin" = 1 ] && { rmdir "$(dirname "$DIR")" 2>/dev/null || true; git worktree prune; }
+    # 정리 뒤에도 $CB 가 다른 작업 폴더에 체크아웃돼 있으면 끝난 것으로 보지 않는다
+    [ "$fin" = 1 ] && [ -n "$(git worktree list --porcelain | awk -v r="refs/heads/$CB" '$1=="branch" && $2==r{print "x"}')" ] && fin=0
+  fi
+  if [ "$fin" = 1 ]; then
+    echo "이미 끝남 — $CB 는 머지 커밋 · push 가 끝났고 해결 폴더 정리도 했습니다: $DIR"
+    echo "다음: bash scripts/pr.sh ${IB#origin/} $N $TGT --temp $CB$([ "$TGT" = dev ] && echo ' --merge')  (PR 이 이미 열려 있으면 pr.sh 가 알려 줍니다)"
+    exit 0
+  fi
+fi
 [ -d "$DIR" ] || {
   if git rev-parse --verify --quiet "refs/heads/$CB" >/dev/null; then die "작업 폴더가 없습니다: $DIR — $CB 는 이미 있으니 직접 확인"; fi
   die "작업 폴더가 없습니다: $DIR — 먼저 bash scripts/conflict-merge.sh $N $TGT"
