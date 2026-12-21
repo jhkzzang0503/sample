@@ -729,7 +729,7 @@ fi
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
 # 겹침 검사가 보는 열린 이슈 목록(느림 · 약 10초)은 이슈를 만들기 전에 받기 시작해 다른 호출과 겹친다 (#977). 여러 건 부모가 이미 받아 넘겼으면(OVERLAP_ISSUES) 그 사본에 새 이슈 줄만 더한다.
 OVF="" OVPID="" OVFLAT=""
-trap 'unlock; [ -z "$OVF" ] || rm -f "$OVF"' EXIT
+trap 'unlock; [ -z "$OVF" ] || rm -f "$OVF"; [ -z "${SIBD:-}" ] || : > "$SIBD/$SIBI.end"' EXIT
 if [ -f "$HERE/issues.sh" ]; then
   if [ -z "${OVERLAP_ISSUES:-}" ]; then
     OVF="$(mktemp 2>/dev/null)" && { OVERLAP_LIST_ONLY=1 START_OVERLAP=1 NO_FETCH=1 OVERLAP_ISSUES="$OVF" bash "$HERE/issues.sh" overlap 0 >/dev/null 2>&1 & OVPID=$!; } || OVF=""
@@ -737,9 +737,26 @@ if [ -f "$HERE/issues.sh" ]; then
     OVF="$(mktemp 2>/dev/null)" && cp "$OVERLAP_ISSUES" "$OVF" 2>/dev/null || OVF=""
   fi
 fi
+# 여러 줄 시작(epic.sh start)의 형제 이슈 — 같이 만드는 이슈끼리도 겹침 검사에 보이게 한다(#977). 전 판처럼 차례로 돌렸을 때와 같게: 앞 순번 형제의 줄만 보인다.
+# 부모가 START_SIB_DIR · START_SIB_IDX 를 준다. 이슈를 만들면 <순번>.line 을 남기고, 끝나면(실패 포함) <순번>.end 를 남긴다.
+SIBD="${START_SIB_DIR:-}" SIBI="${START_SIB_IDX:-}"
+[ -n "$SIBD" ] && [[ "$SIBI" =~ ^[0-9]+$ ]] || SIBD=""
+publish_sibling() {   # 새 이슈 줄(번호 TAB 본문)을 형제에게 알린다
+  [ -n "$SIBD" ] && [ -n "$OVFLAT" ] || return 0
+  printf '%s\t%s\n' "$N" "$OVFLAT" > "$SIBD/$SIBI.line.tmp" && mv -f "$SIBD/$SIBI.line.tmp" "$SIBD/$SIBI.line"
+}
+wait_siblings() {   # 앞 순번 형제가 이슈를 만들었거나(.line) 끝날 때까지(.end · 최대 2분) 기다려 그 줄을 내 목록 사본에 더한다
+  [ -n "$SIBD" ] && [ -n "$OVF" ] || return 0
+  local j w
+  for ((j=0;j<SIBI;j++)); do
+    for ((w=0;w<600;w++)); do [ -e "$SIBD/$j.line" ] || [ -e "$SIBD/$j.end" ] && break; sleep 0.2; done
+    [ ! -s "$SIBD/$j.line" ] || cat "$SIBD/$j.line" >> "$OVF"
+  done
+}
 wait_overlap_list() {   # 목록을 기다리고(받는 중이면) 새로 만든 이슈의 줄을 더해 issues.sh overlap 이 쓰게 한다
   [ -n "$OVF" ] || return 0
   [ -z "$OVPID" ] || { wait "$OVPID" 2>/dev/null; OVPID=""; }
+  wait_siblings
   [ -z "$OVFLAT" ] || { printf '%s\t%s\n' "$N" "$OVFLAT" >> "$OVF"; OVFLAT=""; }
   export OVERLAP_ISSUES="$OVF"
 }
@@ -771,6 +788,7 @@ if [ "$N" = new ]; then
   [ -z "$OVF" ] || OVFLAT="$(tr -d '\r' < "$EBODY" | tr '\t' ' ' | awk 'NR > 1 { printf "\037" } { printf "%s", $0 }')"   # 겹침 검사 목록에 더할 새 이슈 본문 한 줄(줄바꿈 = \037)
   [ "$EBODY" = "$BODY" ] || rm -f "$EBODY"
   N="${URL##*/}"; ITITLE="$TITLE"; echo "이슈 #$N 생성: $TITLE · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE") · 에픽 $([ "$EPIC" = none ] && echo 없음 || echo "#$EPIC")"
+  publish_sibling
   # 에픽 줄 채우기 — 실패해도 이슈 · 브랜치는 남기고 끝에서 다시 할 명령을 알린다(종료 2)
   if [ "$EPIC" != none ] && [ "$NOLINK" = 1 ]; then echo "에픽 #$EPIC 묶기는 부르는 쪽이 한 번에 합니다(--no-epic-link)"
   elif [ "$EPIC" != none ]; then

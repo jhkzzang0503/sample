@@ -149,24 +149,33 @@ all_issues() {
   tr -d '\r' < "$TMP/all.tsv.part" > "$TMP/all.tsv"
 }
 # 목록에 아직 안 잡힌 이슈(만든 직후 — #780) — 단건 조회로 같은 모양의 줄을 all.tsv 에 붙인다. 0 붙임 · 1 못 읽음(또는 PR)
-issue_row_direct() {   # issue_row_direct <번호>
-  local t; t="$(gh_ api "repos/$REPO/issues/$1" --jq "select(.pull_request|not) | $ISSUE_TSV_JQ" 2>/dev/null | tr -d '\r')" || return 1
+issue_row_direct() {   # issue_row_direct <번호> — 0 읽음 · 1 없음(404 · PR · 빈 답) · 2 읽지 못함(연결 · 권한 등 — 없다고 단정하지 않음 · #977)
+  local t err rc; err="$(mktemp 2>/dev/null)" || return 2
+  t="$(gh_ api "repos/$REPO/issues/$1" --jq "select(.pull_request|not) | $ISSUE_TSV_JQ" 2>"$err" | tr -d '\r')"; rc=$?
+  if [ "$rc" != 0 ]; then
+    if grep -qE 'HTTP 404|Not Found' "$err"; then rm -f "$err"; return 1; fi
+    IERR="$(head -1 "$err" | cut -c1-160)"; rm -f "$err"; return 2
+  fi
+  rm -f "$err"
   [ -n "$t" ] || return 1
   printf '%s\n' "$t" >> "$TMP/all.tsv"
 }
 # 이슈 본문 → $TMP/body.<n>
 read_body() { [ -f "$TMP/body.$1" ] && return 0; local t; t="$(gh_ api "repos/$REPO/issues/$1" --jq '.body // ""' 2>/dev/null)" || return 1; printf '%s\n' "$t" | tr -d '\r' > "$TMP/body.$1"; }
-# 이슈 한 줄(목록 모양) — 이미 읽었으면 그것 · 없으면 단건 조회 (이슈 전체 목록을 받지 않음 · #977)
-issue_row_of() {   # issue_row_of <번호> → 줄 (없으면 빈 글)
-  local r; r="$(awk -F'\t' -v n="$1" '$1==n' "$TMP/all.tsv" 2>/dev/null | tail -1)"
-  if [ -z "$r" ] && issue_row_direct "$1"; then r="$(awk -F'\t' -v n="$1" '$1==n' "$TMP/all.tsv" | tail -1)"; fi
-  printf '%s' "$r"
+IROW="" IERR=""
+issue_row_of() {   # issue_row_of <번호> → IROW (없으면 빈 글 · 읽지 못하면 종료 2) — 하위 셸에서 부르지 않는다
+  IROW="$(awk -F'\t' -v n="$1" '$1==n' "$TMP/all.tsv" 2>/dev/null | tail -1)"
+  [ -z "$IROW" ] || return 0
+  issue_row_direct "$1"; local rc=$?
+  [ "$rc" != 2 ] || conn "#$1 을 읽지 못했습니다(연결 · 권한 오류 — 없는 이슈인지는 알 수 없음)${IERR:+: $IERR}"
+  [ "$rc" != 0 ] || IROW="$(awk -F'\t' -v n="$1" '$1==n' "$TMP/all.tsv" | tail -1)"
+  return 0
 }
 # 에픽 본문 읽기 · 에픽 라벨 확인 — start · link · verify 는 이슈 전체 목록 대신 그 에픽 하나만 읽는다(#977)
 read_epic() {
   local row
   case "$CMD" in
-    start|link|verify) row="$(issue_row_of "$1")" ;;
+    start|link|verify) issue_row_of "$1"; row="$IROW" ;;
     *) all_issues || conn "이슈 목록을 읽지 못했습니다"; row="$(awk -F'\t' -v n="$1" '$1==n' "$TMP/all.tsv")" ;;
   esac
   [ -n "$row" ] || die "#$1 이슈가 없습니다"
@@ -398,7 +407,7 @@ do_link() {
     [ -z "$ROWS" ] || ROW="${rowsarr[ki]}"; ki=$((ki+1))
     case "$seen" in *" $k "*) die "#$k 이(가) 두 번 적혔습니다" ;; esac; seen="$seen$k "
     [ "$k" != "$e" ] || die "에픽 #$e 자신을 묶을 수 없습니다"
-    row="$(issue_row_of "$k")"
+    issue_row_of "$k"; row="$IROW"
     [ -n "$row" ] || die "#$k 이슈가 없습니다"
     IFS=$'\t' read -r _ st cd ep lb ti <<< "$row"
     case ",$lb," in *,에픽,*) die "#$k 는 에픽입니다 — 에픽을 다른 에픽에 묶을 수 없습니다(층은 하나)" ;; esac
@@ -652,12 +661,12 @@ do_start_many() {
   if [ -f "$HERE/issues.sh" ]; then
     OVERLAP_LIST_ONLY=1 START_OVERLAP=1 NO_FETCH=1 OVERLAP_ISSUES="$TMP/open.tsv" bash "$HERE/issues.sh" overlap 0 >/dev/null 2>&1 || :
   fi
-  SECONDS=0
+  SECONDS=0; local sj=0; mkdir -p "$TMP/sib" || conn "형제 알림 폴더를 만들 수 없습니다"
   for k in "${okidx[@]}"; do
     n="${ns[k]}"; what="$(sed -n 1p "$TMP/row.$n")"
-    EPIC_VERIFIED=1 START_BATCH=1 START_GH_OK=1 NO_FETCH=1 OVERLAP_ISSUES="$TMP/open.tsv" \
+    EPIC_VERIFIED=1 START_BATCH=1 START_GH_OK=1 NO_FETCH=1 OVERLAP_ISSUES="$TMP/open.tsv" START_SIB_DIR="$TMP/sib" START_SIB_IDX="$sj" \
       bash "$HERE/start.sh" new "${slugs[k]}" --title "$what" --body-file "${bodies[k]}" --assignee "$ASSIGNEE" --epic "$e" --epic-row "$n" --no-epic-link ${SESSION:+--from "$SESSION"} > "$TMP/out.$n" 2>&1 &
-    pids+=($!)
+    pids+=($!); sj=$((sj+1))
   done
   local sum=() nnum failed=0 linkfail=0 j=0
   for k in "${okidx[@]}"; do

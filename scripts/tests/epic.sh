@@ -14,9 +14,10 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "issue edit") [ "$3" != "${STUB_FAIL_EDIT:-}" ] || { echo "가짜 gh: 고치기 실패" >&2; exit 1; }; cp "$5" "$D/body-$3.md"; echo "EDIT $3" >> "$D/log"; exit 0 ;;
   "issue create") t=""; l=""; f=""; a=("$@"); for ((i=0;i<${#a[@]};i++)); do case "${a[$i]}" in --title) t="${a[$((i+1))]}" ;; --label) l="${a[$((i+1))]}" ;; --body-file) f="${a[$((i+1))]}" ;; esac; done
-    cp "$f" "$D/created.md"; echo "CREATE title=$t label=$l $*" >> "$D/log"
-    if [ "${STUB_CREATE_ROW:-0}" = 1 ]; then cp "$f" "$D/body-99.md"; printf '99\topen\t-\t%s\t기능\t%s\n' "$(sed -n 's/^에픽: #\([0-9]*\).*/\1/p' "$f" | head -1 | grep . || echo -)" "$t" >> "$D/all.tsv"; fi
-    echo "https://github.com/test/sample/issues/99"; exit 0 ;;
+    num=99; if [ "${STUB_SEQ:-0}" = 1 ]; then num=100; while ! mkdir "$D/seq.$num" 2>/dev/null; do num=$((num+1)); done; fi
+    cp -f "$f" "$D/created.md"; echo "CREATE title=$t label=$l $*" >> "$D/log"
+    if [ "${STUB_CREATE_ROW:-0}" = 1 ]; then cp -f "$f" "$D/body-$num.md"; printf '%s\topen\t-\t%s\t기능\t%s\n' "$num" "$(sed -n 's/^에픽: #\([0-9]*\).*/\1/p' "$f" | head -1 | grep . || echo -)" "$t" >> "$D/all.tsv"; fi
+    echo "https://github.com/test/sample/issues/$num"; exit 0 ;;
   "issue view") n="$3"; case "$*" in *"--json body"*) cat "$D/body-$n.md" ;; *) printf 'OPEN\n%s\n\n\n' "$(awk -F'\t' -v n="$n" '$1==n {print $6}' "$D/all.tsv")"; cat "$D/body-$n.md"; echo . ;; esac; exit 0 ;;
   "issue comment") echo "ICOMMENT $*" >> "$D/log"; exit 0 ;;
 esac
@@ -34,7 +35,7 @@ case "$m $p" in
   "GET repos/test/sample/issues/"*"/comments"*) n="${p#repos/test/sample/issues/}"; n="${n%%/*}"; [ ! -f "$D/comments-$n.tsv" ] || cat "$D/comments-$n.tsv" ;;
   "POST repos/test/sample/issues/"*"/sub_issues") [ "${STUB_SUB_FAIL:-0}" != 1 ] || { echo "sub-issues 실패" >&2; exit 1; }; echo "SUB $p $*" >> "$D/log" ;;
   "GET repos/test/sample/issues/"*)
-    n="${p##*/}"; [ -f "$D/body-$n.md" ] || exit 1
+    n="${p##*/}"; [ "${STUB_CONN_FAIL:-0}" != 1 ] || { echo "gh: connection refused" >&2; exit 1; }; [ -f "$D/body-$n.md" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     case "$*" in *@tsv*) { awk -F"\t" -v n="$n" "\$1==n" "$D/direct.tsv" 2>/dev/null; awk -F"\t" -v n="$n" "\$1==n" "$D/all.tsv"; } | head -1 ;; *.id*) echo "$((1000 + n))" ;; *) cat "$D/body-$n.md" ;; esac ;;
   *) echo "가짜 gh: 모르는 api $m $p" >&2; exit 1 ;;
 esac
@@ -725,12 +726,18 @@ B
   check "verify — 에픽이면 통과" 0 "" "" -- mr verify 10
   ! grep -q 'issues?state=all' "$S/calls" && ok "verify — 이슈 전체 목록을 받지 않음" || bad "목록을 받았음"
   check "verify — 에픽이 아니면 거절" 1 "에픽(라벨 「에픽」)이 아닙니다" "" -- mr verify 11
+  # 단건 조회 실패 — 없는 이슈(404)와 읽지 못함(연결 · 권한)을 나눈다: 읽지 못함을 「없습니다」라고 하지 않고 종료 2
+  check "verify — 없는 이슈는 「이슈가 없습니다」(종료 1)" 1 "#91 이슈가 없습니다" "" -- mr verify 91
+  check "verify — 연결 오류는 읽지 못함(종료 2) · 「없습니다」라고 하지 않음" 2 "#10 을 읽지 못했습니다" "이슈가 없습니다" -- env STUB_CONN_FAIL=1 PATH="$S:$PATH" bash -c 'cd "$1" && GH_LIB_TEST=1 bash "$2/epic.sh" verify 10' _ "$R" "$SC"
+  check "start 한 줄 — 연결 오류는 읽지 못함(종료 2)" 2 "읽지 못했습니다" "이슈가 없습니다" -- env STUB_CONN_FAIL=1 PATH="$S:$PATH" bash -c 'cd "$1" && GH_LIB_TEST=1 bash "$2/epic.sh" start 30 2 one-a --assignee dev1 --body-file "$3"' _ "$R" "$SC" "$F2"
+  check "link — 연결 오류는 읽지 못함(종료 2)" 2 "읽지 못했습니다" "이슈가 없습니다" -- env STUB_CONN_FAIL=1 PATH="$S:$PATH" bash -c 'cd "$1" && GH_LIB_TEST=1 bash "$2/epic.sh" link 10 11 --yes' _ "$R" "$SC"
 }
 
 # 한 건 시작의 결과물이 고치기 전(origin/prod 판 스크립트)과 같다 — 같은 가짜 gh · 같은 입력으로 두 판을 돌려 이슈 본문 · 에픽 본문 · GitHub 변경 호출 · 작업지시서 · 첫 지시를 비교 (#977)
 t_start_same() {
   echo "[epic] #977 — 한 건 시작(epic.sh start → start.sh new)의 결과물이 origin/prod 판과 같음"
-  if ! git -C "$HERE" rev-parse --verify -q origin/prod >/dev/null 2>&1 || [ "$(git -C "$HERE" show origin/prod:scripts/epic.sh 2>/dev/null | grep -c 'EPIC_VERIFIED')" != 0 ]; then
+  local MB; MB="$(git -C "$HERE" merge-base origin/prod HEAD 2>/dev/null)"   # 고치기 전 판 = 이 브랜치가 prod 에서 갈라진 지점(그 뒤 prod 에 들어온 다른 이슈의 변경은 비교에 섞지 않음)
+  if [ -z "$MB" ] || [ "$(git -C "$HERE" show "$MB:scripts/epic.sh" 2>/dev/null | grep -c EPIC_VERIFIED)" != 0 ]; then
     skip 1; echo "  (origin/prod 가 없거나 이미 이 변경이 들어 있어 비교 건너뜀)"; return
   fi
   local v S X F out
@@ -741,7 +748,7 @@ t_start_same() {
     mkrepo "e977s-$v" || { bad "시험 레포 준비 실패"; return; }
     mkdir -p "$X/github.com/test" && mv "$X/origin.git" "$X/github.com/test/sample.git" && git -C "$X/work" remote set-url origin "$X/github.com/test/sample.git"
     printf '#!/usr/bin/env bash\n[ "${1:-}" = overlap ] && exit 0\nexit 1\n' > "$X/work/scripts/issues.sh"
-    if [ "$v" = old ]; then for f in start.sh epic.sh gh-lib.sh; do git -C "$HERE" show "origin/prod:scripts/$f" > "$X/work/scripts/$f"; done; fi
+    if [ "$v" = old ]; then for f in start.sh epic.sh gh-lib.sh; do git -C "$HERE" show "$MB:scripts/$f" > "$X/work/scripts/$f"; done; fi
     cat > "$S/body-10.md" <<'B'
 종류: 끝이 있는 기능
 
@@ -784,4 +791,26 @@ B
   if diff <(sed -e '/^# 출력$/,/^# 만든 이슈 본문$/d' "$W/e977s-old.txt") <(sed -e '/^# 출력$/,/^# 만든 이슈 본문$/d' "$W/e977s-new.txt") >"$W/e977s.diff" 2>&1; then ok "한 건 시작 — 만든 이슈 본문 · 에픽 본문 · GitHub 변경 호출 · 작업지시서 · 첫 지시 · 브랜치 · 작업 폴더가 고치기 전과 같음"
   else bad "결과물이 고치기 전과 다름" "$(head -40 "$W/e977s.diff")"; fi
 }
-bundle_epic() { t_epic; t_epic_ops; t_epic_start; t_start_new; t_epic_780; t_epic_many; t_start_same; }
+
+# 여러 줄 start — 같이 만드는 형제 이슈끼리도 「겹치는 열린 이슈」 목록에 보임(전 판처럼 차례로 돌렸을 때와 같게: 앞 순번 형제만) (#977)
+t_start_siblings() {
+  echo "[epic] #977 — 여러 줄 start: 형제 이슈가 서로의 겹침 검사 목록에 보임(앞 순번만) · 실제 start.sh · 가짜 gh · 가짜 issues.sh"
+  local S="$W/e977sib-stub" X="$W/e977sib" F1="$W/e977sib-1.md" F2="$W/e977sib-2.md" out rc n0 n1
+  mkepic_stub "$S"
+  mkrepo e977sib || { bad "시험 레포 준비 실패"; return; }
+  mkdir -p "$X/github.com/test" && mv "$X/origin.git" "$X/github.com/test/sample.git" && git -C "$X/work" remote set-url origin "$X/github.com/test/sample.git"
+  # 가짜 issues.sh — 목록 받기(LIST_ONLY)는 열린 이슈 하나(#50)만 파일에 쓰고, overlap 은 그 파일에 든 번호를 그대로 보임
+  cat > "$X/work/scripts/issues.sh" <<'FAKE'
+#!/usr/bin/env bash
+[ "$1" = overlap ] || exit 1
+if [ "${OVERLAP_LIST_ONLY:-0}" = 1 ]; then printf '50\t## 영향 범위\\u001f없음\n' > "$OVERLAP_ISSUES"; exit 0; fi
+echo "목록에 든 이슈: $(cut -f1 "$OVERLAP_ISSUES" | tr '\n' ' ')"
+FAKE
+  printf '## 목적\n\n본문.\n' > "$F1"; cp "$F1" "$F2"
+  out="$( cd "$X/work" && PATH="$S:$PATH" GH_LIB_TEST=1 WORKTREE_DIR="$X/wt" STUB_CREATE_ROW=1 STUB_SEQ=1 EPIC_DRAFT_DIR="$X/dr" bash scripts/epic.sh start 10 1 sib-a "$F1" 2 sib-b "$F2" --assignee none --session abc12345 2>&1 )"; rc=$?
+  n0="$(awk -F'\t' '$6=="첫째 일" {print $1}' "$S/all.tsv" | tail -1)"; n1="$(awk -F'\t' '$6=="둘째 일" {print $1}' "$S/all.tsv" | tail -1)"
+  [ "$rc" = 0 ] && [ -n "$n0" ] && [ -n "$n1" ] && [ -s "$X/wt/first-$n0.txt" ] && [ -s "$X/wt/first-$n1.txt" ] || { bad "여러 줄 시작이 끝나지 않음 (종료 $rc)" "$out"; return; }
+  grep -qE "목록에 든 이슈: 50 $n0 *\$" "$X/wt/first-$n0.txt" && ok "형제(앞 순번) — 자기 줄 · 부모가 받은 목록만 보임(뒤 순번 형제는 안 보임 · 차례로 돌린 전 판과 같음)" || bad "앞 순번 이슈의 겹침 목록이 다름" "$(grep -n '목록에 든' "$X/wt/first-$n0.txt")"
+  grep -qE "목록에 든 이슈: 50 $n0 $n1 *\$" "$X/wt/first-$n1.txt" && ok "형제(뒤 순번) — 앞 순번 형제 이슈(#$n0)가 겹침 검사 목록에 보임" || bad "형제 이슈가 목록에 없음" "$(grep -n '목록에 든' "$X/wt/first-$n1.txt")"
+}
+bundle_epic() { t_epic; t_epic_ops; t_epic_start; t_start_new; t_epic_780; t_epic_many; t_start_same; t_start_siblings; }
