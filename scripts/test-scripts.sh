@@ -38,13 +38,15 @@ case "$WHAT" in
       n == 1 { if (!/^#/) head = 0; if (head) { sub(/^# ?/, ""); print }; next }
       sub(/^# 설명: /, "      ")' "${FILES[@]}"
     exit 0 ;;
-  all) ;;
-  *) # 이름이 둘 이상이면 모두 확인한 뒤에야 돌린다 — 모르는 이름이 하나라도 있으면 아무것도 안 돌림(앞 이름을 덮어써 마지막 묶음만 돌고 통과로 읽히던 #764 의 목적 · #959)
-    for a in "${SEL[@]}"; do
-      case "$a" in *[[:space:]]*) echo "ERROR: 알 수 없는 묶음: $a" >&2; exit 2 ;; esac
-      case " $BUNDLES " in *" $a "*) ;; *) echo "ERROR: 알 수 없는 묶음: $a" >&2; exit 2 ;; esac
-    done ;;
 esac
+# 이름을 모두 확인한 뒤에야 돌린다 — 모르는 이름이 하나라도 있으면 아무것도 안 돌림(앞 이름을 덮어써 마지막 묶음만 돌고 통과로 읽히던 #764 의 목적 · #959)
+# 이름 하나로 준 all 은 전체 · 이름이 여럿일 때 all 은 묶음 이름이 아니므로 모르는 이름처럼 거절(순서 무관 — 전체가 도는 일을 막음)
+if [ "${#SEL[@]}" -gt 0 ] && ! { [ "${#SEL[@]}" = 1 ] && [ "${SEL[0]}" = all ]; }; then
+  for a in "${SEL[@]}"; do
+    case "$a" in *[[:space:]]*) echo "ERROR: 알 수 없는 묶음: $a" >&2; exit 2 ;; esac
+    case " $BUNDLES " in *" $a "*) ;; *) echo "ERROR: 알 수 없는 묶음: $a" >&2; exit 2 ;; esac
+  done
+fi
 # 동시에 돌리는 경우: 전체 · 묶음 이름 둘 이상 (중복을 걷어내 한 개면 그 묶음만 지금처럼)
 MULTI=0; RUNLIST="$BUNDLES"
 if [ "$WHAT" = all ]; then MULTI=1

@@ -14,7 +14,11 @@ t_parallel() {
   local n o
   for n in p1 p2; do
     o=p2; [ "$n" = p2 ] && o=p1
-    printf '# 묶음순서: %s\nbundle_%s() {\n  touch "$PAR_MARK/%s.start"; local i\n  for i in $(seq 1 30); do [ -e "$PAR_MARK/%s.start" ] && { touch "$PAR_MARK/%s.saw-%s"; break; }; sleep 0.1; done\n  for i in $(seq 1 30); do [ -e "$PAR_MARK/%s.saw-%s" ] && break; sleep 0.1; done\n  rm -f "$PAR_MARK/%s.start"; ok "%s 사례"\n}\n' "${n#p}" "$n" "$n" "$o" "$n" "$o" "$o" "$n" "$n" "$n" > "$S/tests/$n.sh"
+    printf '# 묶음순서: %s\nbundle_%s() {\n  touch "$PAR_MARK/ran-%s" "$PAR_MARK/%s.start"; local i\n  for i in $(seq 1 30); do [ -e "$PAR_MARK/%s.start" ] && { touch "$PAR_MARK/%s.saw-%s"; break; }; sleep 0.1; done\n  for i in $(seq 1 30); do [ -e "$PAR_MARK/%s.saw-%s" ] && break; sleep 0.1; done\n  rm -f "$PAR_MARK/%s.start"; ok "%s 사례"\n}\n' "${n#p}" "$n" "$n" "$n" "$o" "$n" "$o" "$o" "$n" "$n" "$n" > "$S/tests/$n.sh"
+  done
+  # q1 · q2 · q3 — 시작할 때 지금 도는 수를 기록하고 5초 붙들림(서로 기다리는 묶음): 동시 수 한도 시험
+  for n in q1 q2 q3; do
+    printf '# 묶음순서: 6\nbundle_%s() {\n  mkdir -p "$PAR_MARK/run"; touch "$PAR_MARK/run/%s"; ls "$PAR_MARK/run" | wc -l >> "$PAR_MARK/count"\n  sleep 5; rm -f "$PAR_MARK/run/%s"; ok "%s 사례"\n}\n' "$n" "$n" "$n" "$n" > "$S/tests/$n.sh"
   done
   printf '# 묶음순서: 3\nbundle_p3() { ok "p3 사례 하나"; ok "p3 사례 둘"; }\n' > "$S/tests/p3.sh"
   printf '# 묶음순서: 4\nbundle_f1() { bad "f1 일부러 실패"; ok "f1 통과 사례"; }\n' > "$S/tests/f1.sh"
@@ -41,9 +45,18 @@ t_parallel() {
   check "예외 — 한 묶음 실패 · 다른 묶음 중단이어도 나머지 결과가 나오고 전체 실패" 1 "결과: 통과 3 · 실패 2" "" -- $run p3 f1 f2
   grep -q 'p3 사례 둘' <<< "$OUT" && grep -q 'f1 통과 사례' <<< "$OUT" && grep -qE '^  f2 +통과 [0-9]+ +실패 1 ' <<< "$OUT" && ok "실패 · 중단 묶음 옆의 결과도 모두 있음(f2 는 실패 1 로 셈)" || bad "나머지 결과가 빠짐" "$OUT"
 
-  rm -f "$PAR_MARK"/*
-  check "예외 — 모르는 이름이 하나라도 있으면 아무것도 안 돌고 종료 2" 2 "알 수 없는 묶음: zzz" "결과: 통과" -- $run p1 zzz
-  [ ! -e "$PAR_MARK/p1.start" ] && ok "아무 묶음도 시작하지 않음" || bad "모르는 이름이 있는데 p1 이 돎"
+  rm -rf "$PAR_MARK"; mkdir -p "$PAR_MARK"
+  check "정상 — TEST_SCRIPTS_JOBS=2 면 서로 기다리는 묶음 셋이어도 동시에 최대 2" 0 "동시 실행 최대 2" "" -- env TEST_SCRIPTS_JOBS=2 NO_WSL=1 bash "$S/test-scripts.sh" q1 q2 q3
+  [ "$(sort -n "$PAR_MARK/count" | tail -1)" = 2 ] && [ "$(grep -c . "$PAR_MARK/count")" = 3 ] && grep -q 'q3 사례' <<< "$OUT" && ok "동시에 도는 묶음 수 최대 2 (셋 다 돌았고 한 번에 셋은 아님)" || bad "동시 수 한도 이상" "$(cat "$PAR_MARK/count" 2>/dev/null)"
+
+  # 시작하지 않았음은 지우지 않는 표시(ran-*)와 출력으로 증명 — 묶음이 끝나면 지우는 start 표시로는 알 수 없음
+  rm -rf "$PAR_MARK"; mkdir -p "$PAR_MARK"
+  check "예외 — 모르는 이름이 하나라도 있으면 아무것도 안 돌고 종료 2" 2 "알 수 없는 묶음: zzz" "p1 사례" -- $run p1 zzz
+  [ -z "$(ls "$PAR_MARK")" ] && ! grep -q '결과: 통과' <<< "$OUT" && ok "아무 묶음도 시작하지 않음(ran 표시 · 결과 줄 없음)" || bad "모르는 이름이 있는데 묶음이 돎" "$(ls "$PAR_MARK")"
+  check "예외 — 이름 여럿에 all 이 섞이면 전체가 돌지 않고 종료 2 (순서 무관)" 2 "알 수 없는 묶음: all" "p1 사례" -- $run p1 all
+  [ -z "$(ls "$PAR_MARK")" ] && ok "p1 all — 아무 묶음도 시작하지 않음" || bad "p1 all 인데 묶음이 돎" "$(ls "$PAR_MARK")"
+  check "예외 — all 이 앞에 와도 같음" 2 "알 수 없는 묶음: all" "p1 사례" -- $run all p1
+  [ -z "$(ls "$PAR_MARK")" ] && ok "all p1 — 아무 묶음도 시작하지 않음" || bad "all p1 인데 묶음이 돎" "$(ls "$PAR_MARK")"
   unset PAR_MARK
 }
 
