@@ -96,6 +96,7 @@ if [ "$MULTI" = 0 ]; then
 fi
 
 REAL_LEDGER="${TEST_LEDGER_FILE:-}"   # common.sh 가 시험용 장부로 바꾸기 전 값 — 하위 묶음 실행(전체 · 여럿)은 진짜 장부에 남김 (#1012)
+REAL_GATELOG="${GATE_LOG_FILE:-}"     # 장부 자리는 기록 파일(GATE_LOG_FILE) 옆이라 이것도 되돌려야 함 — 안 그러면 장부 줄이 시험 임시 폴더로 감 (#1035)
 # shellcheck disable=SC1091
 . "$HERE/tests/common.sh" || exit 2
 
@@ -106,7 +107,7 @@ if [ "$MULTI" = 1 ]; then
   mkdir -p "$W/par"; T0=$SECONDS
   for b in $RUNLIST; do
     [ "$JOBS" = 0 ] || while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done
-    ( s=$SECONDS; if [ -n "$REAL_LEDGER" ]; then export TEST_LEDGER_FILE="$REAL_LEDGER"; else unset TEST_LEDGER_FILE; fi; bash "$0" "$b" $([ "$FULL" = 1 ] && echo --full) > "$W/par/$b.log" 2>&1; echo "$? $((SECONDS-s))" > "$W/par/$b.rc" ) &
+    ( s=$SECONDS; if [ -n "$REAL_LEDGER" ]; then export TEST_LEDGER_FILE="$REAL_LEDGER"; else unset TEST_LEDGER_FILE; fi; if [ -n "$REAL_GATELOG" ]; then export GATE_LOG_FILE="$REAL_GATELOG"; else unset GATE_LOG_FILE; fi; bash "$0" "$b" $([ "$FULL" = 1 ] && echo --full) > "$W/par/$b.log" 2>&1; echo "$? $((SECONDS-s))" > "$W/par/$b.rc" ) &
   done
   wait
   TP=0 TF=0 TS=0; ROWS=()
