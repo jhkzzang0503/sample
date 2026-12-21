@@ -29,6 +29,7 @@ tools/
 docs/requests/inbox/
 
 # 파일 DB 데이터 (#1069)
-data/
+/data/
+/backend/data/
 *.mv.db
 *.trace.db
