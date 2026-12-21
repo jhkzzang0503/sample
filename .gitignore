@@ -27,3 +27,9 @@ tools/
 
 # 요청서 접수함 (「요청서 접수해」가 docs/requests/ 로 옮긴다 · PM 지침 docs/pm-guide.md 10.2)
 docs/requests/inbox/
+
+# 파일 DB 데이터 (#1069)
+/data/
+/backend/data/
+*.mv.db
+*.trace.db
