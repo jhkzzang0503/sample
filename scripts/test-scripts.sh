@@ -55,7 +55,7 @@ elif [ "$WHAT" != -h ]; then WHAT="${SEL[0]}"; fi
 JOBS="${TEST_SCRIPTS_JOBS:-0}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || JOBS=0     # 0 = 제한 없음(전체 실행이 지금까지 하던 대로) · 양수만 한도
 
 # WSL 이 있으면 같은 폴더를 WSL 에서 실행 (#448 · 「실행: …」 한 줄 · 없거나 NO_WSL=1 이면 Git Bash 그대로 · 환경 실패면 Git Bash 로 다시)
-# 묶음 하나씩 정한다 — 전체(all)는 여기서 정하지 않고 아래 묶음마다(나머지는 WSL · Windows 전용 묶음 release 는 Git Bash · 동시)
+# 묶음 하나씩 정한다 — 전체(all)는 여기서 정하지 않고 아래 묶음마다(나머지는 WSL · Windows 전용 묶음 release(빌드 사례만) 는 Git Bash · 동시)
 # shellcheck disable=SC1091
 . "$HERE/wsl-run.sh" || exit 2
 if [ "$MULTI" = 0 ]; then
