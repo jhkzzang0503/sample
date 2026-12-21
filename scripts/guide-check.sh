@@ -55,7 +55,7 @@ scripts_of() { ( cd "$1" && for f in scripts/*.sh scripts/tests/*.sh; do [ -f "$
 # 세션별로 항상 읽는 파일 (AGENTS 17 · 첫 지시의 「읽을 파일」 중 항상 읽는 것) — 크기 계산과 core 의 ② 가 같이 쓴다
 SET_C="AGENTS.md docs/ai-work-guide.md"
 SET_S="$SET_C docs/guide/issue-work.md docs/guide/issue-session.md"
-SET_O="$SET_C docs/guide/origin-session.md docs/guide/issue-admin.md"
+SET_O="$SET_C docs/guide/origin-session.md"
 
 # ---- 1. 크기 — 줄마다: 파일 <탭> 바이트 <탭> 줄 수 <탭> 400자 넘는 줄 수, 이어서 S(이슈 세션) · O(원래 세션) · A(전체) 합계 ----
 # 이슈 세션 기본 = start.sh 첫 지시의 「읽을 파일」 중 항상 읽는 4개 (목표 35KB · #441) · secure-coding 은 코드를 고칠 때만이라 따로
@@ -80,7 +80,7 @@ show_size() {
   size_data "$1" | awk -F'\t' '
     $1 == "S" { t = "이슈 세션 기본 (AGENTS · 공통 · issue-work · issue-session)" }
     $1 == "C" { t = "코드를 고칠 때 더 읽음 (secure-coding)" }
-    $1 == "O" { t = "원래 세션 기본 (AGENTS · 공통 · origin-session · issue-admin)" }
+    $1 == "O" { t = "원래 세션 기본 (AGENTS · 공통 · origin-session)" }
     $1 == "A" { t = "전체 (AGENTS · 공통 · docs/guide)" }
     $1 ~ /^[SCOA]$/ { s = s sprintf("  %7.1fKB  400자 초과 %3d줄  %s\n", $2 / 1000, $4, t); next }
     { printf "  %7.1fKB  400자 초과 %3d줄  %s (%d줄)\n", $2 / 1000, $4, $1, $3 }

@@ -38,6 +38,28 @@ X
 ### 3.99 큰 절
 X
   local i; for i in $(seq 1 400); do echo "아주 긴 줄 $i 가나다라마바사아자차카타파하 가나다라마바사아자차카타파하" >> "$r/docs/guide/big.md"; done
+  cat > "$r/docs/guide/adm.md" <<'X'
+# 관리
+
+> 안내
+
+**`issues.sh` 공통** — 머리 본문 확인받는 것 / 묻지 않는 것
+
+종료 코드: 머리 끝줄
+
+### 3.1 작성
+
+작성 본문
+
+### 3.12 담당
+
+담당 본문
+
+### 3.13 마일스톤
+
+마일스톤 본문
+X
+  { echo "### 3.88 한글 긴 절"; for i in $(seq 1 100); do echo "가나다라마바사아자차카타파하가나다라마바사아자차카타파하가나다라마바사 $i"; done; echo "한글 끝줄표시"; } > "$r/docs/guide/kor.md"
   cat > "$r/scripts/guide-inject.list" <<'X'
 # 시험 목록
 scripts/start\.sh +next :: docs/guide/org.md :: 3.16-3 :: origin
@@ -45,9 +67,15 @@ scripts/start\.sh :: docs/guide/org.md :: 3.16-1 :: origin
 scripts/release\.sh +QAS :: docs/guide/rel.md :: 3.5 :: origin
 scripts/conflict\.sh :: docs/guide/rel.md :: 3.7 :: all
 scripts/big\.sh :: docs/guide/big.md :: 3.99 :: all
+scripts/issues\.sh +assign :: docs/guide/adm.md :: 3.12 :: origin
+scripts/issues\.sh +milestone +(add|create|move|remove) :: docs/guide/adm.md :: 3.13 :: origin
+scripts/issues\.sh +(check|cleanup|scope) :: docs/guide/adm.md :: 공통 :: origin
+scripts/epic\.sh +(new|link|add|start|done|move|close) :: docs/guide/adm.md :: 3.1 :: origin
+scripts/kor\.sh :: docs/guide/kor.md :: 3.88 :: all
+scripts/issues\.sh +check :: block :: issue :: 체크는 원래 세션 :: docs/guide/adm.md 3.12
 scripts/gone\.sh :: docs/guide/none.md :: 3.1 :: all
 scripts/nosec\.sh :: docs/guide/rel.md :: 3.77 :: all
-@compact :: origin :: docs/ai-work-guide.md
+@compact :: origin :: docs/ai-work-guide.md docs/guide/origin-session.md
 @compact :: issue :: first-<번호>.txt · prompt-<번호>.txt
 X
   export GUIDE_INJECT_STATE="$W/inject-state"
@@ -67,6 +95,26 @@ X
   check "reset 뒤 — 같은 절이 다시 보임"             10 "QAS 본문 첫 줄" "" -- show s1 "bash scripts/release.sh QAS" origin
   ( cd "$r" && git checkout -q issue/9-x ); check "reset 이슈 브랜치 — <번호> 가 9 로" 0 "first-9.txt" "<번호>" -- bash "$g" reset --session s4
   ( cd "$r" && git checkout -q prod )
+  # #1049 — 이슈 관리 절 보이기 · 머리 단락 · 글자 기준 잘림
+  check "issues.sh assign — 3.12 만 보임"            10 "담당 본문" "마일스톤 본문" -- show m1 "bash scripts/issues.sh assign 5 someone" origin
+  check "issues.sh milestone add — 3.13"             10 "마일스톤 본문" "담당 본문" -- show m1 "bash scripts/issues.sh milestone add next 5" origin
+  check "issues.sh milestone create — 3.13 (다른 세션)" 10 "마일스톤 본문" "" -- show m2 "bash scripts/issues.sh milestone create 12/15" origin
+  check "issues.sh milestone move · remove — 3.13"    10 "마일스톤 본문" "" -- show m3 "bash scripts/issues.sh milestone move 5" origin
+  check "issues.sh check — 머리 단락만 (끝줄까지)"     10 "머리 끝줄" "작성 본문" -- show m1 "bash scripts/issues.sh check 5 all --evidence x" origin
+  check "머리 — 같은 세션 다시 실행은 통과"             0  "" "머리 본문" -- show m1 "bash scripts/issues.sh scope 5 --body-file f" origin
+  check "issues.sh scope — 머리 (다른 세션)"           10 "머리 본문" "" -- show m4 "bash scripts/issues.sh scope 5 --body-file f" origin
+  check "issues.sh cleanup — 머리 (다른 세션)"         10 "머리 본문" "" -- show m5 "bash scripts/issues.sh cleanup 5" origin
+  check "epic.sh new — 3.1"                           10 "작성 본문" "머리 본문" -- show m1 "bash scripts/epic.sh new --title x --body-file f" origin
+  check "epic.sh start · link · add · done · move · close — 3.1" 10 "작성 본문" "" -- show m6 "bash scripts/epic.sh close 5" origin
+  check "epic.sh list · show · gather · check — 읽기 전용은 통과" 0 "" "본문" -- show m7 "bash scripts/epic.sh list" origin
+  check "epic.sh show — 통과"                          0  "" "본문" -- show m7 "bash scripts/epic.sh show 5" origin
+  check "이슈 세션 — issues.sh assign · epic.sh 새 줄 안 뜸" 0 "" "본문" -- show m8 "bash scripts/issues.sh assign 5 x" issue
+  check "이슈 세션 — epic.sh new 안 뜸"                 0  "" "본문" -- show m8 "bash scripts/epic.sh new --title x" issue
+  check "이슈 세션 — issues.sh check 는 막힘 그대로"     2  "[block] 체크는 원래 세션" "" -- show m8 "bash scripts/issues.sh check 5 all" issue
+  check "한글 절(9500자 안 · 바이트로는 넘음) — C 로캘에서도 끝줄까지" 10 "한글 끝줄표시" "원문:" -- env LC_ALL=C bash "$g" show --session k1 --cmd "bash scripts/kor.sh" --role origin
+  check "한글 절 — UTF-8 로캘에서도 끝줄까지"           10 "한글 끝줄표시" "원문:" -- env LC_ALL=C.UTF-8 bash "$g" show --session k2 --cmd "bash scripts/kor.sh" --role origin
+  check "실제 목록 — reset 의 원래 세션 읽을 목록에 issue-admin 없음" 0 "origin-session.md" "issue-admin" -- env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" reset --session m1 --role origin
+  check "실제 목록 — 이슈 세션 reset 목록은 그대로"        0  "first-<번호>.txt" "origin-session" -- env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" reset --session m9 --role issue
   check "긴 절 — 9500자까지만 · 원문 위치"           10 "원문: docs/guide/big.md 3.99" "아주 긴 줄 400 " -- show s5 "bash scripts/big.sh" all
 
   # ---- 깨져도 막지 않는다 — 모두 종료 0 · 출력 없음 ----

@@ -6,7 +6,7 @@
 #             · record:<기록>(그 기록을 남기고 다음 줄을 계속 봄 — 한 번 남기면 압축 뒤에도 유지)
 #   명령 패턴 = 명령 한 조각(&& ; | 줄바꿈으로 나눈 것)의 앞머리에서 찾는 확장 정규식 — 앞에 bash · sh · 경로가 붙어도 된다 · 따옴표 · heredoc 안 글은 보지 않는다
 #   조각마다 위에서부터 처음 맞는 줄 하나를 쓴다(쓰는 세션이 맞지 않는 줄은 건너뜀) — 역할이 갈리는 줄은 같은 패턴을 줄마다 둔다
-#   절 = 「3.10」 처럼 ### 절 번호 · 「3.16-1」 처럼 그 절 안의 **1. …** 항목
+#   절 = 「3.10」 처럼 ### 절 번호 · 「3.16-1」 처럼 그 절 안의 **1. …** 항목 · 「공통」 = issue-admin 머리의 「**`issues.sh` 공통**」 단락(첫 ### 앞까지)
 #   쓰는 세션 = origin(원래 세션만) · all(모두) — 이슈 세션에는 origin 줄이 나오지 않는다
 #   「@compact」 줄 = 압축 뒤 다시 읽을 파일 안내(AGENTS 17) — 파일 자리의 <번호> 는 이슈 브랜치 번호로 바뀐다
 scripts/start\.sh +next :: docs/guide/origin-session.md :: 3.16-3 :: origin
@@ -18,6 +18,10 @@ scripts/review\.sh +brief :: docs/guide/release.md :: 3.10 :: origin
 scripts/release\.sh +QAS :: docs/guide/release.md :: 3.5 :: origin
 scripts/release\.sh +PROD :: docs/guide/release.md :: 3.7 :: origin
 scripts/issues\.sh +(tool-done|finish|milestone +close) :: docs/guide/issue-admin.md :: 3.14 :: origin
+scripts/issues\.sh +assign :: docs/guide/issue-admin.md :: 3.12 :: origin
+scripts/issues\.sh +milestone +(add|create|move|remove) :: docs/guide/issue-admin.md :: 3.13 :: origin
+scripts/issues\.sh +(check|cleanup|scope) :: docs/guide/issue-admin.md :: 공통 :: origin
+scripts/epic\.sh +(new|link|add|start|done|move|close) :: docs/guide/issue-admin.md :: 3.1 :: origin
 scripts/conflict-merge\.sh :: docs/guide/conflict.md :: 3.15 :: all
 scripts/release\.sh +.*--dry-run :: pass :: issue
 scripts/release\.sh +(QAS|PROD) :: block :: issue :: 이슈 세션은 릴리스하지 않는다 — 원래 세션에 보고한다 :: docs/guide/issue-session.md 3.16-3 하지 않는 일
@@ -37,7 +41,7 @@ gh +issue +list :: note :: all :: 이슈 조회는 손으로 치지 않고 bash 
 scripts/issues\.sh +.*--yes :: note :: all :: --yes 는 같은 명령의 미리보기를 본 뒤에만 :: docs/guide/issue-admin.md 3.11
 git +(-C +[^ ]+ +)?(rebase|reset +--hard)|git +(-C +[^ ]+ +)?commit +.*--amend :: note :: all :: push 된 커밋이면 금지(히스토리 재작성) :: docs/ai-work-guide.md 1장 4
 git +(-C +[^ ]+ +)?(switch|checkout) +[^- ] :: note :: origin :: 원래 레포 폴더에서는 브랜치를 바꾸지 않는다 — 작업은 이슈 작업 폴더에서 :: docs/guide/origin-session.md 3.16-1
-@compact :: origin :: docs/ai-work-guide.md docs/guide/origin-session.md docs/guide/issue-admin.md
+@compact :: origin :: docs/ai-work-guide.md docs/guide/origin-session.md
 @compact :: issue :: first-<번호>.txt · prompt-<번호>.txt 와 거기 적힌 「읽을 파일」
 # 메시지 층 (#679) — 줄 모양: @종류 :: 쓰는 세션 :: 낱말(' · ' 로 나눔 · 없으면 -) :: 안내 :: 근거. 연결이 msg-in · msg-out · send-check · ask-check 로 부른다.
 @msg-in :: all :: - :: 세션 간 메시지를 받았다 — 작업 전에 「### 🟦 [<대상>에게 받음]」 + 요지 한두 줄을 사람 창에 쓴다 :: AGENTS.md 12
