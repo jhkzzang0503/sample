@@ -55,6 +55,16 @@ t_ledger() {
   check "ledger table — 재사용 줄은 시간 합에 안 더함"       0 "judge	1	1	4	0" "" -- bash "$g" ledger table
   check "ledger table --since — 미래 날짜는 기록 없음"      0 "기록 없음" "" -- bash "$g" ledger table --since 2999-01-01
   check "ledger — 기록 파일을 못 쓰면 경고만 · 종료 0"       0 "남기지 못함" "" -- env TEST_LEDGER_FILE="$W/gl-file/x/l.tsv" bash "$g" ledger add 직접 judge 1 통과 WSL 아니오
+  # 장부 자리 (#1029) — pr.sh 는 git 없는 임시 사본(prod 판 scripts/)을 부른다: 사본을 레포 폴더에서 부르면 그 레포의 자리에 남고 · 어디서도 못 정하면 주의 한 줄 · 다른 레포 폴더에서는 쓰지 않는다
+  local cp="$W/lg-copy" rp="$W/lg-repo" op="$W/lg-other" np="$W/lg-nogit"
+  mkdir -p "$cp" "$rp/scripts" "$op" "$np"; cp "$HERE/gate-log.sh" "$HERE/gh-lib.sh" "$cp/"; cp "$HERE/gate-log.sh" "$rp/scripts/"
+  git init -q "$rp" && git -C "$rp" add -A && git -C "$rp" -c user.name=t -c user.email=t@t commit -qm 초기; git init -q "$op"
+  lgx() { local d="$1" w="$2"; shift 2; ( cd "$d" && env -u TEST_LEDGER_FILE -u GATE_LOG_FILE GIT_CEILING_DIRECTORIES="$W" WORKTREE_DIR="$w" bash "$cp/gate-log.sh" ledger add "$@" ); }
+  check "장부 자리 — (정상) 사본을 레포 폴더에서 부르면 그 자리에 한 줄"  0 "" "주의" -- lgx "$rp" "$W/lg-wt1" pr.sh judge 3 통과 WSL 아니오
+  check "장부 자리 — 한 줄 · 7칸 · 부른 곳 pr.sh"                      0 "" "" -- bash -c '[ "$(wc -l < "$1")" = 1 ] && [ "$(awk -F"\t" "NF==7 && \$2==\"pr.sh\"" "$1" | wc -l)" = 1 ]' _ "$W/lg-wt1/test-ledger.tsv"
+  check "장부 자리 — (예외) 사본을 git 없는 폴더에서 부르면 주의 한 줄 · 종료 0" 0 "자리를 정하지 못해" "" -- lgx "$np" "$W/lg-wt2" pr.sh judge 3 통과 WSL 아니오
+  check "장부 자리 — (예외) 다른 레포 폴더에서는 쓰지 않음"            0 "자리를 정하지 못해" "" -- lgx "$op" "$W/lg-wt3" pr.sh judge 3 통과 WSL 아니오
+  check "장부 자리 — 못 정한 자리에는 파일이 안 생김"                  0 "" "" -- bash -c '[ ! -e "$1" ] && [ ! -e "$2" ]' _ "$W/lg-wt2" "$W/lg-wt3"
   # test-scripts.sh — 작은 레포(묶음 하나) · 레포 밖 사본
   local m="$W/lg-mini" T; mkdir -p "$W/lg-miniw"; export MINI_W="$W/lg-miniw"
   mkdir -p "$m/scripts/tests" "$m/docs"

@@ -22,11 +22,17 @@ HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || exit 0
 
 log_file() {   # 기록 파일 경로 — 못 정하면 1
   [ -z "${GATE_LOG_FILE:-}" ] || { printf '%s\n' "$GATE_LOG_FILE"; return 0; }
-  local common main base
-  common="$(git -C "$HERE" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
-  main="${common%/.git}"; [ "$main" != "$common" ] || return 1
-  base="$( . "$HERE/gh-lib.sh" >/dev/null 2>&1 && gh_wt_base "$main" 2>/dev/null )" && [ -n "$base" ] || return 1
-  printf '%s/gate-log.tsv\n' "$base"
+  local common main base d
+  # 이 스크립트가 git 없는 임시 사본(pr.sh 가 푼 prod 판 scripts/)이면 HERE 에서는 레포를 못 찾는다 — 실행한 폴더(PWD)의 레포로 한 번 더 (#1029).
+  # PWD 의 레포는 이 도구(scripts/gate-log.sh)가 든 레포일 때만 쓴다 — 다른 레포의 작업 폴더 자리에 쓰지 않으려고.
+  for d in "$HERE" "$PWD"; do
+    common="$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || continue
+    main="${common%/.git}"; [ "$main" != "$common" ] || continue
+    [ "$d" = "$HERE" ] || [ -f "$main/scripts/gate-log.sh" ] || continue
+    base="$( . "$HERE/gh-lib.sh" >/dev/null 2>&1 && gh_wt_base "$main" 2>/dev/null )" && [ -n "$base" ] || continue
+    printf '%s/gate-log.tsv\n' "$base"; return 0
+  done
+  return 1
 }
 ledger_file() { [ -z "${TEST_LEDGER_FILE:-}" ] || { printf '%s\n' "$TEST_LEDGER_FILE"; return 0; }; local f; f="$(log_file)" || return 1; printf '%s/test-ledger.tsv\n' "$(dirname "$f")"; }
 kst_now() { date -u -d '9 hours' '+%Y-%m-%d %H:%M' 2>/dev/null || date '+%Y-%m-%d %H:%M'; }
