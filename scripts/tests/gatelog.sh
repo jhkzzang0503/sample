@@ -90,6 +90,9 @@ t_ledger() {
   : > "$L2"
   check "test-scripts — (정상 #1012) 묶음 여럿도 묶음마다 장부 한 줄"     0 "(재사용) zz" "" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE NO_WSL=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz zy' _ "$m" "$L2"
   check "장부 — 묶음 여럿 실행으로 두 줄(zz · zy)"                       0 "" "" -- bash -c '[ "$(wc -l < "$1")" = 2 ] && [ "$(cut -f3 "$1" | sort | tr "\n" " ")" = "zy zz " ]' _ "$L2"
+  # test-cache.sh 가 없는 사본(일부만 복사한 시험 레포)은 재사용 · 장부 없이 그대로 돈다
+  mkdir -p "$W/lg-part/scripts/tests"; cp "$HERE/test-scripts.sh" "$HERE/wsl-run.sh" "$W/lg-part/scripts/"; cp "$m/scripts/tests/common.sh" "$m/scripts/tests/zz.sh" "$W/lg-part/scripts/tests/"
+  check "test-scripts — (예외 #1012) test-cache.sh 가 없으면 재사용 없이 그대로 돎" 0 "결과: 통과 2" "(재사용)" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER NO_WSL=1 bash scripts/test-scripts.sh zz' _ "$W/lg-part"
   # 레포 밖 사본 — 고치기 전 코드에서 실패하는지 보는 사본 시험이 저장 결과에 가려지지 않아야 한다
   T="$W/lg-copy"; mkdir -p "$T"; git -C "$m" archive HEAD | tar -x -C "$T"
   check "test-scripts — (예외) 레포 밖 사본은 저장 결과를 쓰지 않고 돌림"  0 "결과: 통과 2" "(재사용)" -- tsz "$T"

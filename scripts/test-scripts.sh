@@ -63,7 +63,7 @@ JOBS="${TEST_SCRIPTS_JOBS:-0}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || JOBS=0     # 0
 #  저장해 둔 결과 재사용 · 시험 장부 한 줄. tool-tests.sh 가 부른 것(TEST_SCRIPTS_INNER=1) · WSL 안(AX_RUNNER)에서는 하지 않는다(장부 줄이 두 번 남지 않게).
 # 같은 열쇠(실행 환경 · scripts + docs · 작업 폴더의 커밋 안 한 변경 포함)로 통과한 저장 결과가 있으면 「(재사용)」 한 줄만 내고 돌지 않는다. 실패한 저장 결과 · --full · TOOL_TESTS_NO_CACHE=1 은 다시 돈다. 부른 곳은 TEST_CALLER(기본 직접).
 # 레포 루트가 scripts/ 의 바로 위가 아니면(레포 밖 사본) 저장 결과를 쓰지 않는다 — 고치기 전 코드에서 실패하는지 보는 사본 시험이 가려지지 않게.
-if [ "$MULTI" = 0 ] && [ "$WHAT" != -h ] && [ -z "${TEST_SCRIPTS_INNER:-}" ] && [ -z "${AX_RUNNER:-}" ]; then
+if [ "$MULTI" = 0 ] && [ "$WHAT" != -h ] && [ -z "${TEST_SCRIPTS_INNER:-}" ] && [ -z "${AX_RUNNER:-}" ] && [ -f "$HERE/test-cache.sh" ]; then   # test-cache.sh 가 없는 사본(일부만 복사한 시험 레포)은 재사용 · 장부 없이 돈다
   # shellcheck disable=SC1091
   . "$HERE/test-cache.sh" || exit 2
   ROOT="$(cd "$HERE/.." && pwd)"; TOP="$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)"; CDIR="" KEY=""
