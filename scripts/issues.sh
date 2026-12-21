@@ -185,7 +185,7 @@ gh_pages_par() {   # gh_pages_par <경로(? 없이)> <state> <jq>
 
 fetch_issues() {   # fetch_issues [all|open] — 이슈(PR 제외) → $TMP/issues.tsv
   local out st="${1:-all}"
-  if [ "${NOW:-0}" = 1 ]; then
+  if [ "${NOW:-0}" = 1 ] || [ "$CMD" = status ]; then   # (#946) status 도 쪽을 동시에 읽는다 — 결과 순서는 같음
     out="$(gh_pages_par "repos/$REPO/issues" "$st" "if .pull_request then \"PR\" else ($ROW) end")" || conn "이슈 목록을 끝까지 읽지 못했습니다 (gh api repos/$REPO/issues)"
     printf '%s\n' "$out" | grep -v '^PR$' | grep . > "$TMP/issues.tsv" || : > "$TMP/issues.tsv"
     return 0
@@ -499,7 +499,7 @@ status|now)
     [ -s "$TMP/set-$b" ] || continue
     while read -r n h; do case "$b" in dev) INDEV[$n]=1 ;; qa) INQA[$n]=1 ;; prod) INPROD[$n]=1 ;; esac; done < <(join -1 2 -2 1 -o 1.1,1.2 "$TMP/tipsorted" "$TMP/set-$b")
   done
-  if [ "$NOW" = 1 ]; then   # (#890) now: 같은 결과(이슈마다 처음 들어간 태그)를 태그별로 동시에 구해 모은다 — 순차로 하면 태그 수만큼 git 을 띄워 느림
+  if :; then   # (#890 · #946) status · now 모두: 같은 결과(이슈마다 처음 들어간 태그)를 태그별로 동시에 구해 모은다 — 순차로 하면 태그 수만큼 git 을 띄워 느림
     for kind in QAS PROD; do
       git tag -l "$kind-*" 2>/dev/null | grep -E "^$kind-[0-9]{8}-[0-9]{2}\$" | sort > "$TMP/tags-$kind"
       xargs -P 8 -I{} sh -c 'git rev-list "refs/tags/$1" 2>/dev/null | sort | join -1 2 -2 1 -o 1.1 "$2/tipsorted" - > "$2/tg-$1"' _ {} "$TMP" < "$TMP/tags-$kind"
@@ -511,18 +511,6 @@ status|now)
       done < "$TMP/tags-$kind"
     done
   fi
-  for kind in QAS PROD; do   # 태그 이름 순(= 날짜 순)으로 훑어 이슈마다 처음 들어간 태그를 찾는다
-    [ "$NOW" = 0 ] || break
-    prev=()
-    while read -r tg; do
-      [ -n "$tg" ] || continue
-      git rev-list "refs/tags/$tg" ${prev[@]+"${prev[@]}"} 2>/dev/null | sort > "$TMP/set-tag"   # 앞선 태그에 없던 커밋만 = 처음 들어간 태그
-      prev+=("^refs/tags/$tg")
-      while read -r n h; do
-        if [ "$kind" = QAS ]; then [ -n "${QTAG[$n]:-}" ] || QTAG[$n]="$tg"; else [ -n "${PTAG[$n]:-}" ] || PTAG[$n]="$tg"; fi
-      done < <(join -1 2 -2 1 -o 1.1,1.2 "$TMP/tipsorted" "$TMP/set-tag")
-    done < <(git tag -l "$kind-*" 2>/dev/null | grep -E "^$kind-[0-9]{8}-[0-9]{2}\$" | sort)
-  done
   # 이슈 한 건의 단계 이름 (#726) — 시작 전 · 개발 중 · 개발 확인(dev 반영) · 검수(qa 반영) · 운영 반영 대기(prod 반영 · 아직 열림) · 운영 반영(닫힘)
   STAGES=("시작 전" "개발 중" "개발 확인" "검수" "운영 반영 대기" "운영 반영")
   stage_of() {   # stage_of <번호> <open|closed>
@@ -613,6 +601,21 @@ status|now)
     [ -n "$other" ] || return 1
     printf '확인 필요(커밋 기준 판정 불가 — 이 이슈 커밋 일부는 %s 에 있고 나머지 %s개는 없는데, %s 에는 같은 파일을 고친 다른 이슈 커밋(%s)이 있어 변경이 옮겨졌는지 알 수 없음)' "$3" "${#miss[@]}" "$3" "$other"
   }
+  # AI 도구 변경 판정 (#946) — gh-lib 의 issue_tool_only_in_prod 를 이슈마다 부르면 이슈마다 git log · git show 를 띄워 느리다.
+  # 범위(전체 또는 <태그>..origin/prod)별로 prod 로그를 한 번만 읽어 AI 도구 변경 이슈 번호 목록을 만들어 둔다. 판정 기준은 gh-lib 의 tool_only_files 와 같다 — 같이 고칠 것
+  declare -A TOOLSET
+  tool_in_prod() {   # tool_in_prod <번호> [<범위 시작>] — 0 AI 도구 변경 · 1 아님(또는 prod 에 커밋 없음)
+    local k="${2:-ALL}"
+    if [ -z "${TOOLSET[$k]+x}" ]; then
+      TOOLSET[$k]=" $(git log --no-merges --no-renames --format='%x01%s' --name-only "${2:+$2..}origin/prod" 2>/dev/null | tr -d '\r' | awk '
+        substr($0, 1, 1) == "\001" { s = substr($0, 2); cur = ""; if (match(s, /^#[0-9]+ /)) cur = substr(s, 2, RLENGTH - 2); next }
+        $0 == "" || cur == "" { next }
+        { files[cur] = 1; f = $0
+          if (f == "scripts/build.sh" || !(f == "AGENTS.md" || f == "README.md" || f ~ /^docs\// || f ~ /^scripts\// || f ~ /^\.github\/ISSUE_TEMPLATE\// || f == ".github/pull_request_template.md")) bad[cur] = 1 }
+        END { for (k in files) if (!(k in bad)) print k }' | tr '\n' ' ') "
+    fi
+    case "${TOOLSET[$k]}" in *" $1 "*) return 0 ;; *) return 1 ;; esac
+  }
   # st_one <번호> <이슈 줄> — 한 줄 출력 · 요약 재료 기록 (PROD 까지 갔거나 작업 없이 닫혔는지를 ST_PROD_OK 에)
   st_one() {
     local n="$1" row="$2" tip="" d q p qt pt next st ti as pr pn pnote tg w ib
@@ -637,13 +640,13 @@ status|now)
     elif [ "$st" = open ]; then next="배포 완료 처리"
     else next="배포 완료 처리(이미 닫힘)"; fi
     # prod 에 들어갔는데 배포 마일스톤이 없는 열린 이슈(AI 도구 변경 아님) — 열린 채 남지 않게 (#726)
-    if [ "$st" = open ] && [ "$p" = ✅ ] && [ -z "$(col "$row" 11)" ] && ! issue_tool_only_in_prod "$n"; then next="배포 마일스톤에 넣기 → $next"; fi
+    if [ "$st" = open ] && [ "$p" = ✅ ] && [ -z "$(col "$row" 11)" ] && ! tool_in_prod "$n"; then next="배포 마일스톤에 넣기 → $next"; fi
     [ -n "$pnote" ] && next="$next ⚠ $pnote"
     # 선행 관계 (#637) — 본문 「선행: #n」 인 이슈가 다음 PR 대상(dev · qa · prod)에 아직 없으면 경고(막지 않음). 아직 prod 에 안 간 열린 이슈만 본문을 읽고, 읽지 못하면 조용히 건너뜀
     if [ "$NOW" = 0 ] && [ -n "$tip" ] && [ "$p" = ❌ ] && [ "$st" = open ]; then
       local tgt=prod body pre m miss=""
       [ "$q" = ❌ ] && tgt=qa; [ "$d" = ❌ ] && tgt=dev
-      if body="$(body_fetch "$n")"; then
+      if body="$(body_cached "$n")"; then
         pre="$(printf '%s\n' "$body" | tr -d '\r' | grep -m1 -E '^[[:space:]]*선행[[:space:]]*:' | grep -oE '#[0-9]+' | tr -d '#' | sort -un | grep -vx "$n" | tr '\n' ' ')"
         for m in $pre; do
           case "$tgt" in dev) [ -n "${INDEV[$m]:-}" ] ;; qa) [ -n "${INQA[$m]:-}" ] ;; *) [ -n "${INPROD[$m]:-}" ] ;; esac || miss="$miss${miss:+ }#$m"
@@ -661,7 +664,7 @@ status|now)
     # 세션 닫기 대상 (지침 3.14-9 · #559) — 작업 폴더가 남은 것 중: 일반 이슈는 prod 머지(열려 있어도) · AI 도구 변경은 이슈 닫힘(완료 처리 뒤)
     if [ "$p" = ✅ ]; then
       w="$(awk -F'\t' -v n="$n" '$1 == n { print $2; exit }' "$TMP/wts.tsv")"
-      if [ -n "$w" ] && [ -d "$w" ] && [ "$w" != "$main_wt" ] && { [ "$st" = closed ] || ! issue_tool_only_in_prod "$n"; }; then
+      if [ -n "$w" ] && [ -d "$w" ] && [ "$w" != "$main_wt" ] && { [ "$st" = closed ] || ! tool_in_prod "$n"; }; then
         printf '#%s (%s) — %s\n' "$n" "$([ "$st" = closed ] && echo '이슈 닫힘' || echo '일반 이슈 · prod 머지')" "$w" >> "$TMP/w-close"
       fi
     fi
@@ -669,6 +672,26 @@ status|now)
     [ "$NOW" = 0 ] || printf '#%s\t%s\t%s\t%s\n' "$n" "$ti" "${as%%,*}" "$next" >> "$TMP/now-rows"
     printf '#%s %s · 담당 %s · %s | dev %s | qa %s | QAS %s | prod %s | PROD %s | 다음: %s\n' "$n" "$ti" "${as:-미지정}" "$([ "$st" = open ] && echo 열림 || echo 닫힘)" "$d" "$q" "$qt" "$p" "$pt" "$next"
   }
+  # 이슈 본문 미리 읽기 (#946) — 아래에서 이슈마다 순서대로 gh 를 부르면 느리다. 쓸 본문(열린 에픽 · 선행 확인 · 완료 조건 미체크)을 동시에 읽어 둔다.
+  # 못 읽은 것은 파일을 만들지 않아 쓸 때 원래대로 다시 읽는다(실패 표시도 그대로).
+  body_cached() { if [ -e "$TMP/bd-$1" ]; then cat "$TMP/bd-$1"; else body_fetch "$1"; fi; }
+  if [ "${#ARGS[@]}" = 0 ] && [ "$NOW" = 0 ]; then
+    pf_ptag="$(git tag -l 'PROD-*' 2>/dev/null | grep -E '^PROD-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
+    [ -z "$pf_ptag" ] || tool_in_prod 0 "$pf_ptag" || true   # 범위별 AI 도구 변경 목록을 부모 셸에 미리 만들어 둠(아래 파이프는 하위 셸)
+    tool_in_prod 0 || true
+    { awk -F'\t' '$2 == "open" && ("," $5 ",") ~ /,에픽,/ { print $1 }' "$TMP/issues.tsv"
+      awk -F'\t' '$2 == "open" { print $1 }' "$TMP/issues.tsv" | while read -r n; do [ -n "${TIP[$n]:-}" ] && [ -z "${INPROD[$n]:-}" ] && echo "$n"; done
+      [ -z "$pf_ptag" ] || git log --no-merges --format=%s "$pf_ptag..origin/prod" 2>/dev/null | grep -oE "^#[0-9]+" | tr -d "#" | sort -un | while read -r n; do   # 완료 조건 미체크 구역이 읽을 것만(앱 이슈 · 내 범위)
+        row="$(awk -F"\t" -v n="$n" "\$1 == n" "$TMP/issues.tsv")"; [ -n "$row" ] && can_change "$row" && ! tool_in_prod "$n" "$pf_ptag" && echo "$n"; done
+    } | sort -un > "$TMP/pf-list"
+    pf_p=()
+    while read -r n; do
+      [ -n "$n" ] || continue
+      ( body_fetch "$n" > "$TMP/bd-$n.tmp" 2>/dev/null && mv "$TMP/bd-$n.tmp" "$TMP/bd-$n" ) & pf_p+=($!)
+      [ $(( ${#pf_p[@]} % 8 )) != 0 ] || { wait "${pf_p[@]}"; pf_p=(); }
+    done < "$TMP/pf-list"
+    [ "${#pf_p[@]}" = 0 ] || wait "${pf_p[@]}"
+  fi
   [ "$NOW" = 0 ] || exec 1>/dev/null   # now: 아래 상황판 출력은 버리고 재료 파일(w-win · w-done · stale.tsv · now-rows)만 쓴다
   echo "요청자 $ME($ROLE) · 읽기 전용 · origin/dev · qa · prod 와 태그 기준"
   [ "$PRS_OK" = 1 ] || echo "주의: 열린 PR 을 읽지 못함(확인 못 함) — PR 열림 · 충돌 · 초안 · 보류 표시 없음"
@@ -707,7 +730,7 @@ status|now)
       [ -n "$n" ] && [ -n "${INPROD[$n]:-}" ] || continue
       row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
       can_change "$row" || continue
-      ! issue_tool_only_in_prod "$n" || continue
+      ! tool_in_prod "$n" || continue
       shown=$((shown+1)); st_one "$n" "$row" >> "$TMP/nomsl"
     done < <(awk -F'\t' '$2 == "open" && $11 == "" && ("," $5 ",") !~ /,에픽,/ && ("," $5 ",") !~ /,시험,/ { print $1 }' "$TMP/issues.tsv" | sort -n)
     if [ -s "$TMP/nomsl" ]; then echo; echo "[배포 마일스톤 없음 · prod 에 들어간 열린 이슈 — 다음 배포 마일스톤에 넣기]"; cat "$TMP/nomsl"; fi
@@ -723,8 +746,8 @@ status|now)
         [ -n "$n" ] || continue
         row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
         [ -n "$row" ] && can_change "$row" || continue
-        ! issue_tool_only_in_prod "$n" "$ptag" || continue   # AI 도구 변경은 대상 아님(체크 시점이 다름 · 3.14-7)
-        if ! body="$(body_fetch "$n")"; then echo "  #$n $(col "$row" 12) — 확인 못 함 (이슈 본문을 읽지 못함)"; unc=$((unc+1)); continue; fi
+        ! tool_in_prod "$n" "$ptag" || continue   # AI 도구 변경은 대상 아님(체크 시점이 다름 · 3.14-7)
+        if ! body="$(body_cached "$n")"; then echo "  #$n $(col "$row" 12) — 확인 못 함 (이슈 본문을 읽지 못함)"; unc=$((unc+1)); continue; fi
         k="$(printf '%s\n' "$body" | tr -d '\r' | awk '/^## /{ s = ($0 ~ /^## 완료 조건/) } s && /^[ \t]*[-*] \[ \]/{ c++ } END{ print c+0 }')"
         [ "$k" -gt 0 ] || continue
         echo "  #$n $(col "$row" 12) — 미체크 ${k}개$([ "$(col "$row" 2)" = closed ] && echo ' · 닫힘')"; unc=$((unc+1))
@@ -765,18 +788,6 @@ status|now)
               for (j = 1; j <= np[x]; j++) st[++sp] = par[x, j] } }
         }' "$TMP/tipsorted" -)
     done
-    TOOLSET=""; TOOLSET_DONE=0
-    tool_set() {   # AI 도구 변경 이슈 번호 목록을 prod 로그 한 번으로 만든다(gh-lib 의 tool_only_files 와 같은 기준 · 이슈마다 git 을 띄우지 않음 · 처음 필요할 때 한 번)
-      # gh-lib tool_only_files 와 같은 기준 — 같이 고칠 것
-      [ "$TOOLSET_DONE" = 0 ] || return 0
-      TOOLSET_DONE=1
-      TOOLSET=" $(git log --no-merges --format='%x01%s' --name-only origin/prod 2>/dev/null | tr -d '\r' | awk '
-        substr($0, 1, 1) == "\001" { s = substr($0, 2); cur = ""; if (match(s, /^#[0-9]+ /)) cur = substr(s, 2, RLENGTH - 2); next }
-        $0 == "" || cur == "" { next }
-        { files[cur] = 1; f = $0
-          if (f == "scripts/build.sh" || !(f == "AGENTS.md" || f == "README.md" || f ~ /^docs\// || f ~ /^scripts\// || f ~ /^\.github\/ISSUE_TEMPLATE\// || f == ".github/pull_request_template.md")) bad[cur] = 1 }
-        END { for (k in files) if (!(k in bad)) print k }' | tr '\n' ' ') "
-    }
     stale_add() {   # stale_add <담당 줄칸> <지난 날 수(빈 값 = 못 읽음)> <앞 글> <뒤 글> — 기준 미만은 건너뜀 · 날짜를 못 읽으면 「확인 못 함」
       local who="${1%%,*}" dd="$2"
       [ -n "$who" ] || who="미지정"
@@ -792,7 +803,7 @@ status|now)
       can_change "$row" || continue
       if [ -n "${INPROD[$n]:-}" ]; then
         if [ "${PTAG[$n]:--}" = - ]; then kind="PROD 릴리스 대기"; else kind="배포 완료 처리 대기"; fi
-        tool_set; case "$TOOLSET" in *" $n "*) kind="AI 도구 변경 완료 처리 대기" ;; esac
+        if tool_in_prod "$n"; then kind="AI 도구 변경 완료 처리 대기"; fi
       elif [ "${QTAG[$n]:--}" = - ]; then kind="QAS 릴리스 대기"; else kind="검수에만 있음"; fi
       stale_add "$(col "$row" 4)" "$dd" "#$n $(col "$row" 12)" "$kind · "
     done < <(awk -F'\t' '$2 == "open" && ("," $5 ",") !~ /,에픽,/ && ("," $5 ",") !~ /,시험,/' "$TMP/issues.tsv")
@@ -845,7 +856,7 @@ status|now)
       echo; echo "[에픽] 열린 에픽 ${ecount}건 — 「남은 일」 줄과 지금 단계(줄의 이슈 칸 기준 · 읽기만)"
       while IFS=$'\t' read -r en et; do
         [ -n "$en" ] || continue
-        if ! eb="$(body_fetch "$en")"; then echo "#$en $et — 확인 못 함 (본문을 읽지 못함)"; continue; fi
+        if ! eb="$(body_cached "$en")"; then echo "#$en $et — 확인 못 함 (본문을 읽지 못함)"; continue; fi
         eb="$(printf '%s\n' "$eb" | tr -d '\r')"
         ek="$(printf '%s\n' "$eb" | sed -n 's/^종류:[[:space:]]*//p' | head -1)"
         printf '%s\n' "$eb" | awk -F'|' '
