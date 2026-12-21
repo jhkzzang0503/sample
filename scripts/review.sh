@@ -41,7 +41,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 TGTS=() NUMS=() MERGE=0 DRY=0 REASON="" DIALOG=0 DFMT=questions EXPECTED_HEAD="" PAIR=0 HEADS=()
@@ -72,7 +72,7 @@ elif [ "$CMD" = approve ]; then
     || die "브리핑의 승인 대상이 필요합니다 — review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> (prod 여러 장은 PR 마다 --head 하나씩 · 같은 수)"
   for x in "${NUMS[@]}"; do [[ "$x" =~ ^pr:[0-9]+$ ]] || die "승인 대상은 pr:<PR 번호> 로 적으세요: $x"; done
   [ "${#NUMS[@]}" = 1 ] || [ "${TGTS[0]}" = prod ] || die "여러 장을 한 명령에 받는 것은 prod 뿐입니다 — qa 는 PR 마다 한 번"
-  [ "$(printf '%s\n' "${NUMS[@]}" | sort -u | wc -l)" = "${#NUMS[@]}" ] || die "같은 PR 이 두 번 적혔습니다"
+  [ "$(( $(printf '%s\n' "${NUMS[@]}" | sort -u | wc -l) ))" = "${#NUMS[@]}" ] || die "같은 PR 이 두 번 적혔습니다"
 else
   [ -z "$EXPECTED_HEAD" ] || die "--head 는 approve 에서만 씁니다"
 fi
@@ -1050,9 +1050,10 @@ for x in "${NUMS[@]}"; do
   [ "$(printf '%s\n' "$hits" | grep -c .)" = 1 ] || { echo "#$x → ${TGTS[0]}: 열린 PR 이 여럿 — 멈춤, 어느 것인지 확인: $(printf '%s\n' "$hits" | sed 's/^/PR #/' | paste -sd, -)" >&2; fail=1; continue; }
   PRS+=("${hits%% *}")
 done
-MERGED_PRS=() MERGED_ISS=()   # prod 여러 장 (#1093) — 머지된 PR · 이슈 (동기화는 끝에 한 번)
+MERGED_PRS=() MERGED_ISS=() UNKNOWN_PRS=()   # prod 여러 장 (#1093) — 머지된 PR · 이슈 (동기화는 끝에 한 번)
 for ((k = 0; k < ${#PRS[@]}; k++)); do
   n="${PRS[k]}"
+  iss=""   # 장마다 비움 — 막은 기록(rlog)이 앞 장의 이슈 번호로 남지 않게 (#1093)
   FETCH_DONE="$PRESET_FETCH"; PRESET_FETCH=0   # PR 마다 fetch 를 새로 (앞 장이 머지돼 origin 이 바뀜 · 첫 PR 은 사전 확인 표식이 있으면 이어 씀)
   if [ "$CMD" = approve ] && [ "${#PRS[@]}" -gt 1 ]; then
     EXPECTED_HEAD="${HEADS[k]}"
@@ -1064,13 +1065,13 @@ for ((k = 0; k < ${#PRS[@]}; k++)); do
   info="$(gh_ pr view "$n" --json state,baseRefName,author,headRefName,headRefOid,title,labels --jq '[.state,.baseRefName,.author.login,.headRefName,.headRefOid,([.labels[].name] | index("시연용") != null | tostring),.title]|@tsv')" \
     || { echo "PR #$n: 읽지 못함" >&2; fail=1; continue; }
   IFS=$'\t' read -r st base author hr sha demo title <<<"$info"
+  iss="$(issof "$hr" "$title")"   # PR 을 읽은 직후 정함 — 아래 어느 막음 기록보다 앞
   if [ "$CMD" = approve ] && { [ "$st" != OPEN ] || [ "$base" != "${TGTS[0]}" ] || [ "$sha" != "$EXPECTED_HEAD" ]; }; then
     rlog "승인 전 확인" "${iss:-}" 막음 "브리핑의 PR 상태 · 대상 · HEAD 와 다름"
     echo "PR #$n: 브리핑의 PR 상태·대상 브랜치·HEAD와 다릅니다 — 승인하지 않음 (다시 브리핑)" >&2; fail=1; continue
   fi
   [ "$st" = OPEN ] || { echo "PR #$n: 열려 있지 않음($st) — 건너뜀" >&2; fail=1; continue; }
   case "$base" in qa|prod) ;; *) echo "PR #$n: 대상이 $base — 승인 대상(qa · prod)이 아님, 건너뜀" >&2; fail=1; continue ;; esac
-  iss="$(issof "$hr" "$title")"
   # 시연용 PR 은 선택 창에서 승인을 골라도 승인 · 머지하지 않는다 (지침 3.10) — 취소 · 보류는 그대로
   if [ "$CMD" = approve ] && [ "$demo" = true ]; then
     echo "#${iss:-?} → $base (PR #$n): 시연용 라벨 PR — 승인 · 머지하지 않음. 정말 반영하려면 사람이 시연용 라벨을 뗀 뒤 다시 브리핑 (지침 3.10)" >&2; fail=1; continue
@@ -1175,8 +1176,18 @@ for ((k = 0; k < ${#PRS[@]}; k++)); do
     [ "$WTG" = 0 ] || gh_wt_guard check "$hr" "$IB" \
       || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
     gh_merge_msg "$n" "$base" "$iss"
-    merge_retry "$n" "$EXPECTED_HEAD" \
-      || { cat "$TMP/merge.err" >&2; echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤" >&2; fail=1; continue; }
+    if ! merge_retry "$n" "$EXPECTED_HEAD"; then
+      cat "$TMP/merge.err" >&2
+      # 응답이 끊겨도 GitHub 는 머지했을 수 있다 — 실패로 확정하기 전에 상태 · HEAD 를 한 번 다시 읽는다 (#1093)
+      IFS=$'\t' read -r st2 hd2 <<<"$(gh_ pr view "$n" --json state,headRefOid --jq '[.state,.headRefOid]|@tsv' 2>/dev/null)"
+      if [ "${st2:-}" = MERGED ] && [ "${hd2:-}" = "$EXPECTED_HEAD" ]; then
+        echo "#${iss:-?} → $base (PR #$n): 머지 명령은 실패로 끝났지만 다시 읽으니 이미 머지됨 (HEAD ${EXPECTED_HEAD:0:7}) — 이어 감"
+      elif [ -z "${st2:-}" ] || [ -z "${hd2:-}" ]; then
+        echo "#${iss:-?} → $base (PR #$n): 머지 여부 확인 못 함 — PR 상태를 읽지 못함 · GitHub 에서 직접 확인 · 보고하고 멈춤" >&2; UNKNOWN_PRS+=("$n"); fail=1; continue
+      else
+        echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤 (다시 읽은 상태 $st2 · HEAD ${hd2:0:7})" >&2; fail=1; continue
+      fi
+    fi
     [ -z "$iss" ] || gh_ issue comment "$iss" --body "#$iss → $base 머지 (PR #$n · $hr) — 릴리스 담당 승인 ($ME · $NOW)$WHY$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
       || echo "주의: #$iss 댓글 실패" >&2
     # 보드 Status 칸 → 검수 (#642 · qa 머지 때만 · 「검수」 칸이 없으면 건너뜀 한 줄 · 막지 않음)
@@ -1216,7 +1227,7 @@ if [ "${#PRS[@]}" -gt 1 ] && [ "$CMD" = approve ] && [ "$DRY" = 0 ] && [ "$MERGE
     sync_prod "${MERGED_PRS[last]}" "$(IFS=,; echo "${MERGED_ISS[*]}")" ${MERGED_PRS[*]:0:last}
   fi
   for n in "${PRS[@]}"; do
-    case " ${MERGED_PRS[*]:-} " in *" $n "*) echo "  결과: PR #$n 머지됨" ;; *) echo "  결과: PR #$n 머지 안 됨" >&2 ;; esac
+    case " ${MERGED_PRS[*]:-} " in *" $n "*) echo "  결과: PR #$n 머지됨" ;; *) case " ${UNKNOWN_PRS[*]:-} " in *" $n "*) echo "  결과: PR #$n 머지 여부 확인 못 함 — GitHub 에서 직접 확인(머지됐어도 이 명령은 동기화에 넣지 못함)" >&2 ;; *) echo "  결과: PR #$n 머지 안 됨" >&2 ;; esac ;; esac
   done
 fi
 exit "$fail"
