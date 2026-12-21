@@ -244,15 +244,17 @@ t_releaseqasrev() {
     echo "int again97 = 97;" > $mj/H.java; git add -A; git commit -qm "#97 앱 변경"; git rm -q $mj/H.java; git commit -qm "#97 되돌림: 앱 변경"
     echo "int again97 = 97;" > $mj/H.java; git add -A; git commit -qm "#97 되돌림 취소 — 다시 넣음"; git push -q origin qa || exit 1
     check "QAS — 되돌림을 취소해 내용이 다시 있는 #97 은 대상에 남음(빠짐 아님)" 0 "이번 신규: #97 " "되돌려져 빠짐" -- bash scripts/release.sh QAS 20261215 --dry-run
-    # prod 와 qa 의 갈라진 지점이 둘(핫픽스를 prod · qa 에 따로 머지) — 후보 하나에서만 되돌려진 이슈(#98: 한 파일만 되돌림 · 다른 파일은 qa 에 남음)는 빠지지 않음
+    # prod 와 qa 의 갈라진 지점이 둘(핫픽스를 prod · qa 에 따로 머지) — 후보 하나(Q 기준)에서만 되돌려진 이슈(#98: X 는 Q 이전에 들어가 qa 에 남고 · Z 만 Q 뒤에 넣었다 되돌림)는 빠지지 않음
     cd "$W/rq5/work" || exit 1
-    git checkout -q qa; echo "int x98 = 98;" > $mj/X.java; echo "int y98 = 98;" > $mj/Y.java; git add -A; git commit -qm "#98 앱 변경 둘"
-    echo "int hotfixqa = 99;" > $mj/K.java; git add -A; git commit -qm "#99 핫픽스 qa"; git push -q origin qa
-    git checkout -q prod; echo "int hotfixprod = 100;" > $mj/L.java; git add -A; git commit -qm "#100 핫픽스 prod"
+    git checkout -q qa; echo "int x98 = 98;" > $mj/X.java; git add -A; git commit -qm "#98 앱 변경"
+    # 커밋 시각을 정해 git merge-base(하나만 고름)가 qa 쪽 지점(Q)을 고르게 한다 — 옛 방식이면 #98 이 잘못 빠짐
+    echo "int hotfixqa = 99;" > $mj/K.java; git add -A; GIT_COMMITTER_DATE="2026-12-20T10:00:00" git commit -qm "#99 핫픽스 qa"; git push -q origin qa
+    git checkout -q prod; echo "int hotfixprod = 100;" > $mj/L.java; git add -A; GIT_COMMITTER_DATE="2026-12-10T10:00:00" git commit -qm "#100 핫픽스 prod"
     git merge -q --no-edit origin/qa; git push -q origin prod
     git checkout -q qa; git merge -q --no-edit origin/prod~1 2>/dev/null || git merge -q --no-edit "$(git rev-parse origin/prod^1)"
-    git rm -q $mj/Y.java; git commit -qm "#98 일부만 되돌림: Y"; git push -q origin qa || exit 1
-    [ "$(git merge-base --all origin/prod origin/qa | wc -l | tr -d ' ')" = 2 ] && ok "시험 준비 — 갈라진 지점이 둘" || bad "시험 준비 — 갈라진 지점이 둘이 아님" "$(git merge-base --all origin/prod origin/qa)"
+    echo "int z98 = 98;" > $mj/Z.java; git add -A; git commit -qm "#98 앱 변경 더"; git rm -q $mj/Z.java; git commit -qm "#98 되돌림: Z"; git push -q origin qa || exit 1
+    [ "$(git merge-base --all origin/prod origin/qa | wc -l | tr -d ' ')" = 2 ] && [ "$(git merge-base origin/prod origin/qa)" = "$(git log --format=%H --grep='^#99 ' -1 origin/qa)" ] \
+      && ok "시험 준비 — 갈라진 지점이 둘 · 하나만 고르면 qa 쪽(#99) 지점" || bad "시험 준비 — 갈라진 지점이 둘이 아니거나 하나만 고르면 #99 지점이 아님" "$(git merge-base --all origin/prod origin/qa)"
     check "QAS — 갈라진 지점이 둘이면 후보 전부에서 되돌려졌을 때만 뺌: #98 은 대상에 남음" 0 "이번 신규: #98 " "되돌려져 빠짐" -- bash scripts/release.sh QAS 20261215 --dry-run
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/rq/pass"
   ) || { bad "release QAS 되돌림 시험"; return; }
