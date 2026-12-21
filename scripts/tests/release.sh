@@ -203,4 +203,37 @@ EOF
   export PATH="$PATHBAK"
 }
 
-bundle_release() { t_release; before=$FAIL; t_releasetool; t_releaseaccept; t_releaseacceptreal; }
+# release.sh QAS — qa 에서 되돌려 직전 검수 대비 내용 변경이 없는 이슈는 「되돌려져 빠짐」(#975 · 지침 3.19) — 실제 git · 가짜 gh · --dry-run (태그 · 릴리스 안 만듦)
+t_releaseqasrev() {
+  echo "[release] QAS 되돌려져 빠짐 (#975)"
+  mkrepo rq || { bad "시험 레포 준비 실패"; return; }
+  mkrepo rq2 || { bad "시험 레포 준비 실패"; return; }
+  local stub="$W/rq/stub" PATHBAK="$PATH" mj=backend/src/main/java
+  mkdir -p "$stub"
+  printf '#!/usr/bin/env bash\ncase "$1 $2" in\n  "auth status") exit 0 ;;\n  "api repos/"*) echo maintain ;;\n  *) exit 0 ;;\nesac\n' > "$stub/gh"; chmod +x "$stub/gh"
+  (
+    export PATH="$stub:$PATH"
+    cd "$W/rq/work" || exit 1
+    git checkout -q qa
+    echo "int reverted91 = 91;" > $mj/B.java; git add -A; git commit -qm "#91 앱 변경"; git rm -q $mj/B.java; git commit -qm "#91 되돌림: 앱 변경"
+    echo "int kept92 = 92;" > $mj/C.java; echo "int dropped92 = 92;" > $mj/D.java; git add -A; git commit -qm "#92 앱 변경 둘"; git rm -q $mj/D.java; git commit -qm "#92 일부만 되돌림"
+    echo "int normal93 = 93;" > $mj/E.java; git add -A; git commit -qm "#93 앱 변경"; git push -q origin qa || exit 1
+    check "QAS — qa 에서 되돌려 내용 변경 없는 #91 은 「되돌려져 빠짐」 · 포함에서 빠짐" 0 "되돌려져 빠짐: #91 " "#91 #92" -- bash scripts/release.sh QAS 20261215 --dry-run
+    check "QAS — 일부만 되돌려 내용이 남은 #92 는 지금처럼 대상에 남음" 0 "이번 신규: #92 #93 " "되돌려져 빠짐: #92" -- bash scripts/release.sh QAS 20261215 --dry-run
+    # 직전 검수에 들어 있던 이슈를 그 뒤 되돌림 — 직전 검수 대비 내용이 바뀌므로 이번 신규로 남음
+    echo "int tagged94 = 94;" > $mj/F.java; git add -A; git commit -qm "#94 앱 변경"; git push -q origin qa
+    git tag -a QAS-20261215-01 -m q; git push -q origin QAS-20261215-01 || exit 1
+    git rm -q $mj/F.java; git commit -qm "#94 되돌림: 앱 변경"; git push -q origin qa
+    check "QAS — 직전 검수에 있던 #94 를 뒤에 되돌리면 신규로 남음(직전 검수 대비 내용 변경 있음)" 0 "이번 신규: #94 " "되돌려져 빠짐: #94" -- bash scripts/release.sh QAS 20261216 --dry-run
+    # 되돌려져 빠진 이슈만 있으면 멈춤
+    cd "$W/rq2/work" || exit 1
+    git checkout -q qa
+    echo "int reverted95 = 95;" > $mj/B.java; git add -A; git commit -qm "#95 앱 변경"; git rm -q $mj/B.java; git commit -qm "#95 되돌림: 앱 변경"; git push -q origin qa || exit 1
+    check "QAS — 되돌려져 빠진 이슈만 있으면 포함할 이슈가 없어 멈춤(종료 1)" 1 "되돌려져 빠진 이슈(#95)만 있고" "" -- bash scripts/release.sh QAS 20261215 --dry-run
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/rq/pass"
+  ) || { bad "release QAS 되돌림 시험"; return; }
+  PASS="$(cat "$W/rq/pass")"
+  export PATH="$PATHBAK"
+}
+
+bundle_release() { t_release; before=$FAIL; t_releasetool; t_releaseaccept; t_releaseacceptreal; t_releaseqasrev; }
