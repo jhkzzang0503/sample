@@ -106,7 +106,7 @@ wsl_dispatch() {
   [ -z "${AX_RUNNER:-}" ] || return 0                            # 이미 정해짐(실행기 안 · 위에서 Git Bash 로 정함)
   _wsl_platform || return 0                                       # Git Bash 가 아님 — 아무것도 출력하지 않음
   export AX_RUNNER=gitbash                                        # 아래 하위 실행(전체 묶음 동시 실행 등)은 다시 정하지 않음
-  if [ "${NO_WSL:-0}" = 1 ]; then echo "실행: Git Bash (--gitbash)" >&2; return 0; fi
+  if [ "${NO_WSL:-0}" = 1 ]; then echo "실행: Git Bash (--gitbash 또는 남은 NO_WSL)" >&2; return 0; fi
   d="$(_wsl_distro)"
   if [ -z "$d" ]; then echo "실행: Git Bash (WSL 없음 · 점검: bash scripts/wsl-run.sh check)" >&2; return 0; fi
   while IFS= read -r v; do fwd+=("$v"); done < <(env | grep -E "$WSL_RUN_FWD_RE")
@@ -128,7 +128,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
     check)
       if ! _wsl_platform; then echo "Windows Git Bash 가 아님 — WSL 실행기는 쓰지 않음 ($(uname -s))"; exit 0; fi
-      [ "${NO_WSL:-0}" != 1 ] || echo "참고: Git Bash 로 정해져 있어(--gitbash) 실행기는 Git Bash 로 실행합니다"
+      [ "${NO_WSL:-0}" != 1 ] || echo "참고: Git Bash 로 정해져 있어(--gitbash 또는 남은 NO_WSL) 실행기는 Git Bash 로 실행합니다"
       d="$(_wsl_probe 1)"
       if [ -n "$d" ]; then echo "결과: WSL 사용 ($d) — 저장: $(_wsl_probe_file)"; else echo "결과: WSL 사용 안 함(Git Bash) — 저장: $(_wsl_probe_file)"; fi ;;
     -h|--help|"") sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;

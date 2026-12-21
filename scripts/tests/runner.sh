@@ -60,7 +60,7 @@ EOF
     && ok "환경 실패 — Git Bash 로 1번 · ALLOW_WSL 없음 · 저장값 지움(다음에 다시 점검)" || bad "환경 실패 뒤 처리 이상" "$OUT"
 
   reset
-  check "NO_WSL=1 이면 Git Bash · wsl.exe 를 부르지 않음" 0 "실행: Git Bash (--gitbash)" "실행: WSL" -- drv FAKE_DISTROS=Ubuntu NO_WSL=1
+  check "NO_WSL=1 이면 Git Bash · wsl.exe 를 부르지 않음" 0 "실행: Git Bash (--gitbash 또는 남은 NO_WSL)" "실행: WSL" -- drv FAKE_DISTROS=Ubuntu NO_WSL=1
   [ ! -s "$FAKE_LOG" ] && grep -q 'inner allow= runner=gitbash' <<< "$OUT" && ok "NO_WSL=1 — wsl.exe 호출 없음 · Git Bash 실행" || bad "NO_WSL=1 인데 wsl.exe 호출" "$(cat "$FAKE_LOG" 2>/dev/null)"
 
   reset
