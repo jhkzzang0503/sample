@@ -525,7 +525,8 @@ t_bundleauto() {
     check "자동 등록 — (정상) 전체 실행에 포함" 0 "  zz-new    통과 1 " "" -- bash scripts/test-scripts.sh
     check "자동 등록 — (예외) 모르는 이름 거절" 2 "알 수 없는 묶음: zzz" "" -- bash scripts/test-scripts.sh zzz
     check "자동 등록 — (예외) common 은 묶음이 아님" 2 "알 수 없는 묶음: common" "" -- bash scripts/test-scripts.sh common
-    check "자동 등록 — (예외 #764) 묶음 이름이 둘이면 아무것도 안 돌고 거절" 2 "묶음은 하나만" "결과: 통과" -- bash scripts/test-scripts.sh zz-new wiki
+    check "자동 등록 — (예외 #764 · #959) 묶음 이름 여럿 중 모르는 이름이 있으면 아무것도 안 돌고 거절" 2 "알 수 없는 묶음: zzz" "결과: 통과" -- bash scripts/test-scripts.sh zz-new zzz wiki
+    check "자동 등록 — (정상 #959) 묶음 이름이 둘이면 둘 다 돌고 합계" 0 "  zz-new    통과 1 " "" -- bash scripts/test-scripts.sh zz-new wiki
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/auto/pass"
   ) || { bad "시험 묶음 자동 등록 시험"; return; }
   PASS="$(cat "$W/auto/pass")"
