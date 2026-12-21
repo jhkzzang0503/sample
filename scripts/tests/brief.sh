@@ -36,7 +36,7 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
   "api repos/"*"/pulls/43/reviews")
-    if [[ " $* " != *" event=APPROVE "* ]]; then [ -n "${STUB_REVIEWS:-}" ] && { echo "$STUB_REVIEWS"; exit 0; }; exit 1; fi   # 읽기(GET) — 내 승인이 이미 있는 사례(#943)
+    if [[ " $* " != *" event=APPROVE "* ]]; then [ -n "${STUB_REVIEWS:-}" ] && { printf '%b\n' "$STUB_REVIEWS"; exit 0; }; exit 1; fi   # 읽기(GET) — 리뷰 목록 줄(작성자 \t 상태 \t commit) · 판정은 review.sh 가 한다(#943)
     [[ " $* " == *" commit_id=$STUB_HEAD "* ]] || exit 1
     echo APPROVE >> "${STUB_CALLS:-/dev/null}"
     echo "리뷰 SHA 확인" >&2 ;;
@@ -52,7 +52,7 @@ case "$1 $2" in
   "pr comment") echo COMMENT >> "${STUB_CALLS:-/dev/null}" ;;
   "pr merge")
     echo MERGE >> "${STUB_CALLS:-/dev/null}"
-    [ -z "${STUB_MERGE_ERR:-}" ] || { echo "$STUB_MERGE_ERR" >&2; exit 1; }
+    [ -z "${STUB_MERGE_ERR:-}" ] || [ "$(grep -c MERGE "${STUB_CALLS:-/dev/null}")" -gt "${STUB_MERGE_FAILS:-99}" ] || { echo "$STUB_MERGE_ERR" >&2; exit 1; }   # STUB_MERGE_FAILS 번 실패한 뒤 성공
     [[ " $* " == *" --match-head-commit $STUB_HEAD "* ]] || exit 1 ;;
   "issue comment") exit 0 ;;
   *) exit 1 ;;
@@ -88,11 +88,56 @@ EOF
     check "(정상 #943) 자기 PR · 다른 HEAD 의 기록만 있으면 새로 기록" 0 "댓글로 승인 기록" "" -- env STUB_AUTHOR=reviewer STUB_COMMENTS="릴리스 담당 승인 (reviewer · 2026-12-21 10:00) — 기록 · HEAD $other" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     grep -q COMMENT "$STUB_CALLS" && ok "(정상 #943) 새 HEAD 는 승인 기록을 씀" || bad "(정상 #943) 기록 안 씀" "$(cat "$STUB_CALLS")"
     : > "$STUB_CALLS"
-    check "(정상 #943) 타인 PR · 같은 HEAD 의 내 승인이 이미 있으면 다시 승인하지 않음" 0 "이미 있음" "" -- env STUB_REVIEWS=777 bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    check "(정상 #943) 타인 PR · 같은 HEAD 의 내 승인이 이미 있으면 다시 승인하지 않음" 0 "이미 있음" "" -- env STUB_REVIEWS="reviewer\tAPPROVED\t$sha" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     ! grep -q APPROVE "$STUB_CALLS" && ok "(정상 #943) 리뷰 승인을 또 달지 않음" || bad "(정상 #943) 승인이 또 달림" "$(cat "$STUB_CALLS")"
+    local rv rvn
+    for rv in "reviewer\tAPPROVED\t$other|다른 HEAD 의 승인" "reviewer\tDISMISSED\t$sha|취소된(DISMISSED) 승인" "someone\tAPPROVED\t$sha|다른 사람의 승인"; do
+      rvn="${rv#*|}"; : > "$STUB_CALLS"
+      check "(정상 #943) 타인 PR · $rvn 만 있으면 새로 승인" 0 "승인 완료" "" -- env STUB_REVIEWS="${rv%%|*}" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+      grep -q APPROVE "$STUB_CALLS" && ok "(정상 #943) $rvn 은 건너뛰지 않고 승인을 씀" || bad "(정상 #943) $rvn 인데 승인을 건너뜀" "$(cat "$STUB_CALLS")"
+    done
+    : > "$STUB_CALLS"
+    check "(정상 #943) 첫 시도 502 · 다시 읽으니 아직 OPEN → 같은 머지를 다시 시도해 두 번째에 성공" 0 "머지 완료" "" -- env STUB_MERGE_ERR="HTTP 502: Bad Gateway" STUB_MERGE_FAILS=1 STUB_VIEWSTATE=OPEN bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    [ "$(grep -c MERGE "$STUB_CALLS")" = 2 ] && ok "(정상 #943) 머지 시도 2회" || bad "(정상 #943) 시도 횟수" "$(cat "$STUB_CALLS")"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/approval/pass"
   ) || { bad "브리핑 대상과 승인 · 머지 연결"; return; }
   PASS="$(cat "$W/approval/pass")"
+}
+
+# merge_retry 단독 (#943) — 마지막 시도 뒤에도 PR 상태를 읽음 · 이미 머지됐고 소스 브랜치가 남았으면 지움 · 못 지우면 알림 (실제 git · 가짜 gh_)
+t_mergeretry() {
+  echo "[brief] merge_retry — 마지막 읽기 · 소스 브랜치 삭제 확인 (#943)"
+  mkrepo mr || { bad "merge_retry 시험 레포 준비 실패"; return; }
+  local R="$W/mr/work" cnt="$W/mr/viewcount"
+  (
+    cd "$R" || exit 1
+    git checkout -q -b conflict/41-qa && git commit -q --allow-empty -m "#41 임시" && git push -q origin conflict/41-qa || exit 1
+    export GH_LIB_TEST=1; TMP="$W/mr/tmp"; mkdir -p "$TMP"; MERGE_RETRY_WAIT=0
+    # shellcheck disable=SC1091
+    eval "$(sed -n '/^merge_retry() {/,/^}/p' "$HERE/review.sh")"
+    GH_MERGE_MSG=(); DEL=(--delete-branch); hr=conflict/41-qa; base=qa; iss=41
+    gh_repo() { echo test/sample; }
+    gh_() {
+      case "$1 $2" in
+        "pr merge") echo "HTTP 502: Bad Gateway" >&2; return 1 ;;
+        "pr view") local c; c="$(cat "$cnt" 2>/dev/null)"; c="${c:-0}"; echo $((c + 1)) > "$cnt"
+          if [ "$c" -lt "${STUB_OPEN_READS:-0}" ]; then printf 'OPEN\tHEADX\n'; else printf 'MERGED\tHEADX\n'; fi ;;
+        "api -X") [ "${STUB_DELETE_FAIL:-0}" = 1 ] && return 1; git push -q origin --delete "$hr" ;;
+        *) return 1 ;;
+      esac
+    }
+    : > "$cnt"; MERGE_TRIES=2 STUB_OPEN_READS=1
+    merge_retry 43 HEADX >/dev/null; rc=$?
+    [ "$rc" = 0 ] && ok "(정상 #943) 마지막(2번째) 시도 뒤에도 다시 읽어 MERGED 면 성공" || bad "(정상 #943) 마지막 읽기를 안 함 (rc=$rc)"
+    [ "$MERGE_DEL_FAIL" = 0 ] && ! git ls-remote --exit-code --heads origin conflict/41-qa >/dev/null 2>&1 && ok "(정상 #943) 이미 머지된 뒤 남은 conflict/ 원격 브랜치를 지움" || bad "(정상 #943) 원격 브랜치가 남음 · 실패 표시" "fail=$MERGE_DEL_FAIL"
+    git push -q origin conflict/41-qa 2>/dev/null
+    : > "$cnt"; STUB_OPEN_READS=0 STUB_DELETE_FAIL=1; export STUB_DELETE_FAIL
+    merge_retry 43 HEADX >/dev/null
+    [ "$MERGE_DEL_FAIL" = 1 ] && ok "(예외 #943) 브랜치를 못 지우면 MERGE_DEL_FAIL=1 (삭제했다고 쓰지 않음)" || bad "(예외 #943) 삭제 실패를 못 알림"
+    : > "$cnt"; MERGE_TRIES=2 STUB_OPEN_READS=9; STUB_DELETE_FAIL=0
+    merge_retry 43 HEADX >/dev/null; rc=$?
+    [ "$rc" = 1 ] && ok "(예외 #943) 끝까지 OPEN 이면 정한 횟수 뒤 실패" || bad "(예외 #943) 끝까지 OPEN 인데 성공 처리 (rc=$rc)"
+  ) || bad "merge_retry 시험"
 }
 
 # prod 머지가 이슈 작업 폴더 · 브랜치를 건드리지 않는지 (#243) — 실제 worktree · 가짜 gh (머지 인자를 log 에 남김)
@@ -1158,4 +1203,4 @@ STUBEOF
   ) || { bad "dev 판 시험 pr.sh 시험"; return; }
   PASS="$(cat "$W/itg/pass")"
 }
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_corerules; before=$FAIL; t_testchange; before=$FAIL; t_devver; }
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_mergeretry; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_corerules; before=$FAIL; t_testchange; before=$FAIL; t_devver; }

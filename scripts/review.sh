@@ -146,19 +146,26 @@ cache_owner_ok() {
   up="$(ppid_of "$PPID")"; [ -n "$up" ] && [ "$own" = "$up" ]
 }
 # merge_retry <PR 번호> <SHA> — 머지 명령. GitHub 일시 오류(5xx · Something went wrong · already in progress)로 실패하면 짧게 기다려 PR 상태를 다시 읽는다 (#943)
-#   그 HEAD 로 머지돼 있으면 성공(0) · 아직 열려 있으면 같은 명령을 다시 · 다른 오류(충돌 · 검사 · 권한)나 정한 횟수(MERGE_TRIES · 기본 4) 뒤에도 안 되면 1 (오류 원문은 $TMP/merge.err)
+#   그 HEAD 로 머지돼 있으면 성공(0 · 소스 브랜치 삭제 대상이면 남았는지 확인해 지움 — 못 지우면 MERGE_DEL_FAIL=1) · 아직 열려 있으면 같은 명령을 다시 · 다른 오류(충돌 · 검사 · 권한)나 정한 횟수(MERGE_TRIES · 기본 4)의 마지막 읽기 뒤에도 안 되면 1 (오류 원문은 $TMP/merge.err)
 merge_retry() {
-  local n="$1" want="$2" try=1 max="${MERGE_TRIES:-4}" st="" hd=""
+  local n="$1" want="$2" try=1 max="${MERGE_TRIES:-4}" st="" hd="" rp=""
+  MERGE_DEL_FAIL=0
   while :; do
     gh_ pr merge "$n" --merge --match-head-commit "$want" "${GH_MERGE_MSG[@]}" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" && return 0
     grep -qiE 'HTTP 50[0-9]|Something went wrong|already in progress|Bad Gateway|Service Unavailable|Gateway Time-?out' "$TMP/merge.err" || return 1
-    [ "$try" -lt "$max" ] || return 1
-    sleep "$((try * ${MERGE_RETRY_WAIT:-10}))"; try=$((try + 1))
+    sleep "$((try * ${MERGE_RETRY_WAIT:-10}))"
     IFS=$'\t' read -r st hd <<<"$(gh_ pr view "$n" --json state,headRefOid --jq '[.state,.headRefOid]|@tsv' 2>/dev/null)"
     if [ "$st" = MERGED ]; then
       [ "$hd" = "$want" ] || return 1
-      echo "#${iss:-?} → $base (PR #$n): 머지 일시 오류 뒤 다시 읽으니 이미 머지됨 (HEAD ${want:0:7}) — 이어 감"; return 0
+      echo "#${iss:-?} → $base (PR #$n): 머지 일시 오류 뒤 다시 읽으니 이미 머지됨 (HEAD ${want:0:7}) — 이어 감"
+      # 머지 명령이 도중에 끊겼으면 --delete-branch 가 안 됐을 수 있다 — 원격 브랜치가 남았으면 지우고, 못 지우면 알린다
+      if [ "${#DEL[@]}" -gt 0 ] && git ls-remote --exit-code --heads origin "$hr" >/dev/null 2>&1; then
+        rp="$(gh_repo 2>/dev/null)" && gh_ api -X DELETE "repos/$rp/git/refs/heads/$hr" >/dev/null 2>&1 || MERGE_DEL_FAIL=1
+      fi
+      return 0
     fi
+    [ "$try" -lt "$max" ] || return 1   # 마지막 시도도 다시 읽은 뒤에 판정한다
+    try=$((try + 1))
   done
 }
 recheck() {
@@ -1095,7 +1102,8 @@ for n in "${PRS[@]}"; do
     fi
   else
     repo="$(gh_repo)" || die "origin 주소를 읽지 못했습니다"
-    if [ -n "$(gh_ api "repos/$repo/pulls/$n/reviews" --jq ".[]|select(.user.login==\"$ME\" and .state==\"APPROVED\" and .commit_id==\"$EXPECTED_HEAD\")|.id" 2>/dev/null | head -1)" ]; then
+    if gh_ api "repos/$repo/pulls/$n/reviews" --jq '.[]|[.user.login,.state,.commit_id]|@tsv' 2>/dev/null \
+        | awk -F'\t' -v me="$ME" -v h="$EXPECTED_HEAD" '$1==me && $2=="APPROVED" && $3==h {f=1} END {exit !f}'; then
       echo "#${iss:-?} → $base (PR #$n): 같은 HEAD 의 승인이 이미 있음 → 다시 쓰지 않음"
     else
       gh_ api "repos/$repo/pulls/$n/reviews" -f event=APPROVE -f "commit_id=$EXPECTED_HEAD" -f "body=릴리스 담당 승인 ($NOW)$WHY" >/dev/null \
@@ -1121,7 +1129,7 @@ for n in "${PRS[@]}"; do
       || echo "주의: #$iss 댓글 실패" >&2
     # 보드 Status 칸 → 검수 (#642 · qa 머지 때만 · 「검수」 칸이 없으면 건너뜀 한 줄 · 막지 않음)
     [ "$base" != qa ] || [ -z "$iss" ] || gh_board_move "$iss" "검수" || true
-    echo "#${iss:-?} → $base (PR #$n): 머지 완료 → $base$(if [ "${#DEL[@]}" -gt 0 ]; then echo " · 소스 브랜치 $hr 삭제"
+    echo "#${iss:-?} → $base (PR #$n): 머지 완료 → $base$(if [ "${#DEL[@]}" -gt 0 ]; then echo " · 소스 브랜치 $hr $([ "${MERGE_DEL_FAIL:-0}" = 1 ] && echo '삭제 안 됨 — 확인' || echo 삭제)"
       elif [ "$base" = prod ]; then case "$hr" in issue/*) echo " · 이슈 브랜치 · 작업 폴더는 남김 (정리는 배포 완료 처리 — 지침 3.14)" ;; esac; fi)"
     [ "$base" != prod ] || sync_prod "$n" "$iss"   # qa · dev 동기화 (#667) — 실패해도 prod 머지는 성공 · 경고만
     # 다음 안내 (#292) — 실행하지 않고 보여 주기만 · QAS · PROD 릴리스는 사람이 따로 요청할 때만(지침 0장)

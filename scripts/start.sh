@@ -552,7 +552,7 @@ $CLOSE3" ;;
   CONFIRM=""
   if [ -n "$NOTE" ]; then
     type kst_date >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1   # 한국 날짜 (#943)
-    CTAG="$(kst_date +%F)"; [ "$BY" != human ] || CTAG="$CTAG · 사람 확인 · 질문 창"
+    CTAG="$(if type kst_date >/dev/null 2>&1; then kst_date +%F; else date +%F; fi)"; [ "$BY" != human ] || CTAG="$CTAG · 사람 확인 · 질문 창"
     CONFIRM="원래 세션 확인($CTAG): $NOTE"
     S4="$CONFIRM"$'\n'"$S4"
   fi
