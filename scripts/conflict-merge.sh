@@ -176,6 +176,21 @@ if [ ! -d "$DIR" ] || [ -z "$(ls -A "$DIR" 2>/dev/null)" ]; then
   fi
   if [ "$fin" = 1 ]; then
     echo "이미 끝남 — $CB 는 머지 커밋 · push 가 끝났고 해결 폴더 정리도 했습니다: $DIR"
+    # 앞 실행이 PR 본문용으로 보여 준 rerere 목록은 사라졌다 — 머지 커밋에서 충돌이 있던 파일을 다시 구해 보여 준다 (rerere 로 풀렸는지는 git diff 로 확인)
+    cf=()
+    for m in $(git rev-list --merges "$IB..$CB"); do
+      git merge-base --is-ancestor "$m^2" "origin/$TGT" 2>/dev/null || continue
+      first=1
+      while IFS= read -r -d '' f; do
+        if [ "$first" = 1 ]; then first=0; continue; fi  # 첫 항목은 tree 번호
+        cf+=("$f")
+      done < <(git merge-tree --write-tree --name-only --no-messages -z "$m^1" "$m^2")
+    done
+    if [ "${#cf[@]}" -gt 0 ]; then
+      echo "머지에서 충돌이 있던 파일 (rerere 로 풀린 것이 있으면 pr.sh 실행 전 확인 — git diff $IB $CB -- <파일>):"
+      printf '  - %s\n' "${cf[@]}"
+      echo "PR 본문에 적을 것: 위 파일 중 rerere 로 풀린 것을 「## rerere 로 풀린 파일」 절에 (PR_EXTRA 환경 변수로 pr.sh 에 넘기면 본문에 들어감)"
+    fi
     echo "다음: bash scripts/pr.sh ${IB#origin/} $N $TGT --temp $CB$([ "$TGT" = dev ] && echo ' --merge')  (PR 이 이미 열려 있으면 pr.sh 가 알려 줍니다)"
     exit 0
   fi
