@@ -84,8 +84,8 @@ blame_issues() {
 declare -A PRNO=()
 NUMMODE=0; [ "${#NUMS[@]}" -gt 0 ] && NUMMODE=1
 # shellcheck disable=SC1091
+. "$HERE/gh-lib.sh" || die "GitHub 준비 실패"   # 되돌림 판정(issue_reverted_in_prod)은 QAS 에서도 쓴다 (#975)
 if [ "$KIND" = PROD ] || [ "$NUMMODE" = 1 ]; then
-  . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
   gh_auth_check || exit 2
   gh_ pr list --base "$BR" --state all --limit 300 --json number,headRefName,headRefOid,state,mergeCommit \
     --jq '.[] | [(.number|tostring), .headRefName, .headRefOid, .state, (.mergeCommit.oid // "")] | @tsv' > "$TMP/brprs.tsv" || die "$BR PR 목록을 읽지 못했습니다"
@@ -121,6 +121,23 @@ LIMIT="${PREV:+$PREV..}$POINT"; [ "$KIND" = QAS ] && LIMIT="origin/prod..$POINT"
 INC="$(issues "$LIMIT")"
 [ -n "$INC" ] || die "$BR 의 기준 시점까지 ${PREVWORD:+$PREVWORD 이후 }새로 들어간 이슈가 없습니다" 1
 TOOLRL="" REVL="" ACCL="" ACCNOTE=""
+if [ "$KIND" = QAS ]; then
+  # 되돌려져 빠짐(#975 · 지침 3.19) — qa 에서 되돌려 prod 와 갈라진 지점(merge-base) 대비 qa 에 그 이슈 내용이 없는 이슈는 대상으로 세지 않음(일부만 되돌림 · 내용 남음 · 되돌림 취소는 그대로 대상) · 지정한 번호는 건너뛰지 않음
+  # 기준을 직전 QAS 로 하면 첫 QAS(빈 기준)에서 지운 줄만 있는 이슈가 잘못 빠지고 · 되돌림 취소가 빠짐으로 표시되므로 prod 와의 merge-base 를 쓴다
+  # 갈라진 지점이 둘 이상(핫픽스를 prod · qa 에 따로 머지 등)이면 후보 전부에서 되돌려졌을 때만 뺀다
+  QMBS=(); while IFS= read -r c; do [ -n "$c" ] && QMBS+=("$c"); done < <(git merge-base --all origin/prod "$POINT" 2>/dev/null)
+  qas_reverted() {   # qas_reverted <번호> <범위 끝> — 0 되돌려짐 (후보가 없으면 1 — 거르지 않음)
+    local m; [ "${#QMBS[@]}" -gt 0 ] || return 1
+    for m in "${QMBS[@]}"; do issue_reverted_in_prod "$1" "$m" "$2" || return 1; done
+  }
+  NEWINC=""
+  for x in $INC; do
+    if case " ${NUMS[*]} " in *" $x "*) false ;; *) true ;; esac && qas_reverted "$x" "$POINT"; then REVL="$REVL${REVL:+ }#$x"; continue; fi
+    NEWINC="$NEWINC${NEWINC:+ }$x"
+  done
+  INC="$NEWINC"
+  [ -n "$INC" ] || die "${REVL:+되돌려져 빠진 이슈($REVL)만 있고 }포함할 이슈가 없습니다${REVL:+ — qa 에 그 내용이 남아 있지 않음}" 1
+fi
 if [ "$KIND" = PROD ]; then
   # 검수 포함 확인 — 포함 이슈의 이슈 브랜치 PR 이 어느 QAS- 태그에든 들어 있어야 한다 (최신 QAS 만이 아니라)
   git fetch --quiet origin '+refs/tags/QAS-*:refs/tags/QAS-*' 2>/dev/null || true
@@ -186,7 +203,8 @@ if [ "$NUMMODE" = 1 ]; then
   for x in $AFTER; do
     case " $INC " in *" $x "*) continue ;; esac
     [ "$KIND" = PROD ] && issue_tool_only_in_prod "$x" "${PREV:-}" && continue   # AI 도구 변경은 릴리스 없이 반영됨
-    [ "$KIND" = PROD ] && issue_reverted_in_prod "$x" "${PREV:-}" "origin/$BR" && continue   # 되돌려져 빠짐 — 다음 릴리스로 남지 않음
+    if [ "$KIND" = QAS ]; then qas_reverted "$x" "origin/$BR" && continue   # (#975 · 기준 = prod 와의 merge-base 후보 전부)
+    else issue_reverted_in_prod "$x" "${PREV:-}" "origin/$BR" && continue; fi   # 되돌려져 빠짐 — 다음 릴리스로 남지 않음
     NEXTL="$NEXTL${NEXTL:+ }$x"
   done
 fi
@@ -195,6 +213,7 @@ if [ "$KIND" = QAS ]; then
   echo "[$KIND] 기준 origin/$BR @ ${POINT:0:8}${POINTN:+ (#$POINTN 머지 시점)} · $PREVWORD ${PREV:-없음}"
   echo "  이번 신규: $(nums $NEW)"
   echo "  qa 에만 있음(이전부터): $(nums $OLD)"
+  [ -z "$REVL" ] || echo "  되돌려져 빠짐: $REVL (prod 대비 qa 에 내용 없음)"
 else
   echo "[$KIND] 기준 origin/$BR @ ${POINT:0:8}${POINTN:+ (#$POINTN 머지 시점)} · $PREVWORD ${PREV:-없음} · 포함: $(nums $INC)"
 fi
@@ -275,7 +294,7 @@ else CHG="  - (원격 첫 $KIND 태그)"; fi
   fi
   [ "$KIND" = PROD ] && echo "- 빠짐:${LEFT:- 없음}"
   [ "$KIND" = PROD ] && [ -n "${TOOLRL:-}" ] && echo "- AI 도구 변경 · 릴리스 없이 반영: $TOOLRL"
-  [ "$KIND" = PROD ] && [ -n "${REVL:-}" ] && echo "- 되돌려져 빠짐: $REVL"
+  [ -n "${REVL:-}" ] && echo "- 되돌려져 빠짐: $REVL"
   [ "$KIND" = PROD ] && [ -n "${ACCL:-}" ] && echo "- 사람 확인으로 포함: $ACCL (prod PR 없음 · 검수 태그 포함은 확인)"
   echo "- 혼입 검사: 통과 · 보안 검사: 통과 · 빌드: 성공"
   echo "- 변경 내역:"; echo "$CHG"
