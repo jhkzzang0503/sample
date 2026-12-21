@@ -76,7 +76,7 @@ EOF
   # Windows 전용 묶음(release · build.sh 가 Windows tools/ 로 산출물) — 항상 Git Bash · dry-run 만 쓰는 releasedry 는 WSL (#1016)
   ( . "$HERE/wsl-run.sh" && wsl_windows_only release && ! wsl_windows_only brief && ! wsl_windows_only releasedry ) && ok "release 는 Windows 전용 묶음(Git Bash) · brief · releasedry 는 아님" || bad "Windows 전용 묶음 목록 이상"
   # WSL 에서 도는 releasedry 는 빌드가 도는 호출(--dry-run 없는 release.sh)을 갖지 않는다 — WSL 에는 Windows 의 node · npm 이 없음 (#1016)
-  [ -f "$HERE/tests/releasedry.sh" ] && ! grep -E -- '-- bash scripts/release\.sh' "$HERE/tests/releasedry.sh" | grep -qv -- '--dry-run' && ok "releasedry 묶음의 release.sh 호출은 모두 --dry-run" || bad "releasedry 에 빌드가 도는 release.sh 호출이 있거나 묶음 파일이 없음"
+  [ -f "$HERE/tests/releasedry.sh" ] && [ "$(grep -cE -- '-- bash scripts/release\.sh' "$HERE/tests/releasedry.sh")" -gt 0 ] && ! grep -E -- '-- bash scripts/release\.sh' "$HERE/tests/releasedry.sh" | grep -qv -- '--dry-run' && ok "releasedry 묶음의 release.sh 호출은 모두 --dry-run" || bad "releasedry 에 빌드가 도는 release.sh 호출이 있거나 묶음 파일이 없음"
   unset FAKE_LOG TOOL_TESTS_RUNS
 }
 
