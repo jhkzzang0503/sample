@@ -14,33 +14,35 @@ tc_env() {   # tc_env <묶음> — 이 묶음이 돌 실행 환경: wsl | gitbas
   if [ -n "$(_wsl_distro 2>/dev/null)" ]; then echo wsl; else echo gitbash; fi
 }
 tc_owner() { tc_hash "$(whoami 2>/dev/null)|$(git config --get remote.origin.url 2>/dev/null)"; }
-tc_tree_key() {   # tc_tree_key <트리 이름> — 그 트리의 scripts 와 docs · AGENTS.md · README.md 로 만든 코드 열쇠
+tc_tree_key() {   # tc_tree_key <트리 이름> — 그 트리의 scripts 와 docs · AGENTS.md · README.md · .github 틀로 만든 코드 열쇠
   local s d
   s="$(git rev-parse --verify --quiet "$1:scripts")" || return 1
-  d="$(git ls-tree "$1" -- docs AGENTS.md README.md | git hash-object --stdin)" || return 1
+  d="$(git ls-tree "$1" -- docs AGENTS.md README.md .github/ISSUE_TEMPLATE .github/pull_request_template.md | git hash-object --stdin)" || return 1
   tc_hash "$s|$d"
 }
 tc_work_key() {   # tc_work_key <레포 루트> — 작업 폴더(커밋 안 한 변경 포함)의 코드 열쇠 · 임시 인덱스로 트리를 만들어 읽는다
   local idx t rc
   idx="$(mktemp -u)" || return 1
-  t="$( export GIT_INDEX_FILE="$idx"; git -C "$1" read-tree HEAD 2>/dev/null && { git -C "$1" add -A -- scripts docs; git -C "$1" add -u -- AGENTS.md README.md; } >/dev/null 2>&1; git -C "$1" write-tree 2>/dev/null )"; rc=$?
+  t="$( export GIT_INDEX_FILE="$idx"; git -C "$1" read-tree HEAD 2>/dev/null && { git -C "$1" add -A -- scripts docs .github/ISSUE_TEMPLATE; git -C "$1" add -u -- AGENTS.md README.md .github/pull_request_template.md; } >/dev/null 2>&1; git -C "$1" write-tree 2>/dev/null )"; rc=$?
   rm -f "$idx"; [ "$rc" = 0 ] && [ -n "$t" ] || return 1
   tc_tree_key "$t"
 }
 tc_file() { printf '%s/%s-%s-%s' "$1" "$2" "$(tc_hash "$TC_VER" "$(tc_env "$4")" "$3")" "$4"; }   # tc_file <저장 폴더> <branch|base> <코드 열쇠> <묶음>
 # 저장 형식: 머리 줄 · owner <주인> · pass N · fail M · 실패 사례 이름 M 줄 · end. 하나라도 어긋나면 깨진 것으로 보고 쓰지 않는다
-tc_read() {   # tc_read <파일> <pass 파일> <fails 파일>  (1 = 없음 · 깨짐 · 주인이 다름 · TOOL_TESTS_NO_CACHE=1)
+tc_read() {   # tc_read <파일> <pass 파일> <fails 파일>  (1 = 없음 · 깨짐 · 주인이 다름 · 실패가 든 것 · TOOL_TESTS_NO_CACHE=1)
   local f="$1" p m
   [ "${TOOL_TESTS_NO_CACHE:-0}" != 1 ] && [ -f "$f" ] || return 1
   [ "$(sed -n 1p "$f")" = "tool-tests-cache $TC_VER" ] && [ "$(tail -n 1 "$f")" = end ] || return 1
   [ "$(sed -n 2p "$f")" = "owner $(tc_owner)" ] || return 1
   p="$(sed -n '3s/^pass \([0-9][0-9]*\)$/\1/p' "$f")"; m="$(sed -n '4s/^fail \([0-9][0-9]*\)$/\1/p' "$f")"
   [ -n "$p" ] && [ -n "$m" ] && [ $((p + m)) -gt 0 ] || return 1
+  [ "$m" = 0 ] || return 1   # 통과한 결과만 재사용 — 실패가 든 저장 파일은 쓰지 않음
   [ "$(wc -l < "$f" | tr -d ' ')" = "$((m + 5))" ] || return 1
   printf '%s\n' "$p" > "$2"; awk -v last=$((m + 4)) 'NR >= 5 && NR <= last' "$f" > "$3"
 }
 tc_write() {   # tc_write <파일> <pass 파일> <fails 파일> — 실패해도 시험 결과에는 영향 없음
   local f="$1" t="$1.$$"
+  [ ! -s "$3" ] || return 0   # 실패가 있는 결과는 저장하지 않음
   mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
   { echo "tool-tests-cache $TC_VER"; echo "owner $(tc_owner)"; echo "pass $(cat "$2")"; echo "fail $(grep -c . "$3")"; cat "$3"; echo end; } > "$t" 2>/dev/null && mv -f "$t" "$f" 2>/dev/null
   return 0

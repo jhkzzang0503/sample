@@ -56,11 +56,14 @@ t_ledger() {
   check "ledger table --since — 미래 날짜는 기록 없음"      0 "기록 없음" "" -- bash "$g" ledger table --since 2999-01-01
   check "ledger — 기록 파일을 못 쓰면 경고만 · 종료 0"       0 "남기지 못함" "" -- env TEST_LEDGER_FILE="$W/gl-file/x/l.tsv" bash "$g" ledger add 직접 judge 1 통과 WSL 아니오
   # test-scripts.sh — 작은 레포(묶음 하나) · 레포 밖 사본
-  local m="$W/lg-mini" T
+  local m="$W/lg-mini" T; mkdir -p "$W/lg-miniw"; export MINI_W="$W/lg-miniw"
   mkdir -p "$m/scripts/tests" "$m/docs"
   cp "$HERE/test-scripts.sh" "$HERE/test-cache.sh" "$HERE/wsl-run.sh" "$HERE/gate-log.sh" "$m/scripts/"
-  printf 'PASS=0 FAIL=0; SKIPF=/없음\nok() { PASS=$((PASS+1)); echo "  ✅ $1"; }\n' > "$m/scripts/tests/common.sh"
+  # 진짜 common.sh 처럼 TEST_LEDGER_FILE 을 시험용으로 바꾼다(하위 묶음 실행이 진짜 장부에 남는지 보려고) · W 는 바깥 시험의 임시 폴더 안
+  printf 'W="$MINI_W"; PASS=0 FAIL=0; SKIPF=/없음\nexport TEST_LEDGER_FILE="$W/test-ledger.tsv"\nok() { PASS=$((PASS+1)); echo "  ✅ $1"; }\n' > "$m/scripts/tests/common.sh"
   printf '# 묶음순서: 1\n# 설명: 시험용\nbundle_zz() { ok "하나"; ok "둘"; }\n' > "$m/scripts/tests/zz.sh"
+  printf '# 묶음순서: 2\n# 설명: 시험용 둘\nbundle_zy() { ok "셋"; }\n' > "$m/scripts/tests/zy.sh"
+  mkdir -p "$m/.github/ISSUE_TEMPLATE"; echo 'tpl' > "$m/.github/ISSUE_TEMPLATE/a.md"
   echo '# doc' > "$m/docs/a.md"
   git init -q "$m" && git -C "$m" add -A && git -C "$m" -c user.name=t -c user.email=t@t commit -qm 초기
   L2="$W/lg-ledger2.tsv"
@@ -74,11 +77,24 @@ t_ledger() {
   check "test-scripts — (예외) TOOL_TESTS_NO_CACHE=1 이면 다시 돌림"    0 "결과: 통과 2" "(재사용)" -- tsz "$m" env TOOL_TESTS_NO_CACHE=1
   check "test-scripts — (예외) --full 은 재사용하지 않음"              0 "결과: 통과 2" "(재사용)" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER NO_WSL=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz --full' _ "$m" "$L2"
   check "test-scripts — (예외) 저장 자리 주인이 다르면 쓰지 않음"       0 "결과: 통과 2" "(재사용)" -- bash -c 'cd "$1" && for f in .git/tool-tests-cache/branch-*; do sed -i "s/^owner .*/owner 다른사람/" "$f"; done; env -u AX_RUNNER -u TEST_SCRIPTS_INNER NO_WSL=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz' _ "$m" "$L2"
+  git -C "$m" -c user.name=t -c user.email=t@t commit -qam docs >/dev/null 2>&1; : > "$L2"
+  check "test-scripts — (정상 #1012) 정리: 같은 열쇠로 한 번 더 저장" 0 "결과: 통과 2" "" -- tsz "$m"
+  echo "틀 한 줄" >> "$m/.github/ISSUE_TEMPLATE/a.md"
+  check "test-scripts — (예외 #1012) .github 이슈 틀만 바뀌어도 다시 돌림" 0 "결과: 통과 2" "(재사용)" -- tsz "$m"
+  # 실패 결과는 저장하지 않고 · 저장돼 있어도 쓰지 않는다 (우연한 실패가 다른 단계로 넘어가지 않게)
+  printf '1\n' > "$W/lg-p"; printf '실패 사례\n' > "$W/lg-f"; : > "$W/lg-nof"
+  check "저장 — (예외 #1012) 실패가 든 결과는 저장하지 않음" 0 "" "" -- bash -c '. "$1/scripts/test-cache.sh"; tc_write "$2/x1" "$3" "$4"; [ ! -e "$2/x1" ]' _ "$m" "$W" "$W/lg-p" "$W/lg-f"
+  check "저장 — 통과 결과는 저장하고 읽음"                        0 "" "" -- bash -c '. "$1/scripts/test-cache.sh"; tc_write "$2/x2" "$3" "$4" && tc_read "$2/x2" "$2/o-p" "$2/o-f"' _ "$m" "$W" "$W/lg-p" "$W/lg-nof"
+  check "저장 — (예외 #1012) 실패가 든 저장 파일은 읽지 않음"       0 "" "" -- bash -c '. "$1/scripts/test-cache.sh"; printf "tool-tests-cache %s\nowner %s\npass 1\nfail 1\n실패\nend\n" "$TC_VER" "$(tc_owner)" > "$2/x3"; ! tc_read "$2/x3" "$2/o-p" "$2/o-f"' _ "$m" "$W"
+  # 여럿 · 전체 실행도 묶음마다 진짜 장부에 남긴다(common.sh 가 바꾼 시험용 장부가 아니라)
+  : > "$L2"
+  check "test-scripts — (정상 #1012) 묶음 여럿도 묶음마다 장부 한 줄"     0 "(재사용) zz" "" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE NO_WSL=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz zy' _ "$m" "$L2"
+  check "장부 — 묶음 여럿 실행으로 두 줄(zz · zy)"                       0 "" "" -- bash -c '[ "$(wc -l < "$1")" = 2 ] && [ "$(cut -f3 "$1" | sort | tr "\n" " ")" = "zy zz " ]' _ "$L2"
   # 레포 밖 사본 — 고치기 전 코드에서 실패하는지 보는 사본 시험이 저장 결과에 가려지지 않아야 한다
   T="$W/lg-copy"; mkdir -p "$T"; git -C "$m" archive HEAD | tar -x -C "$T"
   check "test-scripts — (예외) 레포 밖 사본은 저장 결과를 쓰지 않고 돌림"  0 "결과: 통과 2" "(재사용)" -- tsz "$T"
   check "test-scripts — tool-tests 가 부른 것(TEST_SCRIPTS_INNER)은 장부를 또 쓰지 않음" 0 "" "" -- bash -c 'n="$(wc -l < "$2")"; cd "$1" && env -u AX_RUNNER TEST_SCRIPTS_INNER=1 NO_WSL=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz >/dev/null 2>&1; [ "$(wc -l < "$2")" = "$n" ]' _ "$m" "$L2"
-  export TEST_LEDGER_FILE="$W/test-ledger.tsv"
+  unset MINI_W; export TEST_LEDGER_FILE="$W/test-ledger.tsv"
 }
 
 

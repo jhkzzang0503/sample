@@ -662,9 +662,9 @@ t_toolcache() {
     for f in "$C"/branch-*; do sed '$d' "$f" > "$f.cut" && mv "$f.cut" "$f"; done
     check "재사용 — (예외) 저장 파일이 깨지면 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
     for f in "$C"/branch-*; do printf 'tool-tests-cache 2\nowner %s\npass 3\nfail 1\n저장된 실패\nend\n' "$( . scripts/test-cache.sh; tc_owner )" > "$f"; done
-    check "재사용 — 저장된 실패 이름으로 새 실패를 판정" 0 "새 실패 1" "(재사용) 기준" -- $TT
+    check "재사용 — (예외 #1012) 저장된 실패 결과는 재사용하지 않고 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
+    grep -q '^스크립트 시험: wiki 통과 [1-9][0-9]* · 실패 0 · 새 실패 0 ' <<< "$OUT" && ok "재사용 — (#1012) 저장된 실패가 새 실패로 넘어가지 않음" || bad "저장된 실패가 판정에 쓰임" "$OUT"
     rm -f "$C"/newfail-*   # 직전 새 실패 기록(#406)이 있으면 같은 실패에서 멈추므로 지우고 재사용만 본다
-    check "재사용 — 실패가 있어 돌린 기준 결과도 다음에는 재사용" 0 "(재사용) 기준 · wiki" "돌립니다" -- $TT
     check "재사용 — TOOL_TESTS_NO_CACHE=1 이면 다시 돌림" 0 "새 실패 0" "(재사용)" -- env TOOL_TESTS_NO_CACHE=1 $TT
     git checkout -q issue/70-c && printf 'x' >> scripts/x.sh && git commit -qam "#70 한 글자" && git push -q origin issue/70-c 2>/dev/null
     check "재사용 — (예외) scripts/ 가 한 글자라도 다르면 브랜치 쪽은 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
