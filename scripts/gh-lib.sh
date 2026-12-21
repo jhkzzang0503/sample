@@ -73,8 +73,8 @@ else printf 'ERROR: gh(GitHub CLI) 가 없습니다 — 설치 후 사람이 gh 
 fi
 # gh 가 붙이는 안내(hint) 문구는 걸러 낸다 (오류 메시지는 그대로)
 # stderr 는 동기 파이프로 거른다 — 프로세스 치환(2> >(grep …))은 함수가 돌아온 뒤에도 거르는 쪽이 더 돌아, 호출 쪽이 `2>파일` 로 받은 오류를 바로 읽으면 비어 있을 수 있었다(#1037).
-# 파이프라인은 grep 이 끝나야 끝나므로 돌아올 때 오류 출력이 다 쓰여 있다 · 임시 파일 없음 · stdout 은 fd 3 으로 돌려 그대로 · 종료 코드는 gh 의 것
-gh_() { { "$GH" "$@" 2>&1 >&3 3>&- | grep -vE '^hint:|gh event listen|^  - (It prints|Add `--timeout|Events carry|It misses|See `gh event|Event subscriptions)' >&2; return "${PIPESTATUS[0]}"; } 3>&1; }
+# 파이프라인은 grep 이 끝나야 끝나므로 돌아올 때 오류 출력이 다 쓰여 있다 · 임시 파일 없음 · stdout 은 fd 3 으로 돌려 그대로 · 종료 코드는 gh 의 것 · 걸러 낼 줄이 없어 grep 이 1 을 내도 `|| true` 라 set -e 호출자가 멈추지 않음
+gh_() { { "$GH" "$@" 2>&1 >&3 3>&- | { grep -vE '^hint:|gh event listen|^  - (It prints|Add `--timeout|Events carry|It misses|See `gh event|Event subscriptions)' >&2 || true; }; return "${PIPESTATUS[0]}"; } 3>&1; }
 
 # 한국 날짜 · 시각 (#828) — `date` 와 같은 인자를 받는다(예: kst_date +%F · kst_date -d "…" +%u).
 # `TZ=Asia/Seoul` 은 시간대 자료가 없는 환경(Windows Git Bash)에서 UTC 로 계산돼 한국 00~09시에 하루가 밀리므로 POSIX 형식(KST-9)을 쓴다 — 자료가 있는 환경과 결과가 같다.
