@@ -670,7 +670,7 @@ do_start_many() {
   done
   local sum=() nnum failed=0 linkfail=0 j=0
   for k in "${okidx[@]}"; do
-    n="${ns[k]}"; wait "${pids[j]}"; rc=$?; j=$((j+1))
+    n="${ns[k]}"; wait "${pids[j]}"; rc=$?; : > "$TMP/sib/$j.end"; j=$((j+1))
     echo "===================== 에픽 #$e ${n}번 줄 ${slugs[k]} ====================="
     cat "$TMP/out.$n"; echo
     nnum="$(sed -n 's/^이슈 #\([0-9][0-9]*\) 생성.*/\1/p' "$TMP/out.$n" | head -1)"

@@ -812,5 +812,9 @@ FAKE
   [ "$rc" = 0 ] && [ -n "$n0" ] && [ -n "$n1" ] && [ -s "$X/wt/first-$n0.txt" ] && [ -s "$X/wt/first-$n1.txt" ] || { bad "여러 줄 시작이 끝나지 않음 (종료 $rc)" "$out"; return; }
   grep -qE "목록에 든 이슈: 50 $n0 *\$" "$X/wt/first-$n0.txt" && ok "형제(앞 순번) — 자기 줄 · 부모가 받은 목록만 보임(뒤 순번 형제는 안 보임 · 차례로 돌린 전 판과 같음)" || bad "앞 순번 이슈의 겹침 목록이 다름" "$(grep -n '목록에 든' "$X/wt/first-$n0.txt")"
   grep -qE "목록에 든 이슈: 50 $n0 $n1 *\$" "$X/wt/first-$n1.txt" && ok "형제(뒤 순번) — 앞 순번 형제 이슈(#$n0)가 겹침 검사 목록에 보임" || bad "형제 이슈가 목록에 없음" "$(grep -n '목록에 든' "$X/wt/first-$n1.txt")"
+  # 형제가 인자 검사에서 일찍 죽어도 <순번>.end 가 남는다 — 안 남으면 뒤 형제가 최대 2분 헛기다림
+  local SD="$W/e977sib-end"; rm -rf "$SD"; mkdir -p "$SD"
+  ( cd "$X/work" && PATH="$S:$PATH" GH_LIB_TEST=1 START_SIB_DIR="$SD" START_SIB_IDX=0 bash scripts/start.sh --no-such-option >/dev/null 2>&1 )
+  [ -e "$SD/0.end" ] && ok "형제가 인자 검사에서 일찍 죽어도 .end 가 남음(뒤 형제가 헛기다리지 않음)" || bad "일찍 죽은 형제의 .end 가 없음 — 뒤 형제가 최대 2분 기다림" "$(ls "$SD")"
 }
 bundle_epic() { t_epic; t_epic_ops; t_epic_start; t_start_new; t_epic_780; t_epic_many; t_start_same; t_start_siblings; }

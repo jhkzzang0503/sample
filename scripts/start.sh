@@ -58,6 +58,10 @@ usage() { sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; }
 
 N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY="" MSGONLY=0 NOTEFILE="" LONGNOTE="" EPIC="" EPICROW="" FROMISSUE="" ADDROW=0 NOLINK=0
 ARGS=() PASS_ARGS=()
+# 여러 줄 시작(epic.sh start)의 형제 알림(#977) — 인자 · 본문 검사에서 일찍 죽어도 <순번>.end 가 남아 뒤 형제가 헛기다리지 않게 맨 앞에서 정한다
+SIBD="${START_SIB_DIR:-}" SIBI="${START_SIB_IDX:-}"
+[ -n "$SIBD" ] && [[ "$SIBI" =~ ^[0-9]+$ ]] || SIBD=""
+trap '[ -z "${SIBD:-}" ] || : > "$SIBD/$SIBI.end"' EXIT
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -739,8 +743,6 @@ if [ -f "$HERE/issues.sh" ]; then
 fi
 # 여러 줄 시작(epic.sh start)의 형제 이슈 — 같이 만드는 이슈끼리도 겹침 검사에 보이게 한다(#977). 전 판처럼 차례로 돌렸을 때와 같게: 앞 순번 형제의 줄만 보인다.
 # 부모가 START_SIB_DIR · START_SIB_IDX 를 준다. 이슈를 만들면 <순번>.line 을 남기고, 끝나면(실패 포함) <순번>.end 를 남긴다.
-SIBD="${START_SIB_DIR:-}" SIBI="${START_SIB_IDX:-}"
-[ -n "$SIBD" ] && [[ "$SIBI" =~ ^[0-9]+$ ]] || SIBD=""
 publish_sibling() {   # 새 이슈 줄(번호 TAB 본문)을 형제에게 알린다
   [ -n "$SIBD" ] && [ -n "$OVFLAT" ] || return 0
   printf '%s\t%s\n' "$N" "$OVFLAT" > "$SIBD/$SIBI.line.tmp" && mv -f "$SIBD/$SIBI.line.tmp" "$SIBD/$SIBI.line"
