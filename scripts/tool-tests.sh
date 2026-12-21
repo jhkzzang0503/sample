@@ -17,6 +17,8 @@
 #   TOOL_TESTS_NO_CACHE=1  저장해 둔 결과를 쓰지 않고 다시 돌림 (우연한 실패가 저장됐을 때)
 # 결과 재사용 (#385): 묶음 결과를 git 공용 폴더(tool-tests-cache/)에 저장 — 이슈 브랜치 쪽은 scripts/ 트리 해시, 기준 쪽은 기준 커밋별.
 #   같으면 다시 돌리지 않고 「(재사용)」을 stderr 에 표시(PR 본문 줄의 형식은 그대로). 다르거나 저장 파일이 깨졌으면 다시 돌린다.
+# 열쇠 · 장부 (#1012): 열쇠 = 형식 번호 + 실행 환경(WSL/Git Bash) + 코드 열쇠(이슈 브랜치는 scripts 트리 + docs · AGENTS.md · README.md · 기준은 기준 커밋) — scripts/test-cache.sh.
+#   저장 파일의 주인(사용자 · 레포)이 다르면 쓰지 않는다. 시험 장부(gate-log.sh ledger)에는 묶음마다 한 줄(부른 곳은 TEST_CALLER · 기본 tool-tests · 재사용이면 「예」)을 이 스크립트가 남긴다 — test-scripts.sh 는 TEST_SCRIPTS_INNER=1 로 불려 장부를 또 쓰지 않는다.
 # 직전 새 실패 먼저 (#406): 새 실패가 난 묶음을 브랜치별로 기록(tool-tests-cache/newfail-<브랜치>)해 다음 실행에서 먼저 돌린다.
 #   또 새 실패면 나머지를 돌리지 않고 「스크립트 시험:」 줄 없이 종료 1 (pr.sh 는 PR 을 만들지 않음). 기준에서도 실패하는 사례만이면 멈추지 않는다.
 # 실패 로그 보존 (#472): 실패한 사례가 있거나 끝까지 못 돈 묶음의 로그를 git 공용 폴더(tool-tests-logs/)에 남기고 경로를 stderr 에 출력 — 최근 20개만(TOOL_TESTS_LOG_KEEP) · PR 본문에는 넣지 않음.
@@ -26,7 +28,7 @@ die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 B="" BASE="origin/prod" BUNDLES="" PRINT=0 DEVVER=0 DEVREF="origin/dev"
 while [ $# -gt 0 ]; do
   case "$1" in
-    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
     --bundles) [ $# -ge 2 ] || die "--bundles 뒤에 묶음을 적으세요"; BUNDLES="$2"; shift 2 ;;
     --print-bundles) PRINT=1; shift ;;
@@ -79,6 +81,7 @@ bundles_for() {
     review.sh) echo "brief" ;;
     start.sh) echo "handoff brief" ;;
     thread.sh) echo "thread" ;;
+    test-cache.sh) echo "brief gatelog" ;;
     tool-tests.sh|test-change.sh) echo "brief" ;;
     wsl-run.sh) echo "runner" ;;
     pc-check.sh) echo "pccheck init" ;;
@@ -102,13 +105,16 @@ else for b in $BUNDLES; do case " $ALL " in *" $b "*) ;; *) die "알 수 없는 
 [ -n "${BUNDLES// /}" ] || die "시험할 묶음이 없습니다"
 [ "$PRINT" = 0 ] || { echo ${BUNDLES}; exit 0; }
 
+# shellcheck disable=SC1091
+. "$(dirname "$0")/test-cache.sh" || die "test-cache.sh 를 읽지 못했습니다"
+CALLER="${TEST_CALLER:-tool-tests}"; [ "$DEVVER" = 0 ] || CALLER="$CALLER(dev)"
 BSHA="$(git rev-parse --short=9 "$BASE")"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 BKEY="$(git rev-parse --verify --quiet "$BASE^{commit}")" || die "기준 $BASE 의 커밋을 읽지 못했습니다"
 if [ "$DEVVER" = 1 ]; then   # 재사용 열쇠 — AI 도구 경로의 트리 목록만(앱 파일이 바뀌어도 같음)
   # shellcheck disable=SC2086
   IKEY="$(git ls-tree "$SRCREF" -- $PATHS_IN | git hash-object --stdin)" || unknown "$SRCREF 의 도구 파일 목록을 읽지 못함"
-else IKEY="$(git rev-parse --verify --quiet "origin/$B:scripts")" || die "origin/$B 에 scripts/ 가 없습니다"; fi
+else IKEY="$(tc_tree_key "origin/$B")" || die "origin/$B 에 scripts/ 가 없습니다"; fi
 GITCOMMON="$(git rev-parse --git-common-dir)" || die "git 공용 폴더를 찾지 못했습니다"
 CACHE="$GITCOMMON/tool-tests-cache"
 LOGDIR="$(cd "$GITCOMMON" && pwd)/tool-tests-logs"
@@ -120,25 +126,9 @@ save_log() {   # save_log <side> <묶음> — 임시 폴더가 지워지기 전�
   echo "실패 로그 ($1 · $2): $f" >&2
   while IFS= read -r old; do rm -f "$LOGDIR/$old"; done < <(ls -1 "$LOGDIR" | grep '^[0-9]\{8\}-[0-9]\{6\}-.*\.log$' | LC_ALL=C sort -r | tail -n +"$((LOGKEEP + 1))")
 }
-cache_file() { local k="$BKEY"; [ "$1" = branch ] && k="$IKEY"; printf '%s/%s-%s-%s' "$CACHE" "$1" "$k" "$2"; }
-# 저장 형식: 머리 줄 · pass N · fail M · 실패 사례 이름 M 줄 · end. 하나라도 어긋나면 깨진 것으로 보고 쓰지 않는다
-cache_read() {   # cache_read <side> <묶음>  → $TMP/<side>.<묶음>.pass · .fails  (1 = 없음 · 깨짐)
-  local f p m
-  f="$(cache_file "$1" "$2")"
-  [ "${TOOL_TESTS_NO_CACHE:-0}" != 1 ] && [ -f "$f" ] || return 1
-  [ "$(sed -n 1p "$f")" = "tool-tests-cache 1" ] && [ "$(tail -n 1 "$f")" = end ] || return 1
-  p="$(sed -n '2s/^pass \([0-9][0-9]*\)$/\1/p' "$f")"; m="$(sed -n '3s/^fail \([0-9][0-9]*\)$/\1/p' "$f")"
-  [ -n "$p" ] && [ -n "$m" ] && [ $((p + m)) -gt 0 ] || return 1
-  [ "$(wc -l < "$f" | tr -d ' ')" = "$((m + 4))" ] || return 1
-  printf '%s\n' "$p" > "$TMP/$1.$2.pass"; awk -v last=$((m + 3)) 'NR >= 4 && NR <= last' "$f" > "$TMP/$1.$2.fails"
-}
-cache_write() {   # cache_write <side> <묶음> — 실패해도 시험 결과에는 영향 없음
-  local f t
-  f="$(cache_file "$1" "$2")"; t="$f.$$"
-  mkdir -p "$CACHE" 2>/dev/null || return 0
-  { echo "tool-tests-cache 1"; echo "pass $(cat "$TMP/$1.$2.pass")"; echo "fail $(grep -c . "$TMP/$1.$2.fails")"; cat "$TMP/$1.$2.fails"; echo end; } > "$t" 2>/dev/null && mv -f "$t" "$f" 2>/dev/null
-  return 0
-}
+cache_file() { local k="$BKEY"; [ "$1" = branch ] && k="$IKEY"; tc_file "$CACHE" "$1" "$k" "$2"; }
+cache_read() { tc_read "$(cache_file "$1" "$2")" "$TMP/$1.$2.pass" "$TMP/$1.$2.fails"; }   # cache_read <side> <묶음> — 1 = 없음 · 깨짐 · 열쇠 · 주인이 다름
+cache_write() { tc_write "$(cache_file "$1" "$2")" "$TMP/$1.$2.pass" "$TMP/$1.$2.fails"; }
 
 # 묶음 안에서 하위 셸이 센 합계는 실패가 있으면 사라지므로(결과 줄 신뢰 불가) ✅ · ❌ 줄을 직접 센다
 fails_of() { grep -E '^  ❌ ' "$1" | sed 's/^  ❌ //' | sort -u; }
@@ -148,6 +138,7 @@ run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>
   shift
   for b in "$@"; do
     if cache_read "$side" "$b"; then
+      tc_ledger "$CALLER$([ "$side" = branch ] || echo '(기준)')" "$b" 0 "$([ -s "$TMP/$side.$b.fails" ] && echo 실패 || echo 통과)" "$(tc_env "$b")" 예
       if [ "$side" = branch ]; then if [ "$DEVVER" = 1 ]; then echo "(재사용) dev 판 · $b — 도구 경로 열쇠 ${IKEY:0:9}" >&2; else echo "(재사용) 이슈 브랜치 · $b — scripts 트리 ${IKEY:0:9}" >&2; fi
       else echo "(재사용) 기준 · $b — prod $BSHA" >&2; fi
     else run="$run $b"; fi
@@ -171,7 +162,7 @@ run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>
   echo "스크립트 시험을 돌립니다 — $what · 묶음:$run (몇 분 걸릴 수 있음)" >&2
   for b in $run; do
     while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done
-    ( cd "$TMP/$side" && bash scripts/test-scripts.sh "$b" > "$TMP/$side.$b.log" 2>&1; echo "$?" > "$TMP/$side.$b.rc" ) &
+    ( s0=$SECONDS; cd "$TMP/$side" && TEST_SCRIPTS_INNER=1 bash scripts/test-scripts.sh "$b" > "$TMP/$side.$b.log" 2>&1; echo "$?" > "$TMP/$side.$b.rc"; echo "$((SECONDS - s0))" > "$TMP/$side.$b.sec" ) &
   done
   wait
   for b in $run; do
@@ -181,6 +172,7 @@ run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>
     fi
     grep -cE '^  ✅ ' "$lg" > "$TMP/$side.$b.pass"
     fails_of "$lg" > "$TMP/$side.$b.fails"
+    tc_ledger "$CALLER$([ "$side" = branch ] || echo '(기준)')" "$b" "$(cat "$TMP/$side.$b.sec" 2>/dev/null || echo 0)" "$([ -s "$TMP/$side.$b.fails" ] && echo 실패 || echo 통과)" "$(grep -q '^실행: WSL' "$lg" && echo wsl || echo gitbash)" 아니오
     if [ -s "$TMP/$side.$b.fails" ] || ! grep -q '^결과: ' "$lg" || ! grep -qx 0 "$TMP/$side.$b.rc" 2>/dev/null; then save_log "$side" "$b"; fi
     # 끝까지 돈 것(마지막 「결과:」 줄 · 종료 0 또는 1)만 저장 — 중간에 끊긴 실행을 통과로 재사용하지 않는다
     if grep -q '^결과: ' "$lg" && grep -qx '[01]' "$TMP/$side.$b.rc" 2>/dev/null; then cache_write "$side" "$b"; fi

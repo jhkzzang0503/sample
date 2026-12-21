@@ -661,13 +661,23 @@ t_toolcache() {
       && ( . scripts/gh-lib.sh && tool_tests_ok "- $line1" ) && ok "재사용 — 결과 줄은 첫 실행과 같고 prod 머지 조건 형식" || bad "재사용 결과가 다름" "$OUT"
     for f in "$C"/branch-*; do sed '$d' "$f" > "$f.cut" && mv "$f.cut" "$f"; done
     check "재사용 — (예외) 저장 파일이 깨지면 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
-    for f in "$C"/branch-*; do printf 'tool-tests-cache 1\npass 3\nfail 1\n저장된 실패\nend\n' > "$f"; done
+    for f in "$C"/branch-*; do printf 'tool-tests-cache 2\nowner %s\npass 3\nfail 1\n저장된 실패\nend\n' "$( . scripts/test-cache.sh; tc_owner )" > "$f"; done
     check "재사용 — 저장된 실패 이름으로 새 실패를 판정" 0 "새 실패 1" "(재사용) 기준" -- $TT
     rm -f "$C"/newfail-*   # 직전 새 실패 기록(#406)이 있으면 같은 실패에서 멈추므로 지우고 재사용만 본다
     check "재사용 — 실패가 있어 돌린 기준 결과도 다음에는 재사용" 0 "(재사용) 기준 · wiki" "돌립니다" -- $TT
     check "재사용 — TOOL_TESTS_NO_CACHE=1 이면 다시 돌림" 0 "새 실패 0" "(재사용)" -- env TOOL_TESTS_NO_CACHE=1 $TT
     git checkout -q issue/70-c && printf 'x' >> scripts/x.sh && git commit -qam "#70 한 글자" && git push -q origin issue/70-c 2>/dev/null
     check "재사용 — (예외) scripts/ 가 한 글자라도 다르면 브랜치 쪽은 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
+    # (#1012) 열쇠 — docs 만 바뀌어도 다시 돌림(옛 열쇠는 scripts 트리뿐이라 재사용해 버림) · 주인이 다르면 안 씀 · 실행 환경이 다르면 다른 열쇠 · 장부는 묶음마다 한 줄
+    $TT >/dev/null 2>&1; : > "$TEST_LEDGER_FILE"
+    git checkout -q issue/70-c && echo "문서 한 줄" >> docs/a.md && git commit -qam "#70 docs" && git push -q origin issue/70-c 2>/dev/null
+    check "재사용 — (예외 #1012) docs 만 바뀌어도 브랜치 쪽은 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- env TEST_CALLER=pr.sh $TT
+    [ "$(awk -F'\t' '$2=="pr.sh" && $3=="wiki" && $7=="아니오"' "$TEST_LEDGER_FILE" | wc -l | tr -d ' ')" = 1 ] && ok "장부 — (#1012) 돌린 묶음은 부른 곳(pr.sh) · 재사용 아니오 로 한 줄만(test-scripts.sh 가 또 쓰지 않음)" || bad "장부 줄이 없거나 두 번 남음" "$(cat "$TEST_LEDGER_FILE")"
+    check "재사용 — (정상 #1012) 같은 상태를 다시 부르면 재사용" 0 "(재사용) 이슈 브랜치 · wiki" "돌립니다" -- env TEST_CALLER=pr.sh $TT
+    [ "$(awk -F'\t' '$2=="pr.sh" && $3=="wiki" && $7=="예"' "$TEST_LEDGER_FILE" | wc -l | tr -d ' ')" = 1 ] && ok "장부 — (#1012) 재사용은 재사용 예 로 한 줄" || bad "재사용 장부 줄이 없음" "$(cat "$TEST_LEDGER_FILE")"
+    for f in "$C"/branch-*; do sed -i 's/^owner .*/owner 다른사람/' "$f"; done
+    check "재사용 — (예외 #1012) 저장 자리 주인이 다르면 쓰지 않고 다시 돌림" 0 "스크립트 시험을 돌립니다" "(재사용) 이슈 브랜치" -- $TT
+    [ "$( . scripts/test-cache.sh; AX_RUNNER=wsl tc_file x branch k wiki )" != "$( . scripts/test-cache.sh; AX_RUNNER=gitbash tc_file x branch k wiki )" ] && ok "재사용 — (예외 #1012) 실행 환경(WSL · Git Bash)이 다르면 다른 열쇠" || bad "실행 환경이 열쇠에 안 들어감"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/cache/pass"
   ) || { bad "tool-tests.sh 결과 재사용 시험"; return; }
   PASS="$(cat "$W/cache/pass")"
