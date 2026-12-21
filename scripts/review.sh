@@ -11,6 +11,7 @@
 #   bash scripts/review.sh list [qa|prod]                 열린 PR 브리핑 (기본: qa · prod 둘 다) — 바꾸지 않음
 #   bash scripts/review.sh show <PR 번호> [<번호> …]      브리핑 재료 — PR · 연결 이슈 본문 · 바뀐 파일 · 변경 내용 (바꾸지 않음)
 #   bash scripts/review.sh approve <qa|prod> pr:<PR 번호> --head <브리핑 SHA>   승인 (자기 PR 은 댓글로 기록)
+#   bash scripts/review.sh approve prod pr:<a> pr:<b> … --head <a 의 SHA> --head <b 의 SHA> … --merge   prod 여러 장을 한 명령에 (#1093) — PR · SHA 는 순서대로 짝 · 한 장씩 차례로 재확인 → 머지 · qa · dev 동기화는 끝에 한 번 · 가운데가 실패하면 거기서 멈추고 그때까지 머지된 것만 동기화
 #   bash scripts/review.sh approve qa+prod pr:<qa PR> pr:<prod PR> --head <qa SHA> --head <prod SHA> --merge   AI 도구 변경(지침 3.4-7) 한 카드 승인 · 머지 (#327)
 #        qa 머지 → prod 머지 차례 · 시작 전 확인(같은 이슈 브랜치 · 파일이 모두 AI 도구 파일 · scripts/ 를 바꿨으면 PR 본문 「스크립트 시험」 통과) · prod 가 실패하면 멈추고 「qa 만 들어간 상태」 보고 — 다시 실행하면 prod 만
 #   bash scripts/review.sh reject <qa|prod> <이슈 번호> [<번호> …] --reason "사유"   취소 — PR 닫기 · 사유 댓글 (이슈 브랜치는 남김)
@@ -40,7 +41,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 TGTS=() NUMS=() MERGE=0 DRY=0 REASON="" DIALOG=0 DFMT=questions EXPECTED_HEAD="" PAIR=0 HEADS=()
@@ -49,7 +50,7 @@ while [ $# -gt 0 ]; do
     -h|--help) usage; exit 0 ;;
     --merge) MERGE=1; shift ;;
     --dry-run) DRY=1; shift ;;
-    --head) [ $# -ge 2 ] && [ "${#HEADS[@]}" -lt 2 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]] || die "--head 에 브리핑의 전체 SHA 를 적으세요 (qa+prod 는 둘 · 나머지는 하나)"; HEADS+=("$2"); [ -n "$EXPECTED_HEAD" ] || EXPECTED_HEAD="$2"; shift 2 ;;
+    --head) [ $# -ge 2 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]] || die "--head 에 브리핑의 전체 SHA 를 적으세요 (qa+prod 는 둘 · prod 여러 장은 PR 마다 하나 · 나머지는 하나)"; HEADS+=("$2"); [ -n "$EXPECTED_HEAD" ] || EXPECTED_HEAD="$2"; shift 2 ;;
     --dialog) DIALOG=1; shift; case "${1:-}" in questions|schema) DFMT="$1"; shift ;; esac ;;
     --reason) [ $# -ge 2 ] || die "--reason 뒤에 사유를 적으세요"; REASON="$2"; shift 2 ;;
     qa|prod) TGTS+=("$1"); shift ;;
@@ -66,8 +67,12 @@ if [ "$PAIR" = 1 ]; then
   [ "$CMD" = approve ] && [ "${#TGTS[@]}" = 0 ] && [ "${#NUMS[@]}" = 2 ] && [[ "${NUMS[0]}" =~ ^pr:[0-9]+$ ]] && [[ "${NUMS[1]}" =~ ^pr:[0-9]+$ ]] && [ "${#HEADS[@]}" = 2 ] && [ "$MERGE" = 1 ] \
     || die "qa+prod 승인은 카드의 값 둘이 필요합니다 — review.sh approve qa+prod pr:<qa PR 번호> pr:<prod PR 번호> --head <qa 전체 SHA> --head <prod 전체 SHA> --merge"
 elif [ "$CMD" = approve ]; then
-  [ "${#TGTS[@]}" = 1 ] && [ "${#NUMS[@]}" = 1 ] && [[ "${NUMS[0]:-}" =~ ^pr:[0-9]+$ ]] && [ "${#HEADS[@]}" = 1 ] \
-    || die "브리핑의 승인 대상이 필요합니다 — review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA>"
+  # prod 여러 장 (#1093) — PR 과 SHA 는 순서대로 짝 · 수가 다르거나 같은 PR 이 두 번이면 아무것도 하지 않음 · qa 는 한 장만
+  [ "${#TGTS[@]}" = 1 ] && [ "${#NUMS[@]}" -ge 1 ] && [ "${#HEADS[@]}" = "${#NUMS[@]}" ] \
+    || die "브리핑의 승인 대상이 필요합니다 — review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> (prod 여러 장은 PR 마다 --head 하나씩 · 같은 수)"
+  for x in "${NUMS[@]}"; do [[ "$x" =~ ^pr:[0-9]+$ ]] || die "승인 대상은 pr:<PR 번호> 로 적으세요: $x"; done
+  [ "${#NUMS[@]}" = 1 ] || [ "${TGTS[0]}" = prod ] || die "여러 장을 한 명령에 받는 것은 prod 뿐입니다 — qa 는 PR 마다 한 번"
+  [ "$(printf '%s\n' "${NUMS[@]}" | sort -u | wc -l)" = "${#NUMS[@]}" ] || die "같은 PR 이 두 번 적혔습니다"
 else
   [ -z "$EXPECTED_HEAD" ] || die "--head 는 approve 에서만 씁니다"
 fi
@@ -107,9 +112,7 @@ def part(h): rtext | (split("<!-- 이슈 세션 보고 -->")[1] // "") | (split(
 '
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
-gh_auth_check || exit 2
-case "$CMD" in approve|reject|hold) [ "$DRY" = 1 ] || gh_need_perm maintain "qa · prod PR $CMD(릴리스 담당)" || exit 2 ;; esac
-ME="$(gh_ api user --jq .login)" || die "로그인 계정을 읽지 못했습니다"
+# 로그인 · 권한 · 계정 확인은 아래 cache_owner_ok 정의 뒤에서 한다 (#1093)
 
 # ---- 충돌 임시 PR 짝 (#496 · 지침 3.10 · 3.15) — brief · approve 가 같은 판정을 쓴다
 # temp_pair_ok <임시 HEAD> <이슈 HEAD> — conflict/<번호>-qa 를 qa+prod 짝의 qa 쪽으로 받아도 되면 0 · 아니면 1 + PAIR_WHY
@@ -144,6 +147,29 @@ cache_owner_ok() {
   # 한계: 바깥 셸이 자기 $$ 를 표식으로 쓰고 이 스크립트를 직접 부르는 경우는 못 막는다 — 일부러 피하는 것은 1장 9 위반
   [ "$own" = "$PPID" ] && return 0
   up="$(ppid_of "$PPID")"; [ -n "$up" ] && [ "$own" = "$up" ]
+}
+# 로그인 · 권한 · 계정 확인 (#1093) — qa+prod 부모가 이미 한 결과(캐시 폴더의 auth 파일: 1줄 계정 · 2줄 perm = 권한 확인까지 함)는 하위 실행이 이어 쓴다.
+# 같은 표식 검사(cache_owner_ok)를 통과할 때만 · 아니면 그대로 처음부터 확인한다(바깥에서 폴더 · 값을 넣어 로그인 · 권한 확인을 건너뛸 수 없음). 권한이 필요한 실행은 2줄이 있어야 이어 쓴다.
+AUTH_REUSED=0 ME=""
+if cache_owner_ok && [ -s "$REVIEW_CHECK_CACHE/auth" ]; then
+  ME="$(sed -n 1p "$REVIEW_CHECK_CACHE/auth" 2>/dev/null)"
+  if [[ "$ME" =~ ^[A-Za-z0-9-]+$ ]] && { [ "$DRY" = 1 ] || [ "$(sed -n 2p "$REVIEW_CHECK_CACHE/auth" 2>/dev/null)" = perm ]; }; then AUTH_REUSED=1; else ME=""; fi
+fi
+if [ "$AUTH_REUSED" = 0 ]; then
+  gh_auth_check || exit 2
+  case "$CMD" in approve|reject|hold) [ "$DRY" = 1 ] || gh_need_perm maintain "qa · prod PR $CMD(릴리스 담당)" || exit 2 ;; esac
+  ME="$(gh_ api user --jq .login)" || die "로그인 계정을 읽지 못했습니다"
+fi
+# 같은 한 번의 실행 안에서 git fetch 를 이어 쓴다 (#1093) — 한 PR 을 처리하는 동안(분류 → 재확인) 한 번만 가져오고, PR 이 바뀌면(앞 장이 머지돼 origin 이 바뀜) 다시 가져온다.
+# 사전 확인(--dry-run) 둘째 패스는 qa+prod 부모가 첫 패스 직후 남긴 표식(fetch-ok)이 있을 때만 첫 PR 의 fetch 를 이어 쓴다(머지 전이라 origin 이 안 바뀜 · 표식 검사는 위와 같음 · 부모가 실제 머지 전에 지움).
+FETCH_DONE=0 PRESET_FETCH=0
+if [ "$DRY" = 1 ] && cache_owner_ok && [ -e "$REVIEW_CHECK_CACHE/fetch-ok" ]; then PRESET_FETCH=1; fi
+fetch_all() {   # origin 의 모든 브랜치 · 정리(prune) — 이미 이번 PR 에서 가져왔으면 건너뜀
+  [ "$FETCH_DONE" = 1 ] && return 0
+  git fetch --quiet --prune origin 2>/dev/null || return 1
+  FETCH_DONE=1
+  if [ "$DRY" = 1 ] && cache_owner_ok; then : > "$REVIEW_CHECK_CACHE/fetch-ok" 2>/dev/null || true; fi
+  return 0
 }
 # merge_retry <PR 번호> <SHA> — 머지 명령. GitHub 일시 오류(5xx · Something went wrong · already in progress)로 실패하면 짧게 기다려 PR 상태를 다시 읽는다 (#943)
 #   그 HEAD 로 머지돼 있으면 성공(0 · 소스 브랜치 삭제 대상이면 남았는지 확인해 지움 — 못 지우면 MERGE_DEL_FAIL=1) · 아직 열려 있으면 같은 명령을 다시 · 다른 오류(충돌 · 검사 · 권한)나 정한 횟수(MERGE_TRIES · 기본 4)의 마지막 읽기 뒤에도 안 되면 1 (오류 원문은 $TMP/merge.err)
@@ -181,7 +207,7 @@ recheck() {
   if [[ "$hr" =~ ^(issue|hotfix)/([0-9]+)- ]]; then iss="${BASH_REMATCH[2]}"; ib="$hr"
   elif [ "$base" = qa ] && [[ "$hr" =~ ^conflict/([0-9]+)-qa$ ]]; then iss="${BASH_REMATCH[1]}"
   else RECHECK_WHY="$hr → $base 는 승인할 수 없는 브랜치 — qa 는 issue/ · hotfix/ · conflict/<번호>-qa · prod 는 issue/ · hotfix/ 만"; return 1; fi
-  git fetch --quiet --prune origin 2>/dev/null || { RECHECK_WHY="git fetch 실패 — 확인하지 못함"; return 1; }
+  fetch_all || { RECHECK_WHY="git fetch 실패 — 확인하지 못함"; return 1; }
   [ "$(git rev-parse --verify --quiet "origin/$hr")" = "$sha" ] || { RECHECK_WHY="origin/$hr 가 승인하려는 커밋이 아니거나 없음"; return 1; }
   if [ -z "$ib" ]; then   # 충돌 임시 PR — 그 이슈의 브랜치가 하나여야 한다
     ib="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$iss-*" "refs/remotes/origin/hotfix/$iss-*")" || ib=""
@@ -319,6 +345,7 @@ if [ "$PAIR" = 1 ]; then
   SUBA=(--merge); [ "$DRY" = 0 ] || SUBA+=(--dry-run); [ -z "$REASON" ] || SUBA+=(--reason "$REASON")
   # 재확인(#502)을 두 PR 모두 먼저 --dry-run 으로 — 하나라도 실패하면 아무것도 머지하지 않는다
   export REVIEW_CHECK_CACHE="$TMP/check-cache"; mkdir -p "$REVIEW_CHECK_CACHE" && printf '%s' "$$" > "$REVIEW_CHECK_CACHE/owner" || unset REVIEW_CHECK_CACHE   # 같은 검사는 한 번만 (#662)
+  [ -z "${REVIEW_CHECK_CACHE:-}" ] || printf '%s\n%s\n' "$ME" "$([ "$DRY" = 0 ] && echo perm)" > "$REVIEW_CHECK_CACHE/auth" 2>/dev/null || true   # 로그인 · 권한 확인 결과도 하위 실행에 이어 줌 (#1093)
   if [ "$DRY" = 0 ]; then
     PRE=(--merge --dry-run)
     if [ "$qst" = OPEN ]; then
@@ -327,6 +354,7 @@ if [ "$PAIR" = 1 ]; then
     else
       pre="$(bash "$0" approve prod "pr:$PPR" --head "$PH" "${PRE[@]}" 2>&1)"
     fi || { printf '%s\n' "$pre" >&2; pbad "prod PR #$PPR 재확인 실패"; }
+    [ -z "${REVIEW_CHECK_CACHE:-}" ] || rm -f "$REVIEW_CHECK_CACHE/fetch-ok" 2>/dev/null   # 사전 확인의 fetch 는 실제 머지 쪽으로 이어 주지 않음 (#1093)
   fi
   if [ "$qst" = OPEN ]; then
     bash "$0" approve qa "pr:$QPR" --head "$QH" "${SUBA[@]}" || { echo "qa 단계 실패 — prod 는 하지 않음 (qa · prod 둘 다 머지 전)" >&2; exit 1; }
@@ -965,12 +993,19 @@ NOW="$(date '+%Y-%m-%d %H:%M')"; WHY="${REASON:+ — 사유: $REASON}"
 # prod 머지 뒤 qa · dev 동기화 (#667) — prod 승인에 포함. 방금 머지한 prod 커밋을 qa · dev 에 PR(head=prod)로 머지해 역사가 꼬이지 않게 한다(충돌 임시 PR 줄이기).
 # 머지는 「합친 결과 트리 == 대상의 현재 트리」(대상에 새로 들어오는 내용 0)일 때만 · 아니면 PR 을 만들지 않고 보고만 · 충돌 · 판정불가면 PR 을 닫고 보고.
 # 동기화가 실패해도 prod 머지는 이미 성공이라 경고만 한다(종료 코드를 바꾸지 않음). 이미 포함돼 있으면 PR 을 만들지 않는다. 브랜치 삭제는 하지 않는다(head 가 prod).
-sync_prod() {   # <prod PR 번호> <이슈 번호>
-  local pn="$1" is="$2" msha t rtree ttree url sn mg now i files
+sync_prod() {   # <마지막으로 머지한 prod PR 번호> <이슈 번호 · 여럿이면 쉼표> [<앞서 머지한 prod PR 번호> …] (#1093: 여러 장이면 마지막 머지 커밋 하나로 qa · dev 에 한 번씩)
+  local pn="$1" is="$2" msha t rtree ttree url sn mg now i files prev=("${@:3}") ep em isd
+  isd="#${is:-?}"; isd="${isd//,/ · #}"
   msha="$(gh_ pr view "$pn" --json mergeCommit --jq '.mergeCommit.oid' 2>/dev/null)" || msha=""
   [[ "$msha" =~ ^[0-9a-f]{40}$ ]] || { echo "⚠ qa · dev 동기화: 머지 커밋을 읽지 못해 건너뜀 — 원래 세션에 보고" >&2; return 0; }
   git fetch --quiet origin prod qa dev 2>/dev/null && git cat-file -e "$msha^{commit}" 2>/dev/null \
     || { echo "⚠ qa · dev 동기화: origin 을 가져오지 못해 건너뜀 — 원래 세션에 보고" >&2; return 0; }
+  # 앞서 머지한 장들은 마지막 머지 커밋의 조상이어야 한 번에 포함된다 — 아니면 그 장은 따로 동기화한다 (#1093)
+  for ep in ${prev[@]+"${prev[@]}"}; do
+    em="$(gh_ pr view "$ep" --json mergeCommit --jq '.mergeCommit.oid' 2>/dev/null)" || em=""
+    if [[ "$em" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$em^{commit}" 2>/dev/null && git merge-base --is-ancestor "$em" "$msha" 2>/dev/null; then :
+    else echo "⚠ 동기화: 앞 장 PR #$ep 의 머지 커밋이 마지막 머지의 조상으로 확인되지 않음 — 그 장은 따로 동기화" >&2; sync_prod "$ep" "$is"; fi
+  done
   for t in qa dev; do
     git rev-parse --verify --quiet "origin/$t" >/dev/null || { echo "⚠ 동기화 $t: origin/$t 없음 — 건너뜀" >&2; continue; }
     if git merge-base --is-ancestor "$msha" "origin/$t" 2>/dev/null; then echo "  동기화 $t: 이미 prod 최신을 포함 — PR 만들지 않음"; continue; fi
@@ -980,9 +1015,9 @@ sync_prod() {   # <prod PR 번호> <이슈 번호>
     if [ "$rtree" != "$ttree" ]; then
       files="$(git diff --name-only "$ttree" "$rtree" 2>/dev/null | head -5 | paste -sd, -)"
       echo "⚠ 동기화 $t: $t 의 내용이 바뀜(${files:-?}) — 내용 변경 0 이 아니라 PR 만들지 않음 · 원래 세션에 보고" >&2; continue; fi
-    url="$(gh_ pr create --base "$t" --head prod --title "동기화 prod → $t (#${is:-?} prod 머지 뒤)" \
+    url="$(gh_ pr create --base "$t" --head prod --title "동기화 prod → $t (${isd} prod 머지 뒤)" \
       --body "prod 머지 뒤 동기화 — 내용 변경 0 (합친 결과 == $t 현재 내용) · prod 커밋 $msha
-연결 이슈: #${is:-?}" 2>/dev/null | tail -1)" || url=""
+연결 이슈: ${isd//·/,}" 2>/dev/null | tail -1)" || url=""
     sn="${url##*/}"
     [[ "$sn" =~ ^[0-9]+$ ]] || { echo "⚠ 동기화 $t: PR 을 만들지 못함 — 원래 세션에 보고" >&2; continue; }
     mg="" now=""
@@ -993,7 +1028,7 @@ sync_prod() {   # <prod PR 번호> <이슈 번호>
     if [ "$mg" != MERGEABLE ] || [ "$now" != "$msha" ]; then
       gh_ pr close "$sn" --comment "동기화 중단 — GitHub 판정 ${mg:-?} · head ${now:-?} (머지한 prod $msha 와 다르거나 판정불가)" >/dev/null 2>&1 || true
       echo "⚠ 동기화 $t: PR #$sn 이 머지 가능으로 판정되지 않음(${mg:-?}) 또는 prod 가 그새 바뀜 — 머지하지 않고 PR 닫음 · 원래 세션에 보고" >&2; continue; fi
-    gh_ pr merge "$sn" --merge --match-head-commit "$msha" --subject "Merge PR #$sn → $t (동기화)" --body "연결 이슈: #${is:-?}" >/dev/null 2>"$TMP/sync.err" \
+    gh_ pr merge "$sn" --merge --match-head-commit "$msha" --subject "Merge PR #$sn → $t (동기화)" --body "연결 이슈: ${isd//·/,}" >/dev/null 2>"$TMP/sync.err" \
       || { cat "$TMP/sync.err" >&2; gh_ pr close "$sn" --comment "동기화 머지 실패 — 닫음" >/dev/null 2>&1 || true; echo "⚠ 동기화 $t: PR #$sn 머지 실패 — PR 닫음 · 원래 세션에 보고" >&2; continue; }
     echo "  동기화 $t: prod → $t PR #$sn 머지 완료 (내용 변경 0)"
   done
@@ -1015,7 +1050,17 @@ for x in "${NUMS[@]}"; do
   [ "$(printf '%s\n' "$hits" | grep -c .)" = 1 ] || { echo "#$x → ${TGTS[0]}: 열린 PR 이 여럿 — 멈춤, 어느 것인지 확인: $(printf '%s\n' "$hits" | sed 's/^/PR #/' | paste -sd, -)" >&2; fail=1; continue; }
   PRS+=("${hits%% *}")
 done
-for n in "${PRS[@]}"; do
+MERGED_PRS=() MERGED_ISS=()   # prod 여러 장 (#1093) — 머지된 PR · 이슈 (동기화는 끝에 한 번)
+for ((k = 0; k < ${#PRS[@]}; k++)); do
+  n="${PRS[k]}"
+  FETCH_DONE="$PRESET_FETCH"; PRESET_FETCH=0   # PR 마다 fetch 를 새로 (앞 장이 머지돼 origin 이 바뀜 · 첫 PR 은 사전 확인 표식이 있으면 이어 씀)
+  if [ "$CMD" = approve ] && [ "${#PRS[@]}" -gt 1 ]; then
+    EXPECTED_HEAD="${HEADS[k]}"
+    if [ "$fail" = 1 ] && [ "$DRY" = 0 ]; then   # 가운데가 실패하면 거기서 멈춤 — 남은 장은 건너뜀
+      for ((j = k; j < ${#PRS[@]}; j++)); do echo "PR #${PRS[j]}: 앞 장이 실패해 진행하지 않음 (멈춤)" >&2; done
+      break
+    fi
+  fi
   info="$(gh_ pr view "$n" --json state,baseRefName,author,headRefName,headRefOid,title,labels --jq '[.state,.baseRefName,.author.login,.headRefName,.headRefOid,([.labels[].name] | index("시연용") != null | tostring),.title]|@tsv')" \
     || { echo "PR #$n: 읽지 못함" >&2; fail=1; continue; }
   IFS=$'\t' read -r st base author hr sha demo title <<<"$info"
@@ -1035,16 +1080,16 @@ for n in "${PRS[@]}"; do
   if [ "$CMD" = approve ]; then
     case "$hr" in issue/*)
       git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true
-      git fetch --quiet origin prod 2>/dev/null || { echo "#${iss:-?} → $base (PR #$n): origin/prod 를 가져오지 못해 확인할 수 없음 — 승인하지 않음" >&2; fail=1; continue; }
+      fetch_all || { echo "#${iss:-?} → $base (PR #$n): origin/prod 를 가져오지 못해 확인할 수 없음 — 승인하지 않음" >&2; fail=1; continue; }
       is_tool_only_ref "$sha" origin/prod; trc=$?
       [ "$trc" != 2 ] || { echo "#${iss:-?} → $base (PR #$n): $TOOL_WHY — 승인하지 않음" >&2; fail=1; continue; }
       [ "$trc" != 0 ] || TOOLCHG=1 ;;
     conflict/*-qa)   # 도구 변경의 임시 PR — 「QAS 릴리스」 안내를 내지 않는다 (#496)
-      fetch_pr_commit "$n" "$sha"; git fetch --quiet origin prod qa 2>/dev/null || true
+      fetch_pr_commit "$n" "$sha"; fetch_all || true
       p1="$(git rev-parse --verify --quiet "$sha^1")" && temp_pair_ok "$sha" "$p1" && is_tool_only_ref "$p1" origin/prod && TOOLCHG=1 ;;
     esac
     if [ "$base" = qa ]; then
-      fetch_pr_commit "$n" "$sha"; git fetch --quiet origin prod 2>/dev/null && is_revert_head "$hr" "$sha" && REVERT=1
+      fetch_pr_commit "$n" "$sha"; fetch_all && is_revert_head "$hr" "$sha" && REVERT=1
     fi
   fi
   # scripts/ 를 바꾼 AI 도구 변경은 바꾼 묶음 시험 통과가 prod 머지 조건 (지침 3.18) — PR 본문의 「스크립트 시험: …」 줄
@@ -1138,7 +1183,9 @@ for n in "${PRS[@]}"; do
     [ "$base" != qa ] || [ -z "$iss" ] || gh_board_move "$iss" "검수" || true
     echo "#${iss:-?} → $base (PR #$n): 머지 완료 → $base$(if [ "${#DEL[@]}" -gt 0 ]; then echo " · 소스 브랜치 $hr $([ "${MERGE_DEL_FAIL:-0}" = 1 ] && echo '삭제 안 됨 — 확인' || echo 삭제)"
       elif [ "$base" = prod ]; then case "$hr" in issue/*) echo " · 이슈 브랜치 · 작업 폴더는 남김 (정리는 배포 완료 처리 — 지침 3.14)" ;; esac; fi)"
-    [ "$base" != prod ] || sync_prod "$n" "$iss"   # qa · dev 동기화 (#667) — 실패해도 prod 머지는 성공 · 경고만
+    if [ "$base" = prod ]; then   # qa · dev 동기화 (#667) — 실패해도 prod 머지는 성공 · 경고만 · 한 장이면 바로 · 여러 장이면 끝에 한 번 (#1093)
+      if [ "${#PRS[@]}" = 1 ]; then sync_prod "$n" "$iss"; else MERGED_PRS+=("$n"); MERGED_ISS+=("${iss:-?}"); fi
+    fi
     # 다음 안내 (#292) — 실행하지 않고 보여 주기만 · QAS · PROD 릴리스는 사람이 따로 요청할 때만(지침 0장)
     # 팀 사용(#816): 승인한 계정이 이슈 담당자가 아니거나(담당자를 읽었을 때) 이 PC 에 작업지시서가 없으면 마무리 · 이슈 세션 일은 「담당 개발자 쪽」 — 담당자가 없을 때도 작업지시서 유무로 나눈다(#913) · 이슈를 읽지 못하면 지금 문구 그대로
     DEVSIDE=0; asg=""
@@ -1162,4 +1209,14 @@ for n in "${PRS[@]}"; do
     esac
   fi
 done
+# prod 여러 장 (#1093) — qa · dev 동기화는 머지된 것이 있으면 끝에 한 번(마지막 머지 커밋 기준) · 가운데가 실패했어도 그때까지 머지된 것은 동기화한다
+if [ "${#PRS[@]}" -gt 1 ] && [ "$CMD" = approve ] && [ "$DRY" = 0 ] && [ "$MERGE" = 1 ]; then
+  if [ "${#MERGED_PRS[@]}" -gt 0 ]; then
+    last=$((${#MERGED_PRS[@]} - 1))
+    sync_prod "${MERGED_PRS[last]}" "$(IFS=,; echo "${MERGED_ISS[*]}")" ${MERGED_PRS[*]:0:last}
+  fi
+  for n in "${PRS[@]}"; do
+    case " ${MERGED_PRS[*]:-} " in *" $n "*) echo "  결과: PR #$n 머지됨" ;; *) echo "  결과: PR #$n 머지 안 됨" >&2 ;; esac
+  done
+fi
 exit "$fail"
