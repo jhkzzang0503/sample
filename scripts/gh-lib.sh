@@ -72,7 +72,15 @@ elif [ -x "/c/Program Files/GitHub CLI/gh.exe" ]; then GH="/c/Program Files/GitH
 else printf 'ERROR: gh(GitHub CLI) 가 없습니다 — 설치 후 사람이 gh auth login\n' >&2; return 2 2>/dev/null || exit 2
 fi
 # gh 가 붙이는 안내(hint) 문구는 걸러 낸다 (오류 메시지는 그대로)
-gh_() { "$GH" "$@" 2> >(grep -vE '^hint:|gh event listen|^  - (It prints|Add `--timeout|Events carry|It misses|See `gh event|Event subscriptions)' >&2); }
+# stderr 는 임시 파일로 받아 거른 뒤 내보낸다 — 프로세스 치환(2> >(grep …))은 함수가 돌아온 뒤에도 거르는 쪽이 더 돌아, 호출 쪽이 `2>파일` 로 받은 오류를 바로 읽으면 비어 있을 수 있었다(#1037)
+gh_() {
+  local _e _rc
+  _e="$(mktemp)" || { "$GH" "$@"; return; }
+  "$GH" "$@" 2>"$_e"; _rc=$?
+  grep -vE '^hint:|gh event listen|^  - (It prints|Add `--timeout|Events carry|It misses|See `gh event|Event subscriptions)' "$_e" >&2 || true
+  rm -f "$_e"
+  return "$_rc"
+}
 
 # 한국 날짜 · 시각 (#828) — `date` 와 같은 인자를 받는다(예: kst_date +%F · kst_date -d "…" +%u).
 # `TZ=Asia/Seoul` 은 시간대 자료가 없는 환경(Windows Git Bash)에서 UTC 로 계산돼 한국 00~09시에 하루가 밀리므로 POSIX 형식(KST-9)을 쓴다 — 자료가 있는 환경과 결과가 같다.
