@@ -169,7 +169,7 @@ if [ ! -d "$DIR" ] || [ -z "$(ls -A "$DIR" 2>/dev/null)" ]; then
     done < <(git diff --no-renames --name-only -z "$fb" "$CB")
   fi
   if [ "$fin" = 1 ]; then
-    if [ -d "$DIR" ]; then rmdir "$DIR" 2>/dev/null || fin=0; fi
+    if [ -d "$DIR" ]; then rmdir "$DIR" 2>/dev/null || die "빈 폴더를 지우지 못했습니다: $DIR — 그 폴더를 연 셸 · 편집기 창에서 나와(원래 이슈 작업 폴더에서) 같은 명령을 다시"; fi
     [ "$fin" = 1 ] && { rmdir "$(dirname "$DIR")" 2>/dev/null || true; git worktree prune; }
     # 정리 뒤에도 $CB 가 다른 작업 폴더에 체크아웃돼 있으면 끝난 것으로 보지 않는다
     [ "$fin" = 1 ] && [ -n "$(git worktree list --porcelain | awk -v r="refs/heads/$CB" '$1=="branch" && $2==r{print "x"}')" ] && fin=0
@@ -187,11 +187,11 @@ if [ ! -d "$DIR" ] || [ -z "$(ls -A "$DIR" 2>/dev/null)" ]; then
       done < <(git merge-tree --write-tree --name-only --no-messages -z "$m^1" "$m^2")
     done
     if [ "${#cf[@]}" -gt 0 ]; then
-      echo "머지에서 충돌이 있던 파일 (rerere 로 풀린 것이 있으면 pr.sh 실행 전 확인 — git diff $IB $CB -- <파일>):"
+      echo "머지에서 충돌이 있던 파일 (이 가운데 rerere 로 풀린 것은 시작 때 출력 · 해결한 세션 기록으로 확인):"
       printf '  - %s\n' "${cf[@]}"
-      echo "PR 본문에 적을 것: 위 파일 중 rerere 로 풀린 것을 「## rerere 로 풀린 파일」 절에 (PR_EXTRA 환경 변수로 pr.sh 에 넘기면 본문에 들어감)"
+      echo "PR 본문에 적을 것: rerere 로 풀린 파일이 있으면 머리줄까지 넘긴다 — PR_EXTRA=\$'## rerere 로 풀린 파일\\n- <파일>' bash scripts/pr.sh ${IB#origin/} $N $TGT --temp $CB"
     fi
-    echo "다음: bash scripts/pr.sh ${IB#origin/} $N $TGT --temp $CB$([ "$TGT" = dev ] && echo ' --merge')  (PR 이 이미 열려 있으면 pr.sh 가 알려 줍니다)"
+    echo "다음: bash scripts/pr.sh ${IB#origin/} $N $TGT --temp $CB$([ "$TGT" = dev ] && echo ' --merge')  (PR 이 이미 열려 있으면 pr.sh 가 알려 줍니다 · PR 이 닫혔으면 pr.sh 가 아니라 --remake — 지침 3.15-3)"
     exit 0
   fi
 fi
