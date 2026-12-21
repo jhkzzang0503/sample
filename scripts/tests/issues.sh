@@ -117,6 +117,7 @@ t_issues() {
     echo wip > "$AX/10/wip.txt"
     for f in handoff-9.md first-9.txt prompt-9.txt launch-9.sh handoff-9-t1.md handoff-9-t2.md handoff-10.md handoff-1.md first-1.txt handoff-99.md handoff-99-t1.md handoff-90-t1.md; do echo x > "$AX/$f"; done
     mkdir -p "$AX/thread-9/snap" "$AX/thread-99" "$AX/thread-90" && echo x > "$AX/thread-9/snap/a.txt"
+    mkdir -p "$AX/out-9/tmp" "$AX/out-99" "$AX/out-90" "$AX/out-10" && echo x > "$AX/out-9/tmp/a.txt"   # 이슈 세션 결과물 폴더 (#974) — out-1 은 일부러 없음
     for b in issue/9-prod issue/10-auto issue/8-done issue/1-run; do printf '%s\t%s\n' "$b" "$(git rev-parse "$b")"; done > "$stub/refs.tsv"
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
@@ -380,6 +381,8 @@ y
       && ok "스레드 파일 삭제 — #9 의 handoff-9-t1 · t2 · thread-9/ (안의 파일 포함)" || bad "스레드 파일 삭제 이상" "$(ls "$AX")"
     [ -e "$AX/handoff-99-t1.md" ] && [ -e "$AX/handoff-90-t1.md" ] && [ -d "$AX/thread-99" ] && [ -d "$AX/thread-90" ] \
       && ok "스레드 파일 — 다른 번호(#99 · 앞자리가 같은 #90)는 그대로" || bad "다른 번호 스레드 파일이 지워짐" "$(ls "$AX")"
+    [ ! -e "$AX/out-9" ] && grep -qF "out-9/" <<< "$CL" && [ -d "$AX/out-99" ] && [ -d "$AX/out-90" ] && [ -d "$AX/out-10" ] \
+      && ok "결과물 폴더 삭제 — #9 의 out-9/ 만 (다른 번호 · 건너뛴 #10 것은 그대로)" || bad "결과물 폴더 삭제 이상" "$(ls "$AX")"
     grep -qF "#10 정리 건너뜀 — 작업 폴더에 미커밋 변경이 있음. 이 폴더는 직접 지우세요:" <<< "$CL" && grep -qF "ax-wt/10" <<< "$CL" \
       && [ -f "$AX/10/wip.txt" ] && git rev-parse --verify --quiet refs/heads/issue/10-auto >/dev/null && [ -e "$AX/handoff-10.md" ] \
       && ok "미커밋 — #10 은 건너뛰고 경로 보고 · 폴더 · 브랜치 · 작업지시서 그대로" || bad "#10 미커밋 건너뜀 이상" "$CL"
