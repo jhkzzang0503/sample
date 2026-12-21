@@ -284,6 +284,22 @@ ISSUE_SESSION_MODEL=model-x
       && [ "$(git -C "$W/handoff/wt/8" rev-parse --abbrev-ref '@{u}' 2>/dev/null)" = origin/issue/8-eight ] && [ "$(git -C "$W/handoff/wt/9" branch --show-current)" = issue/9-nine ] \
       && ok "여러 건 — 성공한 건은 작업 폴더 · 업스트림 · 첫 지시 파일" || bad "여러 건 결과 이상" "$OUT"
     [ "$(grep -c . "$stub/list.log")" = 1 ] && ok "(정상 #474) 여러 건 — 겹침용 열린 이슈 목록은 한 번만 받음" || bad "(#474) 목록 조회 횟수 이상" "$(cat "$stub/list.log")"
+    # (#977) worktree 만들기 · git 설정 · push 는 여러 건이어도 차례로 — 그 명령이 실행되는 순간 잠금이 잡혀 있는지를 git 대역이 기록한다(push 가 잠금 밖이면 「잠금없음」이 남음)
+    local LK977 GS977 REAL977; LK977="$(git rev-parse --path-format=absolute --git-common-dir)/start-batch.lock"; GS977="$W/handoff/gitshim"; REAL977="$(command -v git)"
+    mkdir -p "$GS977"; : > "$W/handoff/shim.log"
+    cat > "$GS977/git" <<SHIM
+#!/bin/sh
+st() { if [ -d "$LK977" ]; then echo "\$1 잠금" >> "$W/handoff/shim.log"; else echo "\$1 잠금없음" >> "$W/handoff/shim.log"; fi; }
+case " \$* " in
+  *" worktree add "*) st worktree ;;
+  *" push "*) st push ;;
+  *" --set-upstream-to"*) st upstream ;;
+esac
+exec "$REAL977" "\$@"
+SHIM
+    chmod +x "$GS977/git"
+    PATH="$GS977:$PATH" START_BATCH=1 START_GH_OK=1 NO_FETCH=1 bash scripts/start.sh 10 ten --from abc12345 > "$W/handoff/lock10.out" 2>&1
+    [ "$(sort -u "$W/handoff/shim.log" | tr '\n' ' ')" = "push 잠금 upstream 잠금 worktree 잠금 " ] && [ ! -d "$LK977" ] && ok "(정상 #977) worktree add · push · 업스트림 설정이 모두 잠금 안에서 실행되고 끝나면 잠금이 풀림" || bad "(#977) 잠금 밖에서 실행된 명령이 있음" "$(cat "$W/handoff/shim.log"; tail -3 "$W/handoff/lock10.out")"
     mv scripts/issues.sh "$W/handoff/issues.sh.bak"
     check "issues.sh 가 없으면 — (회귀 #208) 겹침만 「확인하지 못함」 · 멈추지 않음" 0 "scripts/issues.sh 가 이 브랜치에 없음" "" -- first open 5 --new
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/handoff/pass"
