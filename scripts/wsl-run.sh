@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # WSL 실행기 (#448) — Windows Git Bash 에서 WSL 이 있으면 같은 폴더(/mnt/c/…)를 WSL 의 bash 로 실행한다. 없으면 Git Bash 그대로.
 # 원칙: GitHub 로그인이 필요 없고 · 파일을 바꾸지 않고 · git 을 많이 실행하는 일만 (지금은 스크립트 시험 — test-scripts.sh).
-# WSL 은 「있으면 쓰는 가속기」 — 없거나 NO_WSL=1 이면 지금과 같다.
+# WSL 은 「있으면 쓰는 가속기」 — 없거나 쓰지 않기로 하면(test-scripts.sh --gitbash) 지금과 같다.
 #
 #   source 용:  . scripts/wsl-run.sh && wsl_dispatch <폴더> <스크립트> [인자…]
 #     WSL 로 실행됐으면 그 종료 코드로 끝냄(exit) · Git Bash 로 할 때는 돌아옴(0) — 부른 쪽이 이어서 실행
@@ -11,7 +11,7 @@
 # 환경 실패(wsl.exe 오류 · 배포 꺼짐 등 — 안쪽 bash 가 시작되지 않음)만 Git Bash 로 다시 돌리고 알린다. 시험 실패는 다시 돌리지 않는다.
 # 점검 결과는 저장한다(매번 묻지 않음): ${WSL_PROBE_FILE:-~/.cache/ax-tools/wsl-probe} — 「ok <배포>」 또는 「none」. none 은 check 로 다시 점검.
 #
-# 변수:  NO_WSL=1  WSL 을 쓰지 않음 · WSL_DISTRO=<배포>  배포를 지정(기본: bash · git · wslpath 가 있는 첫 배포 — 기본 배포부터)
+# 변수:  NO_WSL=1  (내부용 — 사람 · AI 가 손으로 붙이지 않는다 · test-scripts.sh --gitbash 와 시험이 정함) WSL 을 쓰지 않음 · WSL_DISTRO=<배포>  배포를 지정(기본: bash · git · wslpath 가 있는 첫 배포 — 기본 배포부터)
 #        WSL_EXE  wsl.exe 대신 쓸 명령(시험용 가짜) · WSL_PROBE_FILE  저장 파일(시험용)
 # 안쪽으로 넘기는 환경 변수: 접두어 TOOL_TESTS_ · CHECK_ (시험 스크립트가 바깥에서 받는 것 — 나머지는 시험이 안에서 정함)
 # 안쪽에서만 ALLOW_WSL=1 을 넣는다(스크립트들의 「WSL 에서 실행됨」 멈춤 통과) — 사람이 직접 설정하지 않는다.
@@ -90,6 +90,14 @@ n="${GIT_CONFIG_COUNT:-0}"; export "GIT_CONFIG_KEY_$n=safe.directory" "GIT_CONFI
 export PATH AX_RUNNER=wsl ALLOW_WSL=1 GIT_OPTIONAL_LOCKS=0
 cd "$d" || exit 2
 exec bash "$@"'
+
+# wsl_force_gitbash — test-scripts.sh --gitbash (#1011): WSL 을 쓸 수 있는 PC 면 이 실행만 Git Bash 로 정하고(NO_WSL=1 을 내보냄 · 0) · WSL 이 없으면 건너뜀을 알리고 1
+wsl_force_gitbash() {
+  if ! _wsl_platform || [ -z "$(_wsl_distro 2>/dev/null)" ]; then
+    echo "건너뜀: 쓸 수 있는 WSL 이 없음 — 평소 시험이 이미 Git Bash 로 돈다 (점검: bash scripts/wsl-run.sh check)" >&2; return 1
+  fi
+  export NO_WSL=1
+}
 
 # wsl_dispatch <폴더> <스크립트> [인자…]
 wsl_dispatch() {

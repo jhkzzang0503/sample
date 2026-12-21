@@ -75,6 +75,23 @@ EOF
   check "점검 명령 — 빠진 것 출력" 0 "없음: git" "" -- env WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$R/probe" FAKE_DISTROS=docker-desktop FAKE_BAD=docker-desktop bash "$HERE/wsl-run.sh" check
   # Windows 전용 묶음(release · build.sh 가 Windows tools/ 로 산출물) — 항상 Git Bash
   ( . "$HERE/wsl-run.sh" && wsl_windows_only release && ! wsl_windows_only brief ) && ok "release 는 Windows 전용 묶음(Git Bash) · brief 는 아님" || bad "Windows 전용 묶음 목록 이상"
+  # --gitbash (#1011) — test-scripts.sh 사본 + 가짜 묶음 · 가짜 wsl.exe. WSL 이 있어도 wsl.exe 를 부르지 않고 Git Bash · 하위 묶음도 이어받음 · WSL 이 없으면 건너뜀(종료 0)
+  local S="$R/scripts"
+  mkdir -p "$S/tests" && cp "$HERE/test-scripts.sh" "$HERE/wsl-run.sh" "$S/" && cp "$HERE/tests/common.sh" "$S/tests/" || { bad "--gitbash 시험 폴더 준비 실패"; return; }
+  printf '# 묶음순서: 1\nbundle_g1() { ok "g1 nowsl=${NO_WSL:-없음}"; }\n' > "$S/tests/g1.sh"
+  printf '# 묶음순서: 2\nbundle_g2() { ok "g2 nowsl=${NO_WSL:-없음}"; }\n' > "$S/tests/g2.sh"
+  gb() { env -u AX_RUNNER -u ALLOW_WSL -u NO_WSL -u WSL_DISTRO WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$R/probe" PATH="$stub:$PATH" "$@"; }
+  reset
+  check "--gitbash — WSL 이 있어도 wsl.exe 를 부르지 않고 Git Bash 로 (묶음 하나)" 0 "g1 nowsl=1" "실행: WSL" -- gb FAKE_DISTROS=Ubuntu bash "$S/test-scripts.sh" --gitbash g1
+  grep -q '실행: Git Bash' <<< "$OUT" && [ ! -s "$FAKE_LOG" -o -z "$(grep -- '-e bash' "$FAKE_LOG" 2>/dev/null)" ] && ok "--gitbash — 「실행: Git Bash」 · WSL 안쪽 실행(-e bash) 없음" || bad "--gitbash 인데 WSL 로 실행" "$OUT"$'\n'"$(cat "$FAKE_LOG" 2>/dev/null)"
+  reset
+  check "--gitbash — 동시 실행 하위 묶음도 Git Bash 를 이어받음 (묶음 둘)" 0 "g2 nowsl=1" "실행: WSL" -- gb FAKE_DISTROS=Ubuntu bash "$S/test-scripts.sh" --gitbash g1 g2
+  [ "$(grep -c 'nowsl=1' <<< "$OUT")" = 2 ] && [ -z "$(grep -- '-e bash' "$FAKE_LOG" 2>/dev/null)" ] && ok "--gitbash — 하위 묶음 둘 다 NO_WSL=1 · WSL 안쪽 실행 없음" || bad "하위 묶음이 NO_WSL 을 이어받지 않음" "$OUT"
+  reset
+  check "--gitbash 없이는 같은 PC 에서 WSL 로 돈다(비교용)" 0 "실행: WSL (Ubuntu)" "nowsl=1" -- gb FAKE_DISTROS=Ubuntu bash "$S/test-scripts.sh" g1
+  reset
+  check "--gitbash — WSL 이 없으면 건너뜀을 알리고 아무것도 안 돌고 종료 0" 0 "건너뜀" "g1 nowsl" -- gb FAKE_DISTROS= bash "$S/test-scripts.sh" --gitbash g1
+  grep -q '^결과:' <<< "$OUT" && bad "WSL 이 없는데 시험이 돎" "$OUT" || ok "--gitbash — WSL 없음: 시험 결과 줄 없음"
   unset FAKE_LOG TOOL_TESTS_RUNS
 }
 
