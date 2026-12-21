@@ -215,4 +215,48 @@ class PostControllerTest {
         mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("😀".repeat(101))))
                 .andExpect(status().isBadRequest());
     }
+
+    private static String body(String content, String author) {
+        return "{\"title\":\"제목\",\"content\":\"" + content + "\",\"author\":\"" + author + "\"}";
+    }
+
+    @Test
+    void 내용_4000자는_저장되고_4001자는_400과_안내() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("가".repeat(4000), "개발자")))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("가".repeat(4001), "개발자")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("내용은 4000자 이하로 입력하세요"));
+    }
+
+    @Test
+    void 내용_이모지는_코드포인트_4000이하여도_UTF16이_4000을_넘으면_400() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("😀".repeat(2000), "개발자")))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("😀".repeat(2001), "개발자")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("내용은 4000자 이하로 입력하세요"));
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("😀".repeat(4000), "개발자")))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 작성자_20자는_저장되고_21자는_400과_안내() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("내용", "가".repeat(20))))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("내용", "가".repeat(21))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("작성자는 20자 이하로 입력하세요"));
+    }
+
+    @Test
+    void 작성자는_앞뒤_공백을_지운_뒤_세고_이모지도_한_글자() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("내용", "  " + "a".repeat(20) + "  ")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.author").value("a".repeat(20)));
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("내용", "😀".repeat(20))))
+                .andExpect(status().isCreated());
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("내용", "😀".repeat(21))))
+                .andExpect(status().isBadRequest());
+    }
 }
