@@ -2,7 +2,7 @@
 # shellcheck shell=bash
 # 묶음순서: 100
 # 설명: wsl-run.sh WSL 실행기 — WSL 경로 · Git Bash 경로 · 환경 실패면 Git Bash 로 다시 · 시험 실패는 다시 안 돌림 · NO_WSL · 배포 고르기 · 점검 (가짜 wsl.exe · #448)
-# 설명: WSL 이 있으면 묶음을 WSL 에서 돌린다(「실행: WSL」 한 줄 · 없거나 NO_WSL=1 이면 Git Bash · release 는 항상 Git Bash) — 시험은 실제 네트워크에 접속하지 않음
+# 설명: WSL 이 있으면 묶음을 WSL 에서 돌린다(「실행: WSL」 한 줄 · 없거나 --gitbash 면 Git Bash · release 는 항상 Git Bash) — 시험은 실제 네트워크에 접속하지 않음
 # ============================================================ runner (#448)
 # WSL 실행기(wsl-run.sh) — 가짜 wsl.exe(WSL_EXE)로 Windows · WSL 두 경로를 같은 PC 에서 돌린다. 진짜 WSL 은 쓰지 않는다.
 t_runner() {
@@ -60,7 +60,7 @@ EOF
     && ok "환경 실패 — Git Bash 로 1번 · ALLOW_WSL 없음 · 저장값 지움(다음에 다시 점검)" || bad "환경 실패 뒤 처리 이상" "$OUT"
 
   reset
-  check "NO_WSL=1 이면 Git Bash · wsl.exe 를 부르지 않음" 0 "실행: Git Bash (NO_WSL=1)" "실행: WSL" -- drv FAKE_DISTROS=Ubuntu NO_WSL=1
+  check "NO_WSL=1 이면 Git Bash · wsl.exe 를 부르지 않음" 0 "실행: Git Bash (--gitbash)" "실행: WSL" -- drv FAKE_DISTROS=Ubuntu NO_WSL=1
   [ ! -s "$FAKE_LOG" ] && grep -q 'inner allow= runner=gitbash' <<< "$OUT" && ok "NO_WSL=1 — wsl.exe 호출 없음 · Git Bash 실행" || bad "NO_WSL=1 인데 wsl.exe 호출" "$(cat "$FAKE_LOG" 2>/dev/null)"
 
   reset
