@@ -112,6 +112,7 @@ t_mergeretry() {
   echo "[brief] merge_retry — 마지막 읽기 · 소스 브랜치 삭제 확인 (#943)"
   mkrepo mr || { bad "merge_retry 시험 레포 준비 실패"; return; }
   local R="$W/mr/work" cnt="$W/mr/viewcount" mcnt="$W/mr/mergecount"
+  local before=$FAIL
   (
     cd "$R" || exit 1
     git checkout -q -b conflict/41-qa && git commit -q --allow-empty -m "#41 임시" && git push -q origin conflict/41-qa || exit 1
@@ -160,7 +161,9 @@ t_mergeretry() {
     reset; STUB_OPEN_READS=0 STUB_DELETE_FAIL=0
     merge_retry 43 "$HX" >/dev/null
     [ "$MERGE_DEL_FAIL" = 1 ] && git ls-remote --exit-code --heads origin conflict/41-qa >/dev/null 2>&1 && ok "(예외 #943) 원격 브랜치가 머지한 HEAD 와 다르면 지우지 않고 알림" || bad "(예외 #943) 다른 HEAD 의 브랜치를 지움 · 알리지 않음" "fail=$MERGE_DEL_FAIL"
-  ) || bad "merge_retry 시험"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/mr/pass"   # 하위 셸의 결과를 가져온다(t_approval 과 같은 방식)
+  ) || { bad "merge_retry 시험"; return; }
+  PASS="$(cat "$W/mr/pass")"
 }
 
 # prod 머지가 이슈 작업 폴더 · 브랜치를 건드리지 않는지 (#243) — 실제 worktree · 가짜 gh (머지 인자를 log 에 남김)
