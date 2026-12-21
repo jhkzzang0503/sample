@@ -160,7 +160,7 @@ gh_wt_dirty_warn() {
 # 배포 완료 처리(3.14) 뒤 이슈 정리 (#243) — gh_issue_cleanup <번호>   (issues.sh milestone close --yes 가 부름)
 #   issue/<번호>-… 의 작업 폴더(git worktree remove) → 로컬 브랜치 → 원격 브랜치 → 작업지시서 · 첫 지시 파일 순으로 지운다.
 #   작업지시서 · 첫 지시 파일 = 작업 폴더 상위(gh_wt_base)의 handoff-<번호>.md · first-<번호>.txt · prompt-<번호>.txt · launch-<번호>.sh (있는 것만)
-#                                  + 스레드 파일 handoff-<번호>-t<k>.md (전부) · thread-<번호>/ 폴더 — 다른 번호 파일은 남김
+#                                  + 스레드 파일 handoff-<번호>-t<k>.md (전부) · thread-<번호>/ 폴더 · 이슈 세션 결과물 폴더 out-<번호>/ (#974) — 다른 번호 파일은 남김
 #   GH_CLEANUP_LOCAL_ONLY=1 이면 내 PC 것(작업 폴더 · 로컬 브랜치 · 번호 파일)만 지우고 원격 브랜치는 그대로(#816 · 개발자 정리)
 #   그 이슈만 건너뛰고 1 — 지우기 전에 판단하므로 아무것도 지우지 않음(작업 폴더 삭제 실패만 예외):
 #     브랜치(로컬 · 원격)에 origin/prod 에 없는 커밋(prod 에 머지 안 됨 · 단 prod 대비 바뀐 내용이 없는 되돌림은 정리 · #620) · 원격 브랜치를 읽지 못함 · 원래 레포 폴더에 체크아웃 ·
@@ -233,6 +233,8 @@ gh_issue_cleanup() {
     case "${f##*/}" in "handoff-$n-t"[0-9]*.md) rm -f "$f" && done_+=("${f##*/}") ;; esac
   done
   [ ! -d "$base/thread-$n" ] || { rm -rf "${base:?}/thread-$n" && done_+=("thread-$n/"); }
+  # 이슈 세션 결과물 폴더 (#974 · 지침 3.16-2) — <자리>/out-<번호>/ 하나만 · 없으면 아무것도 하지 않음
+  [ ! -d "$base/out-$n" ] || { rm -rf "${base:?}/out-$n" && done_+=("out-$n/"); }
   if [ "${#done_[@]}" = 0 ]; then printf '  #%s 정리할 것 없음\n' "$n"
   else printf '  #%s 정리: %s\n' "$n" "$(printf '%s · ' "${done_[@]}" | sed 's/ · $//')"; fi
   return 0
