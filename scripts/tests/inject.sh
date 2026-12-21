@@ -72,6 +72,7 @@ scripts/issues\.sh +milestone +(add|create|move|remove) :: docs/guide/adm.md :: 
 scripts/issues\.sh +(check|cleanup|scope) :: docs/guide/adm.md :: 공통 :: origin
 scripts/epic\.sh +(new|link|add|start|done|move|close) :: docs/guide/adm.md :: 3.1 :: origin
 scripts/kor\.sh :: docs/guide/kor.md :: 3.88 :: all
+scripts/issues\.sh +.*--yes :: note :: all :: --yes 는 미리보기를 본 뒤에만 :: docs/guide/adm.md 3.12
 scripts/issues\.sh +check :: block :: issue :: 체크는 원래 세션 :: docs/guide/adm.md 3.12
 scripts/gone\.sh :: docs/guide/none.md :: 3.1 :: all
 scripts/nosec\.sh :: docs/guide/rel.md :: 3.77 :: all
@@ -102,6 +103,8 @@ X
   check "issues.sh milestone move · remove — 3.13"    10 "마일스톤 본문" "" -- show m3 "bash scripts/issues.sh milestone move 5" origin
   check "issues.sh check — 머리 단락만 (끝줄까지)"     10 "머리 끝줄" "작성 본문" -- show m1 "bash scripts/issues.sh check 5 all --evidence x" origin
   check "머리 — 같은 세션 다시 실행은 통과"             0  "" "머리 본문" -- show m1 "bash scripts/issues.sh scope 5 --body-file f" origin
+  check "본 절 뒤 --yes — 막지 않고 note 한 줄(11) · 절은 다시 안 뜸" 11 "[note] --yes 는" "머리 본문" -- show m1 "bash scripts/issues.sh scope 5 --body-file f --yes" origin
+  check "본 절 뒤 다른 show 줄은 겹쳐 안 뜸(start.sh next 를 본 뒤 start.sh next)" 0 "" "시작 본문" -- bash -c 'bash "$1" show --session sn --cmd "bash scripts/start.sh next 5" --role origin >/dev/null; bash "$1" show --session sn --cmd "bash scripts/start.sh next 5" --role origin' _ "$g"
   check "issues.sh scope — 머리 (다른 세션)"           10 "머리 본문" "" -- show m4 "bash scripts/issues.sh scope 5 --body-file f" origin
   check "issues.sh cleanup — 머리 (다른 세션)"         10 "머리 본문" "" -- show m5 "bash scripts/issues.sh cleanup 5" origin
   check "epic.sh new — 3.1"                           10 "작성 본문" "머리 본문" -- show m1 "bash scripts/epic.sh new --title x --body-file f" origin

@@ -189,9 +189,9 @@ case "$sub" in
         done < "$LIST"
       done <<< "$frags"
     fi
-    skip=0
+    skip=0 shown=0   # shown: 이 조각에서 이미 본 절의 show 줄을 만남 — 뒤 note · block 줄은 보되 다른 show 줄은 겹쳐 뜨지 않게(#1049)
     while IFS= read -r line || [ -n "$line" ]; do
-      if [ "$line" = $'\001' ]; then skip=0; continue; fi
+      if [ "$line" = $'\001' ]; then skip=0 shown=0; continue; fi
       [ "$skip" = 0 ] || continue
       line="${line%$'\r'}"
       rest="${line#* :: }"
@@ -219,9 +219,10 @@ case "$sub" in
             file="$act"; rest="${rest#* :: }"
             sec="${rest%% :: *}"; who="${rest#* :: }"
             [ "$who" = all ] || [ "$who" = "$ROLE" ] || continue
+            [ "$shown" = 0 ] || continue
             sf="$(state_file)" || { skip=1; continue; }
             key="$file#$sec"
-            ! grep -qxF -- "$key" "$sf" 2>/dev/null || { skip=1; continue; }
+            ! grep -qxF -- "$key" "$sf" 2>/dev/null || { shown=1; continue; }
             body="$(cut_section "$file" "$sec")"
             [ -n "$body" ] || { skip=1; continue; }
             printf '%s\n' "$key" >> "$sf" 2>/dev/null || { skip=1; continue; }
