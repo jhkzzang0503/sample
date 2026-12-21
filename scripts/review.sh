@@ -156,7 +156,7 @@ merge_retry() {
     grep -qiE 'HTTP 50[0-9]|Something went wrong|already in progress|Bad Gateway|Service Unavailable|Gateway Time-?out' "$TMP/merge.err" && transient=1
     # 첫 시도가 일시 오류가 아니면 바로 멈춘다 · 다시 시도한 뒤(2번째부터)는 그 사이 GitHub 머지가 끝났을 수 있어 오류 종류와 상관없이 상태를 읽는다
     [ "$transient" = 1 ] || [ "$try" -gt 1 ] || return 1
-    [ "$transient" = 0 ] || sleep "$((try * ${MERGE_RETRY_WAIT:-10}))"
+    sleep "$((try * ${MERGE_RETRY_WAIT:-10}))"   # 오류 종류와 상관없이 같은 간격으로 기다린 뒤 읽는다(진행 중이던 머지가 끝날 시간)
     IFS=$'\t' read -r st hd <<<"$(gh_ pr view "$n" --json state,headRefOid --jq '[.state,.headRefOid]|@tsv' 2>/dev/null)"
     if [ "$st" = MERGED ]; then
       [ "$hd" = "$want" ] || return 1

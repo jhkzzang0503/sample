@@ -144,9 +144,13 @@ t_mergeretry() {
     merge_retry 43 "$HX" >/dev/null; rc=$?
     [ "$rc" = 1 ] && ok "(예외 #943) 끝까지 OPEN 이면 정한 횟수 뒤 실패" || bad "(예외 #943) 끝까지 OPEN 인데 성공 처리 (rc=$rc)"
     # 502 → OPEN → 2번째 시도는 일시 오류가 아닌 「not mergeable」(그 사이 GitHub 머지가 끝남) → 읽기 MERGED → 성공 (#940 흐름)
-    reset; MERGE_TRIES=4 STUB_OPEN_READS=1 STUB_ALLTRANSIENT=0
+    local sl="$W/mr/sleeps"; : > "$sl"
+    sleep() { echo "$1" >> "$sl"; }   # 대기 시간을 기록만 한다
+    reset; MERGE_TRIES=4 MERGE_RETRY_WAIT=1 STUB_OPEN_READS=1 STUB_ALLTRANSIENT=0
     merge_retry 43 "$HX" >/dev/null; rc=$?
     [ "$rc" = 0 ] && ok "(정상 #943) 다시 시도한 뒤의 일시 오류 아닌 실패도 상태를 읽어 MERGED · 같은 HEAD 면 성공" || bad "(정상 #943) 2번째 시도 실패를 바로 실패로 봄 (rc=$rc)"
+    [ "$(tr '\n' ' ' < "$sl")" = "1 2 " ] && ok "(정상 #943) 2번째 시도가 일시 오류가 아니어도 같은 간격으로 기다린 뒤 읽음(대기 1 · 2)" || bad "(정상 #943) 대기 기록이 다름" "$(cat "$sl")"
+    unset -f sleep; MERGE_RETRY_WAIT=0
     reset; STUB_OPEN_READS=9 STUB_ALLTRANSIENT=0
     merge_retry 43 "$HX" >/dev/null; rc=$?
     [ "$rc" = 1 ] && [ "$(cat "$mcnt")" = 2 ] && ok "(예외 #943) 다시 시도 뒤 실패 · 읽어도 OPEN 이면 멈춤(머지 시도 2회)" || bad "(예외 #943) 멈추지 않음 (rc=$rc · 시도 $(cat "$mcnt"))"
