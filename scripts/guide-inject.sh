@@ -31,7 +31,7 @@
 #   --role 을 안 쓰면 이슈 브랜치(issue/…)에서 실행 중이면 issue, 아니면 origin. 줄의 역할(origin · issue · all)이 맞지 않으면 그 줄은 건너뛴다.
 #   본 기록은 레포 밖(GUIDE_INJECT_STATE · 없으면 ~/.local/state/sample-guide-inject)에 세션마다 한 파일로 둔다.
 #   판정은 awk 한 번(GNU awk · #704)으로 빠르게 하고, GNU awk 가 아니면 예전 줄별 grep 판정으로 돌아간다(같은 결과 · 느림). GUIDE_INJECT_SLOW=1 이면 일부러 그 느린 길(시험용).
-#   절 길이는 9500자까지 — 넘으면 줄여서 보이고 원문 위치를 붙인다(도구의 넣는 글 한도 10000자).
+#   절 = 「3.10」 · 「3.16-1」 · 머리 단락 「공통」(issue-admin). 절 길이는 9500자(글자 · 로캘 무관)까지 — 넘으면 줄여서 보이고 원문 위치를 붙인다(도구의 넣는 글 한도 10000자).
 # 막기를 푸는 길은 사람뿐이다: 사람이 터미널에서 직접 실행하거나, 도구 앱을 시작하는 환경에 GUIDE_INJECT_OFF=1 을 둔다(이 스크립트가 받은 환경에서만 읽는다 — 명령 줄 앞에 붙인 변수는 무효). AI 가 쓰는 한 번 통과는 없다.
 # 막지 않는다(실패는 통과): 목록 · 지침 파일 · 절 · 본 기록 · 판정이 오류이거나 읽지 못하면 조용히 종료 0 으로 통과한다 (종료 10 은 보여 줄 글을 실제로 만들고 본 기록을 남긴 뒤에만).
 # 종료 코드: show 0 · 2 · 10 · 11 / msg-in · msg-out 0 · 11 / turn-human 0 / open-check 0 · 2 / send-check · ask-check 0 · 2 / check 0 · 1 / 그 밖 0 (오류도 0)
@@ -79,8 +79,10 @@ cut_section() {   # cut_section <파일> <절> → 그 절 본문 (없으면 빈
   local f="$ROOT/$1" key="$2" num sub=""
   [ -f "$f" ] || return 0
   num="${key%%-*}"; [ "$num" != "$key" ] && sub="${key#*-}"
-  awk -v num="$num" -v sub_="$sub" '
+  awk -v num="$num" -v sub_="$sub" -v key="$key" '
     { sub(/\r$/, "") }
+    key == "공통" && !on && index($0, "**") == 1 { on = 1 }   # 머리 단락(#1049) — 첫 ** 줄부터 첫 ### 앞까지
+    key == "공통" { if (on && /^(# |## |### )/) exit; if (on) print; next }
     !on && sub_ == "" && index($0, "### " num " ") == 1 { on = 1; print; next }
     !on && sub_ != "" && index($0, "### " num " ") == 1 { inpar = 1; next }
     inpar && !on && index($0, "**" sub_ ". ") == 1 { on = 1; print; next }
@@ -89,9 +91,9 @@ cut_section() {   # cut_section <파일> <절> → 그 절 본문 (없으면 빈
     on { print }
   ' "$f" 2>/dev/null
 }
-trim_text() {   # 9500자(글자)를 넘으면 줄 단위로 줄임
-  awk -v max="$MAXC" -v src="$1" '
-    { l = length($0) + 1; if (n + l > max) { cut = 1; exit } n += l; print }
+trim_text() {   # 9500자(글자)를 넘으면 줄 단위로 줄임 — 로캘과 무관하게 글자로 센다(#1049): 바이트로 읽고 UTF-8 이어짐 바이트를 뺀다
+  LC_ALL=C awk -v max="$MAXC" -v src="$1" '
+    { t = $0; l = length(t) - gsub(/[\200-\277]/, "", t) + 1; if (n + l > max) { cut = 1; exit } n += l; print }
     END { if (cut) print "…(길어서 여기까지 — 나머지는 원문: " src ")" }'
 }
 fragments() {   # 명령 줄(표준 입력) → 조각마다 한 줄. 따옴표 · heredoc 안 글 제거 · 앞머리 NAME=값 제거
@@ -187,9 +189,9 @@ case "$sub" in
         done < "$LIST"
       done <<< "$frags"
     fi
-    skip=0
+    skip=0 shown=0   # shown: 이 조각에서 이미 본 절의 show 줄을 만남 — 뒤 note · block 줄은 보되 다른 show 줄은 겹쳐 뜨지 않게(#1049)
     while IFS= read -r line || [ -n "$line" ]; do
-      if [ "$line" = $'\001' ]; then skip=0; continue; fi
+      if [ "$line" = $'\001' ]; then skip=0 shown=0; continue; fi
       [ "$skip" = 0 ] || continue
       line="${line%$'\r'}"
       rest="${line#* :: }"
@@ -217,9 +219,10 @@ case "$sub" in
             file="$act"; rest="${rest#* :: }"
             sec="${rest%% :: *}"; who="${rest#* :: }"
             [ "$who" = all ] || [ "$who" = "$ROLE" ] || continue
+            [ "$shown" = 0 ] || continue
             sf="$(state_file)" || { skip=1; continue; }
             key="$file#$sec"
-            ! grep -qxF -- "$key" "$sf" 2>/dev/null || { skip=1; continue; }
+            ! grep -qxF -- "$key" "$sf" 2>/dev/null || { shown=1; continue; }
             body="$(cut_section "$file" "$sec")"
             [ -n "$body" ] || { skip=1; continue; }
             printf '%s\n' "$key" >> "$sf" 2>/dev/null || { skip=1; continue; }
