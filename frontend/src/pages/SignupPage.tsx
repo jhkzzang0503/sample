@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { CheckCircle2, CircleAlert, Loader2 } from 'lucide-react';
 import { ApiError, signup } from '@/api';
 import { useAuth } from '@/lib/auth';
@@ -18,7 +18,8 @@ const check = (f: Record<Key, string>): Errors => {
   if (!f.nickname) e.nickname = '닉네임을 입력하세요';
   else if (!/^[가-힣A-Za-z0-9_]{2,12}$/.test(f.nickname)) e.nickname = '닉네임은 한글 · 영문 · 숫자 · _ 로 2~12자여야 합니다';
   if (!f.password) e.password = '비밀번호를 입력하세요';
-  else if (!/^(?=.*[A-Za-z])(?=.*[0-9]).{8,64}$/.test(f.password)) e.password = '비밀번호는 영문과 숫자를 모두 포함해 8~64자여야 합니다';
+  else if (Array.from(f.password).length < 8 || Array.from(f.password).length > 64 || !/[A-Za-z]/.test(f.password) || !/[0-9]/.test(f.password))
+    e.password = '비밀번호는 영문과 숫자를 모두 포함해 8~64자여야 합니다';
   else if (new TextEncoder().encode(f.password).length > 72) e.password = '비밀번호가 너무 깁니다 (한글은 한 글자가 3바이트 · 합계 72바이트 이하)';
   else if (f.password === f.loginId) e.password = '비밀번호는 아이디와 달라야 합니다';
   if (!e.password && f.password2 !== f.password) e.password2 = '위의 비밀번호와 같지 않습니다';
@@ -28,14 +29,17 @@ const check = (f: Record<Key, string>): Errors => {
 /** 서버가 거부한 이유를 어느 칸 옆에 보일지 — 문구에 든 항목 이름으로 고른다. */
 const fieldOf = (message: string): Key | null => {
   if (message.startsWith('비밀번호')) return 'password';
-  if (message.includes('닉네임') && !message.includes('아이디')) return 'nickname';
-  if (message.includes('아이디')) return 'loginId';
-  if (message.includes('닉네임')) return 'nickname';
+  const id = message.includes('아이디');
+  const nick = message.includes('닉네임');
+  if (id && nick) return null; // 둘 다 든 문구(동시 가입 충돌 등)는 어느 한 칸에 붙이지 않고 폼 아래 공통 안내로
+  if (id) return 'loginId';
+  if (nick) return 'nickname';
   return null;
 };
 
 export default function SignupPage() {
   const { member, ready } = useAuth();
+  const from = (useLocation().state as { from?: unknown } | null)?.from;
   const [form, setForm] = useState<Record<Key, string>>({ loginId: '', nickname: '', password: '', password2: '' });
   const [tried, setTried] = useState(false);
   const [server, setServer] = useState<Errors>({});
@@ -88,7 +92,7 @@ export default function SignupPage() {
           <h1 className="break-words text-[26px] font-black tracking-tight">{done}님, 환영해요</h1>
           <p className="text-[15px] text-ink-sub">로그인하면 바로 시작할 수 있어요</p>
           <Button asChild className="mt-1 h-[52px] rounded-2xl px-7 text-base font-extrabold">
-            <Link to="/login">로그인하러 가기</Link>
+            <Link to="/login" state={{ from }}>로그인하러 가기</Link>
           </Button>
         </div>
       </AuthShell>
@@ -101,7 +105,7 @@ export default function SignupPage() {
         <h1 className="text-[28px] font-black tracking-tight">처음 뵙겠습니다</h1>
         <p className="mt-2 text-[15px] text-ink-sub">아이디와 닉네임만 정하면 바로 시작해요</p>
       </div>
-      <form onSubmit={submit} className="flex flex-col gap-1" noValidate>
+      <form onSubmit={submit} className="flex flex-col gap-3.5" noValidate>
         <Field
           id="su-id"
           label="아이디"
@@ -131,7 +135,6 @@ export default function SignupPage() {
           type="password"
           placeholder="8자 이상, 영문과 숫자 함께"
           autoComplete="new-password"
-          maxLength={64}
           value={form.password}
           error={shown('password')}
           onChange={(e) => set('password', e.target.value)}
@@ -142,7 +145,6 @@ export default function SignupPage() {
           type="password"
           placeholder="위와 똑같이 적어 주세요"
           autoComplete="new-password"
-          maxLength={64}
           value={form.password2}
           error={shown('password2')}
           onChange={(e) => set('password2', e.target.value)}
@@ -158,7 +160,7 @@ export default function SignupPage() {
           가입하기
         </Button>
       </form>
-      <AuthSwitch lead="이미 회원이세요?" to="/login" label="로그인" />
+      <AuthSwitch lead="이미 회원이세요?" to="/login" label="로그인" state={{ from }} />
     </AuthShell>
   );
 }

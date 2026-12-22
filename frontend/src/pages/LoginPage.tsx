@@ -8,10 +8,11 @@ import { Field } from '@/components/Field';
 import { Button } from '@/components/ui/button';
 
 export default function LoginPage() {
-  const { member, ready, login } = useAuth();
+  const { member, ready, sessionEnded, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const next = safeNext((location.state as { from?: unknown } | null)?.from);
+  const from = (location.state as { from?: unknown } | null)?.from;
+  const next = safeNext(from);
   const [form, setForm] = useState({ loginId: '', password: '' });
   const [show, setShow] = useState(false);
   const [error, setError] = useState('');
@@ -49,8 +50,13 @@ export default function LoginPage() {
     <AuthShell>
       <div>
         <h1 className="text-[28px] font-black tracking-tight">다시 오셨네요</h1>
-        <p className="mt-2 text-[15px] text-ink-sub">회사 계정으로 로그인해 주세요</p>
+        <p className="mt-2 text-[15px] text-ink-sub">가입한 아이디로 로그인해 주세요</p>
       </div>
+      {sessionEnded && (
+        <p role="status" className="rounded-[14px] bg-amber-50 px-3.5 py-3 text-sm font-semibold text-amber-800">
+          로그인이 끝나 다시 로그인해 주세요
+        </p>
+      )}
       <form onSubmit={submit} className="flex flex-col gap-[18px]" noValidate>
         <Field
           id="lg-id"
@@ -94,7 +100,7 @@ export default function LoginPage() {
           로그인
         </Button>
       </form>
-      <AuthSwitch lead="처음 오셨나요?" to="/signup" label="회원가입" />
+      <AuthSwitch lead="처음 오셨나요?" to="/signup" label="회원가입" state={{ from }} />
     </AuthShell>
   );
 }

@@ -38,7 +38,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
 }
 
 /** 폼 아래의 「다른 화면으로」 줄 — 가입 ↔ 로그인. */
-export function AuthSwitch({ lead, to, label }: { lead: string; to: string; label: string }) {
+export function AuthSwitch({ lead, to, label, state }: { lead: string; to: string; label: string; state?: unknown }) {
   return (
     <>
       <div className="flex items-center gap-3 text-[13px] text-ink-mute">
@@ -48,6 +48,7 @@ export function AuthSwitch({ lead, to, label }: { lead: string; to: string; labe
       </div>
       <Link
         to={to}
+        state={state}
         className="inline-flex h-[52px] items-center justify-center rounded-2xl border-[1.5px] border-ink/10 bg-white text-[15px] font-bold hover:bg-accent-soft"
       >
         {label}

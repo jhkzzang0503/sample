@@ -20,7 +20,7 @@
 
 | 폴더 | 내용 |
 |---|---|
-| `backend/` | Spring Boot 3.3 · Java 21 · H2 메모리 DB · `/api/posts` |
+| `backend/` | Spring Boot 3.3 · Java 21 · H2 파일 DB · Flyway · `/api/posts` · `/api/auth` |
 | `frontend/` | React 19 · Vite · `/api` 는 8080으로 프록시 |
 | `AGENTS.md` | AI 작업 규칙 (어떤 AI 도구든 같음) |
 | `.github/` | 이슈 · PR 템플릿 |

@@ -32,9 +32,18 @@ export class ApiError extends Error {
   }
 }
 
-// 세션이 끝나 401 이 오면 로그인 화면으로 보내도록 알린다 (#1071) — 받는 쪽은 AuthProvider.
-let onUnauthorized: () => void = () => {};
-export const setUnauthorizedHandler = (fn: () => void) => {
+/** 서버에 닿지 못한 경우(연결 실패 · 앞단이 준 JSON 아닌 5xx) — 로그인 여부를 알 수 없는 것과 로그인 안 함(401)을 가르는 데 쓴다 (#1071). */
+export class OfflineError extends Error {}
+
+// 로그인 · 로그아웃마다 올라가는 번호 (#1071). 요청을 보낸 때의 번호가 지금과 다르면 그 결과(늦게 온 /me 응답 · 401)는
+// 새 로그인 상태를 덮지 않는다.
+let authGen = 0;
+export const currentAuthGen = () => authGen;
+export const bumpAuthGen = () => ++authGen;
+
+// 세션이 끝나 401 이 오면 로그인 화면으로 보내도록 알린다 (#1071) — 받는 쪽은 AuthProvider. gen 은 요청을 보낸 때의 번호.
+let onUnauthorized: (gen: number) => void = () => {};
+export const setUnauthorizedHandler = (fn: (gen: number) => void) => {
   onUnauthorized = fn;
 };
 
@@ -45,6 +54,7 @@ function xsrfToken(): string | null {
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const gen = authGen;
   const method = (init?.method ?? 'GET').toUpperCase();
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (method !== 'GET' && method !== 'HEAD') {
@@ -55,15 +65,15 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   }
   // 응답을 못 받으면 브라우저 원문 오류 대신 안내한다 (#554)
   const res = await fetch(path, { ...init, headers }).catch(() => {
-    throw new Error(OFFLINE);
+    throw new OfflineError(OFFLINE);
   });
   if (!res.ok) {
     // 서버 안내 문구가 있으면 보여 준다 (#133 · 예: 「제목은 100자 이하로 입력하세요」)
     const body = await res.json().catch(() => null);
     // JSON 이 아닌 5xx 는 서버 앞단(프록시 등)이 서버에 못 닿은 응답으로 본다 (#554)
-    if (res.status >= 500 && body === null) throw new Error(OFFLINE);
+    if (res.status >= 500 && body === null) throw new OfflineError(OFFLINE);
     // 로그인 중에 온 401 은 세션이 끝난 것 — 로그인 시도 자체의 401(틀린 비밀번호)은 화면이 문구로 보인다
-    if (res.status === 401 && path !== '/api/auth/login') onUnauthorized();
+    if (res.status === 401 && path !== '/api/auth/login') onUnauthorized(gen);
     throw new ApiError(body?.message ?? `요청 실패 (${res.status})`, res.status);
   }
   return res.status === 204 ? (undefined as T) : res.json();

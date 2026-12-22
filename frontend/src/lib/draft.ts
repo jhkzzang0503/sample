@@ -1,0 +1,17 @@
+// 세션이 끝난 채 「등록」을 눌러 401 이 왔을 때 쓰던 글을 메모리에만 잠깐 둔다 (#1071).
+// 브라우저 저장소에는 쓰지 않는다 — 새로 고치면 사라진다. 같은 회원이 다시 로그인하면 되살리고, 다른 회원이면 버린다.
+type Draft = { loginId: string; title: string; content: string };
+let draft: Draft | null = null;
+
+export const saveDraft = (d: Draft) => {
+  draft = d;
+};
+/** 같은 회원의 것만 돌려준다(지우지는 않는다 — 지우기는 clearDraft). */
+export const peekDraft = (loginId: string): Draft | null => (draft && draft.loginId === loginId ? draft : null);
+export const clearDraft = () => {
+  draft = null;
+};
+/** 다른 회원이 로그인했으면 앞 회원의 글은 버린다. */
+export const dropDraftExcept = (loginId: string) => {
+  if (draft && draft.loginId !== loginId) draft = null;
+};

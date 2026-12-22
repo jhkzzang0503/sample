@@ -1,6 +1,6 @@
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { Bell, FileText, Home, LogOut, MessageCircle, PenLine, User } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { Avatar } from '@/components/Avatar';
@@ -48,8 +48,16 @@ function MenuItem({ item, path, className }: { item: Item; path: string; classNa
 export function Layout() {
   const { pathname } = useLocation();
   const { member, logout } = useAuth();
-  // 로그아웃하면 로그인 상태가 비어 RequireAuth 가 로그인 화면으로 보낸다
-  const out = () => void logout().catch(() => undefined);
+  const [outError, setOutError] = useState('');
+  // 로그아웃이 되면 로그인 상태가 비어 RequireAuth 가 로그인 화면으로 보낸다. 안 되면 로그인 상태를 두고 알린다.
+  const out = async () => {
+    setOutError('');
+    try {
+      await logout();
+    } catch {
+      setOutError('로그아웃하지 못했습니다. 다시 시도해 주세요');
+    }
+  };
   return (
     <div className="relative min-h-screen">
       {/* 은은한 색 번짐 — 장식. 넘친 부분은 이 상자 안에서 잘려 페이지 너비에 영향이 없다. */}
@@ -79,6 +87,11 @@ export function Layout() {
             </Button>
           </div>
         </div>
+        {outError && (
+          <p role="alert" className="mx-auto max-w-[1180px] px-4 pb-2 text-sm font-semibold text-danger fold:px-6">
+            {outError}
+          </p>
+        )}
         <nav
           aria-label="메뉴"
           className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden"
