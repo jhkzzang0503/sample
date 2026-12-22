@@ -13,7 +13,7 @@ import { Hero } from '@/components/Hero';
 import { BoardTabs } from '@/components/BoardTabs';
 import { Notice } from '@/components/Notice';
 
-type Data = { page: number; posts: Post[]; totalPages: number; totalElements: number };
+type Data = { board: number | null; page: number; posts: Post[]; totalPages: number; totalElements: number };
 // 쪽 번호가 너무 크면 서버 · 계산이 못 다루니 여기서 자른다 — 넘으면 마지막 쪽으로 돌아가게 된다.
 const PAGE_CAP = 1_000_000;
 
@@ -28,8 +28,10 @@ export default function PostListPage() {
   const board = parseCount(boardParam);
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [data, setData] = useState<Data | null>(null);
-  const [error, setError] = useState('');
-  const [tick, setTick] = useState(0); // 「다시 시도」
+  const [error, setError] = useState(''); // 글 목록 오류
+  const [boardsError, setBoardsError] = useState(''); // 게시판 목록 오류 — 글 목록 오류와 따로 둔다
+  const [tick, setTick] = useState(0); // 글 목록 「다시 시도」
+  const [boardsTick, setBoardsTick] = useState(0); // 게시판 「다시 시도」
   const [missing, setMissing] = useState(false); // 없는 · 숨긴 게시판
 
   const go = (p: number, replace = false) => {
@@ -42,13 +44,14 @@ export default function PostListPage() {
 
   useEffect(() => {
     let alive = true;
+    setBoardsError('');
     listBoards()
       .then((r) => alive && setBoards(r))
-      .catch((e) => alive && setError(e.message));
+      .catch((e) => alive && setBoardsError(e.message));
     return () => {
       alive = false;
     };
-  }, [tick]);
+  }, [boardsTick]);
 
   useEffect(() => {
     let alive = true;
@@ -64,7 +67,7 @@ export default function PostListPage() {
         if (!alive) return;
         // 마지막 쪽을 넘으면(글을 지워 쪽이 줄었을 때) 마지막 쪽으로 돌아간다
         if (r.content.length === 0 && r.totalPages > 0 && page >= r.totalPages) return go(r.totalPages - 1, true);
-        setData({ page, posts: r.content, totalPages: r.totalPages, totalElements: r.totalElements });
+        setData({ board, page, posts: r.content, totalPages: r.totalPages, totalElements: r.totalElements });
       })
       .catch((e) => {
         if (!alive) return;
@@ -80,8 +83,9 @@ export default function PostListPage() {
   }, [page, board, boardParam, tick]);
 
   // 쪽을 넘기는 동안은 앞 쪽의 목록을 흐리게 두어 빈 화면이 번쩍이지 않게 한다 (오류가 나면 data 가 비워져 보이지 않는다)
-  const shown = data;
-  const loading = data !== null && data.page !== page;
+  // 다른 게시판의 자료는 새 게시판 것처럼 보이지 않게 아예 가린다 — 같은 게시판에서 쪽만 넘길 때만 흐리게 둔다
+  const shown = data !== null && data.board === board ? data : null;
+  const loading = shown !== null && shown.page !== page;
   const from = location.pathname + location.search;
 
   return (
@@ -105,6 +109,14 @@ export default function PostListPage() {
         </div>
       )}
 
+      {boardsError && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+          <span className="min-w-0 flex-1 break-words">{boardsError}</span>
+          <Button variant="outline" size="sm" onClick={() => setBoardsTick((t) => t + 1)}>
+            다시 시도
+          </Button>
+        </div>
+      )}
       {error && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
           <span className="min-w-0 flex-1 break-words">{error}</span>

@@ -27,6 +27,9 @@ export default function PostWritePage() {
   const [boardError, setBoardError] = useState('');
   const [tick, setTick] = useState(0);
   const mounted = useRef(true);
+  // 게시판 불러오기가 401 로 끝났을 때 그 순간의 쓰던 글을 맡기려고 최신 값을 들고 있는다
+  const latest = useRef({ form, picked });
+  latest.current = { form, picked };
   useEffect(() => {
     clearDraft(); // 한 번 되살렸으면 더는 들고 있지 않는다
     mounted.current = true;
@@ -39,10 +42,15 @@ export default function PostWritePage() {
     setBoardError('');
     listBoards()
       .then((r) => alive && setBoards(r))
-      .catch((e: Error) => alive && setBoardError(e.message));
+      .catch((e: Error) => {
+        // 세션이 끝났으면 로그인 화면으로 가니 쓰던 글을 맡겨 둔다 — 게시판을 아직 못 골랐어도(boardId 없음) 되살아난다
+        if (e instanceof ApiError && e.status === 401 && member) saveDraft({ loginId: member.loginId, boardId: latest.current.picked, ...latest.current.form });
+        if (alive) setBoardError(e.message);
+      });
     return () => {
       alive = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
