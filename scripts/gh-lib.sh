@@ -723,14 +723,14 @@ gh_board_add() {
 # 실제로 이 브랜치에 그 선행 이슈의 커밋이 든 선행만 확인한다 — 브랜치가 아직 없거나(시작 전 · 이미 prod 에 들어가 지워짐) 이 브랜치가 받지 않은 선행은 허용할 것이 없을 뿐 실패가 아니다.
 # 「대상에 있음」은 제목이 아니라 조상 관계로 본다(stack_pending). git log | grep -q 는 pipefail 아래에서 SIGPIPE 로 거짓이 되므로(#469) 출력을 변수에 받은 뒤 판정한다.
 # stack_allow 가 채우는 전역: STACK_TIPS(허용한 선행 브랜치 끝 커밋 · 공백 구분) · STACK_INFO(「#n(커밋 k)」 목록) · STACK_ERR(실패 이유) · STACK_PRE(받은 선행 번호)
-pre_numbers() {   # 표준입력 = 이슈 본문 → 「선행:」 줄의 번호(한 줄에 하나) — 번호 목록(#n, #m)뿐인 첫 「선행:」 줄만 선언으로 읽는다(「선행: 없음 (참고 #n)」 은 선언이 아님) · issues.sh · review.sh 도 이 함수
+pre_numbers() {   # 표준입력 = 이슈 본문 → 「선행:」 줄의 번호(한 줄에 하나) — 첫 「선행:」 줄에서 바로 뒤에 이어지는 번호(#n, #m)만 읽고 뒤 설명은 무시한다(「선행: 없음 (참고 #n)」 은 선언이 아님) · issues.sh · review.sh 도 이 함수
   local body l rest
   body="$(tr -d '\r')"
   l="$(grep -m1 -E '^[[:space:]]*선행[[:space:]]*:' <<< "$body" || true)"
   [ -n "$l" ] || return 0
   rest="${l#*:}"
-  [ -z "$(printf '%s' "$rest" | sed -E 's/#[0-9]+//g; s/[ ,·]//g; s/\t//g')" ] || return 0
-  printf '%s\n' "$rest" | { grep -oE '#[0-9]+' || true; } | tr -d '#' | sort -un
+  # 「선행:」 바로 뒤에 이어지는 번호들만 읽는다 — 뒤의 설명(「#20 (설명)」 · 「#20 — 설명」 · 「#20.」)은 무시 · 「없음 (참고 #n)」 처럼 번호로 시작하지 않으면 선언이 아님
+  printf '%s\n' "$rest" | { grep -oE '^[[:space:]]*(#[0-9]+([[:space:]]*(,|·)[[:space:]]*|[[:space:]]+)?)+' || true; } | { grep -oE '#[0-9]+' || true; } | tr -d '#' | sort -un
 }
 stack_reset() { declare -gA STACK_SEEN=() STACK_CNT=(); STACK_TIPS="" STACK_INFO="" STACK_ERR="" STACK_PRE=""; }
 stack_pre_of() {   # stack_pre_of <번호> → 본문 「선행:」 의 번호(자기 제외). 본문을 못 읽으면 1
@@ -757,24 +757,27 @@ stack_taken() {   # stack_taken <선행 번호> <선행 브랜치> <이 브랜�
   return 1
 }
 stack_each() {   # stack_each <선행 번호들> <이 브랜치 ref> <기준> <지나온 번호들> — 받은 선행만 확인하고 STACK_ALL(허용 끝 커밋)을 모은다. 실패 1
-  local q brs acc=""
+  local q brs acc="" b tk tn
   STACK_ALL=""
   for q in $1; do
     brs="$(stack_branches_of "$q")"
     [ -n "$brs" ] || continue   # 시작 전 · 이미 prod 에 들어가 지워진 선행 — 허용할 것이 없음
-    case "$brs" in *$'\n'*) STACK_ERR="선행 #$q 의 브랜치가 여럿이라 고를 수 없음: $(printf '%s' "$brs" | tr '\n' ' ')"; return 1 ;; esac
-    stack_taken "$q" "$brs" "$2" "$3" || continue   # 이 브랜치가 받지 않은 선행
-    stack_verify "$q" "$3" "$4" || return 1
+    # 이 브랜치가 받은 선행만 본다 — 받지 않은 선행은 브랜치가 여럿이어도 막지 않고, 받았는데 브랜치가 여럿이면 어느 것인지 고를 수 없어 실패
+    tk=""; tn=0
+    for b in $brs; do stack_taken "$q" "$b" "$2" "$3" && { tk="$b"; tn=$((tn+1)); }; done
+    [ "$tn" -gt 0 ] || continue
+    [ "$tn" = 1 ] || { STACK_ERR="선행 #$q 의 브랜치가 여럿이라 고를 수 없음: $(printf '%s' "$brs" | tr '\n' ' ')"; return 1; }
+    stack_verify "$q" "$3" "$4" "$tk" || return 1
     acc="$acc ${STACK_SEEN[$q]:-}"   # 아래 단계의 재귀가 STACK_ALL 을 덮으므로 따로 모은다
   done
   STACK_ALL="$acc"
   return 0
 }
-stack_verify() {   # stack_verify <선행 번호> <기준> <지나온 번호들> — 0 허용 · 1 실패(STACK_ERR)
+stack_verify() {   # stack_verify <선행 번호> <기준> <지나온 번호들> [받은 브랜치] — 0 허용 · 1 실패(STACK_ERR)
   local p="$1" base="$2" path="$3" br tip pre all ex=() t c p1 p2 rest F lines cnt
   case " $path " in *" $p "*) STACK_ERR="선행이 서로를 가리킴(고리): $path → #$p"; return 1 ;; esac
   [ -z "${STACK_SEEN[$p]+x}" ] || return 0
-  br="$(stack_branches_of "$p")"
+  br="${4:-$(stack_branches_of "$p")}"
   [ -n "$br" ] || { STACK_ERR="선행 #$p 의 브랜치(origin/issue/$p-…)가 없음"; return 1; }
   case "$br" in *$'\n'*) STACK_ERR="선행 #$p 의 브랜치가 여럿이라 고를 수 없음: $(printf '%s' "$br" | tr '\n' ' ')"; return 1 ;; esac
   tip="$(git rev-parse "$br")" || { STACK_ERR="선행 #$p 브랜치를 읽지 못함"; return 1; }
@@ -852,9 +855,16 @@ stack_own_files() {   # stack_own_files <ref> <번호> — 한 줄에 「F<TAB>�
   stack_commit_files "$1" origin/prod "${tips[@]}" | sed 's/^/F\t/'
   stack_merge_files "$1" origin/prod "${tips[@]}" | sed 's/^/M\t/'
 }
-stack_is_revert() {   # stack_is_revert <ref> <번호> — 되돌림(지침 3.19): 이어 쌓은 이슈(선행 끝이 하나)가 이 이슈의 커밋은 있는데 선행 끝과 내용이 같음. 선행이 둘 이상이면 알아보지 않음(1)
+stack_is_revert() {   # stack_is_revert <ref> <번호> — 되돌림(지침 3.19): 이어 쌓은 이슈(맨 위 선행 끝이 하나 — 세 단 이상도 됨)가 이 이슈의 커밋은 있는데 선행 끝과 내용이 같음. 선행이 갈래로 둘 이상이면 알아보지 않음(1)
   local tips
-  tips="$(stack_tips "$1" "$2" 2>/dev/null)" || return 1
-  [ "$(printf '%s\n' "$tips" | grep -c .)" = 1 ] || return 1
+  local all t u keep=() k
+  all="$(stack_tips "$1" "$2" 2>/dev/null)" || return 1
+  # 세 단 이상(#22 → #21 → #20)이면 허용 끝이 여럿이다 — 다른 끝의 조상인 끝(앞 단)은 빼고 세어 맨 위 하나만 남아야 한다
+  for t in $all; do
+    k=0; for u in $all; do [ "$u" != "$t" ] && git merge-base --is-ancestor "$t" "$u" 2>/dev/null && { k=1; break; }; done
+    [ "$k" = 1 ] || keep+=("$t")
+  done
+  [ "${#keep[@]}" = 1 ] || return 1
+  tips="${keep[0]}"
   [ -n "$(git rev-list --no-merges "$1" "^$tips" 2>/dev/null)" ] && git diff --quiet "$tips" "$1" 2>/dev/null
 }

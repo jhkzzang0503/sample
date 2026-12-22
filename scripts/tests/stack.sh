@@ -74,6 +74,10 @@ t_stack() {
   check "선행 읽기 — 「선행: #3 · #4」 · 공백 구분" 0 "3 4 " "" -- pn "목적
   선행 : #3 · #4"
   check "선행 읽기 — 「선행: 없음 (참고 #5)」 는 선언이 아님" 0 "" "5" -- pn "선행: 없음 (참고 #5)"
+  check "선행 읽기 — 뒤에 설명이 붙어도 번호만 「선행: #20 (설명)」 → 20" 0 "20 " "" -- pn "선행: #20 (설명 #5)"
+  check "선행 읽기 — 「선행: #20 — 설명」 → 20" 0 "20 " "5" -- pn "선행: #20 — 앞 이슈 #5 와 같이"
+  check "선행 읽기 — 「선행: #20.」 → 20" 0 "20 " "" -- pn "선행: #20."
+  check "선행 읽기 — 「선행: 없음 (참고 #n)」 → 없음" 0 "" "5" -- pn "선행: 없음 (참고 #5)"
   check "선행 읽기 — 「선행」 줄이 없으면 없음" 0 "" "1" -- pn "본문에 #1 만 언급"
   # 시작 전인 선행(브랜치 없음 · prod 에도 없음)이 함께 적혀 있어도, 받은 선행(#20)만 확인한다
   body 95 "선행: #20, #96"; body 96 "목적"; body 97 "선행: 없음 (참고 #20)"
@@ -169,6 +173,16 @@ STUBEOF
     git checkout -q -b issue/27-n origin/issue/20-a && echo "// n" >> docs/a.md && git commit -qam "#27 뒤" && git push -q origin issue/27-n 2>/dev/null || exit 1
     rv() { ( . scripts/gh-lib.sh && stack_is_revert "$@" ); }
     check "되돌림 — 자기 커밋을 되돌린 이어 쌓은 이슈는 되돌림으로 알아봄" 0 "" "" -- rv origin/issue/26-r 26
+    # 세 단(#42 → #41 → #40) — 허용 끝이 여럿이어도 맨 위 하나로 보고 되돌림을 알아봄
+    printf '목적\n' > "$BD/40"; printf '선행: #40\n' > "$BD/41"; printf '선행: #41\n' > "$BD/42"
+    branch "$work" issue/40-a prod docs/a.md "#40 a" || exit 1
+    git checkout -q -b issue/41-b origin/issue/40-a && echo "// b" >> docs/a.md && git commit -qam "#41 b" && git push -q origin issue/41-b 2>/dev/null || exit 1
+    git checkout -q -b issue/42-c origin/issue/41-b && echo "// c" >> docs/a.md && git commit -qam "#42 c" && git revert --no-edit HEAD >/dev/null 2>&1 && git push -q origin issue/42-c 2>/dev/null || exit 1
+    check "되돌림 — 세 단 쌓은 이슈도 자기 커밋을 되돌렸으면 되돌림" 0 "" "" -- rv origin/issue/42-c 42
+    # 받지 않은 선행의 브랜치가 여럿이어도 막지 않음 — 받은 선행의 브랜치가 여럿이면 멈춤
+    printf '선행: #40, #43\n' > "$BD/44"; git checkout -q -b issue/43-x prod && echo x >> docs/a.md && git commit -qam "#43 x" && git push -q origin issue/43-x 2>/dev/null; git checkout -q -b issue/43-y prod && echo y >> docs/a.md && git commit -qam "#43 y" && git push -q origin issue/43-y 2>/dev/null
+    git checkout -q -b issue/44-d origin/issue/40-a && echo d >> docs/a.md && git commit -qam "#44 d" && git push -q origin issue/44-d 2>/dev/null || exit 1
+    check "선행 #43 은 받지 않았으니 브랜치가 여럿이어도 통과" 0 "이어 쌓기 허용 #40" "혼입 검사: 실패" -- bash scripts/check-mix.sh issue/44-d 44
     check "되돌림 — 되돌리지 않은 이슈는 되돌림이 아님" 1 "" "" -- rv origin/issue/27-n 27
     git checkout -q -b issue/28-all origin/issue/20-a && git revert --no-edit HEAD >/dev/null 2>&1 && echo "// a" >> docs/a.md && git commit -qam "#28 뒤" && git push -q origin issue/28-all 2>/dev/null; printf '선행: #20\n' > "$BD/28"
     check "되돌림 — 이 이슈 커밋을 되돌렸어도 선행의 것까지 되돌리면(내용이 다름) 아님" 1 "" "" -- rv origin/issue/28-all 28
@@ -310,4 +324,25 @@ STUBEOF
   PASS="$(cat "$W/sm/pass")"
 }
 
-bundle_stack() { t_stack; before=$FAIL; t_stackmulti; before=$FAIL; t_stackcard; before=$FAIL; t_stackapprove; before=$FAIL; t_stackpipe; }
+# ============================================================ conflict-merge — 이어 쌓은 이슈의 되돌림은 rerere 를 끈다
+t_stackconf() {
+  echo "[stack] conflict-merge — 이어 쌓은 이슈 되돌림 (#1141)"
+  mkrepo scm || { bad "충돌 시험 레포 준비 실패"; return; }
+  local work="$W/scm/work" stub="$W/scm/stub" BD="$W/scm/bodies"
+  mkdir -p "$stub" "$BD"
+  printf '#!/usr/bin/env bash\nf="$FAKE_BODY_DIR/$3"; [ -f "$f" ] && cat "$f" || exit 1\n' > "$stub/gh"; chmod +x "$stub/gh"
+  (
+    cd "$work" || exit 1
+    export PATH="$stub:$PATH" FAKE_BODY_DIR="$BD" CONFLICT_DIR="$W/scm/cw" NO_FETCH=1
+    printf '목적\n' > "$BD/50"; printf '선행: #50\n' > "$BD/51"
+    git checkout -q -b issue/50-a prod && echo "line=a" > docs/c.md && git add -A && git commit -qm "#50 a" && git push -q origin issue/50-a 2>/dev/null
+    git checkout -q -b issue/51-b issue/50-a && echo "line=b" > docs/c.md && git commit -qam "#51 b" && git revert --no-edit HEAD >/dev/null 2>&1 && git push -q origin issue/51-b 2>/dev/null || exit 1
+    git checkout -q dev 2>/dev/null || git checkout -q -b dev prod; echo "line=dev" > docs/c.md && git add -A && git commit -qm "#9 dev 쪽" && git push -q origin dev 2>/dev/null || exit 1
+    git checkout -q prod
+    check "이어 쌓은 이슈의 되돌림 충돌 — 되돌림으로 알아보고 rerere 를 끔 (종료 3)" 3 "되돌림(prod 대비 바뀐 내용 없음) — rerere 끄고 머지" "" -- bash scripts/conflict-merge.sh 51 dev
+    echo "$PASS" > "$W/scm/pass"
+  ) || { bad "충돌 시험"; return; }
+  PASS="$(cat "$W/scm/pass")"
+}
+
+bundle_stack() { t_stack; before=$FAIL; t_stackconf; before=$FAIL; t_stackmulti; before=$FAIL; t_stackcard; before=$FAIL; t_stackapprove; before=$FAIL; t_stackpipe; }
