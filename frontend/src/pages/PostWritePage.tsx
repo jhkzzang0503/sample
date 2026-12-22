@@ -1,8 +1,8 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { createPost } from '@/api';
-import { getLastAuthor, setLastAuthor } from '@/lib/author';
-import { AUTHOR_MAX, TITLE_MAX, contentLeft, countChars, cutChars, cutContent } from '@/lib/text';
+import { useAuth } from '@/lib/auth';
+import { TITLE_MAX, contentLeft, countChars, cutChars, cutContent } from '@/lib/text';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input, Textarea } from '@/components/ui/input';
@@ -12,7 +12,8 @@ const Counter = ({ left }: { left: number }) => <span className="self-end text-x
 
 export default function PostWritePage() {
   const navigate = useNavigate();
-  const [form, setForm] = useState({ title: '', content: '', author: getLastAuthor() });
+  const { member } = useAuth();
+  const [form, setForm] = useState({ title: '', content: '' });
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -29,7 +30,6 @@ export default function PostWritePage() {
     setBusy(true);
     try {
       const post = await createPost(form);
-      setLastAuthor(form.author); // 다음 글에도 이름이 남는다(새로 고치면 지워짐)
       // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
       if (mounted.current) navigate(`/posts/${post.id}`);
     } catch (err) {
@@ -42,7 +42,7 @@ export default function PostWritePage() {
 
   return (
     <>
-      <PageTitle title="글쓰기" />
+      <PageTitle title="글쓰기" sub={member ? `${member.nickname} 님의 이름으로 올라갑니다` : undefined} />
       <Card className="max-w-[760px] p-5 xs:p-7">
         <form onSubmit={submit} className="grid gap-4">
           <div className="flex flex-col gap-1">
@@ -52,10 +52,6 @@ export default function PostWritePage() {
           <div className="flex flex-col gap-1">
             <Textarea aria-label="내용" placeholder="내용" rows={8} value={form.content} onChange={(e) => setForm({ ...form, content: cutContent(e.target.value) })} />
             <Counter left={contentLeft(form.content)} />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Input aria-label="작성자" placeholder="작성자" value={form.author} onChange={(e) => setForm({ ...form, author: cutChars(e.target.value, AUTHOR_MAX) })} />
-            <Counter left={AUTHOR_MAX - countChars(form.author)} />
           </div>
           {error && <p className="text-danger">{error}</p>}
           <div className="flex justify-end gap-2">

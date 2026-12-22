@@ -4,16 +4,23 @@ import PostListPage from '@/pages/PostListPage';
 import PostDetailPage from '@/pages/PostDetailPage';
 import PostWritePage from '@/pages/PostWritePage';
 import NotFoundPage from '@/pages/NotFoundPage';
+import LoginPage from '@/pages/LoginPage';
+import SignupPage from '@/pages/SignupPage';
+import { RequireAuth } from '@/components/RequireAuth';
 
-/** 화면마다 주소를 갖는다 — 목록 `/` · 글 `/posts/:id` · 쓰기 `/write` (#1070). */
+/** 화면마다 주소를 갖는다 — 목록 `/` · 글 `/posts/:id` · 쓰기 `/write` (#1070) · 로그인 `/login` · 가입 `/signup` (#1071). 앞의 셋은 로그인해야 열린다. */
 export default function App() {
   return (
     <Routes>
-      <Route element={<Layout />}>
-        <Route index element={<PostListPage />} />
-        <Route path="posts/:id" element={<PostDetailPage />} />
-        <Route path="write" element={<PostWritePage />} />
-        <Route path="*" element={<NotFoundPage />} />
+      <Route path="login" element={<LoginPage />} />
+      <Route path="signup" element={<SignupPage />} />
+      <Route element={<RequireAuth />}>
+        <Route element={<Layout />}>
+          <Route index element={<PostListPage />} />
+          <Route path="posts/:id" element={<PostDetailPage />} />
+          <Route path="write" element={<PostWritePage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
       </Route>
     </Routes>
   );

@@ -1,8 +1,7 @@
 // 제목은 100자까지 (#133). 서버와 같게 코드포인트로 센다 — 한글 · 이모지도 한 글자.
 export const TITLE_MAX = 100;
-// 내용 4000자 · 작성자 20자 (#940). 내용은 서버 DB 칸이 UTF-16 단위라 그 길이로도 잘라 준다.
+// 내용 4000자 (#940 · 작성자는 로그인한 회원의 닉네임이라 입력하지 않는다 #1071). 내용은 서버 DB 칸이 UTF-16 단위라 그 길이로도 잘라 준다.
 export const CONTENT_MAX = 4000;
-export const AUTHOR_MAX = 20;
 export const countChars = (s: string) => Array.from(s).length;
 export const cutChars = (s: string, max: number) => Array.from(s).slice(0, max).join('');
 export const cutContent = (s: string) => {

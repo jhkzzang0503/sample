@@ -17,7 +17,11 @@ export type PostPage = {
 
 export const PAGE_SIZE = 10;
 
-export type NewPost = Pick<Post, 'title' | 'content' | 'author'>;
+/** 글쓰기 요청 — 작성자는 서버가 로그인한 회원의 닉네임으로 채운다 (#1071). */
+export type NewPost = Pick<Post, 'title' | 'content'>;
+
+/** 로그인한 회원 (#1071). */
+export type Member = { loginId: string; nickname: string };
 
 const OFFLINE = '서버에 연결할 수 없습니다';
 
@@ -28,9 +32,29 @@ export class ApiError extends Error {
   }
 }
 
+// 세션이 끝나 401 이 오면 로그인 화면으로 보내도록 알린다 (#1071) — 받는 쪽은 AuthProvider.
+let onUnauthorized: () => void = () => {};
+export const setUnauthorizedHandler = (fn: () => void) => {
+  onUnauthorized = fn;
+};
+
+/** 서버가 내려 준 XSRF-TOKEN 쿠키 값 — 쓰기 요청의 X-XSRF-TOKEN 머리글로 되돌려 보낸다 (요청 위조 방어). */
+function xsrfToken(): string | null {
+  const m = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (method !== 'GET' && method !== 'HEAD') {
+    // 쿠키가 아직 없으면(처음 열자마자 · 쿠키를 지운 뒤) 한 번 받아 온다 — 응답 코드는 보지 않는다
+    if (!xsrfToken()) await fetch('/api/auth/me').catch(() => undefined);
+    const t = xsrfToken();
+    if (t) headers['X-XSRF-TOKEN'] = t;
+  }
   // 응답을 못 받으면 브라우저 원문 오류 대신 안내한다 (#554)
-  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...init }).catch(() => {
+  const res = await fetch(path, { ...init, headers }).catch(() => {
     throw new Error(OFFLINE);
   });
   if (!res.ok) {
@@ -38,6 +62,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     const body = await res.json().catch(() => null);
     // JSON 이 아닌 5xx 는 서버 앞단(프록시 등)이 서버에 못 닿은 응답으로 본다 (#554)
     if (res.status >= 500 && body === null) throw new Error(OFFLINE);
+    // 로그인 중에 온 401 은 세션이 끝난 것 — 로그인 시도 자체의 401(틀린 비밀번호)은 화면이 문구로 보인다
+    if (res.status === 401 && path !== '/api/auth/login') onUnauthorized();
     throw new ApiError(body?.message ?? `요청 실패 (${res.status})`, res.status);
   }
   return res.status === 204 ? (undefined as T) : res.json();
@@ -47,3 +73,10 @@ export const listPosts = (page = 0, size = PAGE_SIZE) => call<PostPage>(`/api/po
 export const getPost = (id: number) => call<Post>(`/api/posts/${id}`);
 export const createPost = (p: NewPost) => call<Post>('/api/posts', { method: 'POST', body: JSON.stringify(p) });
 export const deletePost = (id: number) => call<void>(`/api/posts/${id}`, { method: 'DELETE' });
+
+export type SignupForm = { loginId: string; nickname: string; password: string };
+export const signup = (f: SignupForm) => call<Member>('/api/auth/signup', { method: 'POST', body: JSON.stringify(f) });
+export const login = (loginId: string, password: string) =>
+  call<Member>('/api/auth/login', { method: 'POST', body: JSON.stringify({ loginId, password }) });
+export const logout = () => call<void>('/api/auth/logout', { method: 'POST' });
+export const me = () => call<Member>('/api/auth/me');
