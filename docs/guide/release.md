@@ -89,6 +89,7 @@ bash scripts/review.sh brief --dialog schema      # 선택 창 정의 — messag
 bash scripts/review.sh list                       # (참고) 한 줄 목록
 bash scripts/review.sh show 23 24                 # 건별 재료 — 연결 이슈 본문 · 바뀐 파일 · 변경 내용 (바꾸지 않음)
 bash scripts/review.sh approve <qa|prod> pr:<PR 번호> --head <전체 SHA> --merge [--reason "사유"]   # ✅ 승인 · 머지
+bash scripts/review.sh approve prod pr:<a> pr:<b> … --head <a SHA> --head <b SHA> … --merge [--reason "사유"]   # ✅ prod 여러 장 — PR · SHA 는 순서대로 짝 · 동기화는 끝에 한 번
 bash scripts/review.sh approve qa+prod pr:<qa PR> pr:<prod PR> --head <qa SHA> --head <prod SHA> --merge [--reason "사유"]   # ✅ AI 도구 변경 카드
 bash scripts/review.sh reject <qa|prod> <이슈 번호> --reason "사유"   # ❌ 취소 — PR 닫기 · 이슈 브랜치는 남김
 bash scripts/review.sh hold <qa|prod> <이슈 번호> --reason "사유"     # ⏸ 보류 — 열어 둠 · 다음 브리핑에 ⏸ 표시
@@ -114,12 +115,12 @@ bash scripts/review.sh hold <qa|prod> <이슈 번호> --reason "사유"     # �
    - 선택 없이 메모만 온 탭은 실행하지 않고 다시 묻는다. 취소 · 보류인데 메모가 없으면 사유를 묻는다.
    - `시연용` 라벨 PR 은 **승인을 골라도 머지하지 않는다**(`review.sh approve` 가 거부). 정말 반영하려면 사람이 GitHub 에서 라벨을 뗀 뒤 다시 브리핑한다. 취소 · 보류는 그대로 처리한다.
    - 선택 기능이 없는 도구면 「qa #33 승인: 사유 · prod #25 보류: 사유」처럼 대상과 이슈 번호로 답받는다.
-4. **고른 대로 실행한다** — 승인 명령은 PR 마다 한 번이다(AI 도구 변경 카드는 한 번에 둘 · qa 충돌 임시 PR 은 3.15-6). 사람이 고른 뒤에만 시작하고 백그라운드로 돌려 바로 짧게 답한다 — 여러 장은 한 장씩 차례로.
+4. **고른 대로 실행한다** — 승인 명령은 qa 는 PR 마다 한 번이다(AI 도구 변경 카드는 한 번에 둘 · qa 충돌 임시 PR 은 3.15-6). prod 여러 장은 위 명령 블록의 한 명령으로 준다(PR 과 SHA 는 순서대로 짝 · 수가 다르면 거부) — 한 장씩 차례로 재확인 · 머지하고 동기화는 끝에 한 번 · 가운데가 실패하면 그때까지 머지된 것만 동기화하고 실패로 끝난다. 사람이 고른 뒤에만 시작하고 백그라운드로 돌려 바로 짧게 답한다.
    - **그 카드의 「승인 대상」 줄에 나온 PR 번호 · 전체 HEAD SHA 를 그대로** 넘긴다. 실행하면서 새 SHA 를 조회해 넘기지 않는다. PR 이 닫혔거나 대상 브랜치 · HEAD 가 달라졌으면 다시 브리핑해 선택을 받는다.
    - `approve` 는 승인 직전에 다시 확인한다 — 브랜치 모양(`dev` · `qa` → `prod` 거부) · 혼입 · 보안 검사(prod 판) · 핵심 규칙(승인할 SHA 로 `guide-check.sh core` 를 다시 돌림 · 분기점 이후 `AGENTS.md` · `README.md` · `docs/` · `scripts/core-rules.list` 를 안 건드린 PR 은 돌리지 않음 · 없음 · 읽는 파일 밖이면 거부 · 카드에 🔴, 목록 변경은 🟡 · 본문 줄은 표시용) · prod 는 최신 QAS 포함(AI 도구 변경 예외는 위 1). 실패하거나 확인하지 못하면 승인하지 않는다.
    - **prod 승인 = 운영 범위 지정**이다(1장 6). prod PR 이 고른 범위 밖 이슈를 담고 있으면 승인하지 않고 보고한다.
    - `qa+prod` 는 두 PR 을 모두 확인한 뒤 qa → prod 차례로 머지한다. 하나라도 안 맞으면 아무것도 머지하지 않는다. qa 머지 뒤 prod 가 실패하면 멈추고 「qa 만 들어간 상태」를 보고한다 — 같은 명령을 다시 실행하면 prod 만 진행한다.
-   - **prod 머지 뒤 qa · dev 동기화**(#667) — prod 승인에 포함이다(카드에 「🔁 qa · dev 동기화 함께」). `approve prod`(와 `qa+prod`)가 prod 머지 직후 방금 머지한 prod 커밋을 qa · dev 에 PR(head = prod)로 올려 머지한다: 머지 요청에 그 커밋을 고정(head 가 달라지면 머지 거부) · **합친 결과가 대상의 현재 내용과 같을 때(내용 변경 0)만** 머지 · 이미 포함돼 있으면 PR 을 만들지 않는다. 내용이 바뀌거나 충돌이면 PR 을 만들지 않고, GitHub 가 충돌 · 판정불가로 보면 머지하지 않고 PR 을 닫고 보고한다. 동기화가 실패해도 prod 머지는 성공이며 경고만 한다(종료 코드 0).
+   - **prod 머지 뒤 qa · dev 동기화**(#667) — prod 승인에 포함이다(카드에 「🔁 qa · dev 동기화 함께」). `approve prod`(와 `qa+prod`)가 prod 머지 직후(여러 장이면 마지막 장 뒤 한 번 · 마지막으로 머지한 prod 커밋이 앞 장들을 포함) 방금 머지한 prod 커밋을 qa · dev 에 PR(head = prod)로 올려 머지한다: 머지 요청에 그 커밋을 고정(head 가 달라지면 머지 거부) · **합친 결과가 대상의 현재 내용과 같을 때(내용 변경 0)만** 머지 · 이미 포함돼 있으면 PR 을 만들지 않는다. 여러 장 중 qa · dev 에 없는 내용(핫픽스 등)이 든 장이 섞이면 합친 내용이 바뀌어 동기화가 통째로 건너뛰어지므로 그런 장은 다른 장을 모두 머지 · 동기화한 뒤 마지막에 따로 승인한다. 내용이 바뀌거나 충돌이면 PR 을 만들지 않고, GitHub 가 충돌 · 판정불가로 보면 머지하지 않고 PR 을 닫고 보고한다. 동기화가 실패해도 prod 머지는 성공이며 경고만 한다(종료 코드 0).
    - AI 도구 변경 카드에서 취소 · 보류를 골랐으면 qa · prod 에 각각 한 번씩 실행한다.
    - 사유는 스크립트가 PR 리뷰 의견 칸에 남긴다(자기 PR 은 GitHub 이 리뷰를 막아 PR 댓글로). 승인 · 취소는 이슈 댓글에도 남는다.
 5. 결과(승인 · 머지 / 취소 / 보류된 PR 과 사유)를 5장 형식으로 보고한다. prod 머지 뒤 완료 처리 · 이슈 세션 닫기는 3.14-9.
