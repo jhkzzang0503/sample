@@ -8,24 +8,32 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest
-@AutoConfigureMockMvc
 class PostControllerTest {
 
     @Autowired
+    WebApplicationContext context;
+
+    /** 로그인한 회원 「글쓴이」 로 요청하는 MockMvc (인증 · CSRF 시험은 AuthControllerTest). */
     MockMvc mvc;
 
     @Autowired
     PostRepository posts;
 
+    @Autowired
+    MemberRepository members;
+
     @BeforeEach
     void 비우기() {
         posts.deleteAll();
+        members.deleteAll();
+        Member m = members.save(new Member("writer1", "글쓴이", "해시"));
+        mvc = TestAuth.loggedIn(context, new MemberPrincipal(m.getId(), m.getLoginId(), m.getNickname()));
     }
 
     /** 글 n개를 「글 1」 ~ 「글 n」 순서로 쓴다. */
@@ -123,42 +131,22 @@ class PostControllerTest {
     }
 
     @Test
-    void 제목_작성자_앞뒤_공백은_지운다() throws Exception {
+    void 제목_앞뒤_공백은_지운다_작성자는_로그인_회원_닉네임() throws Exception {
         mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"  첫  글  \",\"content\":\"내용\",\"author\":\" 개발자 \"}"))
+                        .content("{\"title\":\"  첫  글  \",\"content\":\"내용\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.title").value("첫  글"))
-                .andExpect(jsonPath("$.author").value("개발자"));
+                .andExpect(jsonPath("$.author").value("글쓴이"));
     }
 
-    /** authorField 는 「"author":…」 조각. 빈 문자열이면 author 항목 없이 보낸다. */
-    private void 작성자_저장_확인(String authorField, String expected) throws Exception {
-        String json = "{\"title\":\"첫 글\",\"content\":\"내용\""
-                + (authorField.isEmpty() ? "" : "," + authorField) + "}";
-        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(json))
+    @Test
+    void 요청에_author_를_보내도_무시하고_회원_닉네임으로_저장() throws Exception {
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"첫 글\",\"content\":\"내용\",\"author\":\"남의이름\"}"))
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.author").value(expected));
-    }
-
-    @Test
-    void 작성자가_빈칸이면_익명() throws Exception {
-        작성자_저장_확인("\"author\":\"\"", "익명");
-    }
-
-    @Test
-    void 작성자가_공백만이면_익명() throws Exception {
-        작성자_저장_확인("\"author\":\"   \"", "익명");
-    }
-
-    @Test
-    void 작성자_항목이_없거나_null이면_익명() throws Exception {
-        작성자_저장_확인("", "익명");
-        작성자_저장_확인("\"author\":null", "익명");
-    }
-
-    @Test
-    void 작성자를_쓰면_그대로_저장() throws Exception {
-        작성자_저장_확인("\"author\":\"홍길동\"", "홍길동");
+                .andExpect(jsonPath("$.author").value("글쓴이"));
+        mvc.perform(get("/api/posts"))
+                .andExpect(jsonPath("$.content[0].author").value("글쓴이"));
     }
 
     @Test
@@ -237,26 +225,6 @@ class PostControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value("내용은 4000자 이하로 입력하세요"));
         mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("😀".repeat(4000), "개발자")))
-                .andExpect(status().isBadRequest());
-    }
-
-    @Test
-    void 작성자_20자는_저장되고_21자는_400과_안내() throws Exception {
-        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("내용", "가".repeat(20))))
-                .andExpect(status().isCreated());
-        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("내용", "가".repeat(21))))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value("작성자는 20자 이하로 입력하세요"));
-    }
-
-    @Test
-    void 작성자는_앞뒤_공백을_지운_뒤_세고_이모지도_한_글자() throws Exception {
-        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("내용", "  " + "a".repeat(20) + "  ")))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.author").value("a".repeat(20)));
-        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("내용", "😀".repeat(20))))
-                .andExpect(status().isCreated());
-        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("내용", "😀".repeat(21))))
                 .andExpect(status().isBadRequest());
     }
 }

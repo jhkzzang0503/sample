@@ -3,6 +3,7 @@ package demo.board;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,14 +20,14 @@ import org.springframework.web.server.ResponseStatusException;
 public class PostController {
 
     private final PostRepository posts;
+    private final MemberRepository members;
 
-    public PostController(PostRepository posts) {
+    public PostController(PostRepository posts, MemberRepository members) {
         this.posts = posts;
+        this.members = members;
     }
 
     static final int MAX_SIZE = 50;
-
-    static final String ANONYMOUS = "익명";
 
     /**
      * 목록 한 페이지 (#134). 최신 글부터, page 는 0부터, size 는 1~50.
@@ -51,11 +52,12 @@ public class PostController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public Post create(@Valid @RequestBody PostRequest req) {
-        // 제목 · 작성자 앞뒤 공백은 지운다 (#45). 제목이 공백뿐이면 @NotBlank 가 400 으로 막는다
-        // 작성자가 없거나 공백뿐이면 「익명」으로 저장한다 (#375)
-        String author = req.author() == null || req.author().isBlank() ? ANONYMOUS : req.author().strip();
-        return posts.save(new Post(req.title().strip(), req.content(), author));
+    public Post create(@Valid @RequestBody PostRequest req, @AuthenticationPrincipal MemberPrincipal me) {
+        // 제목 앞뒤 공백은 지운다 (#45). 제목이 공백뿐이면 @NotBlank 가 400 으로 막는다
+        // 작성자는 입력받지 않고 로그인 회원으로 저장한다 (#1071)
+        Member member = members.findById(me.id())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다"));
+        return posts.save(new Post(req.title().strip(), req.content(), member));
     }
 
     @DeleteMapping("/{id}")
