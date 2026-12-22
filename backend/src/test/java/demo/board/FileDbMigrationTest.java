@@ -58,13 +58,23 @@ class FileDbMigrationTest {
     }
 
     @Test
-    void V3_소개_칸은_빈_글이_기본이고_이모지_60자가_들어간다() {
+    void 회원이_있는_V2_DB_에_V3_를_적용하면_기존_회원의_소개는_빈_글이다() {
+        // V2 까지만 적용해 회원을 넣고, 이어서 V3 까지 올린다
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=2",
+                "--spring.jpa.hibernate.ddl-auto=none")) {
+            ctx.getBean(JdbcTemplate.class).update("INSERT INTO member (login_id, nickname, password_hash, created_at) "
+                    + "VALUES ('old0001', '옛회원', '해시', CURRENT_TIMESTAMP)");
+        }
         try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
-            Member m = ctx.getBean(MemberRepository.class).save(new Member("bio0001", "소개시험", "해시"));
-            assertThat(ctx.getBean(MemberRepository.class).findById(m.getId()).orElseThrow().getBio()).isEmpty();
-            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
-            assertThat(jdbc.queryForObject("SELECT CHARACTER_MAXIMUM_LENGTH FROM INFORMATION_SCHEMA.COLUMNS "
-                    + "WHERE TABLE_NAME = 'MEMBER' AND COLUMN_NAME = 'BIO'", Integer.class)).isEqualTo(120);
+            MemberRepository members = ctx.getBean(MemberRepository.class);
+            // 기존 회원은 그대로 있고 소개는 빈 글
+            Member old = members.findByLoginId("old0001").orElseThrow();
+            assertThat(old.getNickname()).isEqualTo("옛회원");
+            assertThat(old.getBio()).isEmpty();
+            // 이모지 60자(UTF-16 120 단위)도 들어가는 칸 — 서버가 60자(코드포인트)로 막는다
+            old.updateProfile("옛회원", "😀".repeat(60));
+            members.saveAndFlush(old);
+            assertThat(members.findById(old.getId()).orElseThrow().getBio()).isEqualTo("😀".repeat(60));
         }
     }
 

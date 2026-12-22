@@ -14,7 +14,7 @@ import { Card } from '@/components/ui/card';
 const checkNick = (n: string) =>
   !n ? '닉네임을 적어 주세요' : /^[가-힣A-Za-z0-9_]{2,12}$/.test(n) ? '' : '닉네임은 한글 · 영문 · 숫자 · _ 로 2~12자여야 합니다';
 const checkBio = (b: string) =>
-  /\p{Cc}/u.test(b) ? '소개에는 줄바꿈이나 제어 문자를 쓸 수 없습니다' : countChars(b.trim()) > BIO_MAX ? `소개는 ${BIO_MAX}자 이하로 적어 주세요` : '';
+  /[\p{Cc}\u2028\u2029]/u.test(b) ? '소개에는 줄바꿈이나 제어 문자를 쓸 수 없습니다' : countChars(b.trim()) > BIO_MAX ? `소개는 ${BIO_MAX}자 이하로 적어 주세요` : '';
 
 /** 내 정보 (#1112) — 보기 상태와 고치기 상태. 프로필 사진 전에는 기본 아이콘(닉네임 첫 글자)이 보인다. */
 export default function ProfilePage() {
@@ -83,9 +83,11 @@ export default function ProfilePage() {
   return (
     <div className="flex flex-col gap-4">
       {saved && (
-        <div role="status" className="flex items-center gap-2 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">
-          <CheckCircle2 size={18} aria-hidden="true" className="shrink-0" />
-          저장했어요. 내 글에도 바로 보여요
+        <div role="status" className="pointer-events-none fixed inset-x-0 bottom-9 z-50 flex justify-center px-4">
+          <span className="flex items-center gap-2 rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">
+            <CheckCircle2 size={18} aria-hidden="true" className="shrink-0" />
+            저장했어요. 내 글에도 바로 보여요
+          </span>
         </div>
       )}
       <Card className="p-5 xs:p-8">

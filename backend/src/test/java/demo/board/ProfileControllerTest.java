@@ -166,6 +166,10 @@ class ProfileControllerTest {
         MockHttpSession s = 가입_로그인("writer01", "그대로");
         고치기(s, "{\"nickname\":\"그대로\",\"bio\":\"한 줄\\n두 줄\"}").andExpect(status().isBadRequest());
         고치기(s, "{\"nickname\":\"그대로\",\"bio\":\"a\\u0000b\"}").andExpect(status().isBadRequest());
+        // NEL(U+0085) · 제어 문자 끝(U+009F) · 줄 구분(U+2028) · 문단 구분(U+2029)도 한 줄이 아니므로 거부
+        for (String c : new String[] {"\\u0085", "\\u009f", "\\u2028", "\\u2029"}) {
+            고치기(s, "{\"nickname\":\"그대로\",\"bio\":\"a" + c + "b\"}").andExpect(status().isBadRequest());
+        }
         고치기(s, body("그대로", "<script>alert(1)</script>")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.bio").value("<script>alert(1)</script>")); // 일반 텍스트 — 화면이 글자로 보인다
         고치기(s, "{\"nickname\":\"그대로\"}").andExpect(status().isBadRequest()); // 소개 항목이 없으면 거부
@@ -185,5 +189,24 @@ class ProfileControllerTest {
         Member me = members.findByLoginId("writer01").orElseThrow();
         assertThat(me.getNickname()).isEqualTo("바뀜");
         assertThat(me.getBio()).isEqualTo("내 소개");
+    }
+
+    @Test
+    void 저장은_세션을_새로_만들거나_다시_담지_않는다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "그대로");
+        Object before = s.getAttribute("SPRING_SECURITY_CONTEXT");
+        assertThat(before).isNotNull();
+        MvcResult r = 고치기(s, body("바뀐이름", "소개")).andExpect(status().isOk()).andReturn();
+        // 같은 세션 · 같은 인증 그대로 — 로그아웃과 겹쳐도 저장이 로그인을 되살리지 않는다
+        assertThat(r.getRequest().getSession(false)).isSameAs(s);
+        assertThat(s.getAttribute("SPRING_SECURITY_CONTEXT")).isSameAs(before);
+        // 닉네임은 DB 에서 읽는다 — 세션에 옛 값이 남아 있어도 /me 는 새 이름
+        mvc.perform(get("/api/auth/me").session(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.nickname").value("바뀐이름"));
+        // 로그인 없는 저장은 401 이고 세션도 만들지 않는다
+        MvcResult anon = mvc.perform(put("/api/auth/me").with(token()).contentType(MediaType.APPLICATION_JSON)
+                .content(body("몰래", "")))
+                .andExpect(status().isUnauthorized()).andReturn();
+        assertThat(anon.getRequest().getSession(false)).isNull();
     }
 }

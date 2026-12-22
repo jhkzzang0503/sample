@@ -124,10 +124,12 @@ public class AuthController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다")));
     }
 
-    /** 내 정보 고치기 (#1112) — 로그인한 본인 것만. 요청에 회원 번호 · 아이디를 받지 않는다. */
+    /**
+     * 내 정보 고치기 (#1112) — 로그인한 본인 것만. 요청에 회원 번호 · 아이디를 받지 않는다.
+     * 세션에는 아무것도 다시 담지 않는다 — 닉네임은 /me · 글 작성 때마다 DB 에서 읽으므로, 로그아웃과 겹쳐도 되살아나지 않는다.
+     */
     @PutMapping("/me")
-    public Map<String, String> updateMe(@Valid @RequestBody ProfileRequest req, @AuthenticationPrincipal MemberPrincipal me,
-                                        HttpServletRequest request, HttpServletResponse response) {
+    public Map<String, String> updateMe(@Valid @RequestBody ProfileRequest req, @AuthenticationPrincipal MemberPrincipal me) {
         Member m = members.findById(me.id())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다"));
         if (members.existsByNicknameAndIdNot(req.nickname(), m.getId())) {
@@ -140,14 +142,6 @@ public class AuthController {
             // 동시에 같은 닉네임을 잡아 UNIQUE 에 걸린 경우 — 500 이 아니라 409
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다");
         }
-        // 세션에 담긴 닉네임도 새 값으로 — 같은 세션 · 같은 로그인 그대로(세션 번호는 바꾸지 않는다)
-        MemberPrincipal principal = new MemberPrincipal(m.getId(), m.getLoginId(), m.getNickname());
-        UsernamePasswordAuthenticationToken auth = UsernamePasswordAuthenticationToken.authenticated(
-                principal, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
-        SecurityContext context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(auth);
-        SecurityContextHolder.setContext(context);
-        new HttpSessionSecurityContextRepository().saveContext(context, request, response);
         return profile(m);
     }
 
