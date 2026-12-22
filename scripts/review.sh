@@ -98,11 +98,23 @@ trap rm_tmp EXIT
 # own_summary <PR 번호> <HEAD SHA> <머리 브랜치> — 0: $TMP/own-files · own-stat 에 씀 · 1: GitHub 값 그대로(대상 아님 · 이미 prod 에 있음) · 2: 확인 못 함
 # conflict/ 는 qa 를 받아 온 브랜치라 GitHub 값 그대로. 부르기 전에 origin/prod 를 fetch 하고 그 성공 여부를 local_ok 에 둔다.
 own_summary() {
-  [[ "$3" =~ ^(issue|hotfix)/[0-9]+- ]] || return 1
+  [[ "$3" =~ ^(issue|hotfix)/([0-9]+)- ]] || return 1
   git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true
   [ "$local_ok" = 1 ] \
     && git -c core.quotePath=false diff --name-only "origin/prod...$2" > "$TMP/own-files" 2>/dev/null \
     && git -c core.quotePath=false diff --numstat "origin/prod...$2" > "$TMP/own-stat" 2>/dev/null || return 2
+  # 이어 쌓은 이슈(#1141) — 앞 이슈의 변경은 빼고 이 이슈의 커밋이 바꾼 파일만(+/− 는 이 이슈 첫 커밋 이후 그 파일들의 변화 — 앞 이슈를 다시 받은 머지가 있으면 근사값)
+  if [[ "$3" == issue/* ]] && git log --no-merges --format=%s "$2" "^origin/prod" 2>/dev/null | grep -qvE "^#${BASH_REMATCH[2]}([^0-9]|\$)"; then
+    local inum="${BASH_REMATCH[2]}" t ex=() fo
+    if stack_allow "$inum" origin/prod >/dev/null 2>&1 && [ -n "$STACK_TIPS" ]; then
+      for t in $STACK_TIPS; do ex+=("^$t"); done
+      git -c core.quotePath=false log --no-merges --format= --name-only "$2" "^origin/prod" "${ex[@]}" | sed '/^$/d' | sort -u > "$TMP/own-files" || return 2
+      fo="$(git rev-list --reverse --no-merges "$2" "^origin/prod" "${ex[@]}")"; fo="${fo%%$'\n'*}"
+      if [ -n "$fo" ] && [ -s "$TMP/own-files" ]; then
+        { while IFS= read -r p; do git -c core.quotePath=false diff --numstat "$fo^" "$2" -- "$p"; done < "$TMP/own-files"; } > "$TMP/own-stat" 2>/dev/null || return 2
+      fi
+    fi
+  fi
   [ -s "$TMP/own-files" ] || return 1
 }
 # PR 본문의 「이슈 세션 보고」 절 (#559 · pr.sh --decided · --removed) — 검사 · 시험 줄은 이 절을 뺀 본문(nr)에서만 읽는다 (인용한 글이 검사 줄로 읽히지 않게)
@@ -257,6 +269,17 @@ recheck() {
   line="#$iss 재확인 (PR #$n): 혼입 검사 통과 · ${out##*$'\n'}"
   echo "$line"
   [ -z "$ckey" ] || { [ -z "$res" ] || printf '%s\n' "$res"; printf '%s\n' "$line (앞에서 한 검사 결과 재사용)"; } > "$REVIEW_CHECK_CACHE/$ckey" 2>/dev/null || true
+  fi
+  # 이어 쌓기 (#1141) — 다른 이슈 커밋이 든 브랜치(앞 이슈 위에 쌓은 것)는 선행 이슈 커밋이 대상(qa · prod)에 먼저 있어야 승인한다. 승인 직전에 다시 보므로
+  # 같은 명령으로 여러 장을 승인할 때 앞 장이 방금 머지된 것이 반영된다(PR 마다 fetch). 이어 쌓지 않은 이슈는 본문을 읽지 않는다. --dry-run 은 앞 장이 아직 머지 전이라 알리기만 한다
+  if git log --no-merges --format=%s "origin/$ib" "^$mbase" 2>/dev/null | grep -qvE "^#$iss([^0-9]|\$)"; then
+    pend="$(stack_pending "$ib" "$iss" "$base" 2>"$TMP/stack.err")"; rc=$?
+    case "$rc" in
+      0) ;;
+      1) if [ "$DRY" = 1 ]; then echo "#$iss 이어 쌓기: 선행 #$(printf '%s' "$pend" | tr '\n' ' ')가 $base 에 아직 없음 — 사전 확인이라 알리기만 함(실제 승인에서는 앞 장이 머지된 뒤 다시 확인)"
+         else RECHECK_WHY="이어 쌓기 — 선행 #$(printf '%s' "$pend" | tr '\n' ' ')의 커밋이 $base 에 아직 없음(그 이슈를 먼저 승인 · 머지)"; return 1; fi ;;
+      *) RECHECK_WHY="이어 쌓기 선행 확인 못 함 — $(head -1 "$TMP/stack.err" 2>/dev/null)"; return 1 ;;
+    esac
   fi
   # 핵심 규칙 (#678) — 승인할 SHA 로 직접 다시 돌린다 (캐시 · 본문 줄을 쓰지 않음). 없음 · 읽는 파일 밖 · 못 돌림은 거부
   core_recheck "$sha"
@@ -837,6 +860,15 @@ if [ "$CMD" = brief ]; then
           if ! git rev-parse --verify --quiet "origin/$t" >/dev/null; then add_chk "❔ 선행 #$m 반영 확인 못 함 (origin/$t 없음)"; warn=1
           elif [ -z "$(git log --no-merges -1 --format=%h -E --grep="^#$m( |\$)" "origin/$t" 2>/dev/null)" ]; then add_chk "⚠ 선행 #$m 이 $t 에 아직 없음 — 먼저 반영돼야 하는지 확인"; warn=1; fi
         done
+        # 이어 쌓은 이슈(#1141) — 선행 이슈 커밋이 대상에 없으면 승인 · 머지가 막힌다(approve 재확인과 같은 판정)
+        if [ "${head#issue/}" != "$head" ] && git log --no-merges --format=%s "origin/$head" "^origin/prod" 2>/dev/null | grep -qvE "^#$iss([^0-9]|\$)"; then
+          sp="$(stack_pending "$head" "$iss" "$t" 2>/dev/null)"; spr=$?
+          case "$spr" in
+            0) add_chk "ℹ 앞 이슈 위에 이어 쌓음 — 선행 이슈 커밋은 $t 에 이미 있음" ;;
+            1) add_chk "❌ 이어 쌓음 — 선행 #$(printf '%s' "$sp" | tr '\n' ' ')의 커밋이 $t 에 아직 없음 (승인 · 머지 막힘 — 그 이슈를 먼저)"; bad=1 ;;
+            *) add_chk "❔ 이어 쌓기 선행 확인 못 함 (승인 막힘)"; warn=1 ;;
+          esac
+        fi
       fi
       if [ "$f_be" = 1 ]; then
         ep="$(cat "$TMP/diff-$n" 2>/dev/null | grep -E '^\+.*@(Get|Post|Put|Delete|Patch)Mapping' | grep -oE '"[^"]*"' | tr -d '"' | paste -sd, -)"

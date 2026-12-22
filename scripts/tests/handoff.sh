@@ -204,6 +204,17 @@ FAKE
     mkdir -p "$W/handoff/wt/6"
     check "이미 있음(작업 폴더) — 멈추고 open 6 --new 안내" 1 "bash scripts/start.sh open 6 --new" "" -- bash scripts/start.sh 6 other --from abc12345
     rmdir "$W/handoff/wt/6"
+    # 이어 쌓기 (#1141) — --on 은 본문 「선행:」 에 적힌 이슈의 브랜치에서 시작 · 켜지 않으면 지금처럼 origin/prod
+    printf '## 목적\n선행 있음\n\n선행: #7\n' > "$stub/body-15.md"; printf '## 목적\n선행 없음\n' > "$stub/body-16.md"; printf '## 목적\n선행 둘\n\n선행: #7 #28\n' > "$stub/body-17.md"
+    ( cd "$work" && git checkout -q -b issue/28-two origin/prod && echo "// two" >> docs/a.md && git commit -qam "#28 two" && git push -q origin issue/28-two 2>/dev/null; git checkout -q prod )
+    check "--on — 본문 「선행:」 에 없는 이슈는 거부" 2 "「선행:」 줄에 없습니다" "" -- bash scripts/start.sh 16 nopre --on 7 --from abc12345
+    check "--on — 선행 브랜치 위에서 시작(dry-run)" 0 "← origin/issue/7-other" "origin/prod @" -- bash scripts/start.sh 15 stackon --on 7 --dry-run --from abc12345
+    check "--on 없이 시작하면 지금처럼 origin/prod" 0 "← origin/prod @" "이어 쌓기" -- bash scripts/start.sh 16 nopre --dry-run --from abc12345
+    check "--on — new 에는 쓰지 않음" 2 "번호로 시작할 때만" "" -- bash scripts/start.sh new x --on 7 --title t --body-file "$stub/body.md" --assignee none --epic none
+    check "--on — 실제 시작: 선행 브랜치 위 · 이슈 번호 커밋은 아직 없음" 0 "이어 쌓기: 선행 #7" "" -- bash scripts/start.sh 15 stackon --on 7 --from abc12345
+    [ "$(git -C "$W/handoff/wt/15" rev-parse HEAD)" = "$(git rev-parse origin/issue/7-other)" ] && ok "--on — 새 브랜치가 선행 브랜치 끝에서 시작" || bad "--on — 시작점이 선행 브랜치 끝이 아님"
+    check "--on — 선행이 둘이면 나머지는 「#17 선행 #28 받음」 머지" 0 "이어 쌓기: 선행 #7 #28" "" -- bash scripts/start.sh 17 stacktwo --on 7,28 --from abc12345
+    [ "$(git -C "$W/handoff/wt/17" log -1 --format=%s)" = "#17 선행 #28 받음" ] && ok "--on — 둘째 선행을 머지로 받음" || bad "--on — 머지 커밋이 없음" "$(git -C "$W/handoff/wt/17" log -2 --format=%s)"
     # prod 커밋을 못 읽으면 「확인하지 못함」 · 멈추지 않음 — origin/prod 를 잠시 지우고 fetch 도 실패하게
     local psha ourl; psha="$(git rev-parse origin/prod)"; ourl="$(git remote get-url origin)"
     git update-ref -d refs/remotes/origin/prod; git remote set-url origin "$W/handoff/없는-origin.git"

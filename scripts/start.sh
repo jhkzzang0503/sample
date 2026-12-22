@@ -12,6 +12,7 @@
 #                                                                             epic.sh start(에픽의 「남은 일」 줄에서 — 안에서 --epic · --epic-row 로 부름) · --epic <번호|none> · --from-issue <이슈>(그 이슈 본문의 에픽을 물려받고 에픽 「남은 일」에 줄을 더함 · 「에픽:」 줄이 없으면 목록을 보이고 종료 4) · 없으면 열린 에픽 목록을 보이고 종료 4(이슈를 만들지 않음).
 #                                                                             만든 이슈 본문 맨 위에 「에픽: #n」(없으면 「에픽: 없음」)을 넣고(파일에 이미 있으면 그대로), 에픽 번호면 epic.sh link 로 에픽 표 · 서비스 연결까지 맞춘다.
 #                                                                             연결이 실패하면 이슈 · 브랜치는 남고 「다시 할 명령」을 알린다(종료 2)
+#   --on <선행 번호[,번호…]>  앞 이슈 위에 이어 쌓기 (#1141 · 지침 3.2-2) — 이슈 본문 「선행:」 줄에 적힌 이슈의 브랜치에서 시작한다(둘 이상이면 첫째 위에서 시작해 나머지를 「#<번호> 선행 #n 받음」 머지로 받음). 켠 것만 · 기본은 origin/prod. 번호로 시작할 때만(new · 여러 건 · --no-worktree 에는 쓰지 않음)
 #   bash scripts/start.sh <번호> <요약> <번호> <요약> […] [--from <ID>]        있는 이슈 여러 건을 동시에 시작 (건마다 결과 · 첫 지시 파일 · 하나가 실패해도 나머지 진행 · 종료 1)
 #   첫 지시 · next 메시지는 파일이 정본(<작업 폴더 상위>/first-<번호>.txt · prompt-<번호>.txt) — 출력의 짧은 지시(「이 파일을 읽고 그대로 따를 것」)만 세션에 보낸다 (#382)
 #   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
@@ -56,6 +57,7 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 usage() { sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; }
 
+ON="" STACKNOTE="" START_REF=origin/prod
 N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY="" MSGONLY=0 NOTEFILE="" LONGNOTE="" EPIC="" EPICROW="" FROMISSUE="" ADDROW=0 NOLINK=0
 ARGS=() PASS_ARGS=()
 # 여러 줄 시작(epic.sh start)의 형제 알림(#977) — 인자 · 본문 검사에서 일찍 죽어도 <순번>.end 가 남아 뒤 형제가 헛기다리지 않게 맨 앞에서 정한다
@@ -66,6 +68,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --no-worktree) WT=0; shift ;;
+    --on) [ $# -ge 2 ] || die "--on 뒤에 선행 이슈 번호(쉼표로 여럿)를 적으세요"; ON="$(printf '%s' "$2" | tr ',#' '  ')"; shift 2 ;;
     --new) NEWS=1; shift ;;
     --from) [ $# -ge 2 ] || die "--from 뒤에 원래 세션 ID 를 적으세요"; FROM="$2"; shift 2 ;;
     --no-open|--auto) die "$1 은 없앤 옵션입니다 — 스크립트는 창 · AI 도구를 열지 않고 첫 지시만 출력합니다 (지침 3.16)" ;;
@@ -122,6 +125,7 @@ elif [ "$BATCH" = 1 ]; then
   [ "$WT" = 1 ] || die "여러 건에는 --no-worktree 를 쓰지 않습니다"
   [ -z "$TITLE$BODY$ASSIGNEE$EPIC$EPICROW$FROMISSUE" ] || die "--title · --body-file · --assignee · --epic · --epic-row · --from-issue 는 new 에만 씁니다"
   [ "$(for ((i=0;i<${#ARGS[@]};i+=2)); do echo "${ARGS[i]}"; done | sort | uniq -d)" = "" ] || die "같은 이슈 번호를 두 번 적었습니다"
+  [ -z "$ON" ] || die "--on 은 이슈 하나를 번호로 시작할 때만 씁니다(여러 건에는 쓰지 않음)"
   MODE=batch
 elif [ "$N" = prep ]; then   # 준비만 — git fetch · 원래 레포 폴더 prod 맞춤을 한 번 (epic.sh start 여러 줄이 이슈 만들기 전에 부름 · #977)
   [ "${#ARGS[@]}" = 1 ] || die "prep 은 인자가 없습니다"
@@ -138,6 +142,7 @@ else
   # 요약(브랜치 이름 끝)이 닫는 키워드면 머지 메시지가 「fix #번호」로 읽혀 이슈가 닫힐 수 있다 (#343 · 지침 3.14) — gh-lib.sh 와 같은 목록
 case "${SLUG##*-}" in close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved) die "요약이 닫는 키워드(${SLUG##*-})로 끝납니다 — 머지 메시지에서 이슈가 자동으로 닫힐 수 있어요(지침 3.14). 다른 낱말로 끝내세요: $SLUG" 1 ;; esac
   if [ "$N" = new ]; then
+    [ -z "$ON" ] || die "--on 은 있는 이슈를 번호로 시작할 때만 씁니다(new 에는 쓰지 않음 — 이슈를 만든 뒤 본문에 「선행:」 을 적고 번호로 시작)"
     [ -n "$TITLE" ] && [ -n "$BODY" ] || die "new 에는 --title 과 --body-file 이 필요합니다 (본문은 지침 3.1 형식)"
     [ -s "$BODY" ] || die "본문 파일이 없거나 비어 있습니다: $BODY"
     [ -n "$ASSIGNEE" ] || die "new 에는 --assignee 가 필요합니다 — 담당자를 사람에게 묻고(지침 3.1), 「미지정」이면 --assignee none"
@@ -173,6 +178,7 @@ case "${SLUG##*-}" in close|closes|closed|fix|fixes|fixed|resolve|resolves|resol
   else
     [[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자 또는 new: $N"
     [ "$NOLINK" = 0 ] || die "--no-epic-link 는 new 에만 씁니다"
+    [ -z "$ON" ] || [ "$WT" = 1 ] || die "--on 은 작업 폴더로 시작할 때만 씁니다(--no-worktree 와 같이 쓰지 않음)"
     [ -z "$TITLE$BODY$ASSIGNEE$EPIC$EPICROW$FROMISSUE" ] || die "--title · --body-file · --assignee · --epic · --epic-row · --from-issue 는 new 에만 씁니다 (담당자 변경은 scripts/issues.sh assign)"
   fi
 fi
@@ -460,7 +466,7 @@ write_handoff() {
 ## 2. 경로 (이 PC) · 원래 세션
 - 원래 레포 폴더: $(winpath "$MAIN")
 - 작업 폴더: $(winpath "$DIR")
-- 브랜치: $B (origin/prod @ $BASE_SHA 에서 시작)
+- 브랜치: $B (origin/prod @ $BASE_SHA 에서 시작${STACKNOTE:+ · $STACKNOTE})
 - 원래 세션 ID: $FROMV
 - 이 문서를 만든 때: $1
 - **질문은 원래 세션으로** — 질문 · 확인 요청 · 결과 보고는 사람에게 직접 묻지 않고 위 원래 세션에 세션 간 메시지로 보낸다.
@@ -720,10 +726,29 @@ if [ "$WT" = 0 ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; the
   die "이 폴더에 커밋하지 않은 변경이 있습니다 — 작업 폴더(worktree)로 시작하거나 정리 후 다시" 1
 fi
 
+# ---- 이어 쌓기 (#1141) — --on 으로 켠 것만. 본문 「선행:」 에 있는 이슈의 브랜치이고, 그 브랜치가 선행 검사(①~③)를 통과해야 시작한다 ----
+STACKBR=()
+if [ -n "$ON" ]; then
+  type stack_allow >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1 || die "GitHub 준비 실패"
+  stack_reset
+  PRELIST="$(stack_pre_of "$N")" || die "이슈 #$N 의 본문을 읽지 못했습니다 — 이어 쌓기를 시작하지 않음"
+  for q in $ON; do
+    [[ "$q" =~ ^[0-9]+$ ]] || die "--on 은 이슈 번호만: $q"
+    [ "$q" != "$N" ] || die "--on 에 자기 번호를 적을 수 없습니다"
+    case " $(echo $PRELIST) " in *" $q "*) ;; *) die "#$q 는 이슈 #$N 본문 「선행:」 줄에 없습니다 — 먼저 본문에 선행을 적어야 합니다(본문 수정은 원래 세션 · issues.sh scope)" ;; esac
+    qb="$(stack_branch_of "$q")"; qb="${qb#origin/}"
+    [ -n "$qb" ] || die "선행 #$q 의 브랜치(origin/issue/$q-…)가 없습니다 — 이미 prod 에 들어갔으면 --on 없이 시작"
+    stack_verify "$q" origin/prod "$N" || die "선행 #$q 를 확인하지 못했습니다: $STACK_ERR"
+    STACKBR+=("$qb")
+  done
+  START_REF="origin/${STACKBR[0]}"
+  STACKNOTE="이어 쌓기: 선행 $(printf '#%s ' $ON)브랜치 위에서 시작"
+fi
+
 if [ "$DRY" = 1 ]; then
   NN="$([ "$N" = new ] && echo '<번호>' || echo "$N")"
   echo "[--dry-run] 이슈: $([ "$N" = new ] && echo "새로 만듦 「$TITLE」 · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE") · 에픽 $([ "$EPIC" = none ] && echo 없음 || echo "#$EPIC${EPICROW:+ ${EPICROW}번 줄}")" || echo "#$N")"
-  echo "브랜치: issue/$NN-$SLUG ← origin/prod @ $BASE_SHA"
+  echo "브랜치: issue/$NN-$SLUG ← $START_REF$([ "$START_REF" = origin/prod ] && echo " @ $BASE_SHA")${STACKNOTE:+ ($STACKNOTE)}"
   [ "$WT" = 1 ] && echo "작업 폴더: $WTBASE/$NN" || echo "작업 폴더: 만들지 않음 (이 폴더에서 브랜치 전환)"
   echo "작업지시서: $WTBASE/handoff-$NN.md"
   exit 0
@@ -819,25 +844,30 @@ if [ "$WT" = 1 ]; then
 $AGAIN" 1
   mkdir -p "$WTBASE" || die "작업 폴더 위치를 만들 수 없습니다: $WTBASE"
   lock
-  git worktree add --quiet --no-track -b "$B" "$DIR" origin/prod || die "작업 폴더 생성 실패"
+  git worktree add --quiet --no-track -b "$B" "$DIR" "$START_REF" || die "작업 폴더 생성 실패"
   gh_install_commit_hook "$DIR" && echo "서명 줄 거부 훅 설치(이 작업 폴더만)" || echo "주의: 서명 줄 거부 훅을 설치하지 못했습니다 — 커밋에 서명 줄을 넣지 마세요(pr.sh ⑥ 이 막음)" >&2
   gh_install_prepush_hook "$DIR" && echo "push 막기 훅 설치(보호 브랜치 · force · 태그)" || echo "주의: push 막기 훅을 설치하지 못했습니다(이미 다른 pre-push 훅이 있으면 그대로 둠) — 보호 브랜치에 직접 push 하지 마세요" >&2
   gh_wt_base_save "$MAIN" "$WTBASE"
   unlock
 else
   DIR="$(git rev-parse --show-toplevel)"
-  git switch --quiet --no-track -c "$B" origin/prod || die "브랜치 생성 실패"
+  git switch --quiet --no-track -c "$B" "$START_REF" || die "브랜치 생성 실패"
 fi
+# 선행이 둘 이상이면 나머지 선행 브랜치를 머지로 받는다 (#1141 · 메시지 「#<번호> 선행 #n 받음」)
+for ((i=1;i<${#STACKBR[@]};i++)); do
+  qn="${STACKBR[i]#issue/}"; qn="${qn%%-*}"
+  git -C "$DIR" merge --no-ff -q -m "#$N 선행 #$qn 받음" "origin/${STACKBR[i]}" || { git -C "$DIR" merge --abort 2>/dev/null; die "선행 #$qn 브랜치를 받지 못했습니다(충돌) — 브랜치 $B 는 만들어졌지만 push 하지 않았습니다. 작업 폴더에서 직접 풀고 push 하세요" 1; }
+done
 # push · 업스트림 설정은 여러 건이어도 차례로(#977 — worktree · git 설정 · push 는 순서대로, GitHub 호출만 동시에)
 lock
 git -C "$DIR" push --quiet origin "$B" 2>/dev/null || { unlock; die "push 실패: $B"; }
 git -C "$DIR" branch --quiet --set-upstream-to="origin/$B" "$B" >/dev/null 2>&1 || echo "주의: 업스트림 설정 실패: $B" >&2
 unlock
-echo "브랜치 $B ← origin/prod @ $BASE_SHA · push 완료"
+echo "브랜치 $B ← $START_REF$([ "$START_REF" = origin/prod ] && echo " @ $BASE_SHA")${STACKNOTE:+ ($STACKNOTE)} · push 완료"
 
 # ---- 3. 이슈 댓글 · 보드 ---- 서로 기다릴 필요 없는 GitHub 호출 셋을 동시에 하고, 결과 출력은 원래 순서대로 (#977)
 BG="$(mktemp -d)" || die "임시 폴더를 만들 수 없습니다"
-( gh_ issue comment "$N" --body "작업 시작 — 브랜치 \`$B\` (origin/prod @ $BASE_SHA)" >/dev/null || echo "주의: 이슈 댓글 실패" >&2 ) > "$BG/c.out" 2> "$BG/c.err" &
+( gh_ issue comment "$N" --body "작업 시작 — 브랜치 \`$B\` (origin/prod @ $BASE_SHA${STACKNOTE:+ · $STACKNOTE})" >/dev/null || echo "주의: 이슈 댓글 실패" >&2 ) > "$BG/c.out" 2> "$BG/c.err" &
 # 보드 Status 칸 → In Progress (#642 · 막지 않음 — 권한 없음 · 보드에 없음이면 한 줄 건너뜀)
 ( [ "$DRY" = 1 ] || gh_board_move "$N" "In Progress" || true ) > "$BG/m.out" 2> "$BG/m.err" &
 ( [ "$DRY" = 1 ] || gh_board_date "$N" "시작일" || true ) > "$BG/d.out" 2> "$BG/d.err" &   # 보드 시작일 → 오늘 (#809 · 값이 있으면 그대로)
