@@ -215,6 +215,16 @@ FAKE
     [ "$(git -C "$W/handoff/wt/15" rev-parse HEAD)" = "$(git rev-parse origin/issue/7-other)" ] && ok "--on — 새 브랜치가 선행 브랜치 끝에서 시작" || bad "--on — 시작점이 선행 브랜치 끝이 아님"
     check "--on — 선행이 둘이면 나머지는 「#17 선행 #28 받음」 머지" 0 "이어 쌓기: 선행 #7 #28" "" -- bash scripts/start.sh 17 stacktwo --on 7,28 --from abc12345
     [ "$(git -C "$W/handoff/wt/17" log -1 --format=%s)" = "#17 선행 #28 받음" ] && ok "--on — 둘째 선행을 머지로 받음" || bad "--on — 머지 커밋이 없음" "$(git -C "$W/handoff/wt/17" log -2 --format=%s)"
+    # 둘째 선행을 받다 충돌 — 만든 작업 폴더 · 로컬 브랜치를 정리하고 멈춤 · 선행 브랜치가 여럿이면 목록과 함께 멈춤
+    printf '## 목적\n충돌\n\n선행: #7 #29\n' > "$stub/body-18.md"; printf '## 목적\n여럿\n\n선행: #30\n' > "$stub/body-19.md"
+    ( cd "$work" && git checkout -q -b issue/29-conf origin/prod && echo "// conflict" >> backend/src/main/java/A.java && git commit -qam "#29 conf" && git push -q origin issue/29-conf 2>/dev/null
+      git checkout -q -b issue/30-a origin/prod && echo "// a" >> docs/a.md && git commit -qam "#30 a" && git push -q origin issue/30-a 2>/dev/null
+      git checkout -q -b issue/30-b origin/prod && echo "// b" >> docs/a.md && git commit -qam "#30 b" && git push -q origin issue/30-b 2>/dev/null; git checkout -q prod )
+    check "--on — 둘째 선행 머지가 충돌 → 멈춤 · 이유 안내" 1 "충돌" "" -- bash scripts/start.sh 18 stackconf --on 7,29 --from abc12345
+    [ ! -e "$W/handoff/wt/18" ] && ok "--on 충돌 — 만든 작업 폴더를 지움" || bad "--on 충돌 — 작업 폴더가 남음"
+    [ -z "$(git branch --list 'issue/18-*')" ] && ok "--on 충돌 — 로컬 브랜치도 지움" || bad "--on 충돌 — 로컬 브랜치가 남음" "$(git branch --list 'issue/18-*')"
+    check "--on — 선행 브랜치가 여럿이면 멈춤 · 목록" 2 "issue/30-a" "" -- bash scripts/start.sh 19 stackmany --on 30 --from abc12345
+    [ ! -e "$W/handoff/wt/19" ] && ok "--on 여러 브랜치 — 작업 폴더를 만들지 않음" || bad "--on 여러 브랜치 — 작업 폴더가 생김"
     # prod 커밋을 못 읽으면 「확인하지 못함」 · 멈추지 않음 — origin/prod 를 잠시 지우고 fetch 도 실패하게
     local psha ourl; psha="$(git rev-parse origin/prod)"; ourl="$(git remote get-url origin)"
     git update-ref -d refs/remotes/origin/prod; git remote set-url origin "$W/handoff/없는-origin.git"

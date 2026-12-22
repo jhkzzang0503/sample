@@ -163,6 +163,15 @@ STUBEOF
     printf '선행: #20\n' > "$BD/21"
     git checkout -q qa && git merge -q --no-ff -m "#20 qa" origin/issue/20-a && git push -q origin qa 2>/dev/null || exit 1
     check "(정상) 선행이 qa 에 들어가면 승인 · 머지" 0 "머지 완료 → qa" "" -- ap qa issue/21-b --merge
+    # 되돌림(지침 3.19) — 이어 쌓은 이슈가 자기 커밋만 되돌리면 선행 끝과 내용이 같다 · 선행의 것까지 되돌리면 아님
+    printf '선행: #20\n' > "$BD/26"; printf '선행: #20\n' > "$BD/27"
+    git checkout -q -b issue/26-r origin/issue/20-a && echo "// r" >> docs/a.md && git commit -qam "#26 뒤" && git revert --no-edit HEAD >/dev/null 2>&1 && git push -q origin issue/26-r 2>/dev/null || exit 1
+    git checkout -q -b issue/27-n origin/issue/20-a && echo "// n" >> docs/a.md && git commit -qam "#27 뒤" && git push -q origin issue/27-n 2>/dev/null || exit 1
+    rv() { ( . scripts/gh-lib.sh && stack_is_revert "$@" ); }
+    check "되돌림 — 자기 커밋을 되돌린 이어 쌓은 이슈는 되돌림으로 알아봄" 0 "" "" -- rv origin/issue/26-r 26
+    check "되돌림 — 되돌리지 않은 이슈는 되돌림이 아님" 1 "" "" -- rv origin/issue/27-n 27
+    git checkout -q -b issue/28-all origin/issue/20-a && git revert --no-edit HEAD >/dev/null 2>&1 && echo "// a" >> docs/a.md && git commit -qam "#28 뒤" && git push -q origin issue/28-all 2>/dev/null; printf '선행: #20\n' > "$BD/28"
+    check "되돌림 — 이 이슈 커밋을 되돌렸어도 선행의 것까지 되돌리면(내용이 다름) 아님" 1 "" "" -- rv origin/issue/28-all 28
     # 선행 커밋을 다른 이슈 이름의 복사본(cherry-pick)으로만 qa 에 넣으면 선행이 없는 것
     printf '목적\n' > "$BD/22"; printf '선행: #23\n' > "$BD/24"; printf '목적\n' > "$BD/23"
     branch "$work" issue/23-p prod docs/a.md "#23 앞" || exit 1
@@ -204,4 +213,101 @@ t_stackpipe() {
   PASS="$(cat "$W/sp/pass")"
 }
 
-bundle_stack() { t_stack; before=$FAIL; t_stackapprove; before=$FAIL; t_stackpipe; }
+# ============================================================ 카드 — ❌ · ℹ · 이 이슈 파일만 · 새 API 주소 · 선행 머지 🟡 (가짜 gh · 실제 git)
+t_stackcard() {
+  echo "[stack] qa 카드 — 이어 쌓음 ❌ · ℹ · 이 이슈 변경만 · 선행 머지 🟡 (#1141)"
+  mkrepo sc || { bad "카드 시험 레포 준비 실패"; return; }
+  local d="$W/sc" work="$W/sc/work" stub="$W/sc/stub" BD="$W/sc/bodies" sha
+  mkdir -p "$stub" "$BD"
+  printf '목적\n' > "$BD/20"; printf '선행: #20\n' > "$BD/21"
+  ( cd "$work" || exit 1
+    git checkout -q -b issue/20-a prod && mkdir -p backend/src/main/java/api && printf '@GetMapping("/old/a")\nclass Old {}\n' > backend/src/main/java/api/Old.java && git add -A && git commit -qm "#20 앞" && git push -q origin issue/20-a 2>/dev/null
+    git checkout -q -b issue/21-b issue/20-a && printf '@GetMapping("/new/b")\nclass New {}\n' > backend/src/main/java/api/New.java && git add -A && git commit -qm "#21 뒤" && git push -q origin issue/21-b 2>/dev/null
+    git checkout -q prod ) || { bad "카드 시험 브랜치 준비 실패"; return; }
+  sha="$(git -C "$work" rev-parse origin/issue/21-b)"
+  cat > "$stub/gh" <<STUBEOF
+#!/usr/bin/env bash
+case "\$1 \$2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "issue view") f="$BD/\$3"; [ -f "\$f" ] && cat "\$f" || exit 1 ;;
+  "api graphql")
+    case "\$*" in
+      *issueOrPullRequest*) printf '@@@@ISS 21\nititle=뒤\n@@\n목적\n선행: #20\n' ;;
+      *pullRequests*) printf '@@@@PR qa 21\ntitle=#21 제목\nauthor=dev\ndate=12/16\nhead=issue/21-b\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/21\ndemo=false\nmix=혼입 검사: 통과%s\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=backend/src/main/java/api/New.java\n' "$sha" "\$STUB_MIXX" ;;
+    esac ;;
+  "pr diff") : ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+  chmod +x "$stub/gh"
+  (
+    cd "$work" || exit 1
+    git config url."$d/origin.git".insteadOf https://github.com/test/sample.git
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH" STUB_MIXX=""
+    check "카드 — 선행(#20)이 qa 에 없으면 ❌ 이어 쌓음 · 승인 권장 아님" 0 "❌ 이어 쌓음 — 선행 #20" "승인 권장 |" -- bash scripts/review.sh brief qa
+    check "카드 — 새 API 주소는 이 이슈 것(/new/b)만 · 선행의 /old/a 는 없음" 0 "/new/b" "/old/a" -- bash scripts/review.sh brief qa
+    check "카드 — 파일은 이 이슈 것 1개 · 선행 파일(Old.java)은 세지 않음" 0 "파일 1개" "Old.java" -- bash scripts/review.sh brief qa
+    check "카드 — 선행 머지가 자동 머지와 달랐다면 ⚠ (본문 줄의 값)" 0 "⚠ 선행을 받은 머지 커밋이" "" -- env STUB_MIXX=' · 선행 머지 1(🟡 확인: docs/zz.md)' bash scripts/review.sh brief qa
+    git checkout -q qa && git merge -q --no-ff -m "#20 qa" origin/issue/20-a && git push -q origin qa 2>/dev/null || exit 1
+    check "카드 — 선행이 qa 에 들어가면 ℹ · ❌ 없음" 0 "ℹ 앞 이슈 위에 이어 쌓음" "❌ 이어 쌓음" -- bash scripts/review.sh brief qa
+    check "카드 — 선행을 qa 로 받은 뒤에도 파일 · 새 API 는 이 이슈 것만" 0 "/new/b" "/old/a" -- bash scripts/review.sh brief qa
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
+  ) || { bad "카드 시험"; return; }
+  PASS="$(cat "$d/pass")"
+}
+
+# ============================================================ 여러 장 한 명령 — 앞 이슈를 먼저 머지해야 뒤 이슈가 지나간다
+t_stackmulti() {
+  echo "[stack] 한 명령으로 prod 여러 장 — 앞 이슈 장이 먼저 머지돼야 뒤 이슈 장이 통과 (#1141)"
+  mkrepo sm || { bad "여러 장 시험 레포 준비 실패"; return; }
+  local work="$W/sm/work" stub="$W/sm/stub" BD="$W/sm/bodies" SD="$W/sm/state"
+  mkdir -p "$stub" "$BD" "$SD"
+  cat > "$stub/gh" <<'STUBEOF'
+#!/usr/bin/env bash
+brof() { case "$1" in 43) echo issue/20-a ;; 44) echo issue/21-b ;; esac; }
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api repos/"*"/pulls/"*"/reviews") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "issue view") f="$FAKE_BODY_DIR/$3"; [ -f "$f" ] && cat "$f" || exit 1 ;;
+  "pr view")
+    br="$(brof "$3")"; [ -n "$br" ] || exit 1
+    case "$*" in
+      *mergeCommit*) cat "$STUB_SD/mc_$3" 2>/dev/null ;;
+      *"--json body"*) echo "" ;;
+      *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$(git rev-parse "origin/$br")" ;;
+      *"--json state,headRefOid"*) printf 'OPEN\t%s\n' "$(git rev-parse "origin/$br")" ;;
+      *author*) printf 'OPEN\tprod\tauthor\t%s\t%s\tfalse\t제목\n' "$br" "$(git rev-parse "origin/$br")" ;;
+      *) printf 'OPEN\tprod\t%s\t%s\tfalse\n' "$br" "$(git rev-parse "origin/$br")" ;;
+    esac ;;
+  "pr merge")
+    n="$3"; br="$(brof "$n")"; P="$STUB_SD/pusher"; [ -d "$P" ] || git clone -q "$(git remote get-url origin)" "$P" || exit 1
+    git -C "$P" fetch -q origin || exit 1; sha="$(git -C "$P" rev-parse "origin/$br")"
+    c="$(git -C "$P" commit-tree "$(git -C "$P" merge-tree --write-tree origin/prod "$sha")" -p origin/prod -p "$sha" -m "#$n sim")" && git -C "$P" push -q origin "$c:refs/heads/prod" 2>/dev/null || exit 1
+    echo "$c" > "$STUB_SD/mc_$n"; echo "MERGE $n" >> "$STUB_LOG" ;;
+  "issue comment") exit 0 ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+  chmod +x "$stub/gh"
+  (
+    cd "$work" || exit 1
+    export PATH="$stub:$PATH" STUB_LOG="$W/sm/log" STUB_SD="$SD" FAKE_BODY_DIR="$BD"; : > "$STUB_LOG"
+    printf '목적\n' > "$BD/20"; printf '선행: #20\n' > "$BD/21"
+    branch "$work" issue/20-a prod docs/a.md "#20 앞" || exit 1
+    git checkout -q -b issue/21-b origin/issue/20-a && echo "// b" >> docs/a.md && git commit -qam "#21 뒤" && git push -q origin issue/21-b 2>/dev/null || exit 1
+    git checkout -q qa && git merge -q --no-ff -m q20 origin/issue/20-a && git merge -q --no-ff -m q21 origin/issue/21-b && git push -q origin qa 2>/dev/null && git tag -a QAS-20261201-01 -m q && git push -q origin QAS-20261201-01 2>/dev/null || exit 1
+    git checkout -q prod
+    s20="$(git rev-parse origin/issue/20-a)"; s21="$(git rev-parse origin/issue/21-b)"
+    check "여러 장 — 뒤 이슈(44)를 앞 이슈(43)보다 먼저 적으면 멈춤 · 아무것도 머지하지 않음" 1 "이어 쌓기 — 선행" "머지 완료" -- bash scripts/review.sh approve prod pr:44 pr:43 --head "$s21" --head "$s20" --merge
+    [ ! -s "$STUB_LOG" ] && ok "여러 장 — 순서가 틀리면 머지 호출 없음" || bad "순서가 틀렸는데 머지됨" "$(cat "$STUB_LOG")"
+    check "여러 장 — 앞 이슈(43) → 뒤 이슈(44) 순서면 둘 다 머지 (앞 장이 반영된 뒤 다시 확인)" 0 "머지 완료" "" -- bash scripts/review.sh approve prod pr:43 pr:44 --head "$s20" --head "$s21" --merge
+    [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 MERGE 44 " ] && echo "$PASS" > "$W/sm/pass" && ok "여러 장 — 머지 순서 43 → 44" || bad "머지 순서가 다름" "$(cat "$STUB_LOG")"
+  ) || { bad "여러 장 시험"; return; }
+  PASS="$(cat "$W/sm/pass")"
+}
+
+bundle_stack() { t_stack; before=$FAIL; t_stackmulti; before=$FAIL; t_stackcard; before=$FAIL; t_stackapprove; before=$FAIL; t_stackpipe; }
