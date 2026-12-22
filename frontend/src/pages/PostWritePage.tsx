@@ -44,7 +44,9 @@ export default function PostWritePage() {
       .then((r) => alive && setBoards(r))
       .catch((e: Error) => {
         // 세션이 끝났으면 로그인 화면으로 가니 쓰던 글을 맡겨 둔다 — 게시판을 아직 못 골랐어도(boardId 없음) 되살아난다
-        if (e instanceof ApiError && e.status === 401 && member) saveDraft({ loginId: member.loginId, boardId: latest.current.picked, ...latest.current.form });
+        const { form: f, picked: p } = latest.current;
+        // 아무것도 안 썼으면 맡기지 않는다 — 안 그러면 「쓰던 글을 되살렸습니다」가 빈 글로 나온다
+        if (e instanceof ApiError && e.status === 401 && member && (f.title.trim() !== '' || f.content.trim() !== '')) saveDraft({ loginId: member.loginId, boardId: p, ...f });
         if (alive) setBoardError(e.message);
       });
     return () => {

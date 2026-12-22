@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { ChevronRight, PenLine } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { ApiError, Board, listBoards, listPosts, Post } from '@/api';
 import { formatDate } from '@/formatDate';
 import { parseCount } from '@/lib/author';
@@ -8,7 +8,6 @@ import { pageItems } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Hero } from '@/components/Hero';
 import { BoardTabs } from '@/components/BoardTabs';
 import { Notice } from '@/components/Notice';
@@ -16,6 +15,8 @@ import { Notice } from '@/components/Notice';
 type Data = { board: number | null; page: number; posts: Post[]; totalPages: number; totalElements: number };
 // 쪽 번호가 너무 크면 서버 · 계산이 못 다루니 여기서 자른다 — 넘으면 마지막 쪽으로 돌아가게 된다.
 const PAGE_CAP = 1_000_000;
+// 쪽 단추 — 시안: 44px 칸 · 둥근 모서리 12
+const pg = 'inline-flex h-11 min-w-11 items-center justify-center rounded-xl px-2';
 
 /** 목록 — 쪽 번호는 주소(?page=2, 1부터)에 둬서 뒤로 가기 · 새로 고침에도 그 쪽이 유지된다. */
 export default function PostListPage() {
@@ -90,7 +91,7 @@ export default function PostListPage() {
 
   return (
     <>
-      <Hero title="오늘은 어떤 이야기가 있을까요?" sub="이야기를 나누고 글을 남겨 보세요." />
+      <Hero eyebrow={board === null || missing ? undefined : boards?.find((b) => b.id === board)?.name} title="오늘은 어떤 이야기가 있을까요?" sub="이야기를 나누고 글을 남겨 보세요." />
 
       {boards && <BoardTabs boards={boards} current={missing ? -1 : board} />}
 
@@ -99,13 +100,14 @@ export default function PostListPage() {
       {!missing && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-ink-mute">{shown ? `${board === null ? '전체' : (boards?.find((b) => b.id === board)?.name ?? '')} ${shown.totalElements}건` : ''}</p>
-          {/* 게시판에서 글쓰기를 누르면 그 게시판이 골라져 있다 */}
-          <Button asChild>
-            <Link to={board !== null ? `/write?board=${board}` : '/write'}>
-              <PenLine size={16} />
-              글쓰기
-            </Link>
-          </Button>
+          {/* 게시판에서 글쓰기를 누르면 그 게시판이 골라져 있다 — 시안의 그림자 있는 그라데이션 단추 */}
+          <Link
+            to={board !== null ? `/write?board=${board}` : '/write'}
+            className="ml-auto inline-flex h-[46px] items-center gap-2 rounded-[14px] bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-5 text-[15px] font-extrabold text-white shadow-[0_10px_24px_#5b5bf755]"
+          >
+            <Plus size={17} strokeWidth={2.6} aria-hidden="true" />
+            글쓰기
+          </Link>
         </div>
       )}
 
@@ -125,60 +127,69 @@ export default function PostListPage() {
           </Button>
         </div>
       )}
-      {shown && shown.posts.length === 0 && !loading && <p className="py-10 text-center text-ink-mute">아직 글이 없습니다</p>}
+      {shown && shown.posts.length === 0 && !loading && (
+        <div className="glass-card flex flex-col items-center gap-2.5 px-6 py-14 text-center">
+          <svg aria-hidden="true" width="64" height="64" viewBox="0 0 64 64">
+            <circle cx="28" cy="28" r="18" fill="none" stroke="#c9ced8" strokeWidth="6" />
+            <path d="M42 42l12 12" stroke="#c9ced8" strokeWidth="6" strokeLinecap="round" />
+          </svg>
+          <span className="text-base font-extrabold">아직 글이 없어요</span>
+          <span className="text-sm text-ink-mute">처음으로 글을 남기면 동료들이 읽어 줄 거예요</span>
+        </div>
+      )}
 
       {shown && shown.posts.length > 0 && (
-        <Card aria-busy={loading} className={cn('overflow-hidden transition-opacity', loading && 'opacity-60')}>
-          <ul>
-            {shown.posts.map((p) => (
-              <li key={p.id} className="border-b border-line last:border-b-0">
+        <section aria-busy={loading} className={cn('glass-card overflow-hidden transition-opacity', loading && 'opacity-60')}>
+          {/* key — 게시판이나 쪽이 바뀌면 줄이 다시 차례로 올라온다 */}
+          <ul key={`${shown.board}-${shown.page}`}>
+            {shown.posts.map((p, i) => (
+              <li key={p.id} className="border-b border-ink/[0.06] last:border-b-0">
                 <Link
                   to={`/posts/${p.id}`}
                   state={{ from }}
-                  className="flex items-center gap-3 px-4 py-4 hover:bg-accent-soft/60 xs:px-5"
+                  style={{ animationDelay: `${i * 50}ms` }}
+                  className="row rise flex items-center gap-4 px-4 py-3.5 xs:px-[22px] xs:py-4"
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className="block break-words font-bold">{p.title}</span>
-                    <span className="mt-1.5 flex min-w-0 items-center gap-2 text-sm text-ink-mute" title={formatDate(p.createdAt).full}>
-                      <Avatar name={p.author} />
+                  <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <span className="truncate text-base font-bold tracking-[-0.01em]">{p.title}</span>
+                    <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] text-ink-mute" title={formatDate(p.createdAt).full}>
+                      <Avatar name={p.author} className="size-5 text-[11px]" />
+                      {board === null && <span className="rounded-md bg-ink/5 px-1.5 py-px text-xs font-bold text-ink-sub">{p.boardName}</span>}
                       <span className="min-w-0 break-words">
-                        {board === null && <span className="mr-1.5 rounded-md bg-ink/5 px-1.5 py-0.5 text-xs font-bold text-ink-sub">{p.boardName}</span>}
                         {p.author} · {formatDate(p.createdAt).short}
                       </span>
                     </span>
                   </span>
-                  <ChevronRight size={18} className="shrink-0 text-ink-mute" aria-hidden="true" />
                 </Link>
               </li>
             ))}
           </ul>
-        </Card>
+        </section>
       )}
 
       {shown && shown.totalPages > 0 && (
-        <nav aria-label="쪽" className="mt-5 flex flex-wrap items-center justify-center gap-1">
-          <Button variant="outline" size="sm" disabled={page === 0} onClick={() => go(page - 1)}>
+        <nav aria-label="쪽" className="mt-5 flex flex-wrap items-center justify-center gap-1.5 text-sm">
+          <button type="button" className={cn(pg, 'text-ink-mute disabled:opacity-40')} disabled={page === 0} onClick={() => go(page - 1)}>
             이전
-          </Button>
+          </button>
           {pageItems(page, shown.totalPages).map((it, i) =>
             it === '…' ? (
               <span key={`gap${i}`} className="px-1 text-ink-mute">…</span>
             ) : (
-              <Button
+              <button
                 key={it}
-                size="sm"
-                variant={it === page ? 'default' : 'outline'}
-                className={cn(it === page && 'pointer-events-none')}
+                type="button"
+                className={cn(pg, it === page ? 'pointer-events-none bg-ink font-extrabold text-white' : 'bg-white/70')}
                 aria-current={it === page ? 'page' : undefined}
                 onClick={() => go(it)}
               >
                 {it + 1}
-              </Button>
+              </button>
             ),
           )}
-          <Button variant="outline" size="sm" disabled={page >= shown.totalPages - 1} onClick={() => go(page + 1)}>
+          <button type="button" className={cn(pg, 'text-ink-mute disabled:opacity-40')} disabled={page >= shown.totalPages - 1} onClick={() => go(page + 1)}>
             다음
-          </Button>
+          </button>
         </nav>
       )}
     </>
