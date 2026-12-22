@@ -97,12 +97,36 @@ trap rm_tmp EXIT
 # qa 이슈 PR 의 파일 · +/− · 변경 내용은 이슈가 바꾼 것(origin/prod...HEAD) 기준 (#459 · #473) — qa 와는 공통 조상이 여럿이라 GitHub 값에 다른 이슈 변경이 섞인다.
 # own_summary <PR 번호> <HEAD SHA> <머리 브랜치> — 0: $TMP/own-files · own-stat 에 씀 · 1: GitHub 값 그대로(대상 아님 · 이미 prod 에 있음) · 2: 확인 못 함
 # conflict/ 는 qa 를 받아 온 브랜치라 GitHub 값 그대로. 부르기 전에 origin/prod 를 fetch 하고 그 성공 여부를 local_ok 에 둔다.
+OWN_STACKED=0
+# 이어 쌓기 판정 함수는 origin/prod 판 gh-lib.sh 로 하위 셸에서 부른다 — 이슈 브랜치가 고친 판정으로 자기를 통과시키지 않는다. 그 판에 함수가 없으면 2
+stack_call() { prod_tools || return 2; ( . "$TMP/prod-tools/gh-lib.sh" >/dev/null 2>&1 || exit 2; type "$1" >/dev/null 2>&1 || exit 2; "$@" ); }
 own_summary() {
-  [[ "$3" =~ ^(issue|hotfix)/[0-9]+- ]] || return 1
+  local inum
+  OWN_STACKED=0
+  [[ "$3" =~ ^(issue|hotfix)/([0-9]+)- ]] || return 1
+  inum="${BASH_REMATCH[2]}"
   git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true
   [ "$local_ok" = 1 ] \
     && git -c core.quotePath=false diff --name-only "origin/prod...$2" > "$TMP/own-files" 2>/dev/null \
     && git -c core.quotePath=false diff --numstat "origin/prod...$2" > "$TMP/own-stat" 2>/dev/null || return 2
+  # 이어 쌓은 이슈(#1141) — 앞 이슈의 변경은 빼고 이 이슈의 커밋이 바꾼 파일 + 선행을 받은 머지가 자동 머지와 다르게 만든 파일(+/− 는 이 이슈 첫 커밋 이후 그 파일들의 변화 — 앞 이슈를 다시 받은 머지가 있으면 근사값).
+  # 판정은 origin/prod 판 gh-lib.sh 로(stack_call) — 그 판에 함수가 없거나 선행을 확인하지 못하면 2(확인 못 함)
+  if [[ "$3" == issue/* ]] && stack_foreign "$2" origin/prod "$inum"; then
+    local tips tiprc ofl fo ex=() t p
+    tips="$(stack_call stack_tips "$2" "$inum" 2>/dev/null)"; tiprc=$?
+    if [ "$tiprc" = 0 ] && [ -n "$tips" ]; then
+      ofl="$(stack_call stack_own_files "$2" "$inum" 2>/dev/null)" || return 2
+      printf '%s\n' "$ofl" | cut -f2- | sed '/^$/d' | sort -u > "$TMP/own-files" || return 2
+      for t in $tips; do ex+=("^$t"); done
+      fo="$(git rev-list --reverse --no-merges "$2" "^origin/prod" "${ex[@]}")"; fo="${fo%%$'\n'*}"
+      : > "$TMP/own-stat"
+      if [ -n "$fo" ]; then
+        while IFS= read -r p; do [ -z "$p" ] || git -c core.quotePath=false diff --numstat "$fo^" "$2" -- "$p" >> "$TMP/own-stat" 2>/dev/null || return 2; done < "$TMP/own-files"
+      fi
+      git -c core.quotePath=false log -p --no-merges --format= "$2" "^origin/prod" "${ex[@]}" > "$TMP/own-diff" 2>/dev/null || return 2
+      OWN_STACKED=1
+    elif [ "$tiprc" != 3 ]; then return 2; fi
+  fi
   [ -s "$TMP/own-files" ] || return 1
 }
 # PR 본문의 「이슈 세션 보고」 절 (#559 · pr.sh --decided · --removed) — 검사 · 시험 줄은 이 절을 뺀 본문(nr)에서만 읽는다 (인용한 글이 검사 줄로 읽히지 않게)
@@ -258,6 +282,18 @@ recheck() {
   echo "$line"
   [ -z "$ckey" ] || { [ -z "$res" ] || printf '%s\n' "$res"; printf '%s\n' "$line (앞에서 한 검사 결과 재사용)"; } > "$REVIEW_CHECK_CACHE/$ckey" 2>/dev/null || true
   fi
+  # 이어 쌓기 (#1141) — 다른 이슈 커밋이 든 브랜치(앞 이슈 위에 쌓은 것)는 선행 이슈 커밋이 대상(qa · prod)에 먼저 있어야 승인한다. 승인 직전에 다시 보므로
+  # 같은 명령으로 여러 장을 승인할 때 앞 장이 방금 머지된 것이 반영된다(PR 마다 fetch). 이어 쌓지 않은 이슈는 본문을 읽지 않는다. 판정은 origin/prod 판 gh-lib.sh(없으면 통과시키지 않음).
+  # --dry-run 은 앞 장이 아직 머지 전이라 알리기만 한다
+  if stack_foreign "origin/$ib" "$mbase" "$iss"; then
+    pend="$(stack_call stack_pending "$ib" "$iss" "$base" 2>"$TMP/stack.err")"; rc=$?
+    case "$rc" in
+      0|4) ;;
+      1) if [ "$DRY" = 1 ]; then echo "#$iss 이어 쌓기: 선행 #$(printf '%s' "$pend" | tr '\n' ' ')가 $base 에 아직 없음 — 사전 확인이라 알리기만 함(실제 승인에서는 앞 장이 머지된 뒤 다시 확인)"
+         else RECHECK_WHY="이어 쌓기 — 선행 #$(printf '%s' "$pend" | tr '\n' ' ')의 커밋이 $base 에 아직 없음(그 이슈를 먼저 승인 · 머지)"; return 1; fi ;;
+      *) RECHECK_WHY="이어 쌓기 선행 확인 못 함 — 판정 도구(origin/prod 판)가 없거나 선행을 읽지 못함: $(head -1 "$TMP/stack.err" 2>/dev/null)"; return 1 ;;
+    esac
+  fi
   # 핵심 규칙 (#678) — 승인할 SHA 로 직접 다시 돌린다 (캐시 · 본문 줄을 쓰지 않음). 없음 · 읽는 파일 밖 · 못 돌림은 거부
   core_recheck "$sha"
   if [ "$CORE_RC" = 2 ]; then RECHECK_WHY="핵심 규칙 점검을 하지 못함 ($CORE_WHY)"; return 1
@@ -288,7 +324,10 @@ recheck() {
 is_revert_head() {
   local r="$2"
   case "$1" in issue/*) ;; conflict/*-qa) r="$2^1" ;; *) return 1 ;; esac
-  [ -n "$(git rev-list --no-merges "origin/prod..$r" 2>/dev/null)" ] && git diff --quiet "origin/prod...$r" 2>/dev/null
+  if [ -n "$(git rev-list --no-merges "origin/prod..$r" 2>/dev/null)" ] && git diff --quiet "origin/prod...$r" 2>/dev/null; then return 0; fi
+  # 이어 쌓은 이슈(#1141 · 선행 끝이 하나) — 이 이슈의 커밋만 되돌렸으면 선행 끝과 내용이 같다(origin/prod 판 gh-lib.sh)
+  local inum; [[ "$1" =~ ^(issue|conflict)/([0-9]+)- ]] || return 1; inum="${BASH_REMATCH[2]}"
+  stack_foreign "$r" origin/prod "$inum" && stack_call stack_is_revert "$r" "$inum"
 }
 fetch_pr_commit() { git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true; }   # <PR> <SHA>
 
@@ -442,7 +481,7 @@ if [ "$CMD" = show ]; then
     echo; echo "--- 바뀐 파일"
     sed '1,/^@@files$/d' "$TMP/pr.txt"
     echo; echo "--- 변경 내용 (앞 ${SHOW_LINES:-120}줄)"
-    if [ "$own" = 0 ]; then git -c core.quotePath=false diff "origin/prod...$sha" 2>/dev/null; else gh_ pr diff "$n" 2>/dev/null; fi \
+    if [ "$own" = 0 ] && [ "$OWN_STACKED" = 1 ]; then cat "$TMP/own-diff" 2>/dev/null; elif [ "$own" = 0 ]; then git -c core.quotePath=false diff "origin/prod...$sha" 2>/dev/null; else gh_ pr diff "$n" 2>/dev/null; fi \
       | grep -vE '^(index |diff --git )' | head -n "${SHOW_LINES:-120}"
     echo
   done
@@ -492,7 +531,8 @@ if [ "$CMD" = brief ]; then
     { grep -vE '^(add|del|file)=' "$f"
       awk '{a+=$1; d+=$2} END{printf "add=%d\ndel=%d\n", a, d}' "$TMP/own-stat"
       sed 's/^/file=/' "$TMP/own-files"; } > "$f.own" && mv "$f.own" "$f"
-    git diff "origin/prod...$s" > "$TMP/diff-$n" 2>/dev/null || true   # 새 API 확인도 같은 기준
+    if [ "$OWN_STACKED" = 1 ]; then cp "$TMP/own-diff" "$TMP/diff-$n" 2>/dev/null || true   # 이어 쌓은 이슈 — 새 API 주소도 이 이슈의 커밋 것만
+    else git diff "origin/prod...$s" > "$TMP/diff-$n" 2>/dev/null || true; fi   # 새 API 확인도 같은 기준
   done
   # 연결 이슈 번호 · 새 API 확인이 필요한 PR (BE 운영 코드) — 한 번 훑기
   ISSN=(); BEPR=()
@@ -776,6 +816,8 @@ if [ "$CMD" = brief ]; then
       # 임시 PR 의 머지 커밋이 충돌 없던 파일을 바꿈 (#436 · check-mix ⑤-4 의 「확인」)
       re='새 내용 ([0-9]+)\(🟡 확인: (.*)\) · ⑥'
       if [[ "$mix" =~ $re ]]; then ck="${ck/✅ 혼입/⚠ 혼입}"; add_chk "⚠ 머지 커밋이 충돌 없던 파일을 바꿈 ${BASH_REMATCH[1]}건: ${BASH_REMATCH[2]} — 직접 확인"; warn=1; fi
+      re2='선행 머지 ([0-9]+)\(🟡 확인: ([^)]*)\)'
+      if [[ "$mix" =~ $re2 ]]; then add_chk "⚠ 선행을 받은 머지 커밋이 자동 머지와 다르게 만든 파일 ${BASH_REMATCH[1]}건: ${BASH_REMATCH[2]} — 직접 확인"; warn=1; fi
       case "$mg" in CONFLICTING) if [ "$t" = prod ]; then add_chk "❌ 충돌 — 이슈 브랜치에 origin/prod 머지로 (3.15-5)"; else add_chk "❌ 충돌 — conflict/ 임시 브랜치로"; fi; bad=1 ;; UNKNOWN) add_chk "머지 가능 여부 계산 중(GitHub) — 머지할 때 다시 확인" ;; esac
       case "$sec" in *확인\ [1-9]*) add_chk "⚠ 보안 「확인」 항목 — PR 본문의 판단 확인" ;; esac
       [[ "$head" =~ ^conflict/ ]] && [ -n "$iss" ] && [ -n "${ORIG[$iss]:-}" ] && add_chk "원 PR #${ORIG[$iss]} 은 이 PR 머지로 함께 머지됨"
@@ -832,11 +874,21 @@ if [ "$CMD" = brief ]; then
       fi
       # 선행 이슈 (#637) — 이슈 본문 「선행: #n」 이 이 대상(origin/<대상>)에 아직 없으면 알림 (막지 않음)
       if [ -n "$iss" ] && [ -e "$TMP/iss-$iss.txt" ]; then
-        pre="$(sed -n '/^@@$/,$p' "$TMP/iss-$iss.txt" | tr -d '\r' | grep -m1 -E '^[[:space:]]*선행[[:space:]]*:' | grep -oE '#[0-9]+' | tr -d '#' | sort -un | grep -vx "$iss" | paste -sd' ' -)"
+        pre="$(sed -n '/^@@$/,$p' "$TMP/iss-$iss.txt" | pre_numbers | grep -vx "$iss" | paste -sd' ' -)"
         for m in $pre; do
           if ! git rev-parse --verify --quiet "origin/$t" >/dev/null; then add_chk "❔ 선행 #$m 반영 확인 못 함 (origin/$t 없음)"; warn=1
           elif [ -z "$(git log --no-merges -1 --format=%h -E --grep="^#$m( |\$)" "origin/$t" 2>/dev/null)" ]; then add_chk "⚠ 선행 #$m 이 $t 에 아직 없음 — 먼저 반영돼야 하는지 확인"; warn=1; fi
         done
+        # 이어 쌓은 이슈(#1141) — 선행 이슈 커밋이 대상에 없으면 승인 · 머지가 막힌다(approve 재확인과 같은 판정 · origin/prod 판 gh-lib.sh)
+        if [ "${head#issue/}" != "$head" ] && stack_foreign "origin/$head" origin/prod "$iss"; then
+          sp="$(stack_call stack_pending "$head" "$iss" "$t" 2>/dev/null)"; spr=$?
+          case "$spr" in
+            0) add_chk "ℹ 앞 이슈 위에 이어 쌓음 — 선행 이슈 커밋은 $t 에 이미 있음" ;;
+            4) ;;
+            1) add_chk "❌ 이어 쌓음 — 선행 #$(printf '%s' "$sp" | tr '\n' ' ')의 커밋이 $t 에 아직 없음 (승인 · 머지 막힘 — 그 이슈를 먼저)"; bad=1 ;;
+            *) add_chk "❔ 이어 쌓기 선행 확인 못 함 (승인 막힘)"; warn=1 ;;
+          esac
+        fi
       fi
       if [ "$f_be" = 1 ]; then
         ep="$(cat "$TMP/diff-$n" 2>/dev/null | grep -E '^\+.*@(Get|Post|Put|Delete|Patch)Mapping' | grep -oE '"[^"]*"' | tr -d '"' | paste -sd, -)"

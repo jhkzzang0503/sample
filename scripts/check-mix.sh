@@ -42,6 +42,7 @@ fi
 
 git rev-parse --git-dir >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
 git remote get-url origin >/dev/null 2>&1 || die "origin 원격이 없습니다"
+. "$(dirname "$0")/gh-lib.sh" || die "GitHub 준비 실패"
 if [ "${NO_FETCH:-}" != 1 ]; then
   git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
   # 태그는 따로 — 로컬에만 있는 다른 태그 하나 때문에 멈추지 않게 (기준 태그는 아래에서 확인)
@@ -61,35 +62,76 @@ ok()  { printf '  ✓ %s\n' "$1"; }
 
 echo "[혼입 검사] 이슈 브랜치 origin/$B · #$N · 기준 $BASE"
 
-# ① 머지가 아닌 커밋은 전부 이 이슈 번호 (#81 이 #810 과 섞이지 않게 숫자 경계)
-O1="$(git log --format='%h %s' --no-merges "$BASE..origin/$B" | grep -vE "#$N([^0-9]|$)" || true)"
-C1=0; [ -z "$O1" ] || C1="$(printf '%s\n' "$O1" | wc -l | tr -d ' ')"
+# ①~③ 판정 — 이어 쌓기(#1141)로 허용한 선행 브랜치 끝(EX)은 기준처럼 취급한다. 처음에는 EX 가 비어 있어 지금과 같다
+EX=() ; TIPS=()
+mixeval() {
+  # ① 머지가 아닌 커밋은 전부 이 이슈 번호 (#81 이 #810 과 섞이지 않게 숫자 경계)
+  O1="$(git log --format='%h %s' --no-merges "origin/$B" "^$BASE" "${EX[@]}" | grep -vE "#$N([^0-9]|$)" || true)"
+  C1=0; [ -z "$O1" ] || C1="$(printf '%s\n' "$O1" | wc -l | tr -d ' ')"
+  # ② 머지 커밋은 기준(이어 쌓기면 허용한 선행 끝도)을 받아 온 것만
+  O2=""
+  while read -r c p1 p2 rest; do
+    [ -n "${c:-}" ] || continue
+    if [ -n "${rest:-}" ] || ! { git merge-base --is-ancestor "$p2" "$BASE" || stack_in "$p2" "${TIPS[@]}"; }; then O2="$O2$(git log -1 --format='%h %s' "$c")"$'\n'; fi
+  done < <(git log --merges --format='%H %P' "origin/$B" "^$BASE" "${EX[@]}")
+  O2="${O2%$'\n'}"
+  C2=0; [ -z "$O2" ] || C2="$(printf '%s\n' "$O2" | wc -l | tr -d ' ')"
+  # ③ 시작점 — 첫 커밋의 부모가 기준(또는 허용한 선행 끝) 안
+  # 목록을 다 받은 뒤 첫 줄 — 「| head -1」 은 git 이 SIGPIPE(141)로 멈춤 (#469). 「-n 1」 은 --reverse 보다 먼저 적용돼 쓰지 않음
+  F="$(git rev-list --reverse --no-merges "origin/$B" "^$BASE" "${EX[@]}")"; F="${F%%$'\n'*}"
+  if [ -z "$F" ]; then R3="커밋 없음"
+  elif git merge-base --is-ancestor "$F^" "$BASE" || stack_in "$F^" "${TIPS[@]}"; then R3="OK"
+  else R3="기준 밖"; fi
+}
+mixeval
+STACKLINE=""
+if [ "$C1" != 0 ] || [ "$C2" != 0 ] || [ "$R3" != OK ]; then
+  # 이어 쌓기 (#1141) — 본문 「선행: #n」 의 이슈 브랜치만 허용. 다른 이슈 커밋 · 기준 밖 머지가 나올 때만 본문을 읽는다(선행이 없는 이슈는 지금과 같은 결과)
+  if true; then   # (선행을 읽지 못하면 아래 *) 에서 실패로 보임)
+    src=0; stack_allow "$N" "$BASE" "origin/$B" || src=$?
+    case "$src" in
+      0) if [ -n "$STACK_TIPS" ]; then
+           read -r -a TIPS <<< "$STACK_TIPS"; for t in "${TIPS[@]}"; do EX+=("^$t"); done
+           mixeval; STACKLINE="이어 쌓기 허용 $STACK_INFO"
+         fi ;;
+      3) ;;
+      *) STACKLINE="이어 쌓기 확인 실패: $STACK_ERR" ;;
+    esac
+  fi
+fi
+if [ -n "$STACKLINE" ]; then
+  case "$STACKLINE" in "이어 쌓기 허용"*) printf '  ✓ %s (선행 브랜치 커밋은 ①~③ 에서 허용 — 선행마다 같은 검사를 통과)\n' "$STACKLINE" ;; *) bad "$STACKLINE" ;; esac
+fi
 if [ "$C1" = 0 ]; then ok "① 다른 이슈 커밋 0건"; else bad "① 다른 이슈 커밋 ${C1}건"; printf '%s\n' "$O1" | sed 's/^/      /'; fi
-
-# ② 머지 커밋은 기준을 받아 온 것만
-O2=""
-while read -r c p1 p2 rest; do
-  [ -n "${c:-}" ] || continue
-  if [ -n "${rest:-}" ] || ! git merge-base --is-ancestor "$p2" "$BASE"; then O2="$O2$(git log -1 --format='%h %s' "$c")"$'\n'; fi
-done < <(git log --merges --format='%H %P' "$BASE..origin/$B")
-O2="${O2%$'\n'}"
-C2=0; [ -z "$O2" ] || C2="$(printf '%s\n' "$O2" | wc -l | tr -d ' ')"
 if [ "$C2" = 0 ]; then ok "② 기준이 아닌 머지 0건"; else bad "② 기준이 아닌 머지 ${C2}건 (dev · qa 를 머지했는지 확인)"; printf '%s\n' "$O2" | sed 's/^/      /'; fi
+case "$R3" in OK) ok "③ 시작점 OK" ;; 커밋\ 없음) bad "③ 이 이슈의 커밋이 없습니다 — PR 하지 않고 보고" ;; *) bad "③ 시작점이 기준 밖 (dev · qa 에서 분기했는지 확인)" ;; esac
 
-# ③ 시작점 — 첫 커밋의 부모가 기준 안
-# 목록을 다 받은 뒤 첫 줄 — 「| head -1」 은 git 이 SIGPIPE(141)로 멈춤 (#469). 「-n 1」 은 --reverse 보다 먼저 적용돼 쓰지 않음
-F="$(git rev-list --reverse --no-merges "$BASE..origin/$B")"; F="${F%%$'\n'*}"
-if [ -z "$F" ]; then R3="커밋 없음"; bad "③ 이 이슈의 커밋이 없습니다 — PR 하지 않고 보고"
-elif git merge-base --is-ancestor "$F^" "$BASE"; then R3="OK"; ok "③ 시작점 OK"
-else R3="기준 밖"; bad "③ 시작점이 기준 밖 (dev · qa 에서 분기했는지 확인)"; fi
-
-# ④ 바뀐 파일 — 판단은 사람이 (목록을 보고에 붙임)
-FILES="$(git diff --name-only "$BASE...origin/$B")"
+# ④ 바뀐 파일 — 판단은 사람이 (목록을 보고에 붙임) · 이어 쌓기면 이 이슈의 커밋이 바꾼 파일 + 선행을 받은 머지 커밋이 자동 머지와 다르게 만든 파일(앞 이슈의 변경은 뺌)
+MERGEF=""; NM=0
+if [ "${#EX[@]}" = 0 ]; then
+  FILES="$(git diff --name-only "$BASE...origin/$B")"
+else
+  FILES="$(stack_commit_files "origin/$B" "$BASE" "${TIPS[@]}")"
+  MERGEF="$(stack_merge_files "origin/$B" "$BASE" "${TIPS[@]}")"
+  [ -z "$MERGEF" ] || FILES="$(printf '%s\n%s\n' "$FILES" "$MERGEF" | sed '/^$/d' | sort -u)"
+  [ -z "$MERGEF" ] || NM="$(printf '%s\n' "$MERGEF" | wc -l | tr -d ' ')"
+fi
 NF=0; [ -z "$FILES" ] || NF="$(printf '%s\n' "$FILES" | wc -l | tr -d ' ')"
-echo "  ④ 바뀐 파일 ${NF}개 — 이슈 내용과 맞는지 확인:"
-git diff --stat "$BASE...origin/$B" | sed 's/^/      /'
+if [ "${#EX[@]}" = 0 ]; then
+  echo "  ④ 바뀐 파일 ${NF}개 — 이슈 내용과 맞는지 확인:"
+  git diff --stat "$BASE...origin/$B" | sed 's/^/      /'
+else
+  echo "  ④ 이 이슈가 바꾼 파일 ${NF}개 (앞 이슈 변경은 뺌) — 이슈 내용과 맞는지 확인:"
+  printf '%s\n' "$FILES" | sed 's/^/      /'
+  if [ "$NM" != 0 ]; then
+    printf '  🟡 확인 ④ 선행을 받은 머지 커밋이 자동 머지와 다르게 만든 파일 %s건 — 충돌 해결이면 직접 확인:\n' "$NM"
+    printf '      %s\n' $MERGEF
+  fi
+fi
 
 SUMMARY="이슈 브랜치 ① ${C1}건 · ② ${C2}건 · ③ ${R3} · 변경 파일 ${NF}개"
+[ "${STACKLINE#이어 쌓기 허용}" = "$STACKLINE" ] || SUMMARY="$SUMMARY · $STACKLINE"
+[ "$NM" = 0 ] || SUMMARY="$SUMMARY · 선행 머지 ${NM}(🟡 확인: $(printf '%s, ' $MERGEF | sed 's/, $//'))"
 
 # ⑤ 임시 브랜치 (4.2)
 if [ -n "$T" ]; then
@@ -149,9 +191,8 @@ fi
 #    AI 도구 기본 서명 줄(공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 줄)이 없어야 한다 (지침 1장 13).
 #    기준(prod · 분기 태그)에 이미 있는 커밋은 보지 않는다 — 이 PR 이 새로 들여오는 커밋만.
 # 규칙은 gh-lib.sh 한 곳(GH_SIGRE) — 작업 폴더의 commit-msg 훅과 같다(#343)
-. "$(dirname "$0")/gh-lib.sh" || die "GitHub 준비 실패"
 SIGRE="$GH_SIGRE"
-SIGC="$(git rev-list "$BASE..origin/$B")"
+SIGC="$(git rev-list "origin/$B" "^$BASE" "${EX[@]}")"
 [ -z "$T" ] || SIGC="$SIGC $(git rev-list "origin/$T" "^origin/$B" "^origin/$TGT")"
 O6=""
 for c in $SIGC; do

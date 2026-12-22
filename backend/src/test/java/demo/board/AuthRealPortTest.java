@@ -124,6 +124,17 @@ class AuthRealPortTest {
     }
 
     @Test
+    void 틀이_정한_상태_코드는_500_으로_바뀌지_않는다_406_과_권한_거부_403() throws Exception {
+        가입_로그인("keep0001", "상태유지", "passw0rd1");
+        HttpRequest accept = HttpRequest.newBuilder(URI.create(url("/api/posts")))
+                .header("Accept", "application/xml").GET().build();
+        assertThat(client.send(accept, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(406);
+        Res denied = json("GET", "/api/boom/denied", null);
+        assertThat(denied.status()).isEqualTo(403);
+        assertThat(denied.body()).doesNotContain("SECRET-DENIED-DETAIL");
+    }
+
+    @Test
     void 로그아웃_뒤_새로_고침_없이_바로_다시_로그인된다() throws Exception {
         가입_로그인("again001", "재로그인", "passw0rd1");
         assertThat(json("POST", "/api/auth/logout", null).status()).isEqualTo(204);

@@ -1,5 +1,6 @@
 package demo.boomtest;
 
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -15,5 +16,11 @@ public class BoomController {
     @GetMapping
     public String boom() {
         throw new IllegalStateException("SECRET-INTERNAL-DETAIL jdbc:h2:file:/srv/data");
+    }
+
+    /** 권한 거부를 컨트롤러 안에서 던지는 경우 — 500 이 되면 안 된다. */
+    @GetMapping("/denied")
+    public String denied() {
+        throw new AccessDeniedException("SECRET-DENIED-DETAIL");
     }
 }

@@ -8,6 +8,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -83,11 +86,28 @@ public class ApiExceptionHandler {
         return Map.of("message", "없는 주소입니다");
     }
 
+    /** 권한이 없을 때 — 500 이 아니라 403 (앞으로 권한 검사가 컨트롤러 안에서 던져도 같다). */
+    @ExceptionHandler(AccessDeniedException.class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public Map<String, String> denied(AccessDeniedException e) {
+        return Map.of("message", "권한이 없습니다");
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    public Map<String, String> unauthenticated(AuthenticationException e) {
+        return Map.of("message", "로그인이 필요합니다");
+    }
+
     /**
      * 예상하지 못한 오류 (SEC-015). 응답에는 고정 문구와 추적 번호만 싣고, 원인은 추적 번호와 함께 로그에만 남긴다.
+     * 다만 틀이 정한 상태 코드를 가진 예외(406 · 필수 값 없음 등)는 그 코드를 그대로 쓴다 — 500 으로 바꾸지 않는다.
      */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, String>> unexpected(Exception e) {
+        if (e instanceof ErrorResponse er && er.getStatusCode().is4xxClientError()) {
+            return ResponseEntity.status(er.getStatusCode()).body(Map.of("message", "요청을 처리할 수 없습니다"));
+        }
         String id = UUID.randomUUID().toString();
         LOG.error("처리하지 못한 오류 correlationId={}", id, e);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
