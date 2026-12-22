@@ -22,4 +22,4 @@ field :: 종료일 :: DATE
 view :: 요건별 :: table :: is:open
 view :: 칸반 :: board
 view :: 대시보드 · 배포별 :: table :: is:open has:milestone
-view :: 로드맵 :: roadmap :: is:open
+view :: 로드맵 :: roadmap :: is:open -label:에픽
