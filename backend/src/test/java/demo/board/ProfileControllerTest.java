@@ -78,7 +78,7 @@ class ProfileControllerTest {
         MockHttpSession s = 가입_로그인("writer01", "옛이름");
         mvc.perform(get("/api/auth/me").session(s)).andExpect(jsonPath("$.bio").value(""));
         mvc.perform(post("/api/posts").with(token()).session(s).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"title\":\"글\",\"content\":\"내용\"}")).andExpect(status().isCreated());
+                .content("{\"boardId\":1,\"title\":\"글\",\"content\":\"내용\"}")).andExpect(status().isCreated());
 
         고치기(s, body("새이름", "  점심 고르는 걸 좋아해요  ")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.nickname").value("새이름"))
