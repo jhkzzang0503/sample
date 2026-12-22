@@ -1,0 +1,172 @@
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { CheckCircle2, CircleAlert, Loader2 } from 'lucide-react';
+import { ApiError, currentAuthGen, updateProfile } from '@/api';
+import { useAuth } from '@/lib/auth';
+import { BIO_MAX, countChars } from '@/lib/text';
+import { cn } from '@/lib/utils';
+import { Avatar } from '@/components/Avatar';
+import { Field } from '@/components/Field';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+
+// 서버(ProfileRequest · ProfileRules)와 같은 규칙 — 서버가 다시 검증하니 여기는 빨리 알려 주기 위한 것.
+// 넘치는 글은 말없이 자르지 않고 문구로 알린다.
+const checkNick = (n: string) =>
+  !n ? '닉네임을 적어 주세요' : /^[가-힣A-Za-z0-9_]{2,12}$/.test(n) ? '' : '닉네임은 한글 · 영문 · 숫자 · _ 로 2~12자여야 합니다';
+const checkBio = (b: string) =>
+  /[\p{Cc}\u2028\u2029]/u.test(b) ? '소개에는 줄바꿈이나 제어 문자를 쓸 수 없습니다' : countChars(b.trim()) > BIO_MAX ? `소개는 ${BIO_MAX}자 이하로 적어 주세요` : '';
+
+/** 내 정보 (#1112) — 보기 상태와 고치기 상태. 프로필 사진 전에는 기본 아이콘(닉네임 첫 글자)이 보인다. */
+export default function ProfilePage() {
+  const { member, setProfile } = useAuth();
+  const [editing, setEditing] = useState(false);
+  const [nick, setNick] = useState('');
+  const [bio, setBio] = useState('');
+  const [tried, setTried] = useState(false);
+  const [nickServer, setNickServer] = useState('');
+  const [general, setGeneral] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const mounted = useRef(true);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(timer.current);
+    };
+  }, []);
+
+  if (!member) return null; // RequireAuth 안이라 오지 않는다
+
+  const start = () => {
+    setNick(member.nickname);
+    setBio(member.bio);
+    setTried(false);
+    setNickServer('');
+    setGeneral('');
+    setSaved(false);
+    setEditing(true);
+  };
+
+  const nickMsg = nickServer || (tried || nick ? checkNick(nick.trim()) : '');
+  const bioMsg = checkBio(bio);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setTried(true);
+    setNickServer('');
+    setGeneral('');
+    if (checkNick(nick.trim()) || bioMsg) return;
+    setBusy(true);
+    const gen = currentAuthGen();
+    try {
+      const m = await updateProfile({ nickname: nick.trim(), bio: bio.trim() });
+      setProfile(m, gen);
+      if (!mounted.current) return;
+      setEditing(false);
+      setSaved(true);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setSaved(false), 4000);
+    } catch (err) {
+      // 저장하지 못해도 적던 내용은 그대로 둔다. 세션이 끝난 401 은 api 가 로그인 화면으로 보낸다.
+      if (!mounted.current) return;
+      const message = (err as Error).message;
+      if (err instanceof ApiError && message.includes('닉네임')) setNickServer(message);
+      else setGeneral(message);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      {saved && (
+        <div role="status" className="pointer-events-none fixed inset-x-0 bottom-9 z-50 flex justify-center px-4">
+          <span className="flex items-center gap-2 rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">
+            <CheckCircle2 size={18} aria-hidden="true" className="shrink-0" />
+            저장했어요. 내 글에도 바로 보여요
+          </span>
+        </div>
+      )}
+      <Card className="p-5 xs:p-8">
+        {!editing ? (
+          <div className="flex flex-wrap items-center gap-5">
+            <Avatar name={member.nickname} className="size-[92px] text-4xl shadow-[0_0_0_4px_#fff,0_0_0_6px_#ffd9c2]" />
+            <div className="min-w-0 flex-1 basis-60">
+              <h1 className="break-words text-[28px] font-black tracking-tight [overflow-wrap:anywhere]">{member.nickname}</h1>
+              <p className={cn('mt-1.5 text-base [overflow-wrap:anywhere]', member.bio ? 'text-ink-sub' : 'text-ink-mute')}>
+                {member.bio || '아직 소개가 없어요'}
+              </p>
+              <p className="mt-1 text-[13px] text-ink-mute">@{member.loginId}</p>
+            </div>
+            <Button variant="outline" className="h-[46px] rounded-[14px] px-[18px]" onClick={start}>
+              내 정보 고치기
+            </Button>
+          </div>
+        ) : (
+          <form onSubmit={submit} noValidate className="flex flex-wrap gap-7">
+            <div className="flex flex-col items-center gap-3">
+              <Avatar name={nick.trim() || member.nickname} className="size-[104px] text-[40px]" />
+            </div>
+            <div className="flex min-w-0 flex-1 basis-72 flex-col gap-3.5">
+              <Field
+                id="me-nick"
+                label="닉네임"
+                autoComplete="nickname"
+                value={nick}
+                error={nickMsg}
+                hint="2~12자 · 한글 · 영문 · 숫자 · _"
+                onChange={(e) => {
+                  setNick(e.target.value);
+                  setNickServer('');
+                }}
+              />
+              <div className="flex flex-col gap-1.5">
+                <div className="flex justify-between text-sm">
+                  <label htmlFor="me-bio" className="font-bold">
+                    소개 한 줄
+                  </label>
+                  <span className={cn(countChars(bio.trim()) > BIO_MAX ? 'font-bold text-danger' : 'text-ink-mute')}>
+                    {countChars(bio.trim())} / {BIO_MAX}
+                  </span>
+                </div>
+                <input
+                  id="me-bio"
+                  value={bio}
+                  aria-invalid={bioMsg ? true : undefined}
+                  aria-describedby="me-bio-msg"
+                  placeholder="나를 한 줄로 소개해 보세요"
+                  onChange={(e) => setBio(e.target.value)}
+                  className={cn(
+                    'h-[52px] w-full rounded-2xl border-[1.5px] border-line bg-white px-4 text-base placeholder:text-ink-mute focus-visible:border-accent',
+                    bioMsg && 'border-[#f04452]',
+                  )}
+                />
+                <span id="me-bio-msg" aria-live="polite" className="min-h-[18px] text-[13px] text-[#b4232f]">
+                  {bioMsg}
+                </span>
+              </div>
+              {general && (
+                <div role="alert" className="flex items-center gap-2 rounded-[14px] bg-[#ffeef0] px-3.5 py-3 text-sm font-semibold text-[#b4232f]">
+                  <CircleAlert size={18} aria-hidden="true" className="shrink-0" />
+                  <span className="min-w-0 break-words">{general}</span>
+                </div>
+              )}
+              <div className="flex justify-end gap-2.5">
+                <Button type="button" variant="outline" className="h-12 rounded-[14px] px-5" disabled={busy} onClick={() => setEditing(false)}>
+                  취소
+                </Button>
+                <Button type="submit" className="h-12 rounded-[14px] px-6 font-extrabold" disabled={busy}>
+                  {busy && <Loader2 size={18} className="animate-spin" aria-hidden="true" />}
+                  저장
+                </Button>
+              </div>
+            </div>
+          </form>
+        )}
+      </Card>
+    </div>
+  );
+}

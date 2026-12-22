@@ -26,7 +26,7 @@ export const PAGE_SIZE = 10;
 export type NewPost = Pick<Post, 'title' | 'content' | 'boardId'>;
 
 /** 로그인한 회원 (#1071). */
-export type Member = { loginId: string; nickname: string };
+export type Member = { loginId: string; nickname: string; bio: string };
 
 const OFFLINE = '서버에 연결할 수 없습니다';
 
@@ -95,3 +95,7 @@ export const login = (loginId: string, password: string) =>
   call<Member>('/api/auth/login', { method: 'POST', body: JSON.stringify({ loginId, password }) });
 export const logout = () => call<void>('/api/auth/logout', { method: 'POST' });
 export const me = () => call<Member>('/api/auth/me');
+
+/** 내 정보 고치기 (#1112) — 고칠 대상은 로그인한 본인이라 아이디 · 번호는 보내지 않는다. */
+export type ProfileForm = { nickname: string; bio: string };
+export const updateProfile = (f: ProfileForm) => call<Member>('/api/auth/me', { method: 'PUT', body: JSON.stringify(f) });

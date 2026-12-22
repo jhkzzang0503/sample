@@ -23,6 +23,8 @@ type Auth = {
   login: (loginId: string, password: string) => Promise<void>;
   /** 성공했거나 이미 끝난 세션(401)일 때만 상태를 비운다. 그 밖의 실패는 던지고 로그인 상태를 둔다. */
   logout: () => Promise<void>;
+  /** 내 정보를 고친 뒤 머리의 닉네임 등을 새 값으로 (#1112). 그 사이 로그아웃 · 다른 로그인이 있었으면 건드리지 않는다. */
+  setProfile: (m: Member, gen: number) => void;
 };
 
 const AuthContext = createContext<Auth | null>(null);
@@ -104,9 +106,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMember(null);
   }, [setMember]);
 
+  const setProfile = useCallback(
+    (m: Member, gen: number) => {
+      if (gen === currentAuthGen() && memberRef.current) setMember(m);
+    },
+    [setMember],
+  );
+
   const value = useMemo(
-    () => ({ member, ready, loadError, sessionEnded, retry, login, logout }),
-    [member, ready, loadError, sessionEnded, retry, login, logout],
+    () => ({ member, ready, loadError, sessionEnded, retry, login, logout, setProfile }),
+    [member, ready, loadError, sessionEnded, retry, login, logout, setProfile],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

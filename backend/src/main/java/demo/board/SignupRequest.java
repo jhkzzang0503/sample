@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
  */
 public record SignupRequest(
         @NotBlank(message = "아이디를 입력하세요") @Pattern(regexp = "^[a-z0-9_]{4,20}$", message = "아이디는 영문 소문자 · 숫자 · _ 로 4~20자여야 합니다") String loginId,
-        @NotBlank(message = "닉네임을 입력하세요") @Pattern(regexp = "^[가-힣A-Za-z0-9_]{2,12}$", message = "닉네임은 한글 · 영문 · 숫자 · _ 로 2~12자여야 합니다") String nickname,
+        @NotBlank(message = "닉네임을 입력하세요") @Pattern(regexp = ProfileRules.NICKNAME_REGEX, message = ProfileRules.NICKNAME_MESSAGE) String nickname,
         @NotBlank(message = "비밀번호를 입력하세요") @Pattern(regexp = "^(?=.*[A-Za-z])(?=.*[0-9])(?!.*\\p{Cntrl}).{8,64}$", message = "비밀번호는 영문과 숫자를 모두 포함하고 제어 문자 없이 8~64자여야 합니다") String password) {
 
     public static final int PASSWORD_MAX_BYTES = 72;
