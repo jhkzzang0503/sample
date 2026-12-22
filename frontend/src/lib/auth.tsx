@@ -83,6 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       bumpAuthGen();
       dropDraftExcept(m.loginId);
       setSessionEnded(false);
+      setReady(true); // 첫 /me 가 아직 오지 않았어도 로그인했으니 「불러오는 중」을 끝낸다
       setLoadError('');
       setMember(m);
     },
@@ -90,11 +91,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    const gen = currentAuthGen();
     try {
       await apiLogout();
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401)) throw e; // 이미 끝난 세션이면 로그아웃된 것과 같다
     }
+    // 응답을 기다리는 사이 새로 로그인했으면(번호가 바뀌었으면) 새 로그인 상태를 건드리지 않는다
+    if (gen !== currentAuthGen()) return;
     bumpAuthGen();
     setSessionEnded(false);
     setMember(null);

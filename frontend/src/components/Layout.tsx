@@ -49,13 +49,18 @@ export function Layout() {
   const { pathname } = useLocation();
   const { member, logout } = useAuth();
   const [outError, setOutError] = useState('');
+  const [outBusy, setOutBusy] = useState(false);
   // 로그아웃이 되면 로그인 상태가 비어 RequireAuth 가 로그인 화면으로 보낸다. 안 되면 로그인 상태를 두고 알린다.
   const out = async () => {
+    if (outBusy) return;
     setOutError('');
+    setOutBusy(true);
     try {
       await logout();
     } catch {
       setOutError('로그아웃하지 못했습니다. 다시 시도해 주세요');
+    } finally {
+      setOutBusy(false);
     }
   };
   return (
@@ -81,7 +86,7 @@ export function Layout() {
                 <span className="hidden max-w-[140px] truncate xs:inline">{member.nickname}</span>
               </span>
             )}
-            <Button variant="outline" size="sm" onClick={out}>
+            <Button variant="outline" size="sm" onClick={out} disabled={outBusy}>
               <LogOut size={15} aria-hidden="true" />
               로그아웃
             </Button>
