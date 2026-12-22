@@ -1,28 +1,34 @@
-:root { font-family: system-ui, 'Malgun Gothic', sans-serif; color: #1c2433; background: #f5f6f8; }
-main { max-width: 720px; margin: 40px auto; padding: 0 16px; }
-h1 { font-size: 1.6rem; margin: 0 0 16px; }
-.card { background: #fff; border: 1px solid #e1e4ea; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
-form.card { display: grid; gap: 8px; }
-input, textarea { font: inherit; padding: 8px 10px; border: 1px solid #cdd2db; border-radius: 6px; }
-.row { display: flex; gap: 8px; }
-.row input { flex: 1; }
-.row .field { flex: 1; }
-button { font: inherit; padding: 8px 14px; border: 0; border-radius: 6px; background: #2556c4; color: #fff; cursor: pointer; }
-button.ghost { background: transparent; color: #c53030; padding: 4px 0; }
-button.title { background: none; color: inherit; padding: 0; font-weight: 700; text-align: left; overflow-wrap: anywhere; }
-.list { list-style: none; padding: 0; margin: 0; }
-.list li:hover { background: #eef3fc; }
-.meta { display: block; color: #6b7686; font-size: .85rem; margin-top: 4px; overflow-wrap: anywhere; }
-.body p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.error { color: #c53030; margin: 0; }
-.empty { color: #6b7686; text-align: center; }
-.pager { display: flex; justify-content: center; align-items: center; gap: 4px; margin-top: 8px; }
-button.page { background: #fff; color: #1c2433; border: 1px solid #cdd2db; padding: 4px 10px; }
-button.page.current { background: #2556c4; color: #fff; border-color: #2556c4; }
-button.page:disabled { color: #aab1bd; cursor: default; }
-.gap { color: #6b7686; padding: 0 4px; }
+@import 'tailwindcss';
 
-.field { display: flex; flex-direction: column; gap: 4px; }
-.counter { align-self: flex-end; font-size: 12px; color: #6b7280; }
+/* 기준값 — 확정한 화면 시안(2026-12-22). 모든 화면이 이 값을 쓴다 (#1070).
+   너비 경계: 1180 · 1000 · 940 · 900 · 560px — 아래 --breakpoint-* 와 쓰는 곳(lg: · md: …)이 같다. */
+@theme {
+  --font-sans: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  --color-page: #f3f4f8;
+  --color-ink: #191f28;
+  --color-ink-sub: #4e5968;
+  --color-ink-mute: #6b7686;
+  --color-line: #e5e8ef;
+  --color-accent: #5b5bf7;
+  --color-accent-strong: #4646d8;
+  --color-accent-soft: #eeeeff;
+  --color-danger: #c53030;
+  --radius-card: 20px;
+  --breakpoint-xs: 560px;
+  --breakpoint-md: 900px;
+  --breakpoint-fold: 940px;
+  --breakpoint-fold2: 1000px;
+  --breakpoint-lg: 1180px;
+}
 
-@media (max-width: 600px) { .row { flex-direction: column; } }
+@layer base {
+  html { word-break: keep-all; overflow-wrap: break-word; }
+  body { margin: 0; background: var(--color-page); color: var(--color-ink); font-family: var(--font-sans); overflow-x: hidden; }
+  button { font: inherit; cursor: pointer; }
+  button:disabled { cursor: default; }
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
