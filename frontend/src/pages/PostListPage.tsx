@@ -1,0 +1,136 @@
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { ChevronRight, PenLine } from 'lucide-react';
+import { listPosts, Post } from '@/api';
+import { formatDate } from '@/formatDate';
+import { parseCount } from '@/lib/author';
+import { pageItems } from '@/lib/text';
+import { cn } from '@/lib/utils';
+import { Avatar } from '@/components/Avatar';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Hero } from '@/components/Hero';
+
+type Data = { page: number; posts: Post[]; totalPages: number; totalElements: number };
+// 쪽 번호가 너무 크면 서버 · 계산이 못 다루니 여기서 자른다 — 넘으면 마지막 쪽으로 돌아가게 된다.
+const PAGE_CAP = 1_000_000;
+
+/** 목록 — 쪽 번호는 주소(?page=2, 1부터)에 둬서 뒤로 가기 · 새로 고침에도 그 쪽이 유지된다. */
+export default function PostListPage() {
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const page = Math.max(0, (parseCount(params.get('page'), PAGE_CAP) ?? 1) - 1);
+  const [data, setData] = useState<Data | null>(null);
+  const [error, setError] = useState('');
+  const [tick, setTick] = useState(0); // 「다시 시도」
+
+  const go = (p: number, replace = false) => navigate(p === 0 ? '/' : `/?page=${p + 1}`, { replace });
+
+  useEffect(() => {
+    let alive = true;
+    setError('');
+    listPosts(page)
+      .then((r) => {
+        if (!alive) return;
+        // 마지막 쪽을 넘으면(글을 지워 쪽이 줄었을 때) 마지막 쪽으로 돌아간다
+        if (r.content.length === 0 && r.totalPages > 0 && page >= r.totalPages) return go(r.totalPages - 1, true);
+        setData({ page, posts: r.content, totalPages: r.totalPages, totalElements: r.totalElements });
+      })
+      .catch((e) => {
+        if (!alive) return;
+        // 불러오지 못하면 다른 쪽 글을 이 쪽인 것처럼 보이지 않는다
+        setData(null);
+        setError(e.message);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, tick]);
+
+  // 쪽을 넘기는 동안은 앞 쪽의 목록을 흐리게 두어 빈 화면이 번쩍이지 않게 한다 (오류가 나면 data 가 비워져 보이지 않는다)
+  const shown = data;
+  const loading = data !== null && data.page !== page;
+  const from = location.pathname + location.search;
+
+  return (
+    <>
+      <Hero title="오늘은 어떤 이야기가 있을까요?" sub="이야기를 나누고 글을 남겨 보세요." />
+
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-ink-mute">{shown ? `전체 ${shown.totalElements}건` : ''}</p>
+        <Button asChild>
+          <Link to="/write">
+            <PenLine size={16} />
+            글쓰기
+          </Link>
+        </Button>
+      </div>
+
+      {error && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+          <span className="min-w-0 flex-1 break-words">{error}</span>
+          <Button variant="outline" size="sm" onClick={() => setTick((t) => t + 1)}>
+            다시 시도
+          </Button>
+        </div>
+      )}
+      {shown && shown.posts.length === 0 && !loading && <p className="py-10 text-center text-ink-mute">아직 글이 없습니다</p>}
+
+      {shown && shown.posts.length > 0 && (
+        <Card aria-busy={loading} className={cn('overflow-hidden transition-opacity', loading && 'opacity-60')}>
+          <ul>
+            {shown.posts.map((p) => (
+              <li key={p.id} className="border-b border-line last:border-b-0">
+                <Link
+                  to={`/posts/${p.id}`}
+                  state={{ from }}
+                  className="flex items-center gap-3 px-4 py-4 hover:bg-accent-soft/60 xs:px-5"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words font-bold">{p.title}</span>
+                    <span className="mt-1.5 flex min-w-0 items-center gap-2 text-sm text-ink-mute" title={formatDate(p.createdAt).full}>
+                      <Avatar name={p.author} />
+                      <span className="min-w-0 break-words">
+                        {p.author} · {formatDate(p.createdAt).short}
+                      </span>
+                    </span>
+                  </span>
+                  <ChevronRight size={18} className="shrink-0 text-ink-mute" aria-hidden="true" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {shown && shown.totalPages > 0 && (
+        <nav aria-label="쪽" className="mt-5 flex flex-wrap items-center justify-center gap-1">
+          <Button variant="outline" size="sm" disabled={page === 0} onClick={() => go(page - 1)}>
+            이전
+          </Button>
+          {pageItems(page, shown.totalPages).map((it, i) =>
+            it === '…' ? (
+              <span key={`gap${i}`} className="px-1 text-ink-mute">…</span>
+            ) : (
+              <Button
+                key={it}
+                size="sm"
+                variant={it === page ? 'default' : 'outline'}
+                className={cn(it === page && 'pointer-events-none')}
+                aria-current={it === page ? 'page' : undefined}
+                onClick={() => go(it)}
+              >
+                {it + 1}
+              </Button>
+            ),
+          )}
+          <Button variant="outline" size="sm" disabled={page >= shown.totalPages - 1} onClick={() => go(page + 1)}>
+            다음
+          </Button>
+        </nav>
+      )}
+    </>
+  );
+}

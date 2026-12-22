@@ -1,0 +1,125 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  ApiError,
+  bumpAuthGen,
+  currentAuthGen,
+  login as apiLogin,
+  logout as apiLogout,
+  me,
+  setUnauthorizedHandler,
+  type Member,
+} from '@/api';
+import { dropDraftExcept } from '@/lib/draft';
+
+type Auth = {
+  /** 로그인한 회원 — 없으면 null. ready 가 false 인 동안은 아직 모른다. */
+  member: Member | null;
+  ready: boolean;
+  /** 서버에 닿지 못해 로그인 여부를 알 수 없을 때의 안내(없으면 빈 문자열). 401 이 아닌 실패는 「로그인 안 함」이 아니다. */
+  loadError: string;
+  /** 로그인해 있다가 세션이 끝나 로그인 화면으로 온 경우 true — 안내 한 줄을 보인다. */
+  sessionEnded: boolean;
+  retry: () => void;
+  login: (loginId: string, password: string) => Promise<void>;
+  /** 성공했거나 이미 끝난 세션(401)일 때만 상태를 비운다. 그 밖의 실패는 던지고 로그인 상태를 둔다. */
+  logout: () => Promise<void>;
+};
+
+const AuthContext = createContext<Auth | null>(null);
+
+/** 로그인 상태 — 처음 열 때 서버에 물어 보고, 세션이 끝나 401 이 오면 비운다 (#1071). */
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [member, setMemberState] = useState<Member | null>(null);
+  const memberRef = useRef<Member | null>(null);
+  const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [sessionEnded, setSessionEnded] = useState(false);
+  const [tick, setTick] = useState(0);
+
+  const setMember = useCallback((m: Member | null) => {
+    memberRef.current = m;
+    setMemberState(m);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    // 요청을 보낸 뒤 로그인 · 로그아웃이 있었으면(번호가 바뀌었으면) 그 응답은 상태에 쓰지 않는다
+    setUnauthorizedHandler((gen) => {
+      if (!alive || gen !== currentAuthGen()) return;
+      if (memberRef.current) setSessionEnded(true);
+      setMember(null);
+    });
+    return () => {
+      alive = false;
+      setUnauthorizedHandler(() => {});
+    };
+  }, [setMember]);
+
+  useEffect(() => {
+    let alive = true;
+    const gen = currentAuthGen();
+    me()
+      .then((m) => alive && gen === currentAuthGen() && setMember(m))
+      .catch((e) => {
+        if (!alive || gen !== currentAuthGen()) return;
+        if (e instanceof ApiError && e.status === 401) setMember(null);
+        else setLoadError(e instanceof Error ? e.message : '서버에 연결할 수 없습니다');
+      })
+      .finally(() => alive && setReady(true));
+    return () => {
+      alive = false;
+    };
+  }, [tick, setMember]);
+
+  const retry = useCallback(() => {
+    setLoadError('');
+    setReady(false);
+    setTick((t) => t + 1);
+  }, []);
+
+  const login = useCallback(
+    async (loginId: string, password: string) => {
+      const m = await apiLogin(loginId, password);
+      bumpAuthGen();
+      dropDraftExcept(m.loginId);
+      setSessionEnded(false);
+      setReady(true); // 첫 /me 가 아직 오지 않았어도 로그인했으니 「불러오는 중」을 끝낸다
+      setLoadError('');
+      setMember(m);
+    },
+    [setMember],
+  );
+
+  const logout = useCallback(async () => {
+    const gen = currentAuthGen();
+    try {
+      await apiLogout();
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) throw e; // 이미 끝난 세션이면 로그아웃된 것과 같다
+    }
+    // 응답을 기다리는 사이 새로 로그인했으면(번호가 바뀌었으면) 새 로그인 상태를 건드리지 않는다
+    if (gen !== currentAuthGen()) return;
+    bumpAuthGen();
+    setSessionEnded(false);
+    setMember(null);
+  }, [setMember]);
+
+  const value = useMemo(
+    () => ({ member, ready, loadError, sessionEnded, retry, login, logout }),
+    [member, ready, loadError, sessionEnded, retry, login, logout],
+  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): Auth {
+  const v = useContext(AuthContext);
+  if (!v) throw new Error('AuthProvider 안에서만 쓸 수 있습니다');
+  return v;
+}
+
+/** 로그인한 뒤 돌아갈 주소 — 앱 안의 경로만 받는다(//다른사이트 · 역슬래시 · 로그인 화면 자신은 거른다). */
+export function safeNext(from: unknown): string {
+  if (typeof from !== 'string' || !/^\/(?![/\\])[^\s]*$/.test(from)) return '/';
+  if (/^\/(login|signup)(?:[/?#]|$)/.test(from)) return '/';
+  return from;
+}
