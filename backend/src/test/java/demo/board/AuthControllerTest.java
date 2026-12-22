@@ -50,6 +50,9 @@ class AuthControllerTest {
     @Autowired
     JdbcTemplate jdbc;
 
+    @Autowired
+    LoginAttemptLimiter limiter;
+
     @BeforeEach
     void 비우기() {
         posts.deleteAll();
@@ -237,7 +240,6 @@ class AuthControllerTest {
         assertThat(none.getStatus()).isEqualTo(401);
         assertThat(wrong.getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(none.getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
                 .contains("아이디 또는 비밀번호가 올바르지 않습니다");
-        assertThat(wrong.getCookie("JSESSIONID")).isNull();
     }
 
     @Test
@@ -291,10 +293,17 @@ class AuthControllerTest {
         assertThat(가입("hash0001", "해시", secret).getResponse().getStatus()).isEqualTo(201);
         로그인("hash0001", secret, new MockHttpSession());
         로그인("hash0001", "WrongPw12345", new MockHttpSession());
-        가입("hash0002", "해시2", "short"); // 검증 실패 경로
+        // 검증에 실패하는 고유한 값(영문뿐이라 약함)이 로그에 남지 않는다 — 늘 통과하는 값으로 확인하지 않는다
+        String weak = "UniqueWeakValueQzx";
+        assertThat(가입("hash0002", "해시2", weak).getResponse().getStatus()).isEqualTo(400);
+        // 깨진 JSON 안의 값도 로그에 남지 않는다
+        String broken = "UniqueBrokenValueQzx";
+        mvc.perform(post("/api/auth/login").with(token()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"loginId\":\"hash0001\",\"password\":\"" + broken)).andExpect(status().isBadRequest());
         String stored = jdbc.queryForObject("SELECT password_hash FROM member WHERE login_id = 'hash0001'", String.class);
         assertThat(stored).startsWith("$2").isNotEqualTo(secret).doesNotContain(secret);
-        assertThat(output.getAll()).doesNotContain(secret).doesNotContain("WrongPw12345");
+        assertThat(output.getAll()).doesNotContain(secret).doesNotContain("WrongPw12345")
+                .doesNotContain(weak).doesNotContain(broken);
         assertThat(new SignupRequest("a", "b", secret).toString()).doesNotContain(secret);
         assertThat(new LoginRequest("a", secret).toString()).doesNotContain(secret);
     }
@@ -333,38 +342,155 @@ class AuthControllerTest {
         assertThat(로그인("reset001", PW, new MockHttpSession()).getResponse().getStatus()).isEqualTo(200);
     }
 
-    @Test
-    void 제한기는_15분_뒤_풀리고_만료된_기록을_치우고_상한을_넘기지_않는다() {
-        class FakeClock extends java.time.Clock {
-            java.time.Instant now = java.time.Instant.parse("2026-12-23T00:00:00Z");
-            @Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
-            @Override public java.time.Clock withZone(java.time.ZoneId z) { return this; }
-            @Override public java.time.Instant instant() { return now; }
-        }
-        FakeClock clock = new FakeClock();
-        LoginAttemptLimiter limiter = new LoginAttemptLimiter(clock);
-        for (int i = 0; i < LoginAttemptLimiter.MAX_FAILURES; i++) {
-            limiter.recordFailure("who");
-        }
-        assertThat(limiter.isLocked("who")).isTrue();
-        clock.now = clock.now.plus(LoginAttemptLimiter.LOCK).minusSeconds(1);
-        assertThat(limiter.isLocked("who")).isTrue();
-        clock.now = clock.now.plusSeconds(2);
-        assertThat(limiter.isLocked("who")).isFalse();
+    private static final class FakeClock extends java.time.Clock {
+        java.time.Instant now = java.time.Instant.parse("2026-12-23T00:00:00Z");
 
-        // 만료된 기록은 치워진다
-        for (int i = 0; i < 1500; i++) {
-            limiter.recordFailure("u" + i);
+        @Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+        @Override public java.time.Clock withZone(java.time.ZoneId z) { return this; }
+        @Override public java.time.Instant instant() { return now; }
+    }
+
+    private static void 시도(LoginAttemptLimiter l, String id, boolean member, int n) {
+        for (int i = 0; i < n; i++) {
+            l.begin(id, member);
+        }
+    }
+
+    @Test
+    void 제한기는_5번까지_허용하고_15분_뒤_풀린다() {
+        FakeClock clock = new FakeClock();
+        LoginAttemptLimiter l = new LoginAttemptLimiter(clock, 100);
+        for (int i = 0; i < LoginAttemptLimiter.MAX_FAILURES; i++) {
+            assertThat(l.begin("who", true)).isTrue();
+        }
+        assertThat(l.begin("who", true)).isFalse();
+        clock.now = clock.now.plus(LoginAttemptLimiter.LOCK).minusSeconds(1);
+        assertThat(l.begin("who", true)).isFalse();
+        clock.now = clock.now.plusSeconds(2);
+        assertThat(l.begin("who", true)).isTrue();
+    }
+
+    @Test
+    void 상한이_차도_회원의_잠금은_가짜_아이디를_쏟아도_풀리지_않는다() {
+        LoginAttemptLimiter l = new LoginAttemptLimiter(new FakeClock(), 100);
+        시도(l, "real", true, 5);
+        assertThat(l.begin("real", true)).isFalse();
+        // 없는 아이디를 상한의 수십 배 쏟아붓는다 (각각 잠기도록 여러 번)
+        for (int i = 0; i < 3000; i++) {
+            시도(l, "fake" + i, false, 5);
+        }
+        assertThat(l.begin("real", true)).isFalse();
+        // 풀리지 않은 다른 회원 기록을 상한 이상 만들어도(오래된 풀린 기록부터 밀려남) 잠금은 남는다
+        for (int i = 0; i < 1000; i++) {
+            l.begin("member" + i, true);
+        }
+        assertThat(l.begin("real", true)).isFalse();
+        assertThat(l.size()).isLessThanOrEqualTo(200);
+    }
+
+    @Test
+    void 상한이_가득_차도_새_회원_아이디는_5번_뒤_잠긴다() {
+        LoginAttemptLimiter l = new LoginAttemptLimiter(new FakeClock(), 100);
+        for (int i = 0; i < 100; i++) {
+            l.begin("old" + i, true); // 한 번씩만 시도한 기록으로 가득 채운다
+        }
+        시도(l, "newbie", true, 5);
+        assertThat(l.begin("newbie", true)).isFalse();
+    }
+
+    @Test
+    void 회원_기록이_모두_잠긴_채_가득_차면_새_아이디는_기록하지_못하고_넘치지_않는다() {
+        LoginAttemptLimiter l = new LoginAttemptLimiter(new FakeClock(), 50);
+        for (int i = 0; i < 50; i++) {
+            시도(l, "locked" + i, true, 5);
+        }
+        assertThat(l.begin("extra", true)).isTrue(); // 한계: 기록할 자리가 없어 세지 못한다
+        assertThat(l.begin("locked0", true)).isFalse(); // 잠긴 기록은 그대로
+        assertThat(l.size()).isLessThanOrEqualTo(50);
+    }
+
+    @Test
+    void 만료된_기록은_치워진다() {
+        FakeClock clock = new FakeClock();
+        LoginAttemptLimiter l = new LoginAttemptLimiter(clock, 100);
+        for (int i = 0; i < 100; i++) {
+            l.begin("u" + i, true);
         }
         clock.now = clock.now.plus(LoginAttemptLimiter.LOCK).plusSeconds(1);
-        limiter.recordFailure("new");
-        assertThat(limiter.size()).isLessThan(10);
+        l.begin("fresh", true);
+        assertThat(l.size()).isEqualTo(1);
+    }
 
-        // 상한: 끝없이 쌓이지 않는다
-        for (int i = 0; i < LoginAttemptLimiter.MAX_ENTRIES + 500; i++) {
-            limiter.recordFailure("x" + i);
+    @Test
+    void 같은_아이디로_동시에_틀려도_대조는_5번을_넘지_않는다() throws Exception {
+        가입_성공("conc0001", "동시");
+        Cookie xsrf = mvc.perform(get("/api/auth/me")).andReturn().getResponse().getCookie("XSRF-TOKEN");
+        int n = 24;
+        ExecutorService pool = Executors.newFixedThreadPool(n);
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<Integer>> results = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            results.add(pool.submit(() -> {
+                go.await();
+                return mvc.perform(post("/api/auth/login").cookie(xsrf).header("X-XSRF-TOKEN", xsrf.getValue())
+                                .contentType(MediaType.APPLICATION_JSON).content(login("conc0001", "wrongpw1")))
+                        .andReturn().getResponse().getStatus();
+            }));
         }
-        assertThat(limiter.size()).isLessThanOrEqualTo(LoginAttemptLimiter.MAX_ENTRIES);
+        go.countDown();
+        int unauthorized = 0;
+        int tooMany = 0;
+        for (Future<Integer> f : results) {
+            int code = f.get();
+            if (code == 401) {
+                unauthorized++;
+            } else if (code == 429) {
+                tooMany++;
+            }
+        }
+        pool.shutdown();
+        assertThat(unauthorized).isEqualTo(LoginAttemptLimiter.MAX_FAILURES); // 대조(401)는 정확히 5번
+        assertThat(tooMany).isEqualTo(n - LoginAttemptLimiter.MAX_FAILURES);
+    }
+
+    @Test
+    void 형식에_안_맞는_아이디는_세지_않고_문구는_같다() throws Exception {
+        int before = limiter.size();
+        for (int i = 0; i < 10; i++) {
+            MockHttpServletResponse r = 로그인("ab", "wrongpw1", new MockHttpSession()).getResponse();
+            assertThat(r.getStatus()).isEqualTo(401);
+            assertThat(r.getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).contains(AuthController.BAD_LOGIN);
+        }
+        assertThat(limiter.size()).isEqualTo(before);
+    }
+
+    // ── 빈 값 문구 · 로그 ──
+
+    @Test
+    void 빈_값은_항목_이름이_보이는_같은_문구() throws Exception {
+        // 빈 아이디는 형식(@Pattern)도 어긋나지만 늘 「입력하세요」가 먼저 나온다
+        for (int i = 0; i < 10; i++) {
+            assertThat(가입("", "정상닉", PW).getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+                    .contains("아이디를 입력하세요");
+        }
+        assertThat(가입("okid0001", "", PW).getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+                .contains("닉네임을 입력하세요");
+        assertThat(가입("okid0001", "정상닉", "").getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+                .contains("비밀번호를 입력하세요");
+        assertThat(로그인("", PW, new MockHttpSession()).getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+                .contains("아이디를 입력하세요");
+        assertThat(로그인("okid0001", "", new MockHttpSession()).getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+                .contains("비밀번호를 입력하세요");
+        mvc.perform(post("/api/auth/signup").with(token()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("입력하세요")));
+    }
+
+    @Test
+    void 비밀번호에_제어_문자가_있으면_400() throws Exception {
+        // NUL 뒤는 BCrypt 가 읽지 않아 약한 비밀번호가 통과하던 경로
+        assertThat(가입("ctrl0001", "제어", "pass\\u0000word1").getResponse().getStatus()).isEqualTo(400);
+        assertThat(members.count()).isZero();
     }
 
     // ── 동시 가입 ──

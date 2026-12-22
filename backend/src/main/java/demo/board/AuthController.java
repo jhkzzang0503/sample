@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -28,6 +29,8 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
+
+    private static final Pattern LOGIN_ID_FORMAT = Pattern.compile("^[a-z0-9_]{4,20}$");
 
     static final String BAD_LOGIN = "아이디 또는 비밀번호가 올바르지 않습니다";
 
@@ -69,14 +72,16 @@ public class AuthController {
     public Map<String, String> login(@Valid @RequestBody LoginRequest req, HttpServletRequest request,
                                      HttpServletResponse response) {
         String loginId = req.loginId();
-        if (limiter.isLocked(loginId)) {
+        Member m = members.findByLoginId(loginId).orElse(null);
+        // 형식에 맞지 않는 아이디는 회원일 수 없으니 세지 않는다(문구 · 처리 시간은 같다)
+        boolean tracked = LOGIN_ID_FORMAT.matcher(loginId).matches();
+        // 비밀번호를 대조하기 전에 횟수를 한 동작으로 올린다 — 동시에 여러 번 보내도 대조는 5번을 넘지 않는다
+        if (tracked && !limiter.begin(loginId, m != null)) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                     "로그인 시도가 너무 많습니다. 15분 뒤에 다시 시도하세요");
         }
-        Member m = members.findByLoginId(loginId).orElse(null);
         boolean ok = encoder.matches(req.password(), m != null ? m.getPasswordHash() : dummyHash) && m != null;
         if (!ok) {
-            limiter.recordFailure(loginId);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, BAD_LOGIN);
         }
         limiter.reset(loginId);
@@ -107,7 +112,8 @@ public class AuthController {
             session.invalidate();
         }
         SecurityContextHolder.clearContext();
-        csrfRepo.saveToken(null, request, response); // CSRF 쿠키도 지운다
+        // CSRF 토큰은 지우지 않고 새로 발급한다 — 새로 고침 없이 바로 다시 로그인할 수 있게
+        csrfRepo.saveToken(csrfRepo.generateToken(request), request, response);
     }
 
     @GetMapping("/me")

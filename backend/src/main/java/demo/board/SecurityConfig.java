@@ -1,5 +1,6 @@
 package demo.board;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,6 +42,8 @@ public class SecurityConfig {
                 .logout(AbstractHttpConfigurer::disable)
                 .requestCache(rc -> rc.disable())
                 .authorizeHttpRequests(a -> a
+                        // 오류 전달(ERROR dispatch)은 이미 인증을 거친 요청의 오류를 그대로 보여 주기 위한 것 — /error 직접 요청은 여전히 로그인이 필요하다
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e

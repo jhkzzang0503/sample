@@ -5,6 +5,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,6 +29,9 @@ class PostControllerTest {
 
     @Autowired
     MemberRepository members;
+
+    @Autowired
+    jakarta.persistence.EntityManagerFactory emf;
 
     @BeforeEach
     void 비우기() {
@@ -226,5 +231,22 @@ class PostControllerTest {
                 .andExpect(jsonPath("$.message").value("내용은 4000자 이하로 입력하세요"));
         mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(body("😀".repeat(4000), "개발자")))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 목록은_작성자가_달라도_쿼리가_글_수에_따라_늘지_않는다() throws Exception {
+        for (int i = 0; i < 10; i++) {
+            Member m = members.save(new Member("nplus" + String.format("%02d", i), "작성" + i, "해시"));
+            posts.save(new Post("글 " + i, "내용", m));
+        }
+        org.hibernate.stat.Statistics stats = emf.unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        stats.setStatisticsEnabled(true);
+        stats.clear();
+        mvc.perform(get("/api/posts").param("size", "10")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(10))
+                .andExpect(jsonPath("$.content[0].author").value("작성9"));
+        // 글 쪽지 한 번 + 전체 개수 한 번 — 작성자를 글마다 따로 읽으면 10 이상이 된다
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(2);
+        stats.setStatisticsEnabled(false);
     }
 }

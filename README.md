@@ -30,7 +30,7 @@
 ## 실행
 
 ```bash
-cd backend && ./gradlew bootRun          # http://localhost:8080/api/posts
+cd backend && ./gradlew bootRun          # http://localhost:8080 — 모든 /api 는 로그인이 필요하다(화면에서 가입 · 로그인, 서버만 보면 POST /api/auth/signup → /api/auth/login)
 cd frontend && npm install && npm run dev  # http://localhost:5173
 ```
 

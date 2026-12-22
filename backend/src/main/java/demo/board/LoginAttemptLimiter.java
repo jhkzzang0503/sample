@@ -3,13 +3,21 @@ package demo.board;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.stereotype.Component;
 
 /**
- * 로그인 시도 제한 (#1071). 같은 아이디로 연속 5번 틀리면 마지막 실패 15분 뒤까지 잠근다.
+ * 로그인 시도 제한 (#1071). 같은 아이디로 연속 5번 시도하면(성공하면 초기화) 마지막 시도 15분 뒤까지 잠근다.
+ * 횟수는 비밀번호를 대조하기 <b>전에</b> 한 동작으로 올린다 — 동시에 여러 번 보내도 대조는 5번을 넘지 않는다.
  * 없는 아이디도 같은 방식으로 센다(아이디가 있는지 드러내지 않음). 서버 메모리에만 두므로 재시작하면 초기화된다.
- * 기록은 만료된 것을 치우고 상한(MAX_ENTRIES)을 둔다 — 상한이 차면 새 아이디는 세지 않는다.
+ * <ul>
+ *   <li>회원 아이디의 기록(known)은 상한이 차도 잠긴 것을 밀어내지 않는다 — 오래된 풀린 기록부터 치운다.
+ *       치울 풀린 기록도 없으면 새 아이디는 기록하지 못한다(한계 · PR 에 적음).</li>
+ *   <li>없는 아이디의 기록(unknown)은 따로 둔다 — 가짜 아이디를 쏟아도 회원의 잠금은 밀려나지 않는다.
+ *       가득 차면 가장 오래된 것부터 밀어낸다.</li>
+ * </ul>
  */
 @Component
 public class LoginAttemptLimiter {
@@ -17,50 +25,98 @@ public class LoginAttemptLimiter {
     static final int MAX_FAILURES = 5;
     static final Duration LOCK = Duration.ofMinutes(15);
     static final int MAX_ENTRIES = 10_000;
-    private static final int PURGE_ABOVE = 1_000;
 
-    private record Entry(int failures, Instant last) {
+    private record Entry(int attempts, Instant last) {
     }
 
-    private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
+    private static final class Store {
+        private final Map<String, Entry> map = new ConcurrentHashMap<>();
+        private final int cap;
+        private final boolean evictLocked;
+
+        Store(int cap, boolean evictLocked) {
+            this.cap = cap;
+            this.evictLocked = evictLocked;
+        }
+    }
+
+    private final Store known;
+    private final Store unknown;
     private final Clock clock;
 
     public LoginAttemptLimiter() {
-        this(Clock.systemUTC());
+        this(Clock.systemUTC(), MAX_ENTRIES);
     }
 
-    LoginAttemptLimiter(Clock clock) {
+    LoginAttemptLimiter(Clock clock, int cap) {
         this.clock = clock;
+        this.known = new Store(cap, false);
+        this.unknown = new Store(cap, true);
     }
 
-    private boolean expired(Entry e, Instant now) {
+    private static boolean expired(Entry e, Instant now) {
         return !now.isBefore(e.last().plus(LOCK));
     }
 
-    /** 지금 잠겨 있으면 true. */
-    public boolean isLocked(String loginId) {
-        Entry e = entries.get(loginId);
-        Instant now = clock.instant();
-        return e != null && e.failures() >= MAX_FAILURES && !expired(e, now);
+    private static boolean locked(Entry e, Instant now) {
+        return e.attempts() >= MAX_FAILURES && !expired(e, now);
     }
 
-    public void recordFailure(String loginId) {
+    /**
+     * 시도 한 번을 세고 허용하면 true. 이미 잠겨 있으면 세지 않고 false.
+     * @param isMember 그 아이디의 회원이 있는지
+     */
+    public boolean begin(String loginId, boolean isMember) {
+        Store s = isMember ? known : unknown;
         Instant now = clock.instant();
-        if (entries.size() > PURGE_ABOVE) {
-            entries.values().removeIf(e -> expired(e, now));
+        if (!s.map.containsKey(loginId) && s.map.size() >= s.cap) {
+            makeRoom(s, now);
+            if (s.map.size() >= s.cap) {
+                return true; // 기록할 자리가 없다 — 세지 못하고 허용(한계)
+            }
         }
-        if (entries.size() >= MAX_ENTRIES && !entries.containsKey(loginId)) {
+        AtomicBoolean allowed = new AtomicBoolean();
+        s.map.compute(loginId, (k, old) -> {
+            if (old == null || expired(old, now)) {
+                allowed.set(true);
+                return new Entry(1, now);
+            }
+            if (old.attempts() >= MAX_FAILURES) {
+                return old; // 잠김 — 세지 않는다
+            }
+            allowed.set(true);
+            return new Entry(old.attempts() + 1, now);
+        });
+        return allowed.get();
+    }
+
+    /** 로그인에 성공하면 기록을 지운다. */
+    public void reset(String loginId) {
+        known.map.remove(loginId);
+    }
+
+    /** 지금 잠겨 있으면 true (시험 · 확인용). */
+    public boolean isLocked(String loginId) {
+        Instant now = clock.instant();
+        Entry e = known.map.get(loginId);
+        if (e == null) {
+            e = unknown.map.get(loginId);
+        }
+        return e != null && locked(e, now);
+    }
+
+    private static void makeRoom(Store s, Instant now) {
+        s.map.values().removeIf(e -> expired(e, now));
+        if (s.map.size() < s.cap) {
             return;
         }
-        entries.merge(loginId, new Entry(1, now),
-                (old, ignored) -> expired(old, now) ? new Entry(1, now) : new Entry(old.failures() + 1, now));
-    }
-
-    public void reset(String loginId) {
-        entries.remove(loginId);
+        s.map.entrySet().stream()
+                .filter(en -> s.evictLocked || !locked(en.getValue(), now))
+                .min((a, b) -> a.getValue().last().compareTo(b.getValue().last()))
+                .ifPresent(en -> s.map.remove(en.getKey(), en.getValue()));
     }
 
     int size() {
-        return entries.size();
+        return known.map.size() + unknown.map.size();
     }
 }
