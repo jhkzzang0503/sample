@@ -40,10 +40,36 @@ class FileDbMigrationTest {
     }
 
     @Test
+    void 공지만_관리자만_쓰기로_표시되고_숨긴_게시판은_없다() {
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            List<String> adminOnly = ctx.getBean(JdbcTemplate.class)
+                    .queryForList("SELECT name FROM board WHERE admin_only = TRUE", String.class);
+            assertThat(adminOnly).containsExactly("공지");
+            assertThat(ctx.getBean(JdbcTemplate.class)
+                    .queryForObject("SELECT COUNT(*) FROM board WHERE hidden = TRUE", Integer.class)).isZero();
+        }
+    }
+
+    @Test
+    void V2_DB_의_글은_V4_를_적용하면_자유_게시판으로_옮겨진다() {
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=2",
+                "--spring.jpa.hibernate.ddl-auto=none")) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            jdbc.update("INSERT INTO member (login_id, nickname, password_hash, created_at) VALUES ('old01', '옛회원', '해시', CURRENT_TIMESTAMP)");
+            jdbc.update("INSERT INTO post (title, content, member_id, created_at) SELECT 'V2 글', '내용', id, CURRENT_TIMESTAMP FROM member");
+        }
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            assertThat(ctx.getBean(JdbcTemplate.class).queryForObject(
+                    "SELECT b.name FROM post p JOIN board b ON b.id = p.board_id WHERE p.title = 'V2 글'", String.class))
+                    .isEqualTo("자유");
+        }
+    }
+
+    @Test
     void 서버를_껐다_켜도_글이_남아_있다() {
         try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
             Member m = ctx.getBean(MemberRepository.class).save(new Member("restart1", "재기동", "해시"));
-            ctx.getBean(PostRepository.class).save(new Post("재기동 시험", "내용", m));
+            ctx.getBean(PostRepository.class).save(new Post(ctx.getBean(BoardRepository.class).findAll().get(0), "재기동 시험", "내용", m));
         }
         assertThat(dir.resolve("board.mv.db")).exists();
 

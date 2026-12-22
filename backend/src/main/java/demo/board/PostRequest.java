@@ -2,15 +2,18 @@ package demo.board;
 
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 
 /**
  * 글쓰기 요청.
  * 제목은 앞뒤 공백을 지운 뒤 100자까지 받는다 (#133 · 공백 처리는 #45).
  * 글자 수는 코드포인트로 센다 — 한글 · 이모지도 한 글자.
+ * 게시판(boardId)을 골라야 한다 (#1113).
  * 내용은 4000자까지 받는다. 작성자는 입력받지 않고 로그인 회원이 된다 (#1071).
  * 내용은 DB 칸(4000)이 UTF-16 단위로 세므로 코드포인트 · UTF-16 둘 다 4000 이하여야 한다.
  */
 public record PostRequest(
+        @NotNull(message = "게시판을 고르세요") Long boardId,
         @NotBlank String title,
         @NotBlank String content) {
 

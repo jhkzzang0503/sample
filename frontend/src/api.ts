@@ -4,7 +4,12 @@ export type Post = {
   content: string;
   author: string;
   createdAt: string;
+  boardId: number;
+  boardName: string;
 };
+
+/** 게시판 (#1113). writable — 지금 회원이 글을 쓸 수 있는지(막는 것은 서버). 숨긴 게시판은 오지 않는다. */
+export type Board = { id: number; name: string; writable: boolean };
 
 /** 글 목록 한 페이지 (#134). page 는 0부터. */
 export type PostPage = {
@@ -18,7 +23,7 @@ export type PostPage = {
 export const PAGE_SIZE = 10;
 
 /** 글쓰기 요청 — 작성자는 서버가 로그인한 회원의 닉네임으로 채운다 (#1071). */
-export type NewPost = Pick<Post, 'title' | 'content'>;
+export type NewPost = Pick<Post, 'title' | 'content' | 'boardId'>;
 
 /** 로그인한 회원 (#1071). */
 export type Member = { loginId: string; nickname: string };
@@ -77,7 +82,9 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
-export const listPosts = (page = 0, size = PAGE_SIZE) => call<PostPage>(`/api/posts?page=${page}&size=${size}`);
+export const listBoards = () => call<Board[]>('/api/boards');
+export const listPosts = (page = 0, size = PAGE_SIZE, board?: number) =>
+  call<PostPage>(`/api/posts?page=${page}&size=${size}${board === undefined ? '' : `&board=${board}`}`);
 export const getPost = (id: number) => call<Post>(`/api/posts/${id}`);
 export const createPost = (p: NewPost) => call<Post>('/api/posts', { method: 'POST', body: JSON.stringify(p) });
 export const deletePost = (id: number) => call<void>(`/api/posts/${id}`, { method: 'DELETE' });

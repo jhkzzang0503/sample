@@ -19,10 +19,15 @@ final class TestAuth {
     }
 
     static MockMvc loggedIn(WebApplicationContext context, MemberPrincipal who) {
+        return loggedIn(context, who, "ROLE_USER");
+    }
+
+    /** 역할을 정해서 로그인한 것으로 요청한다 (예: ROLE_ADMIN — 역할을 주는 방법은 이 시험의 관심 밖). */
+    static MockMvc loggedIn(WebApplicationContext context, MemberPrincipal who, String role) {
         return MockMvcBuilders.webAppContextSetup(context).apply(springSecurity())
                 .defaultRequest(get("/")
                         .with(authentication(UsernamePasswordAuthenticationToken.authenticated(
-                                who, null, List.of(new SimpleGrantedAuthority("ROLE_USER")))))
+                                who, null, List.of(new SimpleGrantedAuthority(role)))))
                         .with(csrf()))
                 .build();
     }
