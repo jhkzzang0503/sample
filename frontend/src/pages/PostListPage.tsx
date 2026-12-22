@@ -1,24 +1,29 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ChevronRight, PenLine } from 'lucide-react';
 import { listPosts, Post } from '@/api';
 import { formatDate } from '@/formatDate';
+import { parseCount } from '@/lib/author';
 import { pageItems } from '@/lib/text';
 import { cn } from '@/lib/utils';
+import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { PageTitle } from '@/components/PageTitle';
+import { Hero } from '@/components/Hero';
+
+type Data = { page: number; posts: Post[]; totalPages: number; totalElements: number };
+// 쪽 번호가 너무 크면 서버 · 계산이 못 다루니 여기서 자른다 — 넘으면 마지막 쪽으로 돌아가게 된다.
+const PAGE_CAP = 1_000_000;
 
 /** 목록 — 쪽 번호는 주소(?page=2, 1부터)에 둬서 뒤로 가기 · 새로 고침에도 그 쪽이 유지된다. */
 export default function PostListPage() {
   const [params] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
-  const page = Math.max(0, (parseInt(params.get('page') ?? '1', 10) || 1) - 1);
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [totalPages, setTotalPages] = useState(0);
-  const [totalElements, setTotalElements] = useState(0);
-  const [loaded, setLoaded] = useState(false);
+  const page = Math.max(0, (parseCount(params.get('page'), PAGE_CAP) ?? 1) - 1);
+  const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
+  const [tick, setTick] = useState(0); // 「다시 시도」
 
   const go = (p: number, replace = false) => navigate(p === 0 ? '/' : `/?page=${p + 1}`, { replace });
 
@@ -30,46 +35,64 @@ export default function PostListPage() {
         if (!alive) return;
         // 마지막 쪽을 넘으면(글을 지워 쪽이 줄었을 때) 마지막 쪽으로 돌아간다
         if (r.content.length === 0 && r.totalPages > 0 && page >= r.totalPages) return go(r.totalPages - 1, true);
-        setPosts(r.content);
-        setTotalPages(r.totalPages);
-        setTotalElements(r.totalElements);
-        setLoaded(true);
+        setData({ page, posts: r.content, totalPages: r.totalPages, totalElements: r.totalElements });
       })
-      .catch((e) => alive && setError(e.message));
+      .catch((e) => {
+        if (!alive) return;
+        // 불러오지 못하면 다른 쪽 글을 이 쪽인 것처럼 보이지 않는다
+        setData(null);
+        setError(e.message);
+      });
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page]);
+  }, [page, tick]);
+
+  const shown = data && data.page === page ? data : null;
+  const from = location.pathname + location.search;
 
   return (
     <>
-      <PageTitle
-        title="게시판"
-        sub={loaded ? `전체 ${totalElements}건` : undefined}
-        action={
-          <Button asChild>
-            <Link to="/write">
-              <PenLine size={16} />
-              글쓰기
-            </Link>
+      <Hero title="게시판" sub="이야기를 나누고 글을 남겨 보세요." />
+
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-ink-mute">{shown ? `전체 ${shown.totalElements}건` : ''}</p>
+        <Button asChild>
+          <Link to="/write">
+            <PenLine size={16} />
+            글쓰기
+          </Link>
+        </Button>
+      </div>
+
+      {error && (
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+          <span className="min-w-0 flex-1 break-words">{error}</span>
+          <Button variant="outline" size="sm" onClick={() => setTick((t) => t + 1)}>
+            다시 시도
           </Button>
-        }
-      />
+        </div>
+      )}
+      {shown && shown.posts.length === 0 && <p className="py-10 text-center text-ink-mute">아직 글이 없습니다</p>}
 
-      {error && <p className="mb-3 text-danger">{error}</p>}
-      {loaded && posts.length === 0 && <p className="py-10 text-center text-ink-mute">아직 글이 없습니다</p>}
-
-      {posts.length > 0 && (
+      {shown && shown.posts.length > 0 && (
         <Card className="overflow-hidden">
           <ul>
-            {posts.map((p) => (
+            {shown.posts.map((p) => (
               <li key={p.id} className="border-b border-line last:border-b-0">
-                <Link to={`/posts/${p.id}`} className="flex items-center gap-3 px-4 py-4 hover:bg-accent-soft/60 xs:px-5">
+                <Link
+                  to={`/posts/${p.id}`}
+                  state={{ from }}
+                  className="flex items-center gap-3 px-4 py-4 hover:bg-accent-soft/60 xs:px-5"
+                >
                   <span className="min-w-0 flex-1">
                     <span className="block break-words font-bold">{p.title}</span>
-                    <span className="mt-1 block break-words text-sm text-ink-mute" title={formatDate(p.createdAt).full}>
-                      {p.author} · {formatDate(p.createdAt).short}
+                    <span className="mt-1.5 flex min-w-0 items-center gap-2 text-sm text-ink-mute" title={formatDate(p.createdAt).full}>
+                      <Avatar name={p.author} />
+                      <span className="min-w-0 break-words">
+                        {p.author} · {formatDate(p.createdAt).short}
+                      </span>
                     </span>
                   </span>
                   <ChevronRight size={18} className="shrink-0 text-ink-mute" aria-hidden="true" />
@@ -80,12 +103,12 @@ export default function PostListPage() {
         </Card>
       )}
 
-      {totalPages > 0 && (
+      {shown && shown.totalPages > 0 && (
         <nav aria-label="쪽" className="mt-5 flex flex-wrap items-center justify-center gap-1">
           <Button variant="outline" size="sm" disabled={page === 0} onClick={() => go(page - 1)}>
             이전
           </Button>
-          {pageItems(page, totalPages).map((it, i) =>
+          {pageItems(page, shown.totalPages).map((it, i) =>
             it === '…' ? (
               <span key={`gap${i}`} className="px-1 text-ink-mute">…</span>
             ) : (
@@ -101,7 +124,7 @@ export default function PostListPage() {
               </Button>
             ),
           )}
-          <Button variant="outline" size="sm" disabled={page >= totalPages - 1} onClick={() => go(page + 1)}>
+          <Button variant="outline" size="sm" disabled={page >= shown.totalPages - 1} onClick={() => go(page + 1)}>
             다음
           </Button>
         </nav>

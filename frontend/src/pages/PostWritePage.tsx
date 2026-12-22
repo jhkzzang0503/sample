@@ -1,6 +1,7 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { createPost } from '@/api';
+import { getLastAuthor, setLastAuthor } from '@/lib/author';
 import { AUTHOR_MAX, TITLE_MAX, contentLeft, countChars, cutChars, cutContent } from '@/lib/text';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -11,7 +12,14 @@ const Counter = ({ left }: { left: number }) => <span className="self-end text-x
 
 export default function PostWritePage() {
   const navigate = useNavigate();
-  const [form, setForm] = useState({ title: '', content: '', author: '' });
+  const [form, setForm] = useState({ title: '', content: '', author: getLastAuthor() });
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -21,10 +29,14 @@ export default function PostWritePage() {
     setBusy(true);
     try {
       const post = await createPost(form);
-      navigate(`/posts/${post.id}`);
+      setLastAuthor(form.author); // 다음 글에도 이름이 남는다(새로 고치면 지워짐)
+      // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
+      if (mounted.current) navigate(`/posts/${post.id}`);
     } catch (err) {
-      setError((err as Error).message);
-      setBusy(false);
+      if (mounted.current) {
+        setError((err as Error).message);
+        setBusy(false);
+      }
     }
   };
 

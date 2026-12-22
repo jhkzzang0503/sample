@@ -1,56 +1,65 @@
-import { NavLink, Outlet } from 'react-router-dom';
+import { Link, Outlet, useLocation } from 'react-router-dom';
 import { Bell, FileText, Home, MessageCircle, PenLine, User } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-type Item = { label: string; icon: ReactNode; to?: string; end?: boolean };
+type Item = { label: string; icon: ReactNode; to?: string; match?: (path: string) => boolean };
 
 // to 가 없는 것은 아직 못 쓰는 자리(F2 · F12 등) — 비활성으로 보인다.
+// 글 상세(/posts/…)에서도 「게시판」이 선택돼 보인다.
 const MENU: Item[] = [
   { label: '홈', icon: <Home size={18} /> },
-  { label: '게시판', icon: <FileText size={18} />, to: '/', end: true },
-  { label: '글쓰기', icon: <PenLine size={18} />, to: '/write' },
+  { label: '게시판', icon: <FileText size={18} />, to: '/', match: (p) => p === '/' || p.startsWith('/posts/') },
+  { label: '글쓰기', icon: <PenLine size={18} />, to: '/write', match: (p) => p === '/write' },
   { label: '알림', icon: <Bell size={18} /> },
   { label: '내 정보', icon: <User size={18} /> },
 ];
 
-const base = 'inline-flex items-center gap-2 rounded-xl px-3.5 h-10 text-[15px] whitespace-nowrap';
+const base = 'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-2.5 text-[15px] xs:px-3.5';
+// 휴대폰에서는 글자만 — 360px 에서도 다섯 개가 다 보인다. 아이콘은 560px 부터.
+const icon = 'hidden xs:inline-flex';
 
-function MenuItem({ item, className }: { item: Item; className?: string }) {
+function MenuItem({ item, path, className }: { item: Item; path: string; className?: string }) {
   if (!item.to) {
     return (
       <span aria-disabled="true" title="준비 중" className={cn(base, 'cursor-not-allowed text-ink-mute/70', className)}>
-        {item.icon}
+        <span className={icon}>{item.icon}</span>
         {item.label}
       </span>
     );
   }
+  const active = item.match?.(path) ?? false;
   return (
-    <NavLink
+    <Link
       to={item.to}
-      end={item.end}
-      className={({ isActive }) =>
-        cn(base, className, isActive ? 'bg-white font-extrabold text-ink shadow-sm' : 'text-ink-sub hover:bg-white/70')
-      }
+      aria-current={active ? 'page' : undefined}
+      className={cn(base, className, active ? 'bg-white font-extrabold text-ink shadow-sm' : 'text-ink-sub hover:bg-white/70')}
     >
-      {item.icon}
+      <span className={icon}>{item.icon}</span>
       {item.label}
-    </NavLink>
+    </Link>
   );
 }
 
 /** 공통 틀 — 머리 · 왼쪽 메뉴(900px 이상) · 본문. 좁으면 메뉴가 머리 아래 한 줄로 옮겨 간다 (#1070). */
 export function Layout() {
+  const { pathname } = useLocation();
   return (
-    <div className="min-h-screen">
-      <header className="sticky top-0 z-10 border-b border-line bg-white/80 backdrop-blur">
+    <div className="relative min-h-screen">
+      {/* 은은한 색 번짐 — 장식. 넘친 부분은 이 상자 안에서 잘려 페이지 너비에 영향이 없다. */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute -right-32 -top-40 size-[520px] rounded-full bg-[#ffc53d] opacity-30 blur-[130px]" />
+        <div className="absolute -left-32 top-[420px] size-[460px] rounded-full bg-accent opacity-20 blur-[130px]" />
+      </div>
+
+      <header className="sticky top-0 z-10 border-b border-line bg-white/70 backdrop-blur">
         <div className="mx-auto flex max-w-[1180px] items-center gap-3 px-4 py-3 fold:px-6">
-          <NavLink to="/" className="flex items-center gap-2.5 text-xl font-black tracking-tight">
-            <span className="inline-flex size-9 items-center justify-center rounded-xl bg-accent text-white">
+          <Link to="/" className="flex items-center gap-2.5 text-xl font-black tracking-tight">
+            <span className="inline-flex size-9 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-violet-500 text-white shadow-md shadow-accent/30">
               <MessageCircle size={20} />
             </span>
             게시판
-          </NavLink>
+          </Link>
           <span
             aria-disabled="true"
             title="로그인은 준비 중"
@@ -59,17 +68,20 @@ export function Layout() {
             <User size={18} />
           </span>
         </div>
-        <nav aria-label="메뉴" className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-4 pb-2 md:hidden">
+        <nav
+          aria-label="메뉴"
+          className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden"
+        >
           {MENU.map((it) => (
-            <MenuItem key={it.label} item={it} />
+            <MenuItem key={it.label} item={it} path={pathname} className="flex-1" />
           ))}
         </nav>
       </header>
 
-      <div className="mx-auto flex max-w-[1180px] gap-6 px-4 py-6 fold:px-6">
+      <div className="relative mx-auto flex max-w-[1180px] gap-6 px-4 py-6 fold:px-6">
         <nav aria-label="왼쪽 메뉴" className="hidden w-[200px] shrink-0 flex-col gap-1 md:flex fold2:w-[220px]">
           {MENU.map((it) => (
-            <MenuItem key={it.label} item={it} />
+            <MenuItem key={it.label} item={it} path={pathname} className="justify-start" />
           ))}
         </nav>
         <main className="min-w-0 flex-1">

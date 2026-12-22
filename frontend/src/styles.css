@@ -23,7 +23,7 @@
 
 @layer base {
   html { word-break: keep-all; overflow-wrap: break-word; }
-  body { margin: 0; background: var(--color-page); color: var(--color-ink); font-family: var(--font-sans); overflow-x: hidden; }
+  body { margin: 0; background: var(--color-page); color: var(--color-ink); font-family: var(--font-sans); }
   button { font: inherit; cursor: pointer; }
   button:disabled { cursor: default; }
   :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }

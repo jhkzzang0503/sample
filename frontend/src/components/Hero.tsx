@@ -1,0 +1,30 @@
+import type { ReactNode } from 'react';
+
+/** 목록 위 인사 카드 — 시안의 모양(제목 · 한 줄 설명 · 그림). 숫자 · 통계는 서버에 없어 넣지 않는다. */
+export function Hero({ title, sub, children }: { title: string; sub: string; children?: ReactNode }) {
+  return (
+    <section className="relative mb-5 flex flex-wrap items-center gap-4 overflow-hidden rounded-[28px] bg-gradient-to-br from-[#fff6d9] to-[#ffe7b0] px-5 py-6 xs:px-8 xs:py-8">
+      <svg aria-hidden="true" viewBox="0 0 190 150" className="absolute -bottom-3 right-4 hidden h-[150px] w-[190px] fold:block">
+        <defs>
+          <linearGradient id="hero-g" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stopColor="#ffd45c" />
+            <stop offset="1" stopColor="#ff9f1a" />
+          </linearGradient>
+        </defs>
+        <circle cx="70" cy="80" r="52" fill="url(#hero-g)" />
+        <path d="M44 66h52M44 82h52M44 98h30" stroke="#fff" strokeWidth="9" strokeLinecap="round" fill="none" />
+        <rect x="118" y="30" width="62" height="40" rx="14" fill="#fff" />
+        <path d="M134 50l7 7 13-14" stroke="#5b5bf7" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      </svg>
+      <div className="relative min-w-0 flex-1 basis-[260px]">
+        <span className="inline-flex items-center gap-1.5 text-[13px] font-extrabold text-[#8a5a00]">
+          <span className="size-2 rounded-full bg-[#f5b800]" />
+          게시판
+        </span>
+        <h1 className="mb-1 mt-2 text-2xl font-black tracking-tight xs:text-3xl">{title}</h1>
+        <p className="text-sm text-ink-sub xs:text-[15px]">{sub}</p>
+        {children}
+      </div>
+    </section>
+  );
+}
