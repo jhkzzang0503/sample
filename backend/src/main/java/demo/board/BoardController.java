@@ -11,8 +11,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/boards")
 public class BoardController {
 
-    /** writable — 지금 로그인한 회원이 글을 쓸 수 있는지. 화면은 이것으로 선택지만 정하고, 막는 것은 서버다. */
-    public record BoardView(Long id, String name, boolean writable) {
+    /**
+     * writable — 지금 로그인한 회원이 글을 쓸 수 있는지. 화면은 이것으로 선택지만 정하고, 막는 것은 서버다.
+     * adminOnly — 관리자만 쓰는 게시판인지(읽기용 표시). 화면이 공지 줄을 찾는 데만 쓰고, 쓰기를 막는 것은 서버다. */
+    public record BoardView(Long id, String name, boolean writable, boolean adminOnly) {
     }
 
     private final BoardRepository boards;
@@ -25,7 +27,7 @@ public class BoardController {
     public List<BoardView> list(Authentication auth) {
         boolean admin = PostController.isAdmin(auth);
         return boards.findByHiddenFalseOrderByIdAsc().stream()
-                .map(b -> new BoardView(b.getId(), b.getName(), admin || !b.isAdminOnly()))
+                .map(b -> new BoardView(b.getId(), b.getName(), admin || !b.isAdminOnly(), b.isAdminOnly()))
                 .toList();
     }
 }

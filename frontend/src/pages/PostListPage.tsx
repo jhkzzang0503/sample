@@ -34,6 +34,22 @@ export default function PostListPage() {
   const [tick, setTick] = useState(0); // 글 목록 「다시 시도」
   const [boardsTick, setBoardsTick] = useState(0); // 게시판 「다시 시도」
   const [missing, setMissing] = useState(false); // 없는 · 숨긴 게시판
+  const [notice, setNotice] = useState<Post | null>(null); // 목록 상자 맨 위의 공지 한 줄
+
+  // 공지 게시판 = 「관리자만 쓰는」 게시판 (이름으로 알아보지 않는다). 최신 글 1건만 가져온다.
+  const noticeBoard = boards?.find((b) => b.adminOnly)?.id ?? null;
+  useEffect(() => {
+    let alive = true;
+    setNotice(null);
+    if (noticeBoard === null) return;
+    // 불러오지 못하면 그 줄만 없다 — 목록은 그대로
+    listPosts(0, 1, noticeBoard)
+      .then((r) => alive && setNotice(r.content[0] ?? null))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [noticeBoard, tick]);
 
   const go = (p: number, replace = false) => {
     const q = new URLSearchParams();
@@ -88,6 +104,9 @@ export default function PostListPage() {
   const shown = data !== null && data.board === board ? data : null;
   const loading = shown !== null && shown.page !== page;
   const from = location.pathname + location.search;
+  // 공지 게시판을 보고 있으면 겹치므로 감춘다
+  const noticeShown = notice !== null && !missing && board !== noticeBoard;
+  const card = noticeShown || (shown !== null && (shown.posts.length > 0 || !loading));
 
   return (
     <>
@@ -127,43 +146,56 @@ export default function PostListPage() {
           </Button>
         </div>
       )}
-      {shown && shown.posts.length === 0 && !loading && (
-        <div className="glass-card flex flex-col items-center gap-2.5 px-6 py-14 text-center">
-          <svg aria-hidden="true" width="64" height="64" viewBox="0 0 64 64">
-            <circle cx="28" cy="28" r="18" fill="none" stroke="#c9ced8" strokeWidth="6" />
-            <path d="M42 42l12 12" stroke="#c9ced8" strokeWidth="6" strokeLinecap="round" />
-          </svg>
-          <span className="text-base font-extrabold">아직 글이 없어요</span>
-          <span className="text-sm text-ink-mute">처음으로 글을 남기면 동료들이 읽어 줄 거예요</span>
-        </div>
-      )}
-
-      {shown && shown.posts.length > 0 && (
+      {card && (
         <section aria-busy={loading} className={cn('glass-card overflow-hidden transition-opacity', loading && 'opacity-60')}>
-          {/* key — 게시판이나 쪽이 바뀌면 줄이 다시 차례로 올라온다 */}
-          <ul key={`${shown.board}-${shown.page}`}>
-            {shown.posts.map((p, i) => (
-              <li key={p.id} className="border-b border-ink/[0.06] last:border-b-0">
-                <Link
-                  to={`/posts/${p.id}`}
-                  state={{ from }}
-                  style={{ animationDelay: `${i * 50}ms` }}
-                  className="row rise flex items-center gap-4 px-4 py-3.5 xs:px-[22px] xs:py-4"
-                >
-                  <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-                    <span className="truncate text-base font-bold tracking-[-0.01em]">{p.title}</span>
-                    <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] text-ink-mute" title={formatDate(p.createdAt).full}>
-                      <Avatar name={p.author} className="size-5 text-[11px]" />
-                      {board === null && <span className="rounded-md bg-ink/5 px-1.5 py-px text-xs font-bold text-ink-sub">{p.boardName}</span>}
-                      <span className="min-w-0 break-words">
-                        {p.author} · {formatDate(p.createdAt).short}
+          {/* 공지 게시판의 최신 글 한 줄 — 누르면 그 글로 간다 */}
+          {noticeShown && (
+            <Link
+              to={`/posts/${notice.id}`}
+              state={{ from }}
+              className="flex items-center gap-3 border-b border-ink/[0.06] bg-[rgba(240,68,82,0.06)] px-4 py-3.5 xs:px-[22px]"
+            >
+              <span className="shrink-0 rounded-[9px] bg-[#ffeef0] px-[9px] py-1 text-xs font-extrabold text-[#c92a3a]">공지</span>
+              <span className="min-w-0 flex-1 truncate text-[15px] font-bold">{notice.title}</span>
+              <span className="hidden shrink-0 text-[13px] text-ink-mute xs:inline">{notice.author}</span>
+            </Link>
+          )}
+          {shown && shown.posts.length === 0 && !loading && (
+            <div className="flex flex-col items-center gap-2.5 px-6 py-14 text-center">
+              <svg aria-hidden="true" width="64" height="64" viewBox="0 0 64 64">
+                <circle cx="28" cy="28" r="18" fill="none" stroke="#c9ced8" strokeWidth="6" />
+                <path d="M42 42l12 12" stroke="#c9ced8" strokeWidth="6" strokeLinecap="round" />
+              </svg>
+              <span className="text-base font-extrabold">아직 글이 없어요</span>
+              <span className="text-sm text-ink-mute">처음으로 글을 남기면 동료들이 읽어 줄 거예요</span>
+            </div>
+          )}
+          {shown && shown.posts.length > 0 && (
+            // key — 게시판이나 쪽이 바뀌면 줄이 다시 차례로 올라온다
+            <ul key={`${shown.board}-${shown.page}`}>
+              {shown.posts.map((p, i) => (
+                <li key={p.id} className="border-b border-ink/[0.06] last:border-b-0">
+                  <Link
+                    to={`/posts/${p.id}`}
+                    state={{ from }}
+                    style={{ animationDelay: `${i * 50}ms` }}
+                    className="row rise flex items-center gap-4 px-4 py-3.5 xs:px-[22px] xs:py-4"
+                  >
+                    <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+                      <span className="truncate text-base font-bold tracking-[-0.01em]">{p.title}</span>
+                      <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] text-ink-mute" title={formatDate(p.createdAt).full}>
+                        <Avatar name={p.author} className="size-5 text-[11px]" />
+                        {board === null && <span className="rounded-md bg-ink/5 px-1.5 py-px text-xs font-bold text-ink-sub">{p.boardName}</span>}
+                        <span className="min-w-0 break-words">
+                          {p.author} · {formatDate(p.createdAt).short}
+                        </span>
                       </span>
                     </span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 

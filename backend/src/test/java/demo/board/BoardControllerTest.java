@@ -48,17 +48,22 @@ class BoardControllerTest {
                 .andExpect(jsonPath("$.length()").value(4))
                 .andExpect(jsonPath("$[0].name").value("자유"))
                 .andExpect(jsonPath("$[0].writable").value(true))
+                .andExpect(jsonPath("$[0].adminOnly").value(false))
                 .andExpect(jsonPath("$[1].name").value("질문"))
                 .andExpect(jsonPath("$[2].name").value("정보"))
                 .andExpect(jsonPath("$[2].writable").value(true))
                 .andExpect(jsonPath("$[3].name").value("공지"))
-                .andExpect(jsonPath("$[3].writable").value(false));
+                .andExpect(jsonPath("$[3].writable").value(false))
+                .andExpect(jsonPath("$[3].adminOnly").value(true));
     }
 
     @Test
     void 관리자는_공지도_쓸_수_있다() throws Exception {
         MockMvc mvc = TestAuth.loggedIn(context, who, "ROLE_ADMIN");
-        mvc.perform(get("/api/boards")).andExpect(jsonPath("$[3].writable").value(true));
+        mvc.perform(get("/api/boards"))
+                .andExpect(jsonPath("$[3].writable").value(true))
+                .andExpect(jsonPath("$[3].adminOnly").value(true)) // 관리자에게도 공지는 관리자만 쓰는 게시판으로 표시된다
+                .andExpect(jsonPath("$[0].adminOnly").value(false));
     }
 
     @Test
