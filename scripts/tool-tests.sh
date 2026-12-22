@@ -68,18 +68,19 @@ bundles_for() {
   case "$1" in
     build.sh) echo "judge check brief" ;;
     check-build.sh) echo "judge check" ;;
-    check-mix.sh|check-security.sh) echo "check thread" ;;
-    conflict-merge.sh) echo "conflict" ;;
+    check-mix.sh) echo "check thread stack" ;;
+    check-security.sh) echo "check thread" ;;
+    conflict-merge.sh) echo "conflict stack" ;;
     gate-log.sh) echo "gatelog" ;;
     guide-inject.sh) echo "inject gatelog" ;;
-    gh-lib.sh) echo "release releasedry brief wiki issues prepush epic init" ;;
+    gh-lib.sh) echo "release releasedry brief wiki issues prepush epic init stack" ;;
     epic.sh) echo "epic init" ;;
     install-hooks.sh) echo "prepush pccheck" ;;
-    issues.sh) echo "issues handoff brief" ;;
+    issues.sh) echo "issues handoff brief stack" ;;
     next-tag.sh|release.sh) echo "release releasedry" ;;
-    pr.sh) echo "brief conflict handoff" ;;
-    review.sh) echo "brief" ;;
-    start.sh) echo "handoff brief" ;;
+    pr.sh) echo "brief conflict handoff stack" ;;
+    review.sh) echo "brief stack" ;;
+    start.sh) echo "handoff brief stack" ;;
     thread.sh) echo "thread" ;;
     test-cache.sh) echo "brief gatelog" ;;
     tool-tests.sh|test-change.sh) echo "brief" ;;

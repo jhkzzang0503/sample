@@ -647,7 +647,7 @@ status|now)
       local tgt=prod body pre m miss=""
       [ "$q" = ❌ ] && tgt=qa; [ "$d" = ❌ ] && tgt=dev
       if body="$(body_cached "$n")"; then
-        pre="$(printf '%s\n' "$body" | tr -d '\r' | grep -m1 -E '^[[:space:]]*선행[[:space:]]*:' | grep -oE '#[0-9]+' | tr -d '#' | sort -un | grep -vx "$n" | tr '\n' ' ')"
+        pre="$(printf '%s\n' "$body" | pre_numbers | grep -vx "$n" | tr '\n' ' ')"
         for m in $pre; do
           case "$tgt" in dev) [ -n "${INDEV[$m]:-}" ] ;; qa) [ -n "${INQA[$m]:-}" ] ;; *) [ -n "${INPROD[$m]:-}" ] ;; esac || miss="$miss${miss:+ }#$m"
         done
@@ -1133,12 +1133,16 @@ overlap)
     hits=$((hits+1))
     rank_of "$on" "$committed"; printf '%s %s\n' "$RANK" "$on" >> "$TMP/order"
     note=""; [ "$fromtext" = 0 ] || note=" (본문 「영향 범위」 포함)"
+    # 이어 쌓은 이슈(#1141) — 한쪽이 다른 쪽 이슈의 커밋을 받아 쌓았으면 그 파일 목록에 앞 이슈의 파일이 들어 있다
+    stkc=""; [ -z "$b" ] || stkc="$(git log --no-merges --format=%h -n 1 -E --grep="^#$on( |\$)" "$b" "^origin/prod" 2>/dev/null)"
+    [ -n "$stkc" ] || stkc="$(git log --no-merges --format=%h -n 1 -E --grep="^#$NUM( |\$)" "$other" "^origin/prod" 2>/dev/null)"
+    [ -z "$stkc" ] || note="$note (이어 쌓은 이슈 — 앞 이슈 파일 포함)"
     echo "#$on ($other · $STG) — 겹치는 파일 $(printf '%s\n' "$common" | grep -c .)개: $(printf '%s\n' "$common" | tr '\n' ' ')$note"
   done < <(git for-each-ref --format='%(refname:short)' 'refs/remotes/origin/issue/' 'refs/remotes/origin/hotfix/')
   if [ "$hits" = 0 ]; then echo "겹치는 이슈: 없음 (#$NUM · 파일 ${#mine[@]}개 기준)"
   else
     rank_of "$NUM" "$mycommit"; printf '%s %s\n' "$RANK" "$NUM" >> "$TMP/order"
-    echo "머지 순서 권장 (안내 · 막지 않음): $(sort -k1,1nr -k2,2n -u "$TMP/order" | awk '{ printf "%s#%s", (NR > 1 ? " → " : ""), $2 }') — 뒤 이슈는 앞 이슈가 prod 에 들어간 뒤 prod 를 받는다"
+    echo "머지 순서 권장 (안내 · 막지 않음): $(sort -k1,1nr -k2,2n -u "$TMP/order" | awk '{ printf "%s#%s", (NR > 1 ? " → " : ""), $2 }') — 뒤 이슈는 앞 이슈가 prod 에 들어간 뒤 prod 를 받는다(앞 이슈 위에 쌓아 시작한 이슈는 선행 브랜치를 받고 선행이 그 대상에 있어야 반영 · 지침 3.2-3)"
   fi
   ;;
 
