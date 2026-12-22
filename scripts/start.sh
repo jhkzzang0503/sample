@@ -12,7 +12,7 @@
 #                                                                             epic.sh start(에픽의 「남은 일」 줄에서 — 안에서 --epic · --epic-row 로 부름) · --epic <번호|none> · --from-issue <이슈>(그 이슈 본문의 에픽을 물려받고 에픽 「남은 일」에 줄을 더함 · 「에픽:」 줄이 없으면 목록을 보이고 종료 4) · 없으면 열린 에픽 목록을 보이고 종료 4(이슈를 만들지 않음).
 #                                                                             만든 이슈 본문 맨 위에 「에픽: #n」(없으면 「에픽: 없음」)을 넣고(파일에 이미 있으면 그대로), 에픽 번호면 epic.sh link 로 에픽 표 · 서비스 연결까지 맞춘다.
 #                                                                             연결이 실패하면 이슈 · 브랜치는 남고 「다시 할 명령」을 알린다(종료 2)
-#   --on <선행 번호[,번호…]>  앞 이슈 위에 이어 쌓기 (#1141 · 지침 3.2-2) — 이슈 본문 「선행:」 줄에 적힌 이슈의 브랜치에서 시작한다(둘 이상이면 첫째 위에서 시작해 나머지를 「#<번호> 선행 #n 받음」 머지로 받음). 켠 것만 · 기본은 origin/prod. 번호로 시작할 때만(new · 여러 건 · --no-worktree 에는 쓰지 않음)
+#   --on <선행 번호[,번호…]>  앞 이슈 위에 이어 쌓기 (#1141 · 지침 3.2-3) — 이슈 본문 「선행:」 줄에 적힌 이슈의 브랜치에서 시작한다(둘 이상이면 첫째 위에서 시작해 나머지를 「#<번호> 선행 #n 받음」 머지로 받음). 켠 것만 · 기본은 origin/prod. 번호로 시작할 때만(new · 여러 건 · --no-worktree 에는 쓰지 않음)
 #   bash scripts/start.sh <번호> <요약> <번호> <요약> […] [--from <ID>]        있는 이슈 여러 건을 동시에 시작 (건마다 결과 · 첫 지시 파일 · 하나가 실패해도 나머지 진행 · 종료 1)
 #   첫 지시 · next 메시지는 파일이 정본(<작업 폴더 상위>/first-<번호>.txt · prompt-<번호>.txt) — 출력의 짧은 지시(「이 파일을 읽고 그대로 따를 것」)만 세션에 보낸다 (#382)
 #   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
@@ -736,7 +736,9 @@ if [ -n "$ON" ]; then
     [[ "$q" =~ ^[0-9]+$ ]] || die "--on 은 이슈 번호만: $q"
     [ "$q" != "$N" ] || die "--on 에 자기 번호를 적을 수 없습니다"
     case " $(echo $PRELIST) " in *" $q "*) ;; *) die "#$q 는 이슈 #$N 본문 「선행:」 줄에 없습니다 — 먼저 본문에 선행을 적어야 합니다(본문 수정은 원래 세션 · issues.sh scope)" ;; esac
-    qb="$(stack_branch_of "$q")"; qb="${qb#origin/}"
+    qb="$(stack_branches_of "$q")"
+    case "$qb" in *$'\n'*) die "선행 #$q 의 브랜치가 여럿이라 고를 수 없습니다 — 어느 것인지 정해 주세요: $(printf '%s' "$qb" | tr '\n' ' ')" ;; esac
+    qb="${qb#origin/}"
     [ -n "$qb" ] || die "선행 #$q 의 브랜치(origin/issue/$q-…)가 없습니다 — 이미 prod 에 들어갔으면 --on 없이 시작"
     stack_verify "$q" origin/prod "$N" || die "선행 #$q 를 확인하지 못했습니다: $STACK_ERR"
     STACKBR+=("$qb")
@@ -856,7 +858,7 @@ fi
 # 선행이 둘 이상이면 나머지 선행 브랜치를 머지로 받는다 (#1141 · 메시지 「#<번호> 선행 #n 받음」)
 for ((i=1;i<${#STACKBR[@]};i++)); do
   qn="${STACKBR[i]#issue/}"; qn="${qn%%-*}"
-  git -C "$DIR" merge --no-ff -q -m "#$N 선행 #$qn 받음" "origin/${STACKBR[i]}" || { git -C "$DIR" merge --abort 2>/dev/null; die "선행 #$qn 브랜치를 받지 못했습니다(충돌) — 브랜치 $B 는 만들어졌지만 push 하지 않았습니다. 작업 폴더에서 직접 풀고 push 하세요" 1; }
+  git -C "$DIR" merge --no-ff -q -m "#$N 선행 #$qn 받음" "origin/${STACKBR[i]}" || { git -C "$DIR" merge --abort 2>/dev/null; git worktree remove --force "$DIR" 2>/dev/null; git branch -D "$B" >/dev/null 2>&1; die "선행 #$qn 브랜치를 받지 못했습니다(충돌) — 방금 만든 작업 폴더 · 로컬 브랜치 $B 를 치웠고 push 하지 않았습니다. 선행끼리 충돌하면 한 선행만 --on 으로 쌓거나 원래 세션에 알리세요" 1; }
 done
 # push · 업스트림 설정은 여러 건이어도 차례로(#977 — worktree · git 설정 · push 는 순서대로, GitHub 호출만 동시에)
 lock

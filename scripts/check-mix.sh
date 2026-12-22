@@ -72,7 +72,7 @@ mixeval() {
   O2=""
   while read -r c p1 p2 rest; do
     [ -n "${c:-}" ] || continue
-    if [ -n "${rest:-}" ] || ! { git merge-base --is-ancestor "$p2" "$BASE" || stack_in "$p2" "$BASE" "${TIPS[@]}"; }; then O2="$O2$(git log -1 --format='%h %s' "$c")"$'\n'; fi
+    if [ -n "${rest:-}" ] || ! { git merge-base --is-ancestor "$p2" "$BASE" || stack_in "$p2" "${TIPS[@]}"; }; then O2="$O2$(git log -1 --format='%h %s' "$c")"$'\n'; fi
   done < <(git log --merges --format='%H %P' "origin/$B" "^$BASE" "${EX[@]}")
   O2="${O2%$'\n'}"
   C2=0; [ -z "$O2" ] || C2="$(printf '%s\n' "$O2" | wc -l | tr -d ' ')"
@@ -80,15 +80,15 @@ mixeval() {
   # 목록을 다 받은 뒤 첫 줄 — 「| head -1」 은 git 이 SIGPIPE(141)로 멈춤 (#469). 「-n 1」 은 --reverse 보다 먼저 적용돼 쓰지 않음
   F="$(git rev-list --reverse --no-merges "origin/$B" "^$BASE" "${EX[@]}")"; F="${F%%$'\n'*}"
   if [ -z "$F" ]; then R3="커밋 없음"
-  elif git merge-base --is-ancestor "$F^" "$BASE" || stack_in "$F^" "$BASE" "${TIPS[@]}"; then R3="OK"
+  elif git merge-base --is-ancestor "$F^" "$BASE" || stack_in "$F^" "${TIPS[@]}"; then R3="OK"
   else R3="기준 밖"; fi
 }
 mixeval
 STACKLINE=""
 if [ "$C1" != 0 ] || [ "$C2" != 0 ] || [ "$R3" != OK ]; then
   # 이어 쌓기 (#1141) — 본문 「선행: #n」 의 이슈 브랜치만 허용. 다른 이슈 커밋 · 기준 밖 머지가 나올 때만 본문을 읽는다(선행이 없는 이슈는 지금과 같은 결과)
-  if true; then
-    src=0; stack_allow "$N" "$BASE" || src=$?
+  if true; then   # (선행을 읽지 못하면 아래 *) 에서 실패로 보임)
+    src=0; stack_allow "$N" "$BASE" "origin/$B" || src=$?
     case "$src" in
       0) if [ -n "$STACK_TIPS" ]; then
            read -r -a TIPS <<< "$STACK_TIPS"; for t in "${TIPS[@]}"; do EX+=("^$t"); done
@@ -106,11 +106,15 @@ if [ "$C1" = 0 ]; then ok "① 다른 이슈 커밋 0건"; else bad "① 다른 
 if [ "$C2" = 0 ]; then ok "② 기준이 아닌 머지 0건"; else bad "② 기준이 아닌 머지 ${C2}건 (dev · qa 를 머지했는지 확인)"; printf '%s\n' "$O2" | sed 's/^/      /'; fi
 case "$R3" in OK) ok "③ 시작점 OK" ;; 커밋\ 없음) bad "③ 이 이슈의 커밋이 없습니다 — PR 하지 않고 보고" ;; *) bad "③ 시작점이 기준 밖 (dev · qa 에서 분기했는지 확인)" ;; esac
 
-# ④ 바뀐 파일 — 판단은 사람이 (목록을 보고에 붙임) · 이어 쌓기면 이 이슈의 커밋이 바꾼 파일만(앞 이슈의 변경은 뺌)
+# ④ 바뀐 파일 — 판단은 사람이 (목록을 보고에 붙임) · 이어 쌓기면 이 이슈의 커밋이 바꾼 파일 + 선행을 받은 머지 커밋이 자동 머지와 다르게 만든 파일(앞 이슈의 변경은 뺌)
+MERGEF=""; NM=0
 if [ "${#EX[@]}" = 0 ]; then
   FILES="$(git diff --name-only "$BASE...origin/$B")"
 else
-  FILES="$(git log --no-merges --format= --name-only "origin/$B" "^$BASE" "${EX[@]}" | sort -u | sed '/^$/d')"
+  FILES="$(stack_commit_files "origin/$B" "$BASE" "${TIPS[@]}")"
+  MERGEF="$(stack_merge_files "origin/$B" "$BASE" "${TIPS[@]}")"
+  [ -z "$MERGEF" ] || FILES="$(printf '%s\n%s\n' "$FILES" "$MERGEF" | sed '/^$/d' | sort -u)"
+  [ -z "$MERGEF" ] || NM="$(printf '%s\n' "$MERGEF" | wc -l | tr -d ' ')"
 fi
 NF=0; [ -z "$FILES" ] || NF="$(printf '%s\n' "$FILES" | wc -l | tr -d ' ')"
 if [ "${#EX[@]}" = 0 ]; then
@@ -119,10 +123,15 @@ if [ "${#EX[@]}" = 0 ]; then
 else
   echo "  ④ 이 이슈가 바꾼 파일 ${NF}개 (앞 이슈 변경은 뺌) — 이슈 내용과 맞는지 확인:"
   printf '%s\n' "$FILES" | sed 's/^/      /'
+  if [ "$NM" != 0 ]; then
+    printf '  🟡 확인 ④ 선행을 받은 머지 커밋이 자동 머지와 다르게 만든 파일 %s건 — 충돌 해결이면 직접 확인:\n' "$NM"
+    printf '      %s\n' $MERGEF
+  fi
 fi
 
 SUMMARY="이슈 브랜치 ① ${C1}건 · ② ${C2}건 · ③ ${R3} · 변경 파일 ${NF}개"
 [ "${STACKLINE#이어 쌓기 허용}" = "$STACKLINE" ] || SUMMARY="$SUMMARY · $STACKLINE"
+[ "$NM" = 0 ] || SUMMARY="$SUMMARY · 선행 머지 ${NM}(🟡 확인: $(printf '%s, ' $MERGEF | sed 's/, $//'))"
 
 # ⑤ 임시 브랜치 (4.2)
 if [ -n "$T" ]; then

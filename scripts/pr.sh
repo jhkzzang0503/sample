@@ -243,15 +243,16 @@ case "$MIXLINE" in *"이어 쌓기 허용"*) STACKED=1 ;; esac
 if [ -n "$STACKED" ]; then
   R_STAGE="이어 쌓기 선행 확인"
   if [ "$TGT" != dev ] || [ "$MERGE" = 1 ]; then
-    pend="$( . "$HERE/gh-lib.sh" >/dev/null 2>&1 || exit 2; stack_pending "$B" "$N" "$TGT" )"; rc=$?
+    # 판정은 origin/prod 판 gh-lib.sh 로 (이슈 브랜치가 고친 판정으로 자기를 통과시키지 않음 · #503) — 그 판에 이어 쌓기 함수가 없으면 쌓은 이슈는 통과시키지 않는다
+    pend="$( . "$(prod_script gh-lib.sh)" >/dev/null 2>&1 || exit 2; type stack_pending >/dev/null 2>&1 || exit 2; stack_pending "$B" "$N" "$TGT" )"; rc=$?
     case "$rc" in
-      0) echo "이어 쌓기: 선행 이슈 커밋이 origin/$TGT 에 있음" ;;
+      0|4) [ "$rc" = 4 ] || echo "이어 쌓기: 선행 이슈 커밋이 origin/$TGT 에 있음" ;;
       1) R_WHY="선행 이슈가 $TGT 에 아직 없음"; glog 이어쌓기 "$TGT PR · 선행 #$(printf '%s' "$pend" | tr '\n' ' ')미반영"
          echo "이어 쌓기: 선행 #$(printf '%s' "$pend" | tr '\n' ' ')의 커밋이 origin/$TGT 에 아직 없음 — 그 이슈를 $TGT 에 먼저 반영한 뒤 다시 ($TGT PR 올리기 · 머지 전 · 지침 3.2)" >&2; exit 1 ;;
       *) R_WHY="이어 쌓기 선행 확인 못 함"; echo "이어 쌓기: 선행 이슈를 읽지 못해 통과시키지 않음" >&2; exit 1 ;;
     esac
   else echo "이어 쌓기: dev PR 은 올리지만 머지(--merge)는 선행 이슈가 dev 에 있어야 함"; fi
-  STACKTIPS="$( . "$HERE/gh-lib.sh" >/dev/null 2>&1 || exit 2; stack_allow "$N" "${BASE:-origin/prod}" >/dev/null && printf '%s' "$STACK_TIPS" )" || die "이어 쌓기 선행을 다시 읽지 못했습니다"
+  STACKTIPS="$( . "$(prod_script gh-lib.sh)" >/dev/null 2>&1 || exit 2; type stack_tips >/dev/null 2>&1 || exit 2; stack_tips "origin/$B" "$N" "${BASE:-origin/prod}" | tr '\n' ' ' )" || die "이어 쌓기 선행을 다시 읽지 못했습니다"
 fi
 
 # ---- 1-2. 보안 검사 (이슈 브랜치의 추가된 줄만 · 임시 브랜치는 dev · qa 내용이 섞여 이슈 브랜치로 본다) ----
