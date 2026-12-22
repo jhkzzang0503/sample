@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { CheckCircle2, CircleAlert, Loader2 } from 'lucide-react';
+import { CircleAlert, Loader2 } from 'lucide-react';
 import { ApiError, currentAuthGen, updateProfile } from '@/api';
 import { useAuth } from '@/lib/auth';
 import { BIO_MAX, countChars } from '@/lib/text';
@@ -16,9 +16,14 @@ const checkNick = (n: string) =>
 const checkBio = (b: string) =>
   /[\p{Cc}\u2028\u2029]/u.test(b) ? '소개에는 줄바꿈이나 제어 문자를 쓸 수 없습니다' : countChars(b.trim()) > BIO_MAX ? `소개는 ${BIO_MAX}자 이하로 적어 주세요` : '';
 
+// 시안의 카드 — 반투명 흰 바탕 · 흐림 · 둥근 24px. 시안의 내 아이콘 색(고정 그라데이션).
+const CARD =
+  'rounded-3xl border-white/95 bg-white/80 p-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-8 xs:py-[30px]';
+const MY_AVATAR = 'bg-[linear-gradient(135deg,#ffd9a0,#ffb4c6)] text-[#7a3d00]';
+
 /** 내 정보 (#1112) — 보기 상태와 고치기 상태. 프로필 사진 전에는 기본 아이콘(닉네임 첫 글자)이 보인다. */
 export default function ProfilePage() {
-  const { member, setProfile } = useAuth();
+  const { member, setProfile, logout } = useAuth();
   const [editing, setEditing] = useState(false);
   const [nick, setNick] = useState('');
   const [bio, setBio] = useState('');
@@ -27,6 +32,8 @@ export default function ProfilePage() {
   const [general, setGeneral] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [outBusy, setOutBusy] = useState(false);
+  const [outError, setOutError] = useState('');
   const mounted = useRef(true);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -49,6 +56,20 @@ export default function ProfilePage() {
     setEditing(true);
   };
 
+  // 로그아웃이 되면 로그인 상태가 비어 RequireAuth 가 로그인 화면으로 보낸다. 안 되면 로그인 상태를 두고 알린다(머리 단추와 같음).
+  const out = async () => {
+    if (outBusy) return;
+    setOutError('');
+    setOutBusy(true);
+    try {
+      await logout();
+    } catch {
+      if (mounted.current) setOutError('로그아웃하지 못했습니다. 다시 시도해 주세요');
+    } finally {
+      if (mounted.current) setOutBusy(false);
+    }
+  };
+
   const nickMsg = nickServer || (tried || nick ? checkNick(nick.trim()) : '');
   const bioMsg = checkBio(bio);
 
@@ -68,12 +89,13 @@ export default function ProfilePage() {
       setEditing(false);
       setSaved(true);
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setSaved(false), 4000);
+      timer.current = window.setTimeout(() => setSaved(false), 2200);
     } catch (err) {
       // 저장하지 못해도 적던 내용은 그대로 둔다. 세션이 끝난 401 은 api 가 로그인 화면으로 보낸다.
       if (!mounted.current) return;
       const message = (err as Error).message;
-      if (err instanceof ApiError && message.includes('닉네임')) setNickServer(message);
+      if (err instanceof ApiError && err.status === 409 && message.includes('닉네임')) setNickServer('이미 쓰고 있는 닉네임이에요'); // 시안 문구
+      else if (err instanceof ApiError && message.includes('닉네임')) setNickServer(message);
       else setGeneral(message);
     } finally {
       if (mounted.current) setBusy(false);
@@ -83,17 +105,16 @@ export default function ProfilePage() {
   return (
     <div className="flex flex-col gap-4">
       {saved && (
-        <div role="status" className="pointer-events-none fixed inset-x-0 bottom-9 z-50 flex justify-center px-4">
-          <span className="flex items-center gap-2 rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">
-            <CheckCircle2 size={18} aria-hidden="true" className="shrink-0" />
+        <div role="status" className="pop pointer-events-none fixed inset-x-0 bottom-9 z-50 flex justify-center px-4">
+          <span className="rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">
             저장했어요. 내 글에도 바로 보여요
           </span>
         </div>
       )}
-      <Card className="p-5 xs:p-8">
+      <Card className={CARD}>
         {!editing ? (
           <div className="flex flex-wrap items-center gap-5">
-            <Avatar name={member.nickname} className="size-[92px] text-4xl shadow-[0_0_0_4px_#fff,0_0_0_6px_#ffd9c2]" />
+            <Avatar name={member.nickname} className={cn(MY_AVATAR, 'size-[92px] text-4xl shadow-[0_0_0_4px_#fff,0_0_0_6px_#ffd9c2]')} />
             <div className="min-w-0 flex-1 basis-60">
               <h1 className="break-words text-[28px] font-black tracking-tight [overflow-wrap:anywhere]">{member.nickname}</h1>
               <p className={cn('mt-1.5 text-base [overflow-wrap:anywhere]', member.bio ? 'text-ink-sub' : 'text-ink-mute')}>
@@ -101,14 +122,30 @@ export default function ProfilePage() {
               </p>
               <p className="mt-1 text-[13px] text-ink-mute">@{member.loginId}</p>
             </div>
-            <Button variant="outline" className="h-[46px] rounded-[14px] px-[18px]" onClick={start}>
-              내 정보 고치기
-            </Button>
+            <div className="flex gap-2">
+              <Button variant="outline" className="h-[46px] rounded-[14px] border-[1.5px] px-[18px]" onClick={start}>
+                내 정보 고치기
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-[46px] rounded-[14px] bg-ink/5 px-4 hover:bg-ink/10"
+                disabled={outBusy}
+                onClick={out}
+              >
+                로그아웃
+              </Button>
+            </div>
+            {outError && (
+              <p role="alert" className="basis-full text-sm font-semibold text-danger">
+                {outError}
+              </p>
+            )}
           </div>
         ) : (
           <form onSubmit={submit} noValidate className="flex flex-wrap gap-7">
             <div className="flex flex-col items-center gap-3">
-              <Avatar name={nick.trim() || member.nickname} className="size-[104px] text-[40px]" />
+              <Avatar name={nick.trim() || member.nickname} className={cn(MY_AVATAR, 'size-[104px] text-[40px]')} />
             </div>
             <div className="flex min-w-0 flex-1 basis-72 flex-col gap-3.5">
               <Field
