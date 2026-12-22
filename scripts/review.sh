@@ -171,34 +171,46 @@ fetch_all() {   # origin 의 모든 브랜치 · 정리(prune) — 이미 이번
   if [ "$DRY" = 1 ] && cache_owner_ok; then : > "$REVIEW_CHECK_CACHE/fetch-ok" 2>/dev/null || true; fi
   return 0
 }
-# merge_retry <PR 번호> <SHA> — 머지 명령. GitHub 일시 오류(5xx · Something went wrong · already in progress)로 실패하면 짧게 기다려 PR 상태를 다시 읽는다 (#943)
-#   그 HEAD 로 머지돼 있으면 성공(0 · 소스 브랜치 삭제 대상이면 남았는지 확인해 지움 — 못 지우면 MERGE_DEL_FAIL=1) · 아직 열려 있으면 같은 명령을 다시 · 다른 오류(충돌 · 검사 · 권한)나 정한 횟수(MERGE_TRIES · 기본 4)의 마지막 읽기 뒤에도 안 되면 1 (오류 원문은 $TMP/merge.err)
+# merge_retry <PR 번호> <SHA> — 머지 명령. 실패하면(일시 오류든 아니든) 정해진 간격만큼 기다린 뒤 PR 상태 · HEAD 를 한 번 읽어 판정한다 (#943 · #1093 — 응답이 끊겨도 GitHub 는 머지했을 수 있다)
+#   MERGED + 고른 SHA → 성공(0 · 소스 브랜치 삭제 대상이면 남았는지 확인해 지움 — 못 지우면 MERGE_DEL_FAIL=1) · MERGED + 다른 HEAD → 1 · OPEN → 일시 오류면 같은 명령을 다시(정한 횟수 MERGE_TRIES · 기본 4) · 아니면 다시 머지하지 않고 1
+#   읽지 못하면(API) git 으로 한 번 더: 승인 전에 대상에 없던 SHA(PRE_IN_BASE=1)가 fetch 뒤 대상에 들어 있으면 머지된 것 · 그래도 모르면 2(머지 여부 확인 못 함 — 부르는 쪽이 멈추고 보고)
+#   실패 이유는 MERGE_WHY(다시 읽은 상태) · 오류 원문은 $TMP/merge.err
+merge_ok_after() {   # <SHA> — 머지가 끝난 것으로 확인된 뒤: 머지 명령이 도중에 끊겼으면 --delete-branch 가 안 됐을 수 있다 — 원격 브랜치가 남았고 머지한 HEAD 와 같을 때만 지우고, 다르거나 못 지우면 알린다
+  local want="$1" rp rsha
+  echo "#${iss:-?} → $base (PR #$n): 머지 오류 뒤 다시 확인하니 이미 머지됨 (HEAD ${want:0:7}) — 이어 감"
+  if [ "${#DEL[@]}" -gt 0 ]; then
+    rsha="$(git ls-remote origin "refs/heads/$hr" 2>/dev/null | cut -f1)"
+    if [ -n "$rsha" ]; then
+      if [ "$rsha" = "$want" ]; then rp="$(gh_repo 2>/dev/null)" && gh_ api -X DELETE "repos/$rp/git/refs/heads/$hr" >/dev/null 2>&1 || MERGE_DEL_FAIL=1
+      else MERGE_DEL_FAIL=1; fi
+    fi
+  fi
+}
 merge_retry() {
-  local n="$1" want="$2" try=1 max="${MERGE_TRIES:-4}" st="" hd="" rp="" rsha="" transient
-  MERGE_DEL_FAIL=0
+  local n="$1" want="$2" try=1 max="${MERGE_TRIES:-4}" st="" hd="" transient unk
+  MERGE_DEL_FAIL=0 MERGE_WHY=""
   while :; do
     gh_ pr merge "$n" --merge --match-head-commit "$want" "${GH_MERGE_MSG[@]}" "${DEL[@]}" >/dev/null 2>"$TMP/merge.err" && return 0
-    transient=0
+    transient=0 unk=0
     grep -qiE 'HTTP 50[0-9]|Something went wrong|already in progress|Bad Gateway|Service Unavailable|Gateway Time-?out' "$TMP/merge.err" && transient=1
-    # 첫 시도가 일시 오류가 아니면 바로 멈춘다 · 다시 시도한 뒤(2번째부터)는 그 사이 GitHub 머지가 끝났을 수 있어 오류 종류와 상관없이 상태를 읽는다
-    [ "$transient" = 1 ] || [ "$try" -gt 1 ] || return 1
     sleep "$((try * ${MERGE_RETRY_WAIT:-10}))"   # 오류 종류와 상관없이 같은 간격으로 기다린 뒤 읽는다(진행 중이던 머지가 끝날 시간)
-    IFS=$'\t' read -r st hd <<<"$(gh_ pr view "$n" --json state,headRefOid --jq '[.state,.headRefOid]|@tsv' 2>/dev/null)"
+    st="" hd=""; IFS=$'\t' read -r st hd <<<"$(gh_ pr view "$n" --json state,headRefOid --jq '[.state,.headRefOid]|@tsv' 2>/dev/null)"
     if [ "$st" = MERGED ]; then
-      [ "$hd" = "$want" ] || return 1
-      echo "#${iss:-?} → $base (PR #$n): 머지 오류 뒤 다시 읽으니 이미 머지됨 (HEAD ${want:0:7}) — 이어 감"
-      # 머지 명령이 도중에 끊겼으면 --delete-branch 가 안 됐을 수 있다 — 원격 브랜치가 남았고 머지한 HEAD 와 같을 때만 지우고, 다르거나 못 지우면 알린다
-      if [ "${#DEL[@]}" -gt 0 ]; then
-        rsha="$(git ls-remote origin "refs/heads/$hr" 2>/dev/null | cut -f1)"
-        if [ -n "$rsha" ]; then
-          if [ "$rsha" = "$want" ]; then rp="$(gh_repo 2>/dev/null)" && gh_ api -X DELETE "repos/$rp/git/refs/heads/$hr" >/dev/null 2>&1 || MERGE_DEL_FAIL=1
-          else MERGE_DEL_FAIL=1; fi
-        fi
-      fi
-      return 0
+      [ "$hd" = "$want" ] || { MERGE_WHY="다시 읽은 상태 MERGED · HEAD ${hd:0:7} — 고른 것(${want:0:7})과 다름"; return 1; }
+      merge_ok_after "$want"; return 0
     fi
-    [ "$transient" = 1 ] && [ "$try" -lt "$max" ] || return 1   # 마지막 시도도 다시 읽은 뒤에 판정한다
-    try=$((try + 1))
+    if [ -z "$st" ] || [ -z "$hd" ]; then   # API 로 못 읽음 — git 으로 한 번 더 (승인 전에 대상에 없었던 SHA 만)
+      unk=1
+      if [ "${PRE_IN_BASE:-0}" = 1 ] && git fetch --quiet origin "$base" 2>/dev/null; then
+        if git merge-base --is-ancestor "$want" "origin/$base" 2>/dev/null; then merge_ok_after "$want"; return 0; fi
+        unk=0; MERGE_WHY="PR 상태는 읽지 못했고 git 으로는 고른 SHA 가 $base 에 없음"
+      fi
+    else
+      MERGE_WHY="다시 읽은 상태 $st · HEAD ${hd:0:7}"
+    fi
+    if [ "$transient" = 1 ] && [ "$try" -lt "$max" ]; then try=$((try + 1)); continue; fi   # 일시 오류만 다시 시도 — 마지막 시도도 다시 읽은 뒤에 판정한다
+    [ "$unk" = 1 ] && return 2
+    return 1
   done
 }
 recheck() {
@@ -1050,7 +1062,7 @@ for x in "${NUMS[@]}"; do
   [ "$(printf '%s\n' "$hits" | grep -c .)" = 1 ] || { echo "#$x → ${TGTS[0]}: 열린 PR 이 여럿 — 멈춤, 어느 것인지 확인: $(printf '%s\n' "$hits" | sed 's/^/PR #/' | paste -sd, -)" >&2; fail=1; continue; }
   PRS+=("${hits%% *}")
 done
-MERGED_PRS=() MERGED_ISS=() UNKNOWN_PRS=()   # prod 여러 장 (#1093) — 머지된 PR · 이슈 (동기화는 끝에 한 번)
+MERGED_PRS=() MERGED_ISS=() UNKNOWN_PRS=(); declare -A MERGE_NOTE=()   # prod 여러 장 (#1093) — 머지된 PR · 이슈 (동기화는 끝에 한 번)
 for ((k = 0; k < ${#PRS[@]}; k++)); do
   n="${PRS[k]}"
   iss=""   # 장마다 비움 — 막은 기록(rlog)이 앞 장의 이슈 번호로 남지 않게 (#1093)
@@ -1176,17 +1188,16 @@ for ((k = 0; k < ${#PRS[@]}; k++)); do
     [ "$WTG" = 0 ] || gh_wt_guard check "$hr" "$IB" \
       || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
     gh_merge_msg "$n" "$base" "$iss"
-    if ! merge_retry "$n" "$EXPECTED_HEAD"; then
+    PRE_IN_BASE=0; git merge-base --is-ancestor "$sha" "origin/$base" 2>/dev/null; [ $? = 1 ] && PRE_IN_BASE=1   # 승인 전에 대상에 없었음 — 머지 응답이 끊겨 API 로 못 읽을 때 git 으로 확인하는 근거 (#1093)
+    merge_retry "$n" "$EXPECTED_HEAD"; mrc=$?
+    if [ "$mrc" != 0 ]; then
       cat "$TMP/merge.err" >&2
-      # 응답이 끊겨도 GitHub 는 머지했을 수 있다 — 실패로 확정하기 전에 상태 · HEAD 를 한 번 다시 읽는다 (#1093)
-      IFS=$'\t' read -r st2 hd2 <<<"$(gh_ pr view "$n" --json state,headRefOid --jq '[.state,.headRefOid]|@tsv' 2>/dev/null)"
-      if [ "${st2:-}" = MERGED ] && [ "${hd2:-}" = "$EXPECTED_HEAD" ]; then
-        echo "#${iss:-?} → $base (PR #$n): 머지 명령은 실패로 끝났지만 다시 읽으니 이미 머지됨 (HEAD ${EXPECTED_HEAD:0:7}) — 이어 감"
-      elif [ -z "${st2:-}" ] || [ -z "${hd2:-}" ]; then
-        echo "#${iss:-?} → $base (PR #$n): 머지 여부 확인 못 함 — PR 상태를 읽지 못함 · GitHub 에서 직접 확인 · 보고하고 멈춤" >&2; UNKNOWN_PRS+=("$n"); fail=1; continue
+      if [ "$mrc" = 2 ]; then
+        echo "#${iss:-?} → $base (PR #$n): 머지 여부 확인 못 함 — PR 상태를 읽지 못했고 git 으로도 확인하지 못함 · GitHub 에서 직접 확인 · 머지됐다면 앞 장의 동기화도 안 됐을 수 있음 — 원래 세션에 보고" >&2; UNKNOWN_PRS+=("$n")
       else
-        echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤 (다시 읽은 상태 $st2 · HEAD ${hd2:0:7})" >&2; fail=1; continue
+        echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤${MERGE_WHY:+ ($MERGE_WHY)}" >&2; MERGE_NOTE[$n]="$MERGE_WHY"
       fi
+      fail=1; continue
     fi
     [ -z "$iss" ] || gh_ issue comment "$iss" --body "#$iss → $base 머지 (PR #$n · $hr) — 릴리스 담당 승인 ($ME · $NOW)$WHY$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
       || echo "주의: #$iss 댓글 실패" >&2
@@ -1227,7 +1238,7 @@ if [ "${#PRS[@]}" -gt 1 ] && [ "$CMD" = approve ] && [ "$DRY" = 0 ] && [ "$MERGE
     sync_prod "${MERGED_PRS[last]}" "$(IFS=,; echo "${MERGED_ISS[*]}")" ${MERGED_PRS[*]:0:last}
   fi
   for n in "${PRS[@]}"; do
-    case " ${MERGED_PRS[*]:-} " in *" $n "*) echo "  결과: PR #$n 머지됨" ;; *) case " ${UNKNOWN_PRS[*]:-} " in *" $n "*) echo "  결과: PR #$n 머지 여부 확인 못 함 — GitHub 에서 직접 확인(머지됐어도 이 명령은 동기화에 넣지 못함)" >&2 ;; *) echo "  결과: PR #$n 머지 안 됨" >&2 ;; esac ;; esac
+    case " ${MERGED_PRS[*]:-} " in *" $n "*) echo "  결과: PR #$n 머지됨" ;; *) case " ${UNKNOWN_PRS[*]:-} " in *" $n "*) echo "  결과: PR #$n 머지 여부 확인 못 함 — GitHub 에서 직접 확인 · 머지됐다면 앞 장의 동기화도 안 됐을 수 있음 — 원래 세션에 보고" >&2 ;; *) echo "  결과: PR #$n 머지 안 됨${MERGE_NOTE[$n]:+ — ${MERGE_NOTE[$n]}}" >&2 ;; esac ;; esac
   done
 fi
 exit "$fail"

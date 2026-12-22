@@ -150,15 +150,16 @@ t_mergeretry() {
     HX="$(git rev-parse HEAD)"
     export GH_LIB_TEST=1; TMP="$W/mr/tmp"; mkdir -p "$TMP"; MERGE_RETRY_WAIT=0
     # shellcheck disable=SC1091
-    eval "$(sed -n '/^merge_retry() {/,/^}/p' "$HERE/review.sh")"
+    eval "$(sed -n '/^merge_ok_after() {/,/^}/p;/^merge_retry() {/,/^}/p' "$HERE/review.sh")"
     GH_MERGE_MSG=(); DEL=(--delete-branch); hr=conflict/41-qa; base=qa; iss=41
     gh_repo() { echo test/sample; }
     gh_() {
       case "$1 $2" in
         "pr merge") local m; m="$(cat "$mcnt" 2>/dev/null)"; m="${m:-0}"; echo $((m + 1)) > "$mcnt"
-          if [ "$m" = 0 ] || [ "${STUB_ALLTRANSIENT:-1}" = 1 ]; then echo "HTTP 502: Bad Gateway" >&2; else echo "Pull request is not mergeable" >&2; fi; return 1 ;;
+          if { [ "$m" = 0 ] && [ -z "${STUB_FIRSTHARD:-}" ]; } || [ "${STUB_ALLTRANSIENT:-1}" = 1 ]; then echo "HTTP 502: Bad Gateway" >&2; else echo "Pull request is not mergeable" >&2; fi; return 1 ;;
         "pr view") local c; c="$(cat "$cnt" 2>/dev/null)"; c="${c:-0}"; echo $((c + 1)) > "$cnt"
-          if [ "$c" -lt "${STUB_OPEN_READS:-0}" ]; then printf 'OPEN\t%s\n' "$HX"; else printf 'MERGED\t%s\n' "$HX"; fi ;;
+          [ -z "${STUB_NOREAD:-}" ] || return 1
+          if [ "$c" -lt "${STUB_OPEN_READS:-0}" ]; then printf 'OPEN\t%s\n' "$HX"; else printf 'MERGED\t%s\n' "${STUB_VIEWHEAD:-$HX}"; fi ;;
         "api -X") [ "${STUB_DELETE_FAIL:-0}" = 1 ] && return 1; git push -q origin --delete "$hr" ;;
         *) return 1 ;;
       esac
@@ -192,6 +193,28 @@ t_mergeretry() {
     reset; STUB_OPEN_READS=0 STUB_DELETE_FAIL=0
     merge_retry 43 "$HX" >/dev/null
     [ "$MERGE_DEL_FAIL" = 1 ] && git ls-remote --exit-code --heads origin conflict/41-qa >/dev/null 2>&1 && ok "(예외 #943) 원격 브랜치가 머지한 HEAD 와 다르면 지우지 않고 알림" || bad "(예외 #943) 다른 HEAD 의 브랜치를 지움 · 알리지 않음" "fail=$MERGE_DEL_FAIL"
+    # 일시 오류가 아닌 첫 실패도 상태 · HEAD 를 한 번 읽어 판정 (#1093) — 응답이 끊겨도 GitHub 는 머지했을 수 있다
+    export STUB_ALLTRANSIENT=0 STUB_FIRSTHARD=1; unset STUB_DELETE_FAIL
+    git push -q origin conflict/41-qa 2>/dev/null; HX="$(git rev-parse HEAD)"
+    reset; STUB_OPEN_READS=0 merge_retry 43 "$HX" >/dev/null; rc=$?
+    [ "$rc" = 0 ] && [ "$(cat "$mcnt")" = 1 ] && ! git ls-remote --exit-code --heads origin conflict/41-qa >/dev/null 2>&1 && [ "$MERGE_DEL_FAIL" = 0 ] && ok "(정상 #1093) 일시 오류가 아니어도 다시 읽어 MERGED · 같은 HEAD 면 이어 감 · 남은 conflict/ 브랜치를 확인해 지움(머지 시도 1회)" || bad "(정상 #1093) 끊김 뒤 이어 가지 않음 (rc=$rc · 시도 $(cat "$mcnt") · 삭제실패 $MERGE_DEL_FAIL)"
+    git push -q origin conflict/41-qa 2>/dev/null
+    reset; STUB_OPEN_READS=0 STUB_VIEWHEAD="$(printf 'f%.0s' $(seq 40))" merge_retry 43 "$HX" >/dev/null; rc=$?
+    [ "$rc" = 1 ] && [[ "$MERGE_WHY" == *"MERGED"*"다름"* ]] && git ls-remote --exit-code --heads origin conflict/41-qa >/dev/null 2>&1 && ok "(예외 #1093) 일시 오류 아님 + MERGED + 다른 HEAD → 거부(브랜치도 안 지움) · 이유에 다시 읽은 상태" || bad "(예외 #1093) 다른 HEAD 를 성공으로 봄 (rc=$rc · $MERGE_WHY)"
+    reset; STUB_OPEN_READS=9 merge_retry 43 "$HX" >/dev/null; rc=$?
+    [ "$rc" = 1 ] && [ "$(cat "$mcnt")" = 1 ] && [[ "$MERGE_WHY" == *OPEN* ]] && ok "(예외 #1093) 일시 오류 아님 + OPEN → 다시 머지하지 않고 실패(머지 시도 1회) · 이유에 OPEN" || bad "(예외 #1093) OPEN 인데 다시 머지함 (rc=$rc · 시도 $(cat "$mcnt"))"
+    # API 로 못 읽으면 git 으로 한 번 더 — 승인 전에 대상에 없던 SHA 가 대상에 들어 있으면 머지된 것
+    PRE_IN_BASE=1; reset; STUB_NOREAD=1 merge_retry 43 "$HX" >/dev/null; rc=$?
+    [ "$rc" = 1 ] && [[ "$MERGE_WHY" == *"git 으로는"* ]] && ok "(예외 #1093) API 로 못 읽고 git 으로도 대상에 없으면 머지 안 된 것으로(확인 못 함이 아님)" || bad "(예외 #1093) git 확인 이상 (rc=$rc · $MERGE_WHY)"
+    git push -q origin "$HX:refs/heads/qa" 2>/dev/null
+    reset; STUB_NOREAD=1 merge_retry 43 "$HX" >/dev/null; rc=$?
+    [ "$rc" = 0 ] && ok "(정상 #1093) API 로 못 읽어도 git 에서 고른 SHA 가 대상에 들어 있으면 머지된 것" || bad "(정상 #1093) git 확인으로 이어 가지 않음 (rc=$rc)"
+    git() { if [ "${1:-}" = fetch ] && [ -n "${STUB_GITFAIL:-}" ]; then return 1; fi; command git "$@"; }
+    reset; STUB_NOREAD=1 STUB_GITFAIL=1 merge_retry 43 "$HX" >/dev/null; rc=$?
+    [ "$rc" = 2 ] && ok "(예외 #1093) API 도 git 도 못 쓰면 2(머지 여부 확인 못 함)" || bad "(예외 #1093) 확인 못 함이 아님 (rc=$rc)"
+    PRE_IN_BASE=0; reset; STUB_NOREAD=1 merge_retry 43 "$HX" >/dev/null; rc=$?
+    [ "$rc" = 2 ] && ok "(예외 #1093) 승인 전부터 대상에 있던 SHA 는 git 확인 근거가 못 됨 → 2" || bad "(예외 #1093) 근거 없는 git 확인 (rc=$rc)"
+    unset -f git; unset STUB_ALLTRANSIENT STUB_FIRSTHARD
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/mr/pass"   # 하위 셸의 결과를 가져온다(t_approval 과 같은 방식)
   ) || { bad "merge_retry 시험"; return; }
   PASS="$(cat "$W/mr/pass")"
@@ -1003,12 +1026,12 @@ t_multiprod() {
   mkrepo mp || { bad "여러 장 시험 레포 준비 실패"; return; }
   local work="$W/mp/work" stub="$W/mp/stub" sd="$W/mp/state" b i
   mkdir -p "$stub" "$sd"
-  for i in 71:a 72:b 73:c 74:d 75:e 76:f 77:g 78:h 79:i 80:j 81:k 82:l 83:m 84:n 85:o; do
+  for i in 71:a 72:b 73:c 74:d 75:e 76:f 77:g 78:h 79:i 80:j 81:k 82:l 83:m 84:n 85:o 86:p 87:q 88:r 89:s; do
     branch "$work" "issue/${i%%:*}-${i##*:}" prod "docs/m${i%%:*}.md" "#${i%%:*} ${i##*:}" || { bad "시험 브랜치 준비 실패"; return; }
   done
   ( cd "$work" || exit 1
     git fetch -q origin; git checkout -q -B dev prod && git push -q origin dev || exit 1
-    for b in 71-a 72-b 73-c 74-d 75-e 76-f 79-i 80-j 81-k 82-l 83-m 84-n 85-o; do   # 이미 qa · dev 에 들어가 있음(AI 도구 변경의 prod 단독 승인 조건 = qa 에 있음) · 77 · 78 은 qa+prod 로 승인
+    for b in 71-a 72-b 73-c 74-d 75-e 76-f 79-i 80-j 81-k 82-l 83-m 84-n 85-o 86-p 87-q 88-r 89-s; do   # 이미 qa · dev 에 들어가 있음(AI 도구 변경의 prod 단독 승인 조건 = qa 에 있음) · 77 · 78 은 qa+prod 로 승인
       for t in qa dev; do git checkout -q "$t" && git merge -q --no-ff --no-edit "origin/issue/$b" -m "merge $b" && git push -q origin "$t" || exit 1; done
     done ) || { bad "qa · dev 준비 실패"; return; }
   cat > "$stub/gh" <<'STUBEOF'
@@ -1022,7 +1045,7 @@ case "$1 $2" in
   "pr view")
     n="$3"
     if [ "$n" -ge 90 ]; then
-      case "$*" in *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$(cat "$SD/sm_$n")" ;; esac; exit 0
+      case "$*" in *mergeable,headRefOid*) git -C "$SD/pusher" fetch -q origin 2>/dev/null; printf 'MERGEABLE\t%s\n' "$(git -C "$SD/pusher" rev-parse origin/prod)" ;; esac; exit 0
     fi
     case "$n" in 60) br=issue/77-g; base=qa ;; 62) br=issue/78-h; base=qa ;; *) br="$(printf '%s' "$STUB_PRS" | tr ' ' '\n' | sed -n "s/^$n=//p")"; base=prod ;; esac
     [ -n "$br" ] || exit 1
@@ -1031,7 +1054,7 @@ case "$1 $2" in
       *mergeCommit*) cat "$SD/mc_$n" 2>/dev/null ;;
       *"--json body"*) echo "" ;;
       *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$sha" ;;
-      *"--json state,headRefOid"*) [ -z "${STUB_NOREAD:-}" ] || exit 1; if [ -s "$SD/mc_$n" ]; then printf 'MERGED\t%s\n' "$sha"; else printf 'OPEN\t%s\n' "$sha"; fi ;;
+      *"--json state,headRefOid"*) [ -z "${STUB_NOREAD:-}" ] || exit 1; if [ ",${STUB_OTHERHEAD:-}," = ",$n," ]; then printf 'MERGED\t%s\n' ffffffffffffffffffffffffffffffffffffffff; elif [ -s "$SD/mc_$n" ]; then printf 'MERGED\t%s\n' "$sha"; else printf 'OPEN\t%s\n' "$sha"; fi ;;
       *author*) st=OPEN; [ "$n" = 63 ] && [ -n "${STUB_P_CLOSED:-}" ] && st=CLOSED; printf '%s\t%s\tauthor\t%s\t%s\tfalse\t제목\n' "$st" "$base" "$br" "$sha" ;;
       *comments*) exit 0 ;;
       *) printf 'OPEN\t%s\t%s\t%s\tfalse\n' "$base" "$br" "$sha" ;;
@@ -1064,10 +1087,17 @@ case "$1 $2" in
   *) exit 1 ;;
 esac
 STUBEOF
+  # git 셔임 — STUB_GITFAIL 이 있으면 머지 확인용 `git fetch --quiet origin prod` 만 실패한다
+  cat > "$stub/git" <<'GITEOF'
+#!/usr/bin/env bash
+[ -z "${STUB_GITFAIL:-}" ] || [ "$*" != "fetch --quiet origin prod" ] || exit 1
+exec "$REAL_GIT" "$@"
+GITEOF
+  chmod +x "$stub/git"
   chmod +x "$stub/gh"
   (
     cd "$work" || exit 1
-    export PATH="$stub:$PATH" STUB_LOG="$W/mp/log" STUB_DIR="$sd"
+    REAL_GIT="$(command -v git)"; export PATH="$stub:$PATH" STUB_LOG="$W/mp/log" STUB_DIR="$sd" MERGE_RETRY_WAIT=0 REAL_GIT
     local sa sb sc sd4 se sf sg sh si sj sk sl sm sn so m54
     shaof() { git rev-parse "origin/issue/$1"; }
     sa="$(shaof 71-a)"; sb="$(shaof 72-b)"; sc="$(shaof 73-c)"; sd4="$(shaof 74-d)"; se="$(shaof 75-e)"; sf="$(shaof 76-f)"; sg="$(shaof 77-g)"; sh="$(shaof 78-h)"
@@ -1092,14 +1122,26 @@ STUBEOF
     : > "$STUB_LOG"
     check "여러 장 — (예외) 가운데 장의 HEAD 가 달라졌으면 그 장 · 뒤 장은 머지하지 않고 앞 장만 동기화 · 종료 1" 1 "PR #70: 앞 장이 실패해 진행하지 않음" "결과: PR #69 머지됨" -- env STUB_PRS="68=issue/79-i 69=issue/80-j 70=issue/81-k" bash scripts/review.sh approve prod pr:68 pr:69 pr:70 --head "$si" --head "$sk" --head "$sk" --merge
     [ "$(grep -c '^MERGE ' "$STUB_LOG")" = 1 ] && grep -q '^MERGE 68' "$STUB_LOG" && [ "$(grep -c '^CREATE ' "$STUB_LOG")" = 2 ] && ok "앞 장(68)만 머지되고 동기화 PR 2건" || bad "가운데 HEAD 변경 처리 이상" "$(cat "$STUB_LOG")"
-    # 예외 — 머지는 됐는데 응답이 끊김: 다시 읽어 머지로 넣음(동기화에도 포함)
+    # 예외 — 머지는 됐는데 응답이 끊김: 다시 읽어 머지로 넣음 · 동기화는 두 장을 한 번에(qa · dev 가 prod 를 포함)
     : > "$STUB_LOG"
     check "여러 장 — (예외) 머지 응답이 끊겨도 다시 읽어 MERGED · 같은 HEAD 면 머지된 것으로 이어 감" 0 "이미 머지됨" "머지 안 됨" -- env STUB_FAILAFTER=64 STUB_PRS="64=issue/82-l 65=issue/83-m" bash scripts/review.sh approve prod pr:64 pr:65 --head "$sl" --head "$sm" --merge
-    [ "$(grep -c '^MERGE ' "$STUB_LOG")" = 2 ] && [ "$(grep -c '^CREATE ' "$STUB_LOG")" = 2 ] && ok "두 장 모두 머지로 세고 동기화는 한 번(PR 2건)" || bad "끊김 처리 이상" "$(cat "$STUB_LOG")"
-    # 예외 — 머지는 됐는데 상태도 못 읽음: 확인 못 함으로 멈춤 · 앞 장은 동기화
+    git fetch -q origin
+    [ "$(grep -c '^MERGE ' "$STUB_LOG")" = 2 ] && [ "$(grep -c '^SYNCMERGE ' "$STUB_LOG")" = 2 ] && git merge-base --is-ancestor origin/prod origin/qa && git merge-base --is-ancestor origin/prod origin/dev && ok "두 장 모두 머지로 세고 동기화 머지 2건 · qa · dev 가 prod 를 포함" || bad "끊김 처리 이상" "$(cat "$STUB_LOG")"
+    # 예외 — 머지는 됐는데 PR 상태를 API 로 못 읽음: git 으로 확인해 머지로 넣음(66 · 67 사례) · 동기화에도 포함
     : > "$STUB_LOG"
-    check "여러 장 — (예외) 머지 뒤 상태도 읽지 못하면 「머지 여부 확인 못 함」으로 멈춤 · 앞 장은 동기화 · 종료 1" 1 "(PR #67): 머지 여부 확인 못 함" "결과: PR #67 머지됨" -- env STUB_FAILAFTER=67 STUB_NOREAD=1 STUB_PRS="66=issue/84-n 67=issue/85-o" bash scripts/review.sh approve prod pr:66 pr:67 --head "$sn" --head "$so" --merge
-    [ "$(grep -c '^CREATE ' "$STUB_LOG")" = 2 ] && ok "앞 장(66)은 동기화됨" || bad "확인 못 함 처리 이상" "$(cat "$STUB_LOG")"
+    check "여러 장 — (예외) API 로 못 읽어도 git 에서 고른 SHA 가 prod 에 있으면 머지로 이어 감" 0 "이미 머지됨" "확인 못 함" -- env STUB_FAILAFTER=67 STUB_NOREAD=1 STUB_PRS="66=issue/84-n 67=issue/85-o" bash scripts/review.sh approve prod pr:66 pr:67 --head "$sn" --head "$so" --merge
+    git fetch -q origin
+    [ "$(grep -c '^SYNCMERGE ' "$STUB_LOG")" = 2 ] && git merge-base --is-ancestor origin/prod origin/qa && git merge-base --is-ancestor origin/prod origin/dev && ok "git 확인으로 이은 장까지 동기화됨(동기화 머지 2건 · qa · dev 가 prod 포함)" || bad "git 확인 뒤 동기화 이상" "$(cat "$STUB_LOG")"
+    # 예외 — 머지는 됐는데 API 도 git 도 못 씀: 확인 못 함으로 멈춤 · 앞 장 동기화는 prod 가 이미 움직여 안 됨(가짜 gh 가 실제 prod 머리를 돌려줌)
+    : > "$STUB_LOG"
+    check "여러 장 — (예외) API 도 git 도 못 쓰면 「머지 여부 확인 못 함」 · 앞 장의 동기화도 안 됐을 수 있음을 알림 · 종료 1" 1 "앞 장의 동기화도 안 됐을 수 있음" "결과: PR #73 머지됨" -- env STUB_FAILAFTER=73 STUB_NOREAD=1 STUB_GITFAIL=1 STUB_PRS="72=issue/86-p 73=issue/87-q" bash scripts/review.sh approve prod pr:72 pr:73 --head "$(shaof 86-p)" --head "$(shaof 87-q)" --merge
+    [ "$(grep -c '^MERGE 72' "$STUB_LOG")" = 1 ] && [ "$(grep -c '^SYNCMERGE ' "$STUB_LOG")" = 0 ] && [ "$(grep -c '^CLOSE ' "$STUB_LOG")" = 2 ] && ok "prod 머리가 움직였으니 동기화 PR 은 머지하지 않고 닫음(동기화 머지 0 · 닫힘 2) — 실제와 같은 동작" || bad "확인 못 함 뒤 동기화 이상" "$(cat "$STUB_LOG")"
+    # 예외 — 다시 읽은 상태가 다른 HEAD 로 MERGED: 거부 · 결과 줄에 「머지 안 됨」만 쓰지 않고 다시 읽은 상태를 함께 (여러 장 · 한 장 경로)
+    : > "$STUB_LOG"
+    check "여러 장 — (예외) 다른 HEAD 로 머지돼 있으면 거부 · 결과 줄에 다시 읽은 상태를 함께" 1 "결과: PR #75 머지 안 됨 — 다시 읽은 상태 MERGED" "결과: PR #75 머지됨" -- env STUB_FAIL=75 STUB_OTHERHEAD=75 STUB_PRS="74=issue/88-r 75=issue/89-s" bash scripts/review.sh approve prod pr:74 pr:75 --head "$(shaof 88-r)" --head "$(shaof 89-s)" --merge
+    : > "$STUB_LOG"
+    check "한 장 — (예외) 다시 읽은 HEAD 가 고른 것과 다르면 거부 · 머지 호출 없음" 1 "머지 실패 — 보고하고 멈춤 (다시 읽은 상태 MERGED" "머지 완료" -- env STUB_FAIL=75 STUB_OTHERHEAD=75 STUB_PRS="75=issue/89-s" bash scripts/review.sh approve prod pr:75 --head "$(shaof 89-s)" --merge
+    ! grep -q '^MERGE ' "$STUB_LOG" && ok "한 장 경로 — 머지된 것으로 세지 않음" || bad "다른 HEAD 인데 머지로 셈" "$(cat "$STUB_LOG")"
     # 경계 — 짝 · 순서
     : > "$STUB_LOG"
     check "여러 장 — (경계) PR 과 --head 수가 다르면 아무것도 하지 않음" 2 "같은 수" "" -- env STUB_PRS="51=issue/71-a 52=issue/72-b" bash scripts/review.sh approve prod pr:51 pr:52 --head "$sa" --merge
