@@ -1,11 +1,14 @@
 import { Link, Outlet, useLocation } from 'react-router-dom';
-import { Bell, FileText, Home, MessageCircle, PenLine, User } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Bell, FileText, Home, LogOut, MessageCircle, PenLine, User } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/lib/auth';
+import { Avatar } from '@/components/Avatar';
+import { Button } from '@/components/ui/button';
 
 type Item = { label: string; icon: ReactNode; to?: string; match?: (path: string) => boolean };
 
-// to 가 없는 것은 아직 못 쓰는 자리(F2 · F12 등) — 비활성으로 보인다.
+// to 가 없는 것은 아직 못 쓰는 자리(홈 · 알림 · 내 정보 등) — 비활성으로 보인다.
 // 글 상세(/posts/…)에서도 「게시판」이 선택돼 보인다.
 const MENU: Item[] = [
   { label: '홈', icon: <Home size={18} /> },
@@ -44,6 +47,22 @@ function MenuItem({ item, path, className }: { item: Item; path: string; classNa
 /** 공통 틀 — 머리 · 왼쪽 메뉴(900px 이상) · 본문. 좁으면 메뉴가 머리 아래 한 줄로 옮겨 간다 (#1070). */
 export function Layout() {
   const { pathname } = useLocation();
+  const { member, logout } = useAuth();
+  const [outError, setOutError] = useState('');
+  const [outBusy, setOutBusy] = useState(false);
+  // 로그아웃이 되면 로그인 상태가 비어 RequireAuth 가 로그인 화면으로 보낸다. 안 되면 로그인 상태를 두고 알린다.
+  const out = async () => {
+    if (outBusy) return;
+    setOutError('');
+    setOutBusy(true);
+    try {
+      await logout();
+    } catch {
+      setOutError('로그아웃하지 못했습니다. 다시 시도해 주세요');
+    } finally {
+      setOutBusy(false);
+    }
+  };
   return (
     <div className="relative min-h-screen">
       {/* 은은한 색 번짐 — 장식. 넘친 부분은 이 상자 안에서 잘려 페이지 너비에 영향이 없다. */}
@@ -60,14 +79,24 @@ export function Layout() {
             </span>
             게시판
           </Link>
-          <span
-            aria-disabled="true"
-            title="로그인은 준비 중"
-            className="ml-auto inline-flex size-10 items-center justify-center rounded-full bg-accent-soft text-ink-mute"
-          >
-            <User size={18} />
-          </span>
+          <div className="ml-auto flex min-w-0 items-center gap-2">
+            {member && (
+              <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>
+                <Avatar name={member.nickname} className="size-8 text-sm" />
+                <span className="hidden max-w-[140px] truncate xs:inline">{member.nickname}</span>
+              </span>
+            )}
+            <Button variant="outline" size="sm" onClick={out} disabled={outBusy}>
+              <LogOut size={15} aria-hidden="true" />
+              로그아웃
+            </Button>
+          </div>
         </div>
+        {outError && (
+          <p role="alert" className="mx-auto max-w-[1180px] px-4 pb-2 text-sm font-semibold text-danger fold:px-6">
+            {outError}
+          </p>
+        )}
         <nav
           aria-label="메뉴"
           className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden"

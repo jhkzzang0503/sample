@@ -20,7 +20,7 @@
 
 | 폴더 | 내용 |
 |---|---|
-| `backend/` | Spring Boot 3.3 · Java 21 · H2 메모리 DB · `/api/posts` |
+| `backend/` | Spring Boot 3.3 · Java 21 · H2 파일 DB · Flyway · `/api/posts` · `/api/auth` |
 | `frontend/` | React 19 · Vite · `/api` 는 8080으로 프록시 |
 | `AGENTS.md` | AI 작업 규칙 (어떤 AI 도구든 같음) |
 | `.github/` | 이슈 · PR 템플릿 |
@@ -30,11 +30,11 @@
 ## 실행
 
 ```bash
-cd backend && ./gradlew bootRun          # http://localhost:8080/api/posts
+cd backend && ./gradlew bootRun          # http://localhost:8080 — 모든 /api 는 로그인이 필요하다(화면에서 가입 · 로그인, 서버만 보면 먼저 GET /api/auth/me 로 XSRF-TOKEN 쿠키를 받고, POST /api/auth/signup → /api/auth/login 에 그 값을 X-XSRF-TOKEN 머리글로 보낸다)
 cd frontend && npm install && npm run dev  # http://localhost:5173
 ```
 
-화면마다 주소가 있다(`/` · `/posts/<번호>` · `/write`). 화면 파일을 내보내는 웹 서버(`npm run dev` 포함)는 없는 경로 요청을 `index.html` 로 돌려줘야 글 주소를 바로 열거나 새로 고칠 수 있다.
+화면마다 주소가 있다(`/` · `/posts/<번호>` · `/write` · `/login` · `/signup`). 화면 파일을 내보내는 웹 서버(`npm run dev` 포함)는 없는 경로 요청을 `index.html` 로 돌려줘야 글 주소를 바로 열거나 새로 고칠 수 있다.
 
 빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
 

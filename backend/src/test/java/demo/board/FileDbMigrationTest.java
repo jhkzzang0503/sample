@@ -42,7 +42,8 @@ class FileDbMigrationTest {
     @Test
     void 서버를_껐다_켜도_글이_남아_있다() {
         try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
-            ctx.getBean(PostRepository.class).save(new Post("재기동 시험", "내용", "개발자"));
+            Member m = ctx.getBean(MemberRepository.class).save(new Member("restart1", "재기동", "해시"));
+            ctx.getBean(PostRepository.class).save(new Post("재기동 시험", "내용", m));
         }
         assertThat(dir.resolve("board.mv.db")).exists();
 
@@ -57,12 +58,34 @@ class FileDbMigrationTest {
     }
 
     @Test
+    void 옛_글이_있는_V1_DB_에_V2_를_적용하면_글이_비워지고_회원_표가_생긴다() {
+        // V1 까지만 적용해 옛 글을 넣고(연습용 · 작성자 이름 직접 입력), V2 까지 올린다
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=1",
+                "--spring.jpa.hibernate.ddl-auto=none")) {
+            ctx.getBean(JdbcTemplate.class).update(
+                    "INSERT INTO post (title, content, author, created_at) VALUES ('옛 글', '내용', '옛 작성자', CURRENT_TIMESTAMP)");
+        }
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM post", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM member", Integer.class)).isZero();
+            // 게시판 기본 4개는 그대로
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM board", Integer.class)).isEqualTo(4);
+            // 새 글은 회원과 이어지고 author 칸은 없다
+            assertThat(jdbc.queryForList(
+                    "SELECT column_name FROM information_schema.columns WHERE table_name = 'POST'", String.class))
+                    .contains("MEMBER_ID").doesNotContain("AUTHOR");
+        }
+    }
+
+    @Test
     void 접속_기본값은_비밀번호가_비고_H2_콘솔은_꺼져_있고_ddl_auto_로_만들지_않는다() {
         try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
             Environment env = ctx.getEnvironment();
             assertThat(env.getProperty("spring.datasource.password")).isEmpty();
             assertThat(env.getProperty("spring.h2.console.enabled", Boolean.class)).isFalse();
             assertThat(env.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
+            assertThat(env.getProperty("server.servlet.session.timeout")).isEqualTo("30m");
         }
     }
 
