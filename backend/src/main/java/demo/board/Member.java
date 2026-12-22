@@ -21,6 +21,10 @@ public class Member {
     @Column(nullable = false, unique = true, length = 12)
     private String nickname;
 
+    /** 소개 한 줄 (#1112) — 일반 텍스트 · 60자(코드포인트)까지 — 칸은 UTF-16 단위라 120. */
+    @Column(nullable = false, length = 120)
+    private String bio = "";
+
     @Column(nullable = false, length = 100)
     private String passwordHash;
 
@@ -40,6 +44,14 @@ public class Member {
     public Long getId() { return id; }
     public String getLoginId() { return loginId; }
     public String getNickname() { return nickname; }
+    public String getBio() { return bio; }
+
+    /** 내 정보 고치기 (#1112). 아이디 · 비밀번호는 바꾸지 않는다. */
+    public void updateProfile(String nickname, String bio) {
+        this.nickname = nickname;
+        this.bio = bio;
+    }
+
     public String getPasswordHash() { return passwordHash; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

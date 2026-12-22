@@ -104,7 +104,7 @@ class AuthRealPortTest {
         Res none = json("GET", "/api/없는주소", null);
         assertThat(none.status()).isEqualTo(404);
         assertThat(none.body()).contains("\"message\"");
-        Res method = json("PUT", "/api/auth/me", "{}");
+        Res method = json("DELETE", "/api/auth/me", null);
         assertThat(method.status()).isEqualTo(405);
         assertThat(method.body()).contains("\"message\"");
         // 로그인하지 않았다면 없는 주소도 401

@@ -58,6 +58,17 @@ class FileDbMigrationTest {
     }
 
     @Test
+    void V3_소개_칸은_빈_글이_기본이고_이모지_60자가_들어간다() {
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            Member m = ctx.getBean(MemberRepository.class).save(new Member("bio0001", "소개시험", "해시"));
+            assertThat(ctx.getBean(MemberRepository.class).findById(m.getId()).orElseThrow().getBio()).isEmpty();
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            assertThat(jdbc.queryForObject("SELECT CHARACTER_MAXIMUM_LENGTH FROM INFORMATION_SCHEMA.COLUMNS "
+                    + "WHERE TABLE_NAME = 'MEMBER' AND COLUMN_NAME = 'BIO'", Integer.class)).isEqualTo(120);
+        }
+    }
+
+    @Test
     void 옛_글이_있는_V1_DB_에_V2_를_적용하면_글이_비워지고_회원_표가_생긴다() {
         // V1 까지만 적용해 옛 글을 넣고(연습용 · 작성자 이름 직접 입력), V2 까지 올린다
         try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=1",

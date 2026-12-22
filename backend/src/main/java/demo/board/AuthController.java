@@ -19,6 +19,7 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -61,7 +62,7 @@ public class AuthController {
         }
         try {
             Member m = members.saveAndFlush(new Member(req.loginId(), req.nickname(), encoder.encode(req.password())));
-            return Map.of("loginId", m.getLoginId(), "nickname", m.getNickname());
+            return profile(m);
         } catch (DataIntegrityViolationException e) {
             // 동시에 같은 아이디 · 닉네임이 들어와 UNIQUE 에 걸린 경우 — 500 이 아니라 409
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 아이디 또는 닉네임입니다");
@@ -101,7 +102,7 @@ public class AuthController {
         new HttpSessionSecurityContextRepository().saveContext(context, request, response);
         // 로그인 뒤 CSRF 토큰을 새로 발급한다 (쿠키가 바뀐다)
         csrfRepo.saveToken(csrfRepo.generateToken(request), request, response);
-        return Map.of("loginId", m.getLoginId(), "nickname", m.getNickname());
+        return profile(m);
     }
 
     @PostMapping("/logout")
@@ -116,8 +117,41 @@ public class AuthController {
         csrfRepo.saveToken(csrfRepo.generateToken(request), request, response);
     }
 
+    /** 로그인한 회원의 지금 정보 — 세션에 담긴 옛 값이 아니라 DB 에서 읽는다(내 정보를 고친 뒤에도 맞게). */
     @GetMapping("/me")
     public Map<String, String> me(@AuthenticationPrincipal MemberPrincipal me) {
-        return Map.of("loginId", me.loginId(), "nickname", me.nickname());
+        return profile(members.findById(me.id())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다")));
+    }
+
+    /** 내 정보 고치기 (#1112) — 로그인한 본인 것만. 요청에 회원 번호 · 아이디를 받지 않는다. */
+    @PutMapping("/me")
+    public Map<String, String> updateMe(@Valid @RequestBody ProfileRequest req, @AuthenticationPrincipal MemberPrincipal me,
+                                        HttpServletRequest request, HttpServletResponse response) {
+        Member m = members.findById(me.id())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다"));
+        if (members.existsByNicknameAndIdNot(req.nickname(), m.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다");
+        }
+        try {
+            m.updateProfile(req.nickname(), req.bio().strip());
+            members.saveAndFlush(m);
+        } catch (DataIntegrityViolationException e) {
+            // 동시에 같은 닉네임을 잡아 UNIQUE 에 걸린 경우 — 500 이 아니라 409
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다");
+        }
+        // 세션에 담긴 닉네임도 새 값으로 — 같은 세션 · 같은 로그인 그대로(세션 번호는 바꾸지 않는다)
+        MemberPrincipal principal = new MemberPrincipal(m.getId(), m.getLoginId(), m.getNickname());
+        UsernamePasswordAuthenticationToken auth = UsernamePasswordAuthenticationToken.authenticated(
+                principal, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(auth);
+        SecurityContextHolder.setContext(context);
+        new HttpSessionSecurityContextRepository().saveContext(context, request, response);
+        return profile(m);
+    }
+
+    private static Map<String, String> profile(Member m) {
+        return Map.of("loginId", m.getLoginId(), "nickname", m.getNickname(), "bio", m.getBio());
     }
 }
