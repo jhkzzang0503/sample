@@ -633,10 +633,13 @@ t_toolpick() {
   mkrepo pick || { bad "묶음 고르기 시험 레포 준비 실패"; return; }
   local work="$W/pick/work"
   branch "$work" issue/71-w prod scripts/tests/wiki.sh "#71 묶음 파일" && branch "$work" issue/72-b issue/71-w scripts/thread.sh "#72 스크립트도" \
-    && branch "$work" issue/73-c prod scripts/tests/common.sh "#73 공통" || { bad "시험 브랜치 준비 실패"; return; }
+    && branch "$work" issue/73-c prod scripts/tests/common.sh "#73 공통" \
+    && branch "$work" issue/74-r prod scripts/review.sh "#74 승인" && branch "$work" issue/75-m prod scripts/check-mix.sh "#75 혼입" || { bad "시험 브랜치 준비 실패"; return; }
   (
     cd "$work" || exit 1
     check "묶음 고르기 — (정상) tests/<묶음>.sh 만 바뀌면 그 묶음만" 0 "wiki" " " -- bash scripts/tool-tests.sh issue/71-w --print-bundles
+    check "묶음 고르기 — (정상 #1141) review.sh 를 바꾸면 이어 쌓기 승인 시험이 든 stack 묶음도" 0 "brief stack" "" -- bash scripts/tool-tests.sh issue/74-r --print-bundles
+    check "묶음 고르기 — (정상 #1141) check-mix.sh 를 바꾸면 stack 묶음도" 0 "stack" "" -- bash scripts/tool-tests.sh issue/75-m --print-bundles
     check "묶음 고르기 — (정상) 스크립트도 바뀌면 그 스크립트의 묶음을 더함" 0 "wiki thread" "brief" -- bash scripts/tool-tests.sh issue/72-b --print-bundles
     check "묶음 고르기 — (예외) tests/common.sh 가 바뀌면 전체" 0 "judge check release brief wiki issues conflict handoff thread" "" -- bash scripts/tool-tests.sh issue/73-c --print-bundles
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/pick/pass"

@@ -69,6 +69,8 @@ unmerged() { git -C "$DIR" diff --name-only --diff-filter=U; }
 # 되돌림 판정 (#435) — review.sh 에도 같은 두 줄
 REVERT=0; GM=(git -C "$DIR")
 if [ -n "$IB" ] && [ -n "$(git rev-list --no-merges "origin/prod..$IB" 2>/dev/null)" ] && git diff --quiet "origin/prod...$IB" 2>/dev/null; then REVERT=1; GM+=(-c rerere.enabled=false); fi
+# 이어 쌓은 이슈(#1141 · 선행 끝이 하나)는 이 이슈의 커밋만 되돌린 것이 선행 끝과 내용이 같은 상태 — prod 와는 선행의 변경만큼 다르다
+if [ "$REVERT" = 0 ] && [ -n "$IB" ] && ( . "$HERE/gh-lib.sh" >/dev/null 2>&1 && type stack_is_revert >/dev/null 2>&1 && stack_foreign "$IB" origin/prod "$N" && stack_is_revert "$IB" "$N" ); then REVERT=1; GM+=(-c rerere.enabled=false); fi
 
 if [ "$MODE" = abort ]; then
   [ -d "$DIR" ] || die "작업 폴더가 없습니다: $DIR — 취소할 것이 없음"

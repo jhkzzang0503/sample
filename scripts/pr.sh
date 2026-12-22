@@ -236,6 +236,25 @@ MIXLINE="$(tail -1 "$TMP/mix.txt")"
 SRC="${T:-$B}"
 SHA="$(git rev-parse "origin/$SRC")" || die "origin/$SRC 를 찾을 수 없습니다"
 
+# ---- 1-1. 이어 쌓기 (#1141) — 혼입 검사가 「이어 쌓기 허용」을 보였으면 선행 이슈 커밋이 대상 브랜치에 먼저 있어야 한다 (dev 는 머지할 때 · qa · prod 는 PR 을 올릴 때) ----
+# 선행이 대상에 없거나 읽지 못하면 PR 을 만들지 않고 멈춘다. 이어 쌓지 않은 이슈는 이 단계가 아무것도 하지 않는다.
+STACKED=""; STACKTIPS=""
+case "$MIXLINE" in *"이어 쌓기 허용"*) STACKED=1 ;; esac
+if [ -n "$STACKED" ]; then
+  R_STAGE="이어 쌓기 선행 확인"
+  if [ "$TGT" != dev ] || [ "$MERGE" = 1 ]; then
+    # 판정은 origin/prod 판 gh-lib.sh 로 (이슈 브랜치가 고친 판정으로 자기를 통과시키지 않음 · #503) — 그 판에 이어 쌓기 함수가 없으면 쌓은 이슈는 통과시키지 않는다
+    pend="$( . "$(prod_script gh-lib.sh)" >/dev/null 2>&1 || exit 2; type stack_pending >/dev/null 2>&1 || exit 2; stack_pending "$B" "$N" "$TGT" )"; rc=$?
+    case "$rc" in
+      0|4) [ "$rc" = 4 ] || echo "이어 쌓기: 선행 이슈 커밋이 origin/$TGT 에 있음" ;;
+      1) R_WHY="선행 이슈가 $TGT 에 아직 없음"; glog 이어쌓기 "$TGT PR · 선행 #$(printf '%s' "$pend" | tr '\n' ' ')미반영"
+         echo "이어 쌓기: 선행 #$(printf '%s' "$pend" | tr '\n' ' ')의 커밋이 origin/$TGT 에 아직 없음 — 그 이슈를 $TGT 에 먼저 반영한 뒤 다시 ($TGT PR 올리기 · 머지 전 · 지침 3.2)" >&2; exit 1 ;;
+      *) R_WHY="이어 쌓기 선행 확인 못 함"; echo "이어 쌓기: 선행 이슈를 읽지 못해 통과시키지 않음" >&2; exit 1 ;;
+    esac
+  else echo "이어 쌓기: dev PR 은 올리지만 머지(--merge)는 선행 이슈가 dev 에 있어야 함"; fi
+  STACKTIPS="$( . "$(prod_script gh-lib.sh)" >/dev/null 2>&1 || exit 2; type stack_tips >/dev/null 2>&1 || exit 2; stack_tips "origin/$B" "$N" "${BASE:-origin/prod}" | tr '\n' ' ' )" || die "이어 쌓기 선행을 다시 읽지 못했습니다"
+fi
+
 # ---- 1-2. 보안 검사 (이슈 브랜치의 추가된 줄만 · 임시 브랜치는 dev · qa 내용이 섞여 이슈 브랜치로 본다) ----
 R_STAGE="보안 검사"
 CS="$(prod_script check-security.sh)"
@@ -292,6 +311,11 @@ rep_strip() {   # rep_strip <본문 파일> → 그 절을 뺀 본문 (끝 표�
 REMOVE=0
 if [ -n "$T" ]; then REMOVE=1; fi   # 지우는 것은 충돌 임시 브랜치뿐 — 이슈 브랜치는 완료 처리(지침 3.14) 때 정리 (#441)
 COMMITS="$(git log --no-merges --format='- %s' "${BASE:-origin/prod}..origin/$B")"
+if [ -n "$STACKED" ]; then   # 이어 쌓기 — 이 이슈의 커밋만 (앞 이슈 커밋은 뺌 · 섞여 보이는 자리는 아래에 적음)
+  EXT=(); for t in $STACKTIPS; do EXT+=("^$t"); done
+  COMMITS="$(git log --no-merges --format='- %s' "origin/$B" "^${BASE:-origin/prod}" "${EXT[@]}")"
+  COMMITS="$COMMITS"$'\n\n'"(앞 이슈 위에 이어 쌓음 — 위는 이 이슈의 커밋만. GitHub 의 「Files changed」 · 보안 검사는 기준(prod) 전체를 보므로 앞 이슈의 변경 · 항목이 함께 보일 수 있음)"
+fi
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
 
 # ---- 3-1. dev · qa PR 사전 충돌 확인 (PR 을 만들기 전 · 실제로 머지하지 않음 · 충돌이 없으면 멈추지 않음 — 지침 3.15) ----
