@@ -77,7 +77,7 @@ t_init() {
     lst() { awk -F' :: ' -v k="$1" '$1 == k { print }' "$HERE/init.list"; }
     lst label | awk -F' :: ' '{ printf "%s\t%s\t%s\n", $2, $3, $4 }' > "$S/labels.tsv"
     printf 'R\tREPOID\tOWNID\ttest\tUser\nP\tPID1\t1\thttps://github.com/users/test/projects/1\ttest\tUser\n' > "$S/boards"
-    printf 'F\t시작일\tDATE\nF\t종료일\tDATE\nV\t요건별\tTABLE_LAYOUT\tis:open\nV\t칸반\tBOARD_LAYOUT\t\nV\t대시보드 · 배포별\tTABLE_LAYOUT\tis:open has:milestone\nV\t로드맵\tROADMAP_LAYOUT\tis:open -label:에픽\n' > "$S/pf"
+    printf 'F\t시작일\tDATE\nF\t종료일\tDATE\nV\t요건별\tTABLE_LAYOUT\tis:open\nV\t칸반\tBOARD_LAYOUT\t\nV\t대시보드 · 배포별\tTABLE_LAYOUT\tis:open has:milestone\nV\t로드맵\tROADMAP_LAYOUT\tis:open\n' > "$S/pf"
     echo 7 > "$S/records"
   }
   nolog() { [ ! -s "$S/log" ]; }
@@ -110,7 +110,7 @@ t_init() {
   check "(정상) --yes 로 실행 — 종료 0 · 토큰 줄이 출력에 없음" 0 "화면에서 할 일" "FAKESECRET" -- run project --yes
   [ "$(grep -c '^LABEL ' "$S/log")" = 7 ] && [ "$(grep -c '^BOARD' "$S/log")" = 1 ] && [ "$(grep -c '^FIELD ' "$S/log")" = 2 ] && [ "$(grep -c '^VIEW ' "$S/log")" = 4 ] \
     && ok "(정상) 라벨 7 · 보드 1 · 칸 2 · 보기 4 를 만듦" || bad "(정상) 만든 수 이상" "$(cat "$S/log")"
-  grep -qF "VIEW 로드맵 roadmap is:open -label:에픽" "$S/log" && grep -q '^ICREATE .*--label 에픽' "$S/log" && grep -q '^ILABEL .*개선기록' "$S/log" \
+  grep -qx "VIEW 로드맵 roadmap is:open" "$S/log" && grep -q '^ICREATE .*--label 에픽' "$S/log" && grep -q '^ILABEL .*개선기록' "$S/log" \
     && ok "(정상) 로드맵 보기 필터 · 개선 기록 에픽(라벨 에픽 + 개선기록)" || bad "(정상) 보기 · 에픽 이상" "$(cat "$S/log")"
   head -1 "$S/epic.md" | grep -qxF "종류: 계속 가는 묶음" && ok "(정상) 개선 기록 본문 첫 줄 = 종류: 계속 가는 묶음(틀 검사 통과)" || bad "(정상) 에픽 본문 이상" "$(head -3 "$S/epic.md")"
   grep -qF "보드: #50 넣음" <<< "$OUT" && [ "$(addlog)" = 1 ] && ok "(정상) 새 개선 기록 에픽(#50)이 진척 보드에 들어감" || bad "(정상) 새 에픽이 보드에 안 들어감" "$OUT $(cat "$S/log")"
@@ -134,7 +134,7 @@ t_init() {
   full
   check "(정상) 모두 있는 레포 — 「모두 있음」 · 종료 0 (미리보기)" 0 "모두 있음" "만들 것:" -- run project
   sed -i 's/^시험\t.*/시험\tFFFFFF\t다른 설명/' "$S/labels.tsv" 2>/dev/null; awk -F'\t' 'BEGIN{OFS="\t"} $1=="시험"{$2="FFFFFF"} {print}' "$S/labels.tsv" > "$S/l2" && mv "$S/l2" "$S/labels.tsv"
-  awk -F'\t' 'BEGIN{OFS="\t"} $2=="로드맵"{$4="is:open"} {print}' "$S/pf" > "$S/p2" && mv "$S/p2" "$S/pf"
+  awk -F'\t' 'BEGIN{OFS="\t"} $2=="로드맵"{$4="is:open -label:에픽"} {print}' "$S/pf" > "$S/p2" && mv "$S/p2" "$S/pf"
   check "(정상) 이름이 같고 색이 다른 라벨 · 필터가 다른 보기 — 「다름 — 그대로 둠」 · 종료 0 · 바꾸지 않음" 0 "다름 — 그대로 둠: 라벨 시험" "만듦:" -- run project --yes
   grep -qF "다름 — 그대로 둠: 보기 로드맵" <<< "$OUT" && nolog && ok "(정상) 보기 로드맵도 다름 · log 변화 없음" || bad "(정상) 다름 처리 이상" "$OUT $(cat "$S/log" 2>/dev/null)"
 
