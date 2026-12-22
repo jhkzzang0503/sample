@@ -18,3 +18,10 @@ spring:
 
 server:
   port: 8080
+  servlet:
+    session:
+      # 세션 만료 30분 · 고정값 (#1071) — 쿠키는 스크립트가 못 읽고 다른 사이트 요청에 붙지 않게
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: lax
