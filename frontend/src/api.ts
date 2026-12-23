@@ -83,6 +83,11 @@ export const bumpAuthGen = () => ++authGen;
 
 // 세션이 끝나 401 이 오면 로그인 화면으로 보내도록 알린다 (#1071) — 받는 쪽은 AuthProvider. gen 은 요청을 보낸 때의 번호.
 let onUnauthorized: (gen: number) => void = () => {};
+// 사람이 한 요청이 성공했다 (#1120) — 알림 확인이 401 로 멈춰 있었다면 다시 돌게 한다. 받는 쪽은 AlertsProvider.
+let onHumanOk: () => void = () => {};
+export const setHumanOkHandler = (fn: () => void) => {
+  onHumanOk = fn;
+};
 export const setUnauthorizedHandler = (fn: (gen: number) => void) => {
   onUnauthorized = fn;
 };
@@ -93,11 +98,13 @@ function xsrfToken(): string | null {
   return m ? decodeURIComponent(m[1]) : null;
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+/** background — 화면이 스스로 보내는 확인(알림 30초 확인 · #1120). 서버가 로그인 만료를 늘리지 않게 표시하고, 401 이 와도 로그인 화면으로 옮기지 않는다. */
+async function call<T>(path: string, init?: RequestInit, background = false): Promise<T> {
   const gen = authGen;
   const method = (init?.method ?? 'GET').toUpperCase();
   // 사진 올리기(FormData)는 브라우저가 경계 문자열이 든 Content-Type 을 직접 붙인다
   const headers: Record<string, string> = init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' };
+  if (background) headers['X-Background'] = 'poll';
   if (method !== 'GET' && method !== 'HEAD') {
     // 쿠키가 아직 없으면(처음 열자마자 · 쿠키를 지운 뒤) 한 번 받아 온다 — 응답 코드는 보지 않는다
     if (!xsrfToken()) await fetch('/api/auth/me').catch(() => undefined);
@@ -114,9 +121,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     // JSON 이 아닌 5xx 는 서버 앞단(프록시 등)이 서버에 못 닿은 응답으로 본다 (#554)
     if (res.status >= 500 && body === null) throw new Error(OFFLINE);
     // 로그인 중에 온 401 은 세션이 끝난 것 — 로그인 시도 자체의 401(틀린 비밀번호)은 화면이 문구로 보인다
-    if (res.status === 401 && path !== '/api/auth/login') onUnauthorized(gen);
+    if (res.status === 401 && path !== '/api/auth/login' && !background) onUnauthorized(gen);
     throw new ApiError(body?.message ?? `요청 실패 (${res.status})`, res.status);
   }
+  if (!background) onHumanOk();
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
@@ -165,6 +173,25 @@ export const createComment = (postId: number, content: string, parentId?: number
 export const likeComment = (id: number) => call<CommentLikeState>(`/api/comments/${id}/like`, { method: 'PUT' });
 export const unlikeComment = (id: number) => call<CommentLikeState>(`/api/comments/${id}/like`, { method: 'DELETE' });
 export const deleteComment = (id: number) => call<void>(`/api/comments/${id}`, { method: 'DELETE' });
+
+/** 알림 한 건 (#1120). quote 는 인용할 글 — 댓글 · 답글이면 그 댓글, 공감이면 글 제목. 종류는 문자열이라 뒤 이슈가 더할 수 있다. */
+export type Alert = {
+  id: number;
+  kind: 'COMMENT' | 'REPLY' | 'LIKE' | string;
+  actor: string;
+  actorPhoto?: string | null;
+  postId: number;
+  commentId: number | null;
+  quote: string;
+  createdAt: string;
+  read: boolean;
+};
+/** 최근 알림(100건까지)과 안 읽은 개수 — 개수는 100 에서 멈춘다(화면은 99+). */
+export type AlertList = { items: Alert[]; unread: number };
+export const listAlerts = (background = false) => call<AlertList>('/api/alerts', undefined, background);
+export const alertCount = (background = false) => call<{ unread: number }>('/api/alerts/count', undefined, background);
+export const readAlert = (id: number) => call<void>(`/api/alerts/${id}/read`, { method: 'POST' });
+export const readAllAlerts = () => call<void>('/api/alerts/read-all', { method: 'POST' });
 
 export type SignupForm = { loginId: string; nickname: string; password: string };
 export const signup = (f: SignupForm) => call<Member>('/api/auth/signup', { method: 'POST', body: JSON.stringify(f) });

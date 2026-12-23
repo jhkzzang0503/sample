@@ -20,11 +20,14 @@ public class CommentLikeService {
     private final CommentRepository comments;
     private final PostRepository posts;
     private final CommentLikeRepository likes;
+    private final NotificationService alerts;
 
-    public CommentLikeService(CommentRepository comments, PostRepository posts, CommentLikeRepository likes) {
+    public CommentLikeService(CommentRepository comments, PostRepository posts, CommentLikeRepository likes,
+                              NotificationService alerts) {
         this.comments = comments;
         this.posts = posts;
         this.likes = likes;
+        this.alerts = alerts;
     }
 
     /** 댓글 행을 잠그고 읽는다 — 없거나 지웠거나 숨긴 게시판의 글에 달렸으면 404. 트랜잭션 안에서만 쓴다. */
@@ -38,18 +41,21 @@ public class CommentLikeService {
 
     @Transactional
     public Result add(Long commentId, Long memberId) {
-        lockVisible(commentId);
+        Comment c = lockVisible(commentId);
         CommentLike.Key key = new CommentLike.Key(commentId, memberId);
         if (likes.existsById(key)) {
             return Result.UNCHANGED;
         }
         likes.saveAndFlush(new CommentLike(commentId, memberId));
+        alerts.commentLiked(c, memberId); // 같은 트랜잭션 · 같은 댓글 잠금 안에서 (#1120)
         return Result.ADDED;
     }
 
     @Transactional
     public Result remove(Long commentId, Long memberId) {
         lockVisible(commentId);
-        return likes.remove(commentId, memberId) > 0 ? Result.REMOVED : Result.ABSENT;
+        boolean removed = likes.remove(commentId, memberId) > 0;
+        alerts.commentUnliked(commentId, memberId); // 안 읽은 알림만 거둔다 (#1120)
+        return removed ? Result.REMOVED : Result.ABSENT;
     }
 }

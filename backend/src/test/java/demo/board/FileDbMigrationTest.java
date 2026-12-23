@@ -289,4 +289,32 @@ class FileDbMigrationTest {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM comment_like", Integer.class)).isZero();
         }
     }
+
+    @Test
+    void 글과_댓글이_있는_V8_DB_에_V11_알림_표를_적용해도_그대로이고_같은_알림은_한_번만_들어가며_글을_지우면_알림도_지워진다() {
+        // V8 까지 적용해 회원 · 글 · 댓글을 넣고, 이어서 끝까지 올린다 — V9 · V10 은 같은 시기 다른 이슈의 번호라 없어도 된다 (#1120)
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=8",
+                "--spring.jpa.hibernate.ddl-auto=none")) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            jdbc.update("INSERT INTO member (login_id, nickname, password_hash, created_at, bio) VALUES ('v8user', '브이에잇', '해시', CURRENT_TIMESTAMP, '')");
+            jdbc.update("INSERT INTO post (title, content, member_id, board_id, created_at) "
+                    + "SELECT 'V8 글', '내용', m.id, b.id, CURRENT_TIMESTAMP FROM member m, board b WHERE b.name = '자유'");
+            jdbc.update("INSERT INTO post_comment (post_id, member_id, content, created_at) SELECT p.id, p.member_id, '댓글', CURRENT_TIMESTAMP FROM post p");
+        }
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            assertThat(jdbc.queryForList("SELECT \"version\" FROM \"flyway_schema_history\" WHERE \"success\" = TRUE AND \"version\" IS NOT NULL ORDER BY \"installed_rank\"", String.class))
+                    .containsSubsequence("8", "11");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM post", Integer.class)).isEqualTo(1);
+            jdbc.update("INSERT INTO notification (recipient_id, actor_id, kind, post_id, comment_id, dedupe_key, created_at) "
+                    + "SELECT p.member_id, p.member_id, 'COMMENT', p.id, c.id, 'K1', CURRENT_TIMESTAMP FROM post p, post_comment c");
+            // 같은 일이 두 번 쌓이지 않는다 (유일 키)
+            assertThatThrownBy(() -> jdbc.update("INSERT INTO notification (recipient_id, actor_id, kind, post_id, dedupe_key, created_at) "
+                    + "SELECT p.member_id, p.member_id, 'LIKE', p.id, 'K1', CURRENT_TIMESTAMP FROM post p"))
+                    .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+            jdbc.update("DELETE FROM post");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification", Integer.class)).isZero();
+        }
+    }
 }
