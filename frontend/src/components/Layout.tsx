@@ -67,8 +67,8 @@ export function Layout() {
     <div className="relative min-h-screen">
       {/* 은은한 색 번짐 — 장식. 넘친 부분은 이 상자 안에서 잘려 페이지 너비에 영향이 없다. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute -right-32 -top-40 size-[520px] rounded-full bg-[#ffc53d] opacity-30 blur-[130px]" />
-        <div className="absolute -left-32 top-[420px] size-[460px] rounded-full bg-accent opacity-20 blur-[130px]" />
+        <div className="drift absolute -right-32 -top-40 size-[520px] rounded-full bg-[#ffc53d] opacity-30 blur-[130px]" />
+        <div className="drift absolute -left-32 top-[420px] size-[460px] rounded-full bg-accent opacity-20 blur-[130px] [animation-delay:-6s]" />
       </div>
 
       <header className="sticky top-0 z-10 border-b border-line bg-white/70 backdrop-blur">
@@ -77,7 +77,7 @@ export function Layout() {
             <span className="inline-flex size-9 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-violet-500 text-white shadow-md shadow-accent/30">
               <MessageCircle size={20} />
             </span>
-            게시판
+            우리끼리
           </Link>
           <div className="ml-auto flex min-w-0 items-center gap-2">
             {member && (

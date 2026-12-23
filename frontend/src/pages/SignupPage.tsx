@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation } from 'react-router-dom';
 import { CheckCircle2, CircleAlert, Loader2 } from 'lucide-react';
 import { ApiError, signup } from '@/api';
 import { useAuth } from '@/lib/auth';
-import { AuthShell, AuthSwitch } from '@/components/AuthShell';
+import { AuthShell, AuthSwitch, SignupIntro } from '@/components/AuthShell';
 import { Field } from '@/components/Field';
 import { Button } from '@/components/ui/button';
 
@@ -57,6 +57,8 @@ export default function SignupPage() {
   if (ready && member && !done) return <Navigate to="/" replace />;
 
   const local = check(form);
+  // 형식이 맞는 칸 — 아이디 · 닉네임이 이미 쓰이는지는 가입을 누를 때만 알 수 있어 「형식이 맞아요」까지만 말한다
+  const good = (k: Key) => !!form[k] && !local[k] && !server[k];
   const shown = (k: Key) => server[k] ?? (tried || form[k] ? local[k] : undefined);
   const set = (k: Key, v: string) => {
     setForm({ ...form, [k]: v });
@@ -87,7 +89,7 @@ export default function SignupPage() {
   if (done) {
     return (
       <AuthShell>
-        <div className="flex flex-col items-center gap-3.5 text-center">
+        <div className="pop flex flex-col items-center gap-3.5 text-center">
           <CheckCircle2 size={72} className="text-accent" aria-hidden="true" />
           <h1 className="break-words text-[26px] font-black tracking-tight">{done}님, 환영해요</h1>
           <p className="text-[15px] text-ink-sub">로그인하면 바로 시작할 수 있어요</p>
@@ -100,7 +102,7 @@ export default function SignupPage() {
   }
 
   return (
-    <AuthShell>
+    <AuthShell intro={<SignupIntro nickname={form.nickname} />}>
       <div>
         <h1 className="text-[28px] font-black tracking-tight">처음 뵙겠습니다</h1>
         <p className="mt-2 text-[15px] text-ink-sub">아이디와 닉네임만 정하면 바로 시작해요</p>
@@ -115,6 +117,8 @@ export default function SignupPage() {
           maxLength={20}
           value={form.loginId}
           error={shown('loginId')}
+          valid={good('loginId')}
+          okText="형식이 맞아요"
           hint="4~20자 · 영문 소문자 · 숫자 · _"
           onChange={(e) => set('loginId', e.target.value)}
         />
@@ -126,6 +130,8 @@ export default function SignupPage() {
           maxLength={12}
           value={form.nickname}
           error={shown('nickname')}
+          valid={good('nickname')}
+          okText="형식이 맞아요"
           hint="2~12자 · 한글 · 영문 · 숫자 · _"
           onChange={(e) => set('nickname', e.target.value)}
         />
@@ -137,6 +143,8 @@ export default function SignupPage() {
           autoComplete="new-password"
           value={form.password}
           error={shown('password')}
+          valid={good('password')}
+          okText="형식이 맞아요"
           onChange={(e) => set('password', e.target.value)}
         />
         <Field
@@ -147,6 +155,8 @@ export default function SignupPage() {
           autoComplete="new-password"
           value={form.password2}
           error={shown('password2')}
+          valid={good('password2')}
+          okText="똑같아요"
           onChange={(e) => set('password2', e.target.value)}
         />
         {general && (
