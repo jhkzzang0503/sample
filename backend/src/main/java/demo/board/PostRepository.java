@@ -5,7 +5,10 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 public interface PostRepository extends JpaRepository<Post, Long> {
 
@@ -16,6 +19,24 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     /** 한 게시판의 최신 글부터 한 페이지 (#1113). */
     @EntityGraph(attributePaths = {"member", "board"})
     Page<Post> findByBoard_IdOrderByIdDesc(Long boardId, Pageable pageable);
+
+    /** 조회 수를 DB 에서 1 더한다 (#1115) — 읽고 쓰는 사이에 겹쳐도 덜 세지 않고, 다른 칸은 건드리지 않는다. */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Post p set p.viewCount = p.viewCount + 1 where p.id = :id")
+    int addView(@Param("id") Long id);
+
+    /**
+     * 고치기 (#1115) — 글이 있을 때만 바꾼다. 다른 탭에서 먼저 지웠으면 0 을 돌려주고 아무것도 만들지 않는다
+     * (읽어 둔 글을 save 하면 지워진 글이 새 번호로 되살아날 수 있다). 작성자 · 작성 시각 · 조회 수는 건드리지 않는다.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Post p set p.board = :board, p.title = :title, p.content = :content where p.id = :id")
+    int edit(@Param("id") Long id, @Param("board") Board board, @Param("title") String title, @Param("content") String content);
+
+    /** 한 회원이 쓴 글 수 (#1115 · 글 상세의 작성자 카드). 숨긴 게시판의 글은 세지 않는다. */
+    long countByMember_IdAndBoardHiddenFalse(Long memberId);
 
     /** 게시판마다 글 수 — [게시판 번호, 개수]. 글이 없는 게시판은 나오지 않는다 (#1114). */
     @Query("select p.board.id, count(p) from Post p group by p.board.id")

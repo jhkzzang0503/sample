@@ -29,3 +29,9 @@ export function pageItems(current: number, total: number): (number | '…')[] {
 
 /** 소개 한 줄의 한도 — 서버(ProfileRules.BIO_MAX)와 같은 60자, 같은 방법(코드포인트)으로 센다 (#1112). */
 export const BIO_MAX = 60;
+
+/** 읽는 데 걸리는 시간(분) — 분당 500자로 어림해 올림, 짧아도 1분 (#1115). */
+export const readMinutes = (s: string) => Math.max(1, Math.ceil(countChars(s) / 500));
+
+/** 미리보기용으로 코드포인트 기준 n 자까지만 — 넘으면 「…」 (#1115). */
+export const clip = (s: string, n: number) => (countChars(s) > n ? `${cutChars(s, n)}…` : s);

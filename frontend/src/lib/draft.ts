@@ -1,13 +1,15 @@
 // 세션이 끝난 채 「등록」을 눌러 401 이 왔을 때 쓰던 글을 메모리에만 잠깐 둔다 (#1071). 고른 게시판도 함께 담는다 (#1113).
 // 브라우저 저장소에는 쓰지 않는다 — 새로 고치면 사라진다. 같은 회원이 다시 로그인하면 되살리고, 다른 회원이면 버린다.
-type Draft = { loginId: string; boardId: number | null; title: string; content: string };
+// postId — 고치던 글의 번호(새 글이면 null). 같은 회원이 같은 글을 다시 열 때만 되살린다 (#1115).
+type Draft = { loginId: string; postId?: number | null; boardId: number | null; title: string; content: string };
 let draft: Draft | null = null;
 
 export const saveDraft = (d: Draft) => {
   draft = d;
 };
-/** 같은 회원의 것만 돌려준다(지우지는 않는다 — 지우기는 clearDraft). */
-export const peekDraft = (loginId: string): Draft | null => (draft && draft.loginId === loginId ? draft : null);
+/** 같은 회원 · 같은 글(postId — 새 글은 null)의 것만 돌려준다(지우지는 않는다 — 지우기는 clearDraft). */
+export const peekDraft = (loginId: string, postId: number | null = null): Draft | null =>
+  draft && draft.loginId === loginId && (draft.postId ?? null) === postId ? draft : null;
 export const clearDraft = () => {
   draft = null;
 };
