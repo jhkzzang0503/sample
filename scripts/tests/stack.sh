@@ -121,6 +121,34 @@ t_stack() {
   check "시작점 판정 — 선언하지 않은 이슈 브랜치를 받음 → 실패" 0 "NG" "OK" -- sv origin/issue/305-f^ origin/prod origin/issue/300-a
   check "시작점 판정 — 부모가 셋인 머지 → 실패(멈추지 않음)" 0 "NG" "OK" -- sv origin/issue/306-g^ origin/prod origin/issue/300-a origin/issue/30-x
   check "시작점 판정 — 기준 안의 커밋은 그대로 통과" 0 "OK" "NG" -- sv origin/prod origin/prod
+  # dev · qa 의 PR 머지 커밋도 「첫째 부모 = 이전 dev, 둘째 부모 = 이슈 끝」이라 선행을 받은 머지와 모양이 같다 — dev · qa 에서 시작한 브랜치는 실패해야 한다 (#1160)
+  # dev · qa 에는 prod 와 허용한 선행(#320)만 머지된 상태로 만들고 시험이 끝나면 되돌린다
+  local OLDDEV; OLDDEV="$(git rev-parse origin/dev)"
+  body 320 "목적"; body 321 "선행: #320"; body 322 "선행: #320"; body 323 "선행: #320"
+  mk issue/320-a origin/prod "#320 a" docs/a320.md
+  git checkout -q -b dev-x origin/prod && git merge -q --no-ff origin/issue/320-a -m "Merge PR #320 → dev" && git push -q -f origin dev-x:dev 2>/dev/null
+  git checkout -q -b issue/321-b dev-x && echo "// 321" >> docs/b321.md && git add -A && git commit -q -m "#321 b" && git push -q origin issue/321-b 2>/dev/null
+  check "dev 에서 시작(dev 에는 prod · 허용한 선행만 머지됨) → 실패 — 40c3279 에서는 통과하던 모양" 1 "③ 시작점이 기준 밖" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/321-b 321
+  git push -q -f origin "$OLDDEV:refs/heads/dev" 2>/dev/null; git push -q -f origin dev-x:qa 2>/dev/null
+  git checkout -q -b issue/322-c dev-x && echo "// 322" >> docs/c322.md && git add -A && git commit -q -m "#322 c" && git push -q origin issue/322-c 2>/dev/null
+  check "qa 에서 시작 → 실패" 1 "③ 시작점이 기준 밖" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/322-c 322
+  # 정상: 선행을 받은 머지 뒤에 커밋한 브랜치가 dev 에 PR 머지로 들어간 뒤 다시 검사해도 통과(그 머지는 dev 의 둘째 부모 쪽)
+  git push -q -f origin dev-x:dev 2>/dev/null
+  git checkout -q -b issue/323-d origin/prod && git merge -q --no-ff origin/issue/320-a -m "#323 선행 #320 받음" && echo "// 323" >> docs/d323.md && git add -A && git commit -q -m "#323 d" && git push -q origin issue/323-d 2>/dev/null
+  git checkout -q dev-x && git merge -q --no-ff origin/issue/323-d -m "Merge PR #323 → dev" && git push -q -f origin dev-x:dev 2>/dev/null
+  git push -q -f origin dev-x:qa 2>/dev/null
+  check "정상 이어 쌓기 브랜치가 dev · qa 에 PR 머지된 뒤 다시 검사해도 통과" 0 "③ 시작점 OK" "혼입 검사: 실패" -- bash scripts/check-mix.sh issue/323-d 323
+  git push -q -f origin "$OLDDEV:refs/heads/dev" 2>/dev/null; git push -q -f origin prod:qa 2>/dev/null
+  # 선행이 없는 이슈 — 첫 커밋 전에 prod 를 받은 모양은 ② 와 지침이 허용하는 모양이라 통과 · 핫픽스(--base 태그)는 고치기 전과 같음
+  body 340 "목적"
+  git checkout -q -b issue/340-p origin/prod~1 && git merge -q --no-ff origin/prod -m "prod 받음" && echo "// 340" >> docs/p340.md && git add -A && git commit -q -m "#340 p" && git push -q origin issue/340-p 2>/dev/null
+  check "선행 없는 이슈 — 첫 커밋 전에 prod 를 받은 모양 → 통과" 0 "③ 시작점 OK" "이어 쌓기" -- bash scripts/check-mix.sh issue/340-p 340
+  git tag PROD-20261204-01 origin/prod
+  git checkout -q -b hotfix/350-fix PROD-20261204-01 && echo "// 350" >> docs/h350.md && git add -A && git commit -q -m "#350 fix" && git push -q origin hotfix/350-fix 2>/dev/null
+  check "핫픽스(--base 태그) — 태그에서 분기 → 통과" 0 "혼입 검사: 통과" "" -- bash scripts/check-mix.sh hotfix/350-fix 350 --base PROD-20261204-01
+  body 351 "목적"
+  git checkout -q -b hotfix/351-fix PROD-20261204-01 && git merge -q --no-ff origin/dev -m "dev 머지" && echo "// 351" >> docs/h351.md && git add -A && git commit -q -m "#351 fix" && git push -q origin hotfix/351-fix 2>/dev/null
+  check "핫픽스(--base 태그) — dev 를 받았으면 실패" 1 "② 기준이 아닌 머지" "혼입 검사: 통과" -- bash scripts/check-mix.sh hotfix/351-fix 351 --base PROD-20261204-01
   # 선행을 받은 머지 커밋이 자동 머지와 다르게 만든 파일 — 충돌을 손으로 푼 파일은 ④ · 카드의 🟡 확인에 보인다
   body 200 "목적"; body 201 "선행: #200"
   mk issue/200-p prod "#200 p" docs/zz.md && mk issue/201-q origin/issue/200-p "#201 q" docs/y1.md \

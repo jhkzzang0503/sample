@@ -750,15 +750,22 @@ stack_in() {   # stack_in <커밋> [허용 끝 커밋…] — 그 끝 커밋 중
   for t in "$@"; do git merge-base --is-ancestor "$c" "$t" 2>/dev/null && return 0; done
   return 1
 }
-stack_start_ok() {   # stack_start_ok <커밋> <기준> [허용 끝 커밋…] — 시작점 판정(#1160): 그 커밋이 기준 · 허용한 선행 끝 안이면 0. 아니면 부모가 정확히 둘인 머지이고 들여온 쪽(둘째 부모)이 기준 · 허용한 선행 안일 때만 첫째 부모로 거슬러 올라가 다시 본다(첫 커밋 전에 선행을 다시 받은 모양) — 그 밖(dev · qa · 선언하지 않은 이슈 · 부모 셋 · 부모 없음)은 1
-  local c="$1" base="$2" ps p1 p2 p3; shift 2
+stack_start_ok() {   # stack_start_ok <커밋> <기준> [허용 끝 커밋…] — 시작점 판정(#1160): 그 커밋이 기준 · 허용한 선행 끝 안이면 0. 아니면 부모가 정확히 둘인 머지이고 들여온 쪽(둘째 부모)이 기준 · 허용한 선행 안일 때만 첫째 부모로 거슬러 올라가 다시 본다(첫 커밋 전에 선행을 다시 받은 모양). 단 건너갈 머지가 origin/dev · origin/qa 의 첫째 부모 이력(PR 머지 커밋)이면 dev · qa 에서 시작한 것이라 실패 — 그 이력은 건너갈 일이 있을 때만 한 번 읽는다. 그 밖(dev · qa · 선언하지 않은 이슈 · 부모 셋 · 부모 없음)은 1
+  local c="$1" base="$2" ps p1 p2 p3 fp="" fpread=0 r; shift 2
   while :; do
-    git rev-parse --verify --quiet "$c^{commit}" >/dev/null 2>&1 || return 1
+    c="$(git rev-parse --verify --quiet "$c^{commit}" 2>/dev/null)" || return 1   # 「<커밋>^」 같은 식도 해시로
     { git merge-base --is-ancestor "$c" "$base" 2>/dev/null || stack_in "$c" "$@"; } && return 0
     ps="$(git log -1 --format=%P "$c" 2>/dev/null)" || return 1
     read -r p1 p2 p3 <<< "$ps"
     [ -n "${p2:-}" ] && [ -z "${p3:-}" ] || return 1
     { git merge-base --is-ancestor "$p2" "$base" 2>/dev/null || stack_in "$p2" "$@"; } || return 1
+    if [ "$fpread" = 0 ]; then   # dev · qa 원격이 없으면 이 확인만 건너뜀 · 목록을 다 받은 뒤 찾는다(SIGPIPE · #469)
+      fpread=1
+      for r in origin/dev origin/qa; do
+        git rev-parse --verify --quiet "$r^{commit}" >/dev/null 2>&1 && fp="$fp$(git rev-list --first-parent "$r" 2>/dev/null)"$'\n'
+      done
+    fi
+    [ -z "$fp" ] || ! grep -qxF "$c" <<< "$fp" || return 1
     c="$p1"
   done
 }
