@@ -36,4 +36,18 @@ public interface PostRepository extends JpaRepository<Post, Long> {
 
     /** 한 회원이 쓴 글 수 (#1115 · 글 상세의 작성자 카드). 숨긴 게시판의 글은 세지 않는다. */
     long countByMember_IdAndBoardHiddenFalse(Long memberId);
+
+    /** 한 게시판에서 해결 여부로 거른 최신 글 한 쪽 (#1117 · 질문 게시판의 「답 기다림」 = 해결 안 됨 · 「해결」). */
+    @EntityGraph(attributePaths = {"member", "board"})
+    Page<Post> findByBoard_IdAndSolvedOrderByIdDesc(Long boardId, boolean solved, Pageable pageable);
+
+    long countByBoard_Id(Long boardId);
+
+    long countByBoard_IdAndSolvedTrue(Long boardId);
+
+    /** 해결 표시 (#1117) — 글이 있을 때만 바꾸고 행 수를 돌려준다(0 이면 그사이 지워진 글). 조회 수 · 다른 칸은 건드리지 않는다. */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Post p set p.solved = :solved where p.id = :id")
+    int markSolved(@Param("id") Long id, @Param("solved") boolean solved);
 }

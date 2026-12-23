@@ -6,12 +6,15 @@ import java.time.LocalDateTime;
  * 글 한 건 응답 (#1115) — 글 상세 · 쓰기 · 고치기. 목록은 Post 를 그대로 쓴다.
  * mine 은 지금 로그인한 회원이 쓴 글인가(화면이 수정 · 삭제 단추를 보일지) — 막는 것은 서버다.
  * authorPostCount 는 글쓴이가 쓴 글 수(숨긴 게시판 제외).
+ * solved · commentCount · answerCount (#1117) — 해결 표시 · 지우지 않은 댓글 수 · 답변 수(글쓴이가 아닌 사람의 최상위 댓글). 질문 게시판 글에서만 화면이 solved · answerCount 를 쓴다.
  */
 public record PostResponse(Long id, String title, String content, Long boardId, String boardName, String author,
-                           LocalDateTime createdAt, long viewCount, boolean mine, long authorPostCount) {
+                           LocalDateTime createdAt, long viewCount, boolean mine, long authorPostCount,
+                           boolean solved, long commentCount, long answerCount) {
 
     static PostResponse of(Post p, Long meId, long authorPostCount) {
         return new PostResponse(p.getId(), p.getTitle(), p.getContent(), p.getBoardId(), p.getBoardName(),
-                p.getAuthor(), p.getCreatedAt(), p.getViewCount(), p.writtenBy(meId), authorPostCount);
+                p.getAuthor(), p.getCreatedAt(), p.getViewCount(), p.writtenBy(meId), authorPostCount,
+                p.isSolved(), p.getCommentCount(), p.getAnswerCount());
     }
 }

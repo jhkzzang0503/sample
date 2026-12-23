@@ -12,6 +12,11 @@ export type Post = {
   mine?: boolean;
   /** 글 한 건을 받았을 때만 — 글쓴이가 쓴 글 수 */
   authorPostCount?: number;
+  /** 질문 게시판의 「해결」 표시 (#1117) */
+  solved: boolean;
+  /** 지우지 않은 댓글 수(대댓글 포함) · 답변 수(글쓴이가 아닌 사람의 최상위 댓글) (#1117) */
+  commentCount: number;
+  answerCount: number;
 };
 
 /** 게시판 (#1113). writable — 지금 회원이 글을 쓸 수 있는지(막는 것은 서버). 숨긴 게시판은 오지 않는다. */
@@ -89,13 +94,38 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const listBoards = () => call<Board[]>('/api/boards');
-export const listPosts = (page = 0, size = PAGE_SIZE, board?: number) =>
-  call<PostPage>(`/api/posts?page=${page}&size=${size}${board === undefined ? '' : `&board=${board}`}`);
+/** status — 질문 게시판에서만: waiting(해결 안 된 글 전부) · solved (#1117) */
+export type QuestionStatus = 'waiting' | 'solved';
+export const listPosts = (page = 0, size = PAGE_SIZE, board?: number, status?: QuestionStatus) =>
+  call<PostPage>(`/api/posts?page=${page}&size=${size}${board === undefined ? '' : `&board=${board}`}${status ? `&status=${status}` : ''}`);
 /** count=false 면 조회 수를 더하지 않는다 — 글 고치기 화면이 글을 불러올 때 (#1115). */
 export const getPost = (id: number, count = true) => call<Post>(`/api/posts/${id}${count ? '' : '?count=false'}`);
 export const createPost = (p: NewPost) => call<Post>('/api/posts', { method: 'POST', body: JSON.stringify(p) });
 export const updatePost = (id: number, p: NewPost) => call<Post>(`/api/posts/${id}`, { method: 'PUT', body: JSON.stringify(p) });
 export const deletePost = (id: number) => call<void>(`/api/posts/${id}`, { method: 'DELETE' });
+/** 해결 표시 · 풀기 (#1117) — 글쓴이만 */
+export const setSolved = (id: number, solved: boolean) =>
+  call<Post>(`/api/posts/${id}/solved`, { method: 'PUT', body: JSON.stringify({ solved }) });
+/** 질문 게시판 위 안내 띠의 숫자 (#1117) — firstAnswerMinutes 는 답 달린 글이 없으면 null */
+export type AnswerStats = { total: number; solved: number; solvedPercent: number; firstAnswerMinutes: number | null };
+export const answerStats = (board: number) => call<AnswerStats>(`/api/posts/answer-stats?board=${board}`);
+
+/** 댓글 한 건 (#1117). 지운 댓글(deleted)은 내용 · 글쓴이가 비어 오고, 대댓글이 남아 있을 때만 온다. */
+export type Comment = {
+  id: number;
+  parentId: number | null;
+  author: string;
+  postAuthor: boolean;
+  mine: boolean;
+  deleted: boolean;
+  content: string;
+  createdAt: string | null;
+};
+export const COMMENT_MAX = 300;
+export const listComments = (postId: number) => call<Comment[]>(`/api/posts/${postId}/comments`);
+export const createComment = (postId: number, content: string, parentId?: number) =>
+  call<Comment>(`/api/posts/${postId}/comments`, { method: 'POST', body: JSON.stringify({ content, parentId }) });
+export const deleteComment = (id: number) => call<void>(`/api/comments/${id}`, { method: 'DELETE' });
 
 export type SignupForm = { loginId: string; nickname: string; password: string };
 export const signup = (f: SignupForm) => call<Member>('/api/auth/signup', { method: 'POST', body: JSON.stringify(f) });
