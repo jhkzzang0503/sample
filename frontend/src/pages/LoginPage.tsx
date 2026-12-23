@@ -3,7 +3,7 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Loader2, CircleAlert, Lock, User } from 'lucide-react';
 import { ApiError } from '@/api';
 import { safeNext, useAuth } from '@/lib/auth';
-import { AuthShell, AuthSwitch, LoginCards } from '@/components/AuthShell';
+import { AuthShell, AuthSwitch, LoginCards, LoginPhoneCards } from '@/components/AuthShell';
 import { PasswordMeter } from '@/components/PasswordMeter';
 import { Field } from '@/components/Field';
 import { Button } from '@/components/ui/button';
@@ -58,7 +58,7 @@ export default function LoginPage() {
   };
 
   return (
-    <AuthShell cards={<LoginCards />}>
+    <AuthShell cards={<LoginCards />} phoneCards={<LoginPhoneCards />}>
       <div>
         <h1 className="text-[28px] font-black tracking-tight">다시 오셨네요</h1>
         <p className="mt-2 text-[15px] text-ink-sub">가입한 아이디로 로그인해 주세요</p>

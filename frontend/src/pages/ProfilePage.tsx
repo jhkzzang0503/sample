@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { CircleAlert, Loader2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { CircleAlert, Loader2, Lock } from 'lucide-react';
 import { ApiError, currentAuthGen, discardUpload, updateProfile, uploadImage } from '@/api';
 import { useAuth } from '@/lib/auth';
 import { BIO_MAX, countChars } from '@/lib/text';
@@ -202,7 +203,7 @@ export default function ProfilePage() {
   return (
     <div className="flex flex-col gap-4">
       {saved && (
-        <div role="status" className="pop pointer-events-none fixed inset-x-0 bottom-9 z-50 flex justify-center px-4">
+        <div role="status" className="pop pointer-events-none fixed inset-x-0 bottom-[calc(2.25rem+var(--dock))] z-50 flex justify-center px-4">
           <span className="rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">
             저장했어요. 내 글에도 바로 보여요
           </span>
@@ -237,6 +238,16 @@ export default function ProfilePage() {
               <p role="alert" className="basis-full text-sm font-semibold text-danger">
                 {outError}
               </p>
+            )}
+            {/* 휴대폰은 아래 메뉴에 관리자가 없다 — 여기서 들어간다 (#1189). 560px 부터는 옆 메뉴에 있다. */}
+            {member.admin && (
+              <Link
+                to="/admin"
+                className="inline-flex h-11 basis-full items-center justify-center gap-2 rounded-[14px] bg-ink/5 text-[15px] font-bold hover:bg-ink/10 xs:hidden"
+              >
+                <Lock size={16} aria-hidden="true" />
+                관리자 화면
+              </Link>
             )}
           </div>
         ) : (

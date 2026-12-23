@@ -121,7 +121,7 @@ function Boards() {
   return (
     <div className="flex flex-col gap-4">
       {toast && (
-        <div role="status" className="pop pointer-events-none fixed inset-x-0 bottom-9 z-50 flex justify-center px-4">
+        <div role="status" className="pop pointer-events-none fixed inset-x-0 bottom-[calc(2.25rem+var(--dock))] z-50 flex justify-center px-4">
           <span className="rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">
             {toast}
           </span>

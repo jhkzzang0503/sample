@@ -306,7 +306,7 @@ export default function PostDetailPage() {
         />
       )}
       {toast && (
-        <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-24 z-20 fold:bottom-9 flex justify-center">
+        <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-[calc(6rem+var(--dock))] z-20 fold:bottom-9 flex justify-center">
           <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
         </div>
       )}
