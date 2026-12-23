@@ -128,7 +128,7 @@ class AuthControllerTest {
 
         // 새 토큰으로 쓰기가 된다
         mvc.perform(post("/api/posts").session(session).cookie(fresh).header("X-XSRF-TOKEN", fresh.getValue())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"첫 글\",\"content\":\"내용\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"boardId\":1,\"title\":\"첫 글\",\"content\":\"내용\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.author").value("시험자"));
         mvc.perform(get("/api/posts").session(session)).andExpect(status().isOk())
@@ -148,7 +148,7 @@ class AuthControllerTest {
         가입_성공("writer01", "작성자");
         MockHttpSession s = 로그인_성공("writer01");
         mvc.perform(post("/api/posts").with(token()).session(s).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"글\",\"content\":\"내용\",\"author\":\"위조\"}"))
+                        .content("{\"boardId\":1,\"title\":\"글\",\"content\":\"내용\",\"author\":\"위조\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.author").value("작성자"));
         Long memberId = members.findByLoginId("writer01").orElseThrow().getId();
         assertThat(jdbc.queryForObject("SELECT member_id FROM post", Long.class)).isEqualTo(memberId);
@@ -161,7 +161,7 @@ class AuthControllerTest {
         mvc.perform(get("/api/posts")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/posts/1")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/posts").with(token()).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"title\":\"글\",\"content\":\"내용\"}")).andExpect(status().isUnauthorized());
+                .content("{\"boardId\":1,\"title\":\"글\",\"content\":\"내용\"}")).andExpect(status().isUnauthorized());
         mvc.perform(delete("/api/posts/1").with(token())).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/auth/logout").with(token())).andExpect(status().isUnauthorized());
@@ -200,11 +200,11 @@ class AuthControllerTest {
         가입_성공("csrf0001", "토큰");
         MockHttpSession s = 로그인_성공("csrf0001");
         mvc.perform(post("/api/posts").session(s).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"글\",\"content\":\"내용\"}"))
+                        .content("{\"boardId\":1,\"title\":\"글\",\"content\":\"내용\"}"))
                 .andExpect(status().isForbidden());
         // 쿠키와 다른 헤더 값도 거부
         mvc.perform(post("/api/posts").session(s).cookie(new Cookie("XSRF-TOKEN", "aaa")).header("X-XSRF-TOKEN", "bbb")
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"글\",\"content\":\"내용\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"boardId\":1,\"title\":\"글\",\"content\":\"내용\"}"))
                 .andExpect(status().isForbidden());
         assertThat(posts.count()).isZero();
     }

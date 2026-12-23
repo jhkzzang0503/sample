@@ -52,3 +52,11 @@
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* 목록 줄 — 시안(게시판 목록)의 움직임: 마우스를 올리면 살짝 밀리고, 목록이 줄마다 차례로 올라온다 (#1113) */
+.row { transition: background 0.15s, transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.row:hover { background: rgba(91, 91, 247, 0.06); transform: translateX(4px); }
+.rise { animation: rise 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes rise { from { transform: translateY(10px); opacity: 0; } }
+/* 유리 카드 — 시안의 목록 상자 */
+.glass-card { background: rgba(255, 255, 255, 0.75); border: 1px solid rgba(255, 255, 255, 0.9); border-radius: 24px; backdrop-filter: blur(18px) saturate(1.4); }

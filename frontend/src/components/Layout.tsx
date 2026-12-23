@@ -1,4 +1,5 @@
 import { Link, Outlet, useLocation } from 'react-router-dom';
+import { parseCount } from '@/lib/author';
 import { Bell, FileText, Home, LogOut, MessageCircle, PenLine, User } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
@@ -22,7 +23,7 @@ const base = 'inline-flex h-10 items-center justify-center gap-2 whitespace-nowr
 // 휴대폰에서는 글자만 — 360px 에서도 다섯 개가 다 보인다. 아이콘은 560px 부터.
 const icon = 'hidden xs:inline-flex';
 
-function MenuItem({ item, path, className }: { item: Item; path: string; className?: string }) {
+function MenuItem({ item, path, to, className }: { item: Item; path: string; to?: string; className?: string }) {
   if (!item.to) {
     return (
       <span aria-disabled="true" title="준비 중" className={cn(base, 'cursor-not-allowed text-ink-mute/70', className)}>
@@ -34,7 +35,7 @@ function MenuItem({ item, path, className }: { item: Item; path: string; classNa
   const active = item.match?.(path) ?? false;
   return (
     <Link
-      to={item.to}
+      to={to ?? item.to}
       aria-current={active ? 'page' : undefined}
       className={cn(base, className, active ? 'bg-white font-extrabold text-ink shadow-sm' : 'text-ink-sub hover:bg-white/70')}
     >
@@ -46,7 +47,10 @@ function MenuItem({ item, path, className }: { item: Item; path: string; classNa
 
 /** 공통 틀 — 머리 · 왼쪽 메뉴(900px 이상) · 본문. 좁으면 메뉴가 머리 아래 한 줄로 옮겨 간다 (#1070). */
 export function Layout() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  // 게시판을 보고 있을 때는 메뉴의 「글쓰기」도 그 게시판이 골라진 채 열린다
+  const viewing = pathname === '/' ? parseCount(new URLSearchParams(search).get('board')) : null;
+  const writeTo = viewing !== null ? `/write?board=${viewing}` : undefined;
   const { member, logout } = useAuth();
   const [outError, setOutError] = useState('');
   const [outBusy, setOutBusy] = useState(false);
@@ -102,7 +106,7 @@ export function Layout() {
           className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden"
         >
           {MENU.map((it) => (
-            <MenuItem key={it.label} item={it} path={pathname} className="flex-1" />
+            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className="flex-1" />
           ))}
         </nav>
       </header>
@@ -110,7 +114,7 @@ export function Layout() {
       <div className="relative mx-auto flex max-w-[1180px] gap-6 px-4 py-6 fold:px-6">
         <nav aria-label="왼쪽 메뉴" className="hidden w-[200px] shrink-0 flex-col gap-1 md:flex fold2:w-[220px]">
           {MENU.map((it) => (
-            <MenuItem key={it.label} item={it} path={pathname} className="justify-start" />
+            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className="justify-start" />
           ))}
         </nav>
         <main className="min-w-0 flex-1">
