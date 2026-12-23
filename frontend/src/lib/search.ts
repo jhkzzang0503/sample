@@ -21,22 +21,40 @@ const fold = (ch: string) => {
 
 export type Part = { s: string; hit: boolean };
 
-/** text 에서 q 와 같은 글(대소문자 무시)을 찾아 맞은 곳 · 아닌 곳으로 나눈다 — 글자 그대로 나누므로 HTML 로 넣을 일이 없고, 이모지(두 칸 글자)도 쪼개지 않는다. */
+const ws = /\s/;
+/** 견줄 검색어 — 앞뒤 공백을 떼고 이어진 공백은 하나로(글 쪽도 공백이 이어진 곳은 하나로 보고 견준다) */
+const keyOf = (q: string) => Array.from(q.trim().replace(/\s+/g, ' ')).map(fold);
+
+/** f 의 i 자리에서 k 가 시작하면 끝 자리(공백 한 칸은 이어진 공백 전부와 맞음), 아니면 -1 */
+function matchAt(f: string[], i: number, k: string[]): number {
+  let a = i;
+  for (const c of k) {
+    if (c === ' ') {
+      if (a >= f.length || !ws.test(f[a])) return -1;
+      while (a < f.length && ws.test(f[a])) a++;
+    } else {
+      if (f[a] !== c) return -1;
+      a++;
+    }
+  }
+  return a;
+}
+
+/** text 에서 q 와 같은 글(대소문자 무시 · 이어진 공백은 하나)을 찾아 맞은 곳 · 아닌 곳으로 나눈다 — 글자 그대로 나누므로 HTML 로 넣을 일이 없고, 이모지(두 칸 글자)도 쪼개지 않는다. */
 export function highlight(text: string, q: string): Part[] {
   const t = Array.from(text);
-  const k = Array.from(q.trim()).map(fold);
+  const k = keyOf(q);
   if (k.length === 0 || t.length === 0) return [{ s: text, hit: false }];
   const f = t.map(fold);
   const out: Part[] = [];
   let from = 0;
   let i = 0;
-  while (i <= f.length - k.length) {
-    let j = 0;
-    while (j < k.length && f[i + j] === k[j]) j++;
-    if (j === k.length) {
+  while (i < f.length) {
+    const end = matchAt(f, i, k);
+    if (end > i) {
       if (i > from) out.push({ s: t.slice(from, i).join(''), hit: false });
-      out.push({ s: t.slice(i, i + k.length).join(''), hit: true });
-      i += k.length;
+      out.push({ s: t.slice(i, end).join(''), hit: true });
+      i = end;
       from = i;
     } else {
       i++;
@@ -46,16 +64,14 @@ export function highlight(text: string, q: string): Part[] {
   return out.length ? out : [{ s: text, hit: false }];
 }
 
-/** 내용의 발췌 — 줄바꿈은 공백으로 줄이고, q 가 처음 나오는 곳 20자 앞부터 100자까지. 없으면 처음부터. 잘린 쪽은 「…」. */
+/** 내용의 발췌 — 줄바꿈 · 이어진 공백은 공백 하나로 줄이고, q 가 처음 나오는 곳 20자 앞부터 100자까지. 없으면 처음부터. 잘린 쪽은 「…」. */
 export function excerpt(content: string, q: string, len = 100, lead = 20): string {
   const t = Array.from(content.replace(/\s+/g, ' ').trim());
-  const k = Array.from(q.trim()).map(fold);
+  const k = keyOf(q);
   const f = t.map(fold);
   let at = -1;
-  for (let i = 0; k.length > 0 && i <= f.length - k.length; i++) {
-    let j = 0;
-    while (j < k.length && f[i + j] === k[j]) j++;
-    if (j === k.length) {
+  for (let i = 0; k.length > 0 && i < f.length; i++) {
+    if (matchAt(f, i, k) > i) {
       at = i;
       break;
     }

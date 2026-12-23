@@ -184,6 +184,32 @@ class PostSearchControllerTest {
     }
 
     @Test
+    void 숨긴_게시판_글은_전체_개수와_쪽_수에서도_빠진다() throws Exception {
+        Board 숨김 = boards.save(new Board("숨김", true, false));
+        글(자유, "점심 하나", "x", 하린);
+        글(숨김, "점심 숨김 하나", "x", 하린);
+        글(자유, "점심 둘", "x", 도윤);
+        글(숨김, "점심 숨김 둘", "x", 도윤);
+        글(질문, "점심 셋", "x", 하린);
+        글(숨김, "점심 숨김 셋", "x", 하린);
+        // size=1 이면 개수가 쪽 수와 같다 — 숨긴 글이 섞여 세어지면 3 이 아니라 6 이 된다
+        mvc.perform(get("/api/posts/search").param("q", "점심").param("size", "1"))
+                .andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.totalPages").value(3))
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].title").value("점심 셋"));
+        mvc.perform(get("/api/posts/search").param("q", "점심").param("size", "1").param("page", "2"))
+                .andExpect(jsonPath("$.content[0].title").value("점심 하나"));
+        mvc.perform(get("/api/posts/search").param("q", "점심").param("size", "1").param("page", "3"))
+                .andExpect(jsonPath("$.content.length()").value(0));
+        // 게시판 안 검색도 같다 — 보이는 자유 게시판에는 두 건, 숨긴 게시판 글은 개수에 안 든다
+        mvc.perform(get("/api/posts/search").param("q", "점심").param("size", "1").param("board", String.valueOf(자유.getId())))
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.content[0].title").value("점심 둘"));
+    }
+
+    @Test
     void 잘못된_인자는_400이다() throws Exception {
         mvc.perform(get("/api/posts/search").param("q", "a").param("field", "tag")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/posts/search").param("q", "a").param("page", "-1")).andExpect(status().isBadRequest());

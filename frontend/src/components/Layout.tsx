@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { Avatar } from '@/components/Avatar';
 import { AlertBell } from '@/components/AlertBell';
-import { HeaderSearch } from '@/components/HeaderSearch';
+import { HeaderSearchBox, SearchButton } from '@/components/HeaderSearch';
 import { AlertsProvider } from '@/lib/alerts';
 import { Button } from '@/components/ui/button';
 
@@ -94,8 +94,9 @@ function Frame() {
             </span>
             게시판
           </Link>
-          <HeaderSearch />
+          <HeaderSearchBox />
           <div className="ml-auto flex min-w-0 items-center gap-2">
+            <SearchButton />
             <AlertBell />
             {member && (
               <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>

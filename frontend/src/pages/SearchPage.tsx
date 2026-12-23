@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom';
 import { Search } from 'lucide-react';
 import { ApiError, Board, listBoards, PostPage, searchPosts } from '@/api';
 import type { Post } from '@/api';
@@ -79,53 +79,74 @@ export default function SearchPage() {
   const [missing, setMissing] = useState(false); // 없는 · 숨긴 게시판
   const [tick, setTick] = useState(0);
 
-  // 입력 칸 — 주소는 멈춘 뒤에 바꾼다. pushed 는 이 화면이 마지막으로 주소에 쓴 말 (그와 다른 q 가 오면 뒤로 가기 · 링크로 바뀐 것)
+  // 입력 칸 — 주소는 멈춘 뒤에 바꾼다(한글을 만드는 중에도 멈추면 그때의 글로 찾는다). 찾는 동안 입력 칸의 글 · 커서는 건드리지 않는다.
+  // pushed: 이 화면이 마지막으로 주소에 쓴 q (그와 다른 q 가 오면 링크 · 뒤로 가기로 바뀐 것)
+  // locked: 지금 기록이 Enter · 고르기 · 쪽 이동으로 남긴 것이면 true — 다음 자동 반영은 새 기록으로 쌓고, 그 뒤는 바꿔 쓴다
   const [text, setText] = useState(() => clampQuery(qParam));
+  const textRef = useRef(text); // 입력 칸의 지금 글 — 타이머 · 고르기가 읽는다
   const pushed = useRef(qParam);
-  const entered = useRef(qParam); // 마지막으로 기록을 남긴(Enter · 처음 · 뒤로 가기로 온) 검색어
+  const locked = useRef(qParam.trim() !== '');
   const timer = useRef<number | undefined>(undefined);
   const composing = useRef(false);
-  const paramsRef = useRef(params);
+  const paramsRef = useRef(params); // 지금 주소 — 타이머가 도는 순간의 주소를 읽게 한다(렌더 때의 옛 값이 아니라)
   paramsRef.current = params;
+  const navType = useNavigationType();
+  const setTyped = (v: string) => {
+    textRef.current = v;
+    setText(v);
+  };
 
   const urlFor = (next: { q?: string; board?: number | null; field?: string; page?: number }) => {
+    const cur = paramsRef.current;
     const p = new URLSearchParams();
-    const nq = next.q ?? qParam;
-    const nb = next.board === undefined ? board : next.board;
-    const nf = next.field ?? field;
+    const nq = next.q ?? cur.get('q') ?? '';
+    const nb = next.board === undefined ? parseCount(cur.get('board')) : next.board;
+    const nf = next.field ?? parseField(cur.get('field'));
     if (nq) p.set('q', nq);
     if (nb !== null) p.set('board', String(nb));
     if (nf !== 'all') p.set('field', nf);
     if (next.page) p.set('page', String(next.page + 1));
     return p;
   };
-  /** 글자마다 기록이 쌓이지 않게 replace — Enter · 고르기 · 쪽 넘기기는 기록을 남긴다. */
-  const commit = (value: string, replace: boolean) => {
+  /** auto — 멈춘 뒤의 자동 반영. Enter(auto 아님)는 기록을 남기고, 주소가 이미 같으면 같은 주소를 또 쌓지 않는다. */
+  const commit = (value: string, auto: boolean) => {
     window.clearTimeout(timer.current);
-    const v = value.trim();
-    const same = v === (paramsRef.current.get('q') ?? '');
-    // Enter 는 주소가 이미 같아도(멈춘 뒤 자동으로 바뀐 경우) 아직 기록이 없으면 한 번 남긴다
-    if (same && (replace || v === entered.current)) return;
+    const v = clampQuery(value).trim();
+    if (v === (paramsRef.current.get('q') ?? '')) {
+      if (!auto) locked.current = true;
+      return;
+    }
+    const replace = auto && !locked.current;
+    locked.current = !auto;
     pushed.current = v;
-    if (!replace) entered.current = v;
     setParams(urlFor({ q: v, page: 0 }), { replace });
   };
-  const schedule = (value: string) => {
+  const schedule = () => {
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => commit(value, true), WAIT_MS);
+    timer.current = window.setTimeout(() => commit(textRef.current, true), WAIT_MS);
+  };
+  // 게시판 · 찾을 곳 · 쪽 고르기 — 기다리던 타이머는 끄고, 입력 칸의 말이 주소와 다르면 함께 싣는다(말이 바뀌었으면 첫 쪽)
+  const go = (next: Parameters<typeof urlFor>[0], replace = false) => {
+    window.clearTimeout(timer.current);
+    const v = clampQuery(textRef.current).trim();
+    const changed = next.q === undefined && v !== (paramsRef.current.get('q') ?? '');
+    const to = changed ? { ...next, q: v, page: 0 } : next;
+    const p = urlFor(to);
+    pushed.current = p.get('q') ?? '';
+    locked.current = pushed.current !== '';
+    navigate(`/search?${p.toString()}`, { replace });
   };
   // 화면을 떠나면 기다리던 것을 버린다
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  // 뒤로 가기 · 링크로 q 가 바뀌었으면 입력 칸도 맞춘다 (우리가 쓴 값이면 건드리지 않아 타자 중 커서가 튀지 않는다)
+  // 뒤로 가기(q 가 같아도) · 링크로 q 가 바뀌었으면 타이머를 끄고 입력 칸도 주소에 맞춘다. 우리가 쓴 주소 변경에는 건드리지 않는다.
   useEffect(() => {
-    if (qParam === pushed.current) return;
-    pushed.current = qParam;
-    entered.current = qParam;
+    if (navType !== 'POP' && qParam === pushed.current) return;
     window.clearTimeout(timer.current);
-    setText(clampQuery(qParam));
-  }, [qParam]);
-
-  const go = (next: Parameters<typeof urlFor>[0], replace = false) => navigate(`/search?${urlFor(next).toString()}`, { replace });
+    pushed.current = qParam;
+    locked.current = qParam.trim() !== '';
+    setTyped(clampQuery(qParam));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key]);
 
   useEffect(() => {
     let alive = true;
@@ -202,7 +223,7 @@ export default function SearchPage() {
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
-          commit(text, false);
+          commit(textRef.current, false);
         }}
         className="flex h-[62px] items-center gap-3.5 rounded-[20px] border-2 border-accent bg-white px-[22px] shadow-[0_0_0_5px_rgba(91,91,247,0.12)]"
       >
@@ -215,21 +236,17 @@ export default function SearchPage() {
           autoComplete="off"
           placeholder="찾고 싶은 말을 적어 주세요"
           onChange={(e) => {
-            const v = e.target.value;
-            if (composing.current) return setText(v); // 한글을 만드는 중에는 자르지도 · 찾지도 않는다
-            const c = clampQuery(v);
-            setText(c);
-            schedule(c);
+            // 한글을 만드는 중에는 글을 자르지 않는다 — 끝난 뒤에 자른다. 찾는 것은 멈춘 뒤 그때의 글로.
+            setTyped(composing.current ? e.target.value : clampQuery(e.target.value));
+            schedule();
           }}
           onCompositionStart={() => {
             composing.current = true;
-            window.clearTimeout(timer.current);
           }}
           onCompositionEnd={(e) => {
             composing.current = false;
-            const c = clampQuery(e.currentTarget.value);
-            setText(c);
-            schedule(c);
+            setTyped(clampQuery(e.currentTarget.value));
+            schedule();
           }}
           className="w-full min-w-0 border-0 bg-transparent text-[19px] font-bold outline-none"
         />
