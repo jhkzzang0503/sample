@@ -107,10 +107,14 @@ export function Layout() {
         )}
         <nav
           aria-label="메뉴"
-          className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden"
+          data-dense={menu.length > MENU.length}
+          className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] max-xs:data-[dense=true]:gap-0.5 md:hidden [&::-webkit-scrollbar]:hidden"
         >
           {menu.map((it) => (
-            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className="flex-1" />
+            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined}
+              // 관리자는 여섯 개 — 560px 미만에서만 좁혀 360px 에 다 보이게 한다(일반 회원 다섯 개는 그대로)
+              className={cn('flex-1', menu.length > MENU.length && 'max-xs:px-1 max-xs:text-sm')}
+            />
           ))}
         </nav>
       </header>

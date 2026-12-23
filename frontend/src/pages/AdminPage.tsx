@@ -33,8 +33,8 @@ function Boards() {
   const [toast, setToast] = useState('');
   const timer = useRef<number>(undefined);
   const mounted = useRef(true);
-  // 추가 · 숨김 요청의 번호 — 늦게 도착한 목록 응답이 방금 바꾼 결과를 옛 모양으로 덮지 않게 한다
-  const seq = useRef(0);
+  // 목록을 불러오기 시작한 뒤에 추가 · 숨김 · 되살림으로 받은 줄 — 늦게 도착한 목록 응답이 이 줄을 옛 모양으로 덮지 않게 겹쳐 쓴다
+  const changed = useRef(new Map<number, AdminBoard>());
 
   useEffect(() => {
     mounted.current = true;
@@ -46,10 +46,17 @@ function Boards() {
 
   useEffect(() => {
     let alive = true;
-    const my = ++seq.current;
+    changed.current = new Map();
     setLoadError('');
     adminBoards()
-      .then((r) => alive && my === seq.current && setRows(r))
+      .then((r) => {
+        if (!alive) return;
+        // 목록은 늘 받는다(버리면 표가 안 나온다) — 그 사이 바뀐 줄만 최신 것으로 겹치고, 목록에 아직 없는 새 줄은 더한다
+        const mine = changed.current;
+        const merged = r.map((b) => mine.get(b.id) ?? b);
+        const extra = [...mine.values()].filter((b) => !r.some((x) => x.id === b.id));
+        setRows([...merged, ...extra].sort((a, b) => a.id - b.id));
+      })
       .catch((e) => alive && setLoadError(e.message));
     return () => {
       alive = false;
@@ -63,7 +70,7 @@ function Boards() {
   };
 
   const replace = (b: AdminBoard) => {
-    seq.current++; // 이 뒤에 도착하는 옛 목록 응답은 버린다
+    changed.current.set(b.id, b);
     setRows((rs) => (rs ? rs.map((r) => (r.id === b.id ? b : r)) : rs));
   };
 
@@ -78,7 +85,7 @@ function Boards() {
     try {
       const b = await addAdminBoard(n);
       if (!mounted.current) return;
-      seq.current++;
+      changed.current.set(b.id, b);
       setRows((rs) => (rs && !rs.some((r) => r.id === b.id) ? [...rs, b] : rs));
       setName('');
       say('게시판을 만들었어요');

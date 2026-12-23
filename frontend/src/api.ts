@@ -25,8 +25,7 @@ export const PAGE_SIZE = 10;
 /** 글쓰기 요청 — 작성자는 서버가 로그인한 회원의 닉네임으로 채운다 (#1071). */
 export type NewPost = Pick<Post, 'title' | 'content' | 'boardId'>;
 
-/** 로그인한 회원 (#1071). */
-/** admin — 관리자 화면 · 메뉴를 보일지(읽기용 · 막는 것은 서버) (#1114). */
+/** 로그인한 회원 (#1071). admin — 관리자 화면 · 메뉴를 보일지(읽기용 · 막는 것은 서버 · #1114). */
 export type Member = { loginId: string; nickname: string; bio: string; admin?: boolean };
 
 const OFFLINE = '서버에 연결할 수 없습니다';
