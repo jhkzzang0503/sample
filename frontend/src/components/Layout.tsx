@@ -5,17 +5,19 @@ import { useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { Avatar } from '@/components/Avatar';
+import { AlertBell } from '@/components/AlertBell';
+import { AlertsProvider } from '@/lib/alerts';
 import { Button } from '@/components/ui/button';
 
 type Item = { label: string; icon: ReactNode; to?: string; match?: (path: string) => boolean };
 
-// to 가 없는 것은 아직 못 쓰는 자리(홈 · 알림 등) — 비활성으로 보인다.
+// to 가 없는 것은 아직 못 쓰는 자리(홈 등) — 비활성으로 보인다.
 // 글 상세(/posts/…)에서도 「게시판」이 선택돼 보인다.
 const MENU: Item[] = [
   { label: '홈', icon: <Home size={18} /> },
   { label: '게시판', icon: <FileText size={18} />, to: '/', match: (p) => p === '/' || p.startsWith('/posts/') },
   { label: '글쓰기', icon: <PenLine size={18} />, to: '/write', match: (p) => p === '/write' },
-  { label: '알림', icon: <Bell size={18} /> },
+  { label: '알림', icon: <Bell size={18} />, to: '/alerts', match: (p) => p === '/alerts' },
   { label: '내 정보', icon: <User size={18} />, to: '/profile', match: (p) => p === '/profile' },
 ];
 
@@ -47,6 +49,14 @@ function MenuItem({ item, path, to, className }: { item: Item; path: string; to?
 
 /** 공통 틀 — 머리 · 왼쪽 메뉴(900px 이상) · 본문. 좁으면 메뉴가 머리 아래 한 줄로 옮겨 간다 (#1070). */
 export function Layout() {
+  return (
+    <AlertsProvider>
+      <Frame />
+    </AlertsProvider>
+  );
+}
+
+function Frame() {
   const { pathname, search } = useLocation();
   // 게시판을 보고 있을 때는 메뉴의 「글쓰기」도 그 게시판이 골라진 채 열린다
   const viewing = pathname === '/' ? parseCount(new URLSearchParams(search).get('board')) : null;
@@ -84,6 +94,7 @@ export function Layout() {
             게시판
           </Link>
           <div className="ml-auto flex min-w-0 items-center gap-2">
+            <AlertBell />
             {member && (
               <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>
                 <Avatar name={member.nickname} photo={member.photo} className="size-8 text-sm" />

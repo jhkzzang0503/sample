@@ -255,6 +255,7 @@ public class PostController {
     public LikeResponse unlike(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
         visiblePost(id);
         likes.remove(id, me.id());
+        likeService.dropAlert(id, me.id()); // 아직 안 읽은 공감 알림은 거둔다 (#1120)
         return new LikeResponse(false, likes.countById_PostId(id));
     }
 }

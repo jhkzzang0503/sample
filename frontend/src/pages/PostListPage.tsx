@@ -152,7 +152,7 @@ export default function PostListPage() {
         <Hero
           eyebrow={current?.name}
           title={current?.intro || undefined}
-          sub={isQuestion ? '도움이 된 답에는 「해결」을 눌러 주세요.' : undefined}
+          sub={isQuestion ? '답이 달리면 알림으로 알려 드려요. 도움이 된 답에는 「해결」을 눌러 주세요.' : undefined}
           aside={isQuestion && stats ? <QuestionStats stats={stats} /> : undefined}
         />
       )}

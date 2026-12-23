@@ -52,3 +52,7 @@
 @keyframes rise { from { transform: translateY(10px); opacity: 0; } }
 /* 유리 카드 — 시안의 목록 상자 */
 .glass-card { background: rgba(255, 255, 255, 0.75); border: 1px solid rgba(255, 255, 255, 0.9); border-radius: 24px; backdrop-filter: blur(18px) saturate(1.4); }
+
+/* 알림 줄 — 시안(알림)의 움직임: 마우스를 올리면 배경만 옅게 바뀐다 (#1120) */
+.alert-row { transition: background 0.15s; }
+.alert-row:hover { background: rgba(91, 91, 247, 0.06); }

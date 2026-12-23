@@ -16,19 +16,27 @@ public class PostLikeService {
 
     private final PostRepository posts;
     private final PostLikeRepository likes;
+    private final NotificationService alerts;
 
-    public PostLikeService(PostRepository posts, PostLikeRepository likes) {
+    public PostLikeService(PostRepository posts, PostLikeRepository likes, NotificationService alerts) {
         this.posts = posts;
         this.likes = likes;
+        this.alerts = alerts;
     }
 
     @Transactional
     public void add(Long postId, Long memberId) {
-        posts.findForUpdate(postId).filter(p -> !p.inHiddenBoard())
+        Post post = posts.findForUpdate(postId).filter(p -> !p.inHiddenBoard())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "글이 없습니다"));
         PostLike.Key key = new PostLike.Key(postId, memberId);
         if (!likes.existsById(key)) {
             likes.saveAndFlush(new PostLike(postId, memberId));
+            alerts.liked(postId, post.memberId(), memberId); // 같은 트랜잭션 · 같은 잠금 안에서 (#1120)
         }
+    }
+
+    /** 공감을 취소했다 — 아직 안 읽은 그 알림만 거둔다 (#1120). */
+    public void dropAlert(Long postId, Long memberId) {
+        alerts.unliked(postId, memberId);
     }
 }
