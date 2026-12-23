@@ -1,0 +1,120 @@
+package demo.board;
+
+import jakarta.validation.Valid;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+/**
+ * 댓글 · 대댓글 한 단계 · 본인 삭제 (#1117). 조회 수는 건드리지 않는다.
+ * 지운 댓글은 행을 남기고 표시만 한다 — 대댓글이 달려 있으면 「삭제된 댓글」로 보이고, 없으면 목록에서 빠진다.
+ */
+@RestController
+public class CommentController {
+
+    static final String NOT_MINE = "본인이 쓴 댓글만 지울 수 있습니다";
+    static final String NO_POST = "글이 없습니다";
+
+    private final CommentRepository comments;
+    private final PostRepository posts;
+    private final MemberRepository members;
+
+    public CommentController(CommentRepository comments, PostRepository posts, MemberRepository members) {
+        this.comments = comments;
+        this.posts = posts;
+        this.members = members;
+    }
+
+    private Post visiblePost(Long id) {
+        return posts.findById(id).filter(p -> !p.inHiddenBoard())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, NO_POST));
+    }
+
+    /** 한 글의 댓글 — 댓글은 최신순, 각 댓글 바로 아래에 대댓글이 오래된 순으로. 지운 댓글은 대댓글이 남아 있을 때만 나온다. */
+    @GetMapping("/api/posts/{postId}/comments")
+    public List<CommentView> list(@PathVariable Long postId, @AuthenticationPrincipal MemberPrincipal me) {
+        Post post = visiblePost(postId);
+        List<Comment> all = comments.findByPostIdOrderByIdAsc(postId);
+        Set<Long> liveParents = new HashSet<>(); // 지우지 않은 대댓글을 가진 댓글
+        for (Comment c : all) {
+            if (c.getParentId() != null && !c.isDeleted()) {
+                liveParents.add(c.getParentId());
+            }
+        }
+        Long postMember = post.memberId();
+        java.util.ArrayList<CommentView> out = new java.util.ArrayList<>();
+        for (int i = all.size() - 1; i >= 0; i--) { // 최신 댓글부터
+            Comment top = all.get(i);
+            if (top.getParentId() != null || (top.isDeleted() && !liveParents.contains(top.getId()))) {
+                continue;
+            }
+            out.add(CommentView.of(top, postMember, me.id()));
+            for (Comment r : all) {
+                if (top.getId().equals(r.getParentId()) && !r.isDeleted()) {
+                    out.add(CommentView.of(r, postMember, me.id()));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 댓글 · 대댓글 쓰기 — 대댓글의 대댓글 · 지운 댓글에 단 대댓글 · 다른 글의 댓글에 단 대댓글은 거부한다. */
+    @PostMapping("/api/posts/{postId}/comments")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
+    public CommentView create(@PathVariable Long postId, @Valid @RequestBody CommentRequest req,
+                              @AuthenticationPrincipal MemberPrincipal me) {
+        // 글을 쓰기 잠금으로 읽는다 — 같은 순간 글을 지우는 요청과 겹쳐도 지워진 글에 댓글 행이 남지 않는다(글이 없으면 404)
+        Post post = posts.findForUpdate(postId).filter(p -> !p.inHiddenBoard())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, NO_POST));
+        Member member = members.findById(me.id())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다"));
+        if (req.parentId() != null) {
+            // 부모를 잠근다 — 같은 순간 부모를 지우는 요청은 이것이 끝나기를 기다리므로, 답글이 달린 뒤에 지우거나 지운 뒤라서 거부되거나 둘 중 하나다
+            Comment parent = comments.lockById(req.parentId())
+                    .filter(c -> c.getPostId().equals(postId))
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "댓글이 없습니다"));
+            if (parent.getParentId() != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "대댓글에는 답글을 달 수 없습니다");
+            }
+            if (parent.isDeleted()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "삭제된 댓글에는 답글을 달 수 없습니다");
+            }
+        }
+        try {
+            Comment saved = comments.saveAndFlush(new Comment(postId, req.parentId(), member, req.content().strip()));
+            return CommentView.of(saved, post.memberId(), me.id());
+        } catch (DataIntegrityViolationException e) {
+            // 쓰는 사이 글이 지워졌다 (글을 지우면 댓글이 같이 지워지는 외래 키)
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, NO_POST);
+        }
+    }
+
+    /** 본인 댓글 지우기 — 이미 지웠거나 없으면 404, 남의 것이면 403. */
+    @DeleteMapping("/api/comments/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        Comment c = comments.findById(id).filter(x -> !x.isDeleted())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "댓글이 없습니다"));
+        // 숨긴 게시판의 글에 달린 댓글은 없는 것과 같다
+        visiblePost(c.getPostId());
+        if (!c.getMember().getId().equals(me.id())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, NOT_MINE);
+        }
+        if (comments.markDeleted(id) == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "댓글이 없습니다");
+        }
+    }
+}

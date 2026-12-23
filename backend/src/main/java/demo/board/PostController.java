@@ -2,6 +2,11 @@ package demo.board;
 
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -26,15 +31,25 @@ public class PostController {
     private final PostRepository posts;
     private final MemberRepository members;
     private final BoardRepository boards;
+    private final CommentRepository comments;
+    private final PostLikeRepository likes;
+    private final PostLikeService likeService;
     private final PostImages postImages;
 
-    public PostController(PostRepository posts, MemberRepository members, BoardRepository boards,
-                          PostImages postImages) {
+    public PostController(PostRepository posts, MemberRepository members, BoardRepository boards, PostLikeRepository likes,
+                          PostLikeService likeService,
+                          CommentRepository comments, PostImages postImages) {
         this.posts = posts;
         this.members = members;
         this.boards = boards;
+        this.likes = likes;
+        this.likeService = likeService;
+        this.comments = comments;
         this.postImages = postImages;
     }
+
+    /** 「해결」 · 「답 기다림」을 쓰는 게시판 이름 (#1117) — 게시판 표에 따로 표시 칸을 두지 않고 이름으로 알아본다(화면 시안도 이름으로 색을 정한다). */
+    static final String QUESTION_BOARD = "질문";
 
     static final String NO_BOARD = "게시판이 없습니다";
 
@@ -59,7 +74,8 @@ public class PostController {
     @GetMapping
     public PostPage list(@RequestParam(defaultValue = "0") int page,
                          @RequestParam(defaultValue = "10") int size,
-                         @RequestParam(required = false) Long board) {
+                         @RequestParam(required = false) Long board,
+                         @RequestParam(required = false) String status) {
         if (page < 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 는 0 이상이어야 합니다");
         }
@@ -67,10 +83,67 @@ public class PostController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 는 1~" + MAX_SIZE + " 이어야 합니다");
         }
         PageRequest pr = PageRequest.of(page, size);
+        if (status != null) {
+            // 질문 게시판의 거르기 (#1117) — waiting 은 해결 안 된 글 전부, solved 는 해결한 글
+            if (!"waiting".equals(status) && !"solved".equals(status)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status 는 waiting 또는 solved 여야 합니다");
+            }
+            Board q = questionBoard(board);
+            return PostPage.of(posts.findByBoard_IdAndSolvedOrderByIdDesc(q.getId(), "solved".equals(status), pr));
+        }
         if (board == null) {
             return PostPage.of(posts.findByBoardHiddenFalseOrderByIdDesc(pr));
         }
         return PostPage.of(posts.findByBoard_IdOrderByIdDesc(visibleBoard(board).getId(), pr));
+    }
+
+    /** 질문 게시판만 받는다 — board 가 없거나 다른 게시판이면 400, 없는 · 숨긴 게시판은 404. */
+    private Board questionBoard(Long boardId) {
+        if (boardId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "게시판을 골라야 합니다");
+        }
+        Board b = visibleBoard(boardId);
+        if (!QUESTION_BOARD.equals(b.getName())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "질문 게시판에서만 쓸 수 있습니다");
+        }
+        return b;
+    }
+
+    /** 질문 게시판 위 안내 띠의 숫자 (#1117) — 해결률(%)과 첫 답까지 걸린 시간의 가운데 값(분 · 답 달린 글이 없으면 null). */
+    public record AnswerStats(long total, long solved, int solvedPercent, Long firstAnswerMinutes) {
+    }
+
+    @GetMapping("/answer-stats")
+    public AnswerStats answerStats(@RequestParam(required = false) Long board) {
+        Long id = questionBoard(board).getId();
+        long total = posts.countByBoard_Id(id);
+        long solved = posts.countByBoard_IdAndSolvedTrue(id);
+        List<Long> minutes = comments.firstAnswers(id).stream()
+                .map(r -> Math.max(0, Duration.between((LocalDateTime) r[0], (LocalDateTime) r[1]).toMinutes()))
+                .sorted().toList();
+        Long median = minutes.isEmpty() ? null : (minutes.get((minutes.size() - 1) / 2) + minutes.get(minutes.size() / 2)) / 2;
+        return new AnswerStats(total, solved, total == 0 ? 0 : (int) Math.round(solved * 100.0 / total), median);
+    }
+
+    /** 해결 표시 요청 (#1117) */
+    public record SolvedRequest(@NotNull(message = "해결 여부를 보내세요") Boolean solved) {
+    }
+
+    /** 해결 표시 · 풀기 (#1117) — 글쓴이만, 질문 게시판의 글만. 조회 수를 올리지 않는다. */
+    @PutMapping("/{id}/solved")
+    public PostResponse solved(@PathVariable Long id, @Valid @RequestBody SolvedRequest req,
+                               @AuthenticationPrincipal MemberPrincipal me) {
+        Post p = visiblePost(id);
+        if (!p.writtenBy(me.id())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "글쓴이만 해결로 표시할 수 있습니다");
+        }
+        if (!QUESTION_BOARD.equals(p.getBoardName())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "질문 게시판의 글만 해결로 표시할 수 있습니다");
+        }
+        if (posts.markSolved(id, req.solved()) == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "글이 없습니다");
+        }
+        return response(visiblePost(id), me);
     }
 
     static final String NOT_MINE = "본인이 쓴 글만 고치거나 지울 수 있습니다";
@@ -81,7 +154,9 @@ public class PostController {
     }
 
     private PostResponse response(Post p, MemberPrincipal me) {
-        return PostResponse.of(p, me.id(), posts.countByMember_IdAndBoardHiddenFalse(p.memberId()), postImages.of(p.getId()));
+        return PostResponse.of(p, me.id(), posts.countByMember_IdAndBoardHiddenFalse(p.memberId()),
+                likes.countById_PostId(p.getId()), likes.existsById(new PostLike.Key(p.getId(), me.id())),
+                likes.countReceivedBy(p.memberId()), postImages.of(p.getId()));
     }
 
     /**
@@ -151,5 +226,33 @@ public class PostController {
         }
         postImages.forgetFilesOf(id); // 사진 행은 글과 함께 DB 가 지우고, 파일은 커밋 뒤에 지운다 (#1118)
         posts.delete(p);
+    }
+
+    /**
+     * 공감 켜기 (#1116) — 이미 공감했으면 그대로 두고 같은 응답을 준다(여러 번 보내도 결과가 같다).
+     * 동시에 두 요청이 들어와 기본 키가 겹치면 「이미 공감함」으로 답하고, 그 사이 글이 지워졌으면 404.
+     * 조회 수는 오르지 않는다. 자기 글 공감은 막지 않는다.
+     */
+    @PutMapping("/{id}/like")
+    public LikeResponse like(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        visiblePost(id);
+        try {
+            likeService.add(id, me.id()); // 글 행을 잠그고 넣는다 — 글이 없으면 404
+        } catch (DataIntegrityViolationException e) {
+            // 그래도 기본 키가 겹쳤다면 이미 공감한 것 — 트랜잭션 밖에서 다시 확인한다. 공감이 없으면 예상 밖이라 그대로 던진다
+            if (!likes.existsById(new PostLike.Key(id, me.id()))) {
+                visiblePost(id);
+                throw e;
+            }
+        }
+        return new LikeResponse(true, likes.countById_PostId(id));
+    }
+
+    /** 공감 취소 (#1116) — 공감하지 않은 글이어도 같은 응답이다. */
+    @DeleteMapping("/{id}/like")
+    public LikeResponse unlike(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        visiblePost(id);
+        likes.remove(id, me.id());
+        return new LikeResponse(false, likes.countById_PostId(id));
     }
 }
