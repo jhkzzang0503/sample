@@ -1,0 +1,38 @@
+package demo.board;
+
+import jakarta.persistence.LockModeType;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
+
+public interface CommentRepository extends JpaRepository<Comment, Long> {
+
+    /** 한 글의 댓글 전부(지운 것 포함), 쓴 차례로. 보여 줄 것을 고르는 것은 CommentController. */
+    @EntityGraph(attributePaths = {"member"})
+    List<Comment> findByPostIdOrderByIdAsc(Long postId);
+
+    /** 부모 댓글을 잠그고 읽는다 — 답글을 달려는 사이 부모를 지우는 요청과 겹치지 않게 한다(지우기는 같은 행을 바꾸므로 기다린다). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Comment c where c.id = :id")
+    Optional<Comment> lockById(@Param("id") Long id);
+
+    /**
+     * 지운 표시 — 지워지지 않은 것만 바꾸고 바꾼 행 수를 돌려준다(0 이면 이미 지웠거나 없다).
+     * 행을 없애지 않으므로 매달린 대댓글이 사라지지 않는다. 내용은 비운다.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Comment c set c.deleted = true, c.content = '' where c.id = :id and c.deleted = false")
+    int markDeleted(@Param("id") Long id);
+
+    /** 글의 해결률 · 첫 답 시각 계산용 — 지우지 않은 최상위 댓글 중 글쓴이가 아닌 사람의 것, 글마다 가장 이른 시각. */
+    @Query("select p.createdAt, min(c.createdAt) from Comment c, Post p where c.postId = p.id and p.board.id = :boardId "
+            + "and c.parentId is null and c.deleted = false and c.member.id <> p.member.id group by p.id, p.createdAt")
+    List<Object[]> firstAnswers(@Param("boardId") Long boardId);
+}

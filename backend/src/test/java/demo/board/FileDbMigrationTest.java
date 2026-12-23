@@ -192,4 +192,24 @@ class FileDbMigrationTest {
             assertThat(ctx.getBean(PostLikeRepository.class).count()).isZero();
         }
     }
+
+    @Test
+    void 글이_있는_V6_DB_에_V7_을_적용하면_글은_그대로_해결_아님_댓글은_0() {
+        // V6 까지 적용해 회원 · 글을 넣고, 이어서 V7 까지 올린다 (#1117)
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=6",
+                "--spring.jpa.hibernate.ddl-auto=none")) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            jdbc.update("INSERT INTO member (login_id, nickname, password_hash, created_at, bio) VALUES ('v6user', '브이식스', '해시', CURRENT_TIMESTAMP, '')");
+            jdbc.update("INSERT INTO post (title, content, member_id, board_id, created_at) "
+                    + "SELECT 'V6 글', '내용', m.id, b.id, CURRENT_TIMESTAMP FROM member m, board b WHERE b.name = '질문'");
+        }
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            Post p = ctx.getBean(PostRepository.class).findAll().stream()
+                    .filter(x -> x.getTitle().equals("V6 글")).findFirst().orElseThrow();
+            assertThat(p.isSolved()).isFalse();
+            assertThat(p.getCommentCount()).isZero();
+            assertThat(p.getAnswerCount()).isZero();
+            assertThat(ctx.getBean(CommentRepository.class).count()).isZero();
+        }
+    }
 }
