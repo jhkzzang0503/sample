@@ -1,6 +1,6 @@
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { parseCount } from '@/lib/author';
-import { Bell, FileText, Home, LogOut, MessageCircle, PenLine, User } from 'lucide-react';
+import { Bell, FileText, Home, Lock, LogOut, MessageCircle, PenLine, User } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
@@ -20,6 +20,9 @@ const MENU: Item[] = [
   { label: '알림', icon: <Bell size={18} />, to: '/alerts', match: (p) => p === '/alerts' },
   { label: '내 정보', icon: <User size={18} />, to: '/profile', match: (p) => p === '/profile' },
 ];
+
+// 관리자에게만 보이는 줄 (#1114) — 시안에 없는 진입 줄. 막는 것은 서버다.
+const ADMIN_ITEM: Item = { label: '관리자', icon: <Lock size={18} />, to: '/admin', match: (p) => p === '/admin' };
 
 const base = 'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-2.5 text-[15px] xs:px-3.5';
 // 휴대폰에서는 글자만 — 360px 에서도 다섯 개가 다 보인다. 아이콘은 560px 부터.
@@ -62,6 +65,7 @@ function Frame() {
   const viewing = pathname === '/' ? parseCount(new URLSearchParams(search).get('board')) : null;
   const writeTo = viewing !== null ? `/write?board=${viewing}` : undefined;
   const { member, logout } = useAuth();
+  const menu = member?.admin ? [...MENU, ADMIN_ITEM] : MENU;
   const [outError, setOutError] = useState('');
   const [outBusy, setOutBusy] = useState(false);
   // 로그아웃이 되면 로그인 상태가 비어 RequireAuth 가 로그인 화면으로 보낸다. 안 되면 로그인 상태를 두고 알린다.
@@ -114,17 +118,21 @@ function Frame() {
         )}
         <nav
           aria-label="메뉴"
-          className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] md:hidden [&::-webkit-scrollbar]:hidden"
+          data-dense={menu.length > MENU.length}
+          className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] max-xs:data-[dense=true]:gap-0.5 md:hidden [&::-webkit-scrollbar]:hidden"
         >
-          {MENU.map((it) => (
-            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className="flex-1" />
+          {menu.map((it) => (
+            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined}
+              // 관리자는 여섯 개 — 560px 미만에서만 좁혀 360px 에 다 보이게 한다(일반 회원 다섯 개는 그대로)
+              className={cn('flex-1', menu.length > MENU.length && 'max-xs:px-1 max-xs:text-sm')}
+            />
           ))}
         </nav>
       </header>
 
       <div className="relative mx-auto flex max-w-[1180px] gap-6 px-4 py-6 fold:px-6">
         <nav aria-label="왼쪽 메뉴" className="hidden w-[200px] shrink-0 flex-col gap-1 md:flex fold2:w-[220px]">
-          {MENU.map((it) => (
+          {menu.map((it) => (
             <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className="justify-start" />
           ))}
         </nav>
