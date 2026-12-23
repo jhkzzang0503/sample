@@ -23,19 +23,24 @@ export type Post = {
   /** 지우지 않은 댓글 수(대댓글 포함) · 답변 수(글쓴이가 아닌 사람의 최상위 댓글) (#1117) */
   commentCount: number;
   answerCount: number;
-  /** 공감 수 (#1116) — 목록 · 한 건 모두 */
+  /** 공감(LIKE) 수 (#1116) — 목록 · 한 건 모두. 도움돼요 · 재밌어요는 세지 않는다 */
   likeCount: number;
-  /** 글 한 건을 받았을 때만 — 지금 회원이 공감했는가 */
-  liked?: boolean;
-  /** 글 한 건을 받았을 때만 — 글쓴이가 받은 공감 수 */
+  /** 글 한 건을 받았을 때만 — 도움돼요 · 재밌어요 수와 지금 회원이 고른 반응 (#1121) */
+  helpfulCount?: number;
+  funnyCount?: number;
+  myReaction?: ReactionKind | null;
+  /** 글 한 건을 받았을 때만 — 글쓴이가 받은 공감(LIKE) 수 */
   authorLikeCount?: number;
 };
 
 /** 올려 둔 사진 한 장 (#1118) — 번호는 글 · 내 정보를 저장할 때 다시 보낸다. */
 export type ImageRef = { id: number; url: string };
 
-/** 공감 켜기 · 취소 응답 (#1116) */
-export type LikeState = { liked: boolean; likeCount: number };
+/** 글 반응 세 가지 (#1121) — 공감 · 도움돼요 · 재밌어요 */
+export type ReactionKind = 'LIKE' | 'HELPFUL' | 'FUNNY';
+
+/** 반응 고르기 · 취소 응답 (#1116 · #1121) — 내 반응(없으면 null)과 종류별 개수 */
+export type ReactionState = { myReaction: ReactionKind | null; likeCount: number; helpfulCount: number; funnyCount: number };
 
 /** 게시판 (#1113). writable — 지금 회원이 글을 쓸 수 있는지(막는 것은 서버). 숨긴 게시판은 오지 않는다. */
 export type Board = { id: number; name: string; writable: boolean; adminOnly: boolean; intro: string };
@@ -124,8 +129,9 @@ export const listPosts = (page = 0, size = PAGE_SIZE, board?: number, status?: Q
 export const getPost = (id: number, count = true) => call<Post>(`/api/posts/${id}${count ? '' : '?count=false'}`);
 export const createPost = (p: NewPost) => call<Post>('/api/posts', { method: 'POST', body: JSON.stringify(p) });
 export const updatePost = (id: number, p: NewPost) => call<Post>(`/api/posts/${id}`, { method: 'PUT', body: JSON.stringify(p) });
-export const likePost = (id: number) => call<LikeState>(`/api/posts/${id}/like`, { method: 'PUT' });
-export const unlikePost = (id: number) => call<LikeState>(`/api/posts/${id}/like`, { method: 'DELETE' });
+export const reactPost = (id: number, kind: ReactionKind) =>
+  call<ReactionState>(`/api/posts/${id}/reaction`, { method: 'PUT', body: JSON.stringify({ kind }) });
+export const unreactPost = (id: number) => call<ReactionState>(`/api/posts/${id}/reaction`, { method: 'DELETE' });
 export const deletePost = (id: number) => call<void>(`/api/posts/${id}`, { method: 'DELETE' });
 /** 해결 표시 · 풀기 (#1117) — 글쓴이만 */
 export const setSolved = (id: number, solved: boolean) =>
