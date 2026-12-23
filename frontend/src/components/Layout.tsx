@@ -86,7 +86,7 @@ export function Layout() {
           <div className="ml-auto flex min-w-0 items-center gap-2">
             {member && (
               <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>
-                <Avatar name={member.nickname} className="size-8 text-sm" />
+                <Avatar name={member.nickname} photo={member.photo} className="size-8 text-sm" />
                 <span className="hidden max-w-[140px] truncate xs:inline">{member.nickname}</span>
               </span>
             )}

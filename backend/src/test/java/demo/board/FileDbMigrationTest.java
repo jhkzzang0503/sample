@@ -49,6 +49,22 @@ class FileDbMigrationTest {
     }
 
     @Test
+    void V8_이_사진_표와_프로필_사진_칸을_만들고_글이_지워지면_사진_행도_지워진다() {
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM image", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'MEMBER' AND column_name = 'PHOTO_NAME'", Integer.class)).isEqualTo(1);
+            jdbc.update("INSERT INTO member (login_id, nickname, password_hash, created_at) VALUES ('mig01', '마이그', 'x', CURRENT_TIMESTAMP)");
+            Long m = jdbc.queryForObject("SELECT id FROM member WHERE login_id = 'mig01'", Long.class);
+            jdbc.update("INSERT INTO post (title, content, member_id, board_id, created_at) VALUES ('t', 'c', ?, (SELECT MIN(id) FROM board), CURRENT_TIMESTAMP)", m);
+            Long p = jdbc.queryForObject("SELECT id FROM post", Long.class);
+            jdbc.update("INSERT INTO image (owner_id, stored_name, content_type, byte_size, kind, post_id, created_at) VALUES (?, 'a.png', 'image/png', 1, 'POST', ?, CURRENT_TIMESTAMP)", m, p);
+            jdbc.update("DELETE FROM post WHERE id = ?", p);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM image", Integer.class)).isZero();
+        }
+    }
+
+    @Test
     void 공지만_관리자만_쓰기로_표시되고_숨긴_게시판은_없다() {
         try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
             List<String> adminOnly = ctx.getBean(JdbcTemplate.class)

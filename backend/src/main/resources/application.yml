@@ -15,6 +15,15 @@ spring:
   h2:
     console:
       enabled: false
+  servlet:
+    multipart:
+      # 사진 한 장 5MB (#1118) — 요청 전체는 여유 1MB. 코드(ImageRules)도 같은 한도를 다시 확인한다.
+      max-file-size: 5MB
+      max-request-size: 6MB
+
+board:
+  # 올린 사진을 두는 폴더 (#1118) — 웹으로 바로 열리지 않는 곳. 기본은 DB 파일 옆 폴더(<DB 경로>-images). 바꾸려면 BOARD_UPLOAD_PATH
+  upload-dir: ${BOARD_UPLOAD_PATH:${BOARD_DB_PATH:./data/board}-images}
 
 server:
   port: 8080

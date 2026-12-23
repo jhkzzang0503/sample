@@ -12,6 +12,7 @@ import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Notice } from '@/components/Notice';
+import { PhotoPicker, usePhotos } from '@/components/PhotoPicker';
 
 type Loaded = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing' } | { kind: 'forbidden' } | { kind: 'error'; message: string };
 type Done = { kind: 'posted' | 'edited'; postId: number; boardName: string } | { kind: 'gone' };
@@ -71,6 +72,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [done, setDone] = useState<Done | null>(null);
+  const photos = usePhotos();
   const mounted = useRef(true);
   const inflight = useRef(false); // 등록 · 저장 · 지우기를 연달아 눌러도 한 번만 보낸다
   // 게시판 불러오기가 401 로 끝났을 때 그 순간의 쓰던 글을 맡기려고 최신 값을 들고 있는다
@@ -105,6 +107,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           setForm({ title: post.title, content: post.content });
           setPicked(post.boardId);
         }
+        photos.load(post.images ?? []); // 글에 붙어 있던 사진 (#1118)
         setLoaded({ kind: 'ok', post });
       })
       .catch((e: Error) => {
@@ -155,12 +158,17 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       setTried(true);
       return;
     }
+    if (photos.uploading) {
+      setError('사진을 올리는 중이에요. 잠깐만 기다려 주세요');
+      return;
+    }
     inflight.current = true;
     setError('');
     setBusy(true);
     try {
-      const post = editing && editId !== null ? await updatePost(editId, { ...form, boardId }) : await createPost({ ...form, boardId });
+      const post = editing && editId !== null ? await updatePost(editId, { ...form, boardId, imageIds: photos.ids }) : await createPost({ ...form, boardId, imageIds: photos.ids });
       clearDraft();
+      photos.markSaved();
       // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
       if (mounted.current) setDone({ kind: editing ? 'edited' : 'posted', postId: post.id, boardName: post.boardName });
     } catch (err) {
@@ -215,7 +223,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               {done.kind === 'gone' ? '글을 지웠어요' : done.kind === 'edited' ? '고친 내용을 저장했어요' : '글을 올렸어요'}
             </h1>
             <p className="text-ink-sub">
-              {done.kind === 'gone' ? '지운 글은 목록에서 사라졌어요.' : `${done.boardName} 게시판에서 동료들이 볼 수 있어요.`}
+              {done.kind === 'gone' ? '지운 글은 목록에서 사라졌어요. 사진도 함께 정리했어요.' : `${done.boardName} 게시판에서 동료들이 볼 수 있어요.`}
             </p>
             <Link
               to={done.kind === 'gone' ? '/' : `/posts/${done.postId}`}
@@ -316,6 +324,8 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               {tried && noContent && <span role="alert" className="text-[13px] font-bold text-[#b4232f]">내용을 적어 주세요</span>}
             </div>
 
+            <PhotoPicker photos={photos} disabled={busy} />
+
             {error && <p role="alert" className="break-words text-danger">{error}</p>}
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               {editing && (
@@ -337,7 +347,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               </Link>
               <button
                 type="submit"
-                disabled={busy || boardId === null}
+                disabled={busy || boardId === null || photos.uploading}
                 className="h-[52px] rounded-2xl bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-7 font-extrabold text-white shadow-[0_10px_24px_#5b5bf755] disabled:opacity-50"
               >
                 {editing ? '고친 내용 저장' : '올리기'}
@@ -352,7 +362,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           <h2 className="mx-1 mt-1 text-[15px] font-extrabold">목록에서는 이렇게 보여요</h2>
           <div className="glass-card flex flex-col gap-2.5 p-5">
             <div className="flex items-center gap-2 text-[13px]">
-              <Avatar name={member?.nickname ?? '?'} className="size-8 text-sm" />
+              <Avatar name={member?.nickname ?? '?'} photo={member?.photo} className="size-8 text-sm" />
               <b className="min-w-0 truncate">{member?.nickname}</b>
               <span className="shrink-0 text-[#5a6472]">· 방금</span>
               {boardName && (
@@ -365,6 +375,16 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
             <span className="text-sm leading-relaxed text-ink-sub [overflow-wrap:anywhere]">
               {clip(form.content.trim() || '내용 앞부분이 여기에 보여요', 90)}
             </span>
+            {photos.items.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#00704f]">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="5" width="18" height="14" rx="3" />
+                  <circle cx="9" cy="10" r="1.6" />
+                  <path d="M21 16l-5-5-8 8" />
+                </svg>
+                사진 {photos.items.length}장
+              </span>
+            )}
           </div>
           <p className="mx-1 text-[13px] leading-relaxed text-ink-sub">이름은 닉네임으로 저절로 들어가요. 올린 글은 나만 고치거나 지울 수 있어요.</p>
         </aside>
@@ -373,7 +393,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       {asking && (
         <ConfirmDialog
           title="이 글을 지울까요?"
-          text="지우면 되돌릴 수 없어요."
+          text="사진도 함께 사라지고 되돌릴 수 없어요."
           cancelLabel="그대로 두기"
           okLabel="지우기"
           busy={busy}

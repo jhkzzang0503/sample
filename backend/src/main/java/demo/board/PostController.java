@@ -6,6 +6,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -25,11 +26,14 @@ public class PostController {
     private final PostRepository posts;
     private final MemberRepository members;
     private final BoardRepository boards;
+    private final PostImages postImages;
 
-    public PostController(PostRepository posts, MemberRepository members, BoardRepository boards) {
+    public PostController(PostRepository posts, MemberRepository members, BoardRepository boards,
+                          PostImages postImages) {
         this.posts = posts;
         this.members = members;
         this.boards = boards;
+        this.postImages = postImages;
     }
 
     static final String NO_BOARD = "게시판이 없습니다";
@@ -77,7 +81,7 @@ public class PostController {
     }
 
     private PostResponse response(Post p, MemberPrincipal me) {
-        return PostResponse.of(p, me.id(), posts.countByMember_IdAndBoardHiddenFalse(p.memberId()));
+        return PostResponse.of(p, me.id(), posts.countByMember_IdAndBoardHiddenFalse(p.memberId()), postImages.of(p.getId()));
     }
 
     /**
@@ -97,6 +101,7 @@ public class PostController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
     public PostResponse create(@Valid @RequestBody PostRequest req, @AuthenticationPrincipal MemberPrincipal me,
                                Authentication auth) {
         Board board = writableBoard(req.boardId(), auth);
@@ -104,7 +109,9 @@ public class PostController {
         // 작성자는 입력받지 않고 로그인 회원으로 저장한다 (#1071)
         Member member = members.findById(me.id())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다"));
-        return response(posts.save(new Post(board, req.title().strip(), req.content(), member)), me);
+        Post saved = posts.save(new Post(board, req.title().strip(), req.content(), member));
+        postImages.sync(saved.getId(), me.id(), req.imageIds()); // 사진이 틀리면 글도 저장되지 않는다(되돌림)
+        return response(saved, me);
     }
 
     /** 글을 올릴 수 있는 게시판 — 숨긴 · 없는 게시판은 404, 관리자만 쓰는 게시판(공지)은 일반 회원에게 403 (SEC-007 · 008). */
@@ -118,6 +125,7 @@ public class PostController {
 
     /** 고치기 (#1115) — 본인 글만. 게시판도 바꿀 수 있고, 옮겨 갈 게시판은 새로 쓸 때와 같은 규칙이다. */
     @PutMapping("/{id}")
+    @Transactional
     public PostResponse update(@PathVariable Long id, @Valid @RequestBody PostRequest req,
                                @AuthenticationPrincipal MemberPrincipal me, Authentication auth) {
         Post p = visiblePost(id);
@@ -128,17 +136,20 @@ public class PostController {
         if (posts.edit(id, writableBoard(req.boardId(), auth), req.title().strip(), req.content()) == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "글이 없습니다");
         }
+        postImages.sync(id, me.id(), req.imageIds()); // imageIds 를 안 보내면 사진은 그대로
         return response(visiblePost(id), me);
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     public void delete(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
         Post p = visiblePost(id);
         // 본인 글만 지운다 — 작성자가 없는 글은 아무도 지우지 못한다 (관리자가 남의 글을 다루는 것은 #1128)
         if (!p.writtenBy(me.id())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, NOT_MINE);
         }
+        postImages.forgetFilesOf(id); // 사진 행은 글과 함께 DB 가 지우고, 파일은 커밋 뒤에 지운다 (#1118)
         posts.delete(p);
     }
 }

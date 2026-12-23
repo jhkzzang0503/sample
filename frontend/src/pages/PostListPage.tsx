@@ -190,11 +190,21 @@ export default function PostListPage() {
                     <span className="flex min-w-0 flex-1 flex-col gap-1.5">
                       <span className="truncate text-base font-bold tracking-[-0.01em]">{p.title}</span>
                       <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] text-ink-mute" title={formatDate(p.createdAt).full}>
-                        <Avatar name={p.author} className="size-5 text-[11px]" />
+                        <Avatar name={p.author} photo={p.authorPhoto} className="size-5 text-[11px]" />
                         {board === null && <span className="rounded-md bg-ink/5 px-1.5 py-px text-xs font-bold text-ink-sub">{p.boardName}</span>}
                         <span className="min-w-0 break-words">
                           {p.author} · {formatDate(p.createdAt).short}
                         </span>
+                        {!!p.imageCount && (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#00704f]">
+                            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                              <rect x="3" y="5" width="18" height="14" rx="3" />
+                              <circle cx="9" cy="10" r="1.6" />
+                              <path d="M21 16l-5-5-8 8" />
+                            </svg>
+                            사진 {p.imageCount}장
+                          </span>
+                        )}
                       </span>
                     </span>
                   </Link>

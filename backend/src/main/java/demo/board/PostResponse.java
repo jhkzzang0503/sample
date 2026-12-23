@@ -1,6 +1,7 @@
 package demo.board;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 글 한 건 응답 (#1115) — 글 상세 · 쓰기 · 고치기. 목록은 Post 를 그대로 쓴다.
@@ -8,10 +9,12 @@ import java.time.LocalDateTime;
  * authorPostCount 는 글쓴이가 쓴 글 수(숨긴 게시판 제외).
  */
 public record PostResponse(Long id, String title, String content, Long boardId, String boardName, String author,
-                           LocalDateTime createdAt, long viewCount, boolean mine, long authorPostCount) {
+                           LocalDateTime createdAt, long viewCount, boolean mine, long authorPostCount,
+                           List<ImageRef> images, String authorPhoto) {
 
-    static PostResponse of(Post p, Long meId, long authorPostCount) {
+    static PostResponse of(Post p, Long meId, long authorPostCount, List<ImageRef> images) {
         return new PostResponse(p.getId(), p.getTitle(), p.getContent(), p.getBoardId(), p.getBoardName(),
-                p.getAuthor(), p.getCreatedAt(), p.getViewCount(), p.writtenBy(meId), authorPostCount);
+                p.getAuthor(), p.getCreatedAt(), p.getViewCount(), p.writtenBy(meId), authorPostCount,
+                images, p.getAuthorPhoto());
     }
 }

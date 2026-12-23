@@ -4,6 +4,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -17,6 +19,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -39,11 +42,15 @@ public class AuthController {
     private final PasswordEncoder encoder;
     private final LoginAttemptLimiter limiter;
     private final CsrfTokenRepository csrfRepo;
+    private final ImageRepository images;
+    private final ImageStorage storage;
     /** 없는 아이디도 같은 해시 비교를 하게 해 응답 시간 차이로 아이디를 알아내지 못하게 한다. */
     private final String dummyHash;
 
     public AuthController(MemberRepository members, PasswordEncoder encoder, LoginAttemptLimiter limiter,
-                          CsrfTokenRepository csrfRepo) {
+                          CsrfTokenRepository csrfRepo, ImageRepository images, ImageStorage storage) {
+        this.images = images;
+        this.storage = storage;
         this.members = members;
         this.encoder = encoder;
         this.limiter = limiter;
@@ -129,6 +136,7 @@ public class AuthController {
      * 세션에는 아무것도 다시 담지 않는다 — 닉네임은 /me · 글 작성 때마다 DB 에서 읽으므로, 로그아웃과 겹쳐도 되살아나지 않는다.
      */
     @PutMapping("/me")
+    @Transactional
     public Map<String, String> updateMe(@Valid @RequestBody ProfileRequest req, @AuthenticationPrincipal MemberPrincipal me) {
         Member m = members.findById(me.id())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다"));
@@ -137,7 +145,9 @@ public class AuthController {
         }
         try {
             m.updateProfile(req.nickname(), req.bio().strip());
+            List<String> gone = changePhoto(m, req);
             members.saveAndFlush(m);
+            storage.deleteAfterCommit(gone); // 옛 사진 파일은 저장이 커밋된 뒤에만 지운다
         } catch (DataIntegrityViolationException e) {
             // 동시에 같은 닉네임을 잡아 UNIQUE 에 걸린 경우 — 500 이 아니라 409
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다");
@@ -145,7 +155,41 @@ public class AuthController {
         return profile(m);
     }
 
+    /**
+     * 프로필 사진을 바꾸거나 되돌린다 (#1118). 먼저 올려 둔 내 프로필 사진만 받는다(남의 것 · 글 사진 · 이미 쓰는 것은 거절).
+     * 바뀐 뒤 쓰지 않게 된 옛 사진의 행은 지우고 파일 이름을 돌려준다(파일은 커밋 뒤에 지운다).
+     */
+    private List<String> changePhoto(Member m, ProfileRequest req) {
+        String old = m.getPhotoName();
+        String next = old;
+        if (req.photoId() != null) {
+            Image im = images.findById(req.photoId()).orElse(null);
+            if (im == null || !Image.PROFILE.equals(im.getKind()) || !m.getId().equals(im.getOwnerId()) || im.getPostId() != null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, PostImages.BAD_IMAGES);
+            }
+            next = im.getStoredName();
+        } else if (Boolean.TRUE.equals(req.removePhoto())) {
+            next = null;
+        }
+        List<String> gone = new ArrayList<>();
+        if (old != null && !old.equals(next)) {
+            images.findByStoredName(old).ifPresent(i -> {
+                images.delete(i);
+                gone.add(i.getStoredName());
+            });
+        }
+        m.setPhotoName(next);
+        return gone;
+    }
+
     private static Map<String, String> profile(Member m) {
-        return Map.of("loginId", m.getLoginId(), "nickname", m.getNickname(), "bio", m.getBio());
+        Map<String, String> p = new LinkedHashMap<>();
+        p.put("loginId", m.getLoginId());
+        p.put("nickname", m.getNickname());
+        p.put("bio", m.getBio());
+        if (m.getPhotoName() != null) {
+            p.put("photo", Image.urlOf(m.getPhotoName())); // 없으면 키가 없다 = 기본 아이콘
+        }
+        return p;
     }
 }

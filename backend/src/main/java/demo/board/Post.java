@@ -8,6 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.hibernate.annotations.Formula;
 import java.time.LocalDateTime;
 
 @Entity
@@ -42,6 +43,10 @@ public class Post {
     @Column(nullable = false, insertable = false, updatable = false)
     private long viewCount;
 
+    /** 붙은 사진 수 (#1118) — 글을 읽는 같은 질의 안에서 센다(저장되는 칸이 아님 · 글마다 따로 묻지 않는다). */
+    @Formula("(select count(*) from image img where img.post_id = id)")
+    private long imageCount;
+
     protected Post() {
     }
 
@@ -63,6 +68,9 @@ public class Post {
     public String getAuthor() { return member.getNickname(); }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public long getViewCount() { return viewCount; }
+    public long getImageCount() { return imageCount; }
+    /** 글쓴이의 프로필 사진 주소 (#1118) — 없으면 null(기본 아이콘). */
+    public String getAuthorPhoto() { return Image.urlOf(member.getPhotoName()); }
 
     /** 글쓴이인가 — getter 이름이 아니라서 JSON 이 되지 않는다. */
     boolean writtenBy(Long memberId) {
