@@ -26,3 +26,6 @@ export function pageItems(current: number, total: number): (number | '…')[] {
   }
   return items;
 }
+
+/** 소개 한 줄의 한도 — 서버(ProfileRules.BIO_MAX)와 같은 60자, 같은 방법(코드포인트)으로 센다 (#1112). */
+export const BIO_MAX = 60;
