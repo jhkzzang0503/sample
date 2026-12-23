@@ -49,6 +49,7 @@ class ImageUploadTest {
     @Autowired MemberRepository members;
     @Autowired ImageRepository images;
     @Autowired ImageSweeper sweeper;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
     @SpyBean PostRepository spyPosts;
     @Autowired jakarta.persistence.EntityManagerFactory emf;
@@ -327,19 +328,32 @@ class ImageUploadTest {
     }
 
     @Test
-    void 쓰지_않은_사진을_쌓을_수_있는_수에_한도가_있다() throws Exception {
+    void 임시_사진이_한도에_닿으면_거부하지_않고_가장_오래된_것부터_비운다() throws Exception {
         MockHttpSession s = 가입_로그인("writer01", "글쓴이");
         MockHttpSession other = 가입_로그인("other01", "다른이");
-        for (int i = 0; i < UploadController.MAX_TEMP; i++) {
+        JsonNode first = 올려서(s, "post", JPG, "a.jpg", "image/jpeg");
+        for (int i = 1; i < UploadController.MAX_TEMP; i++) {
             사진(s);
         }
-        올리기(s, "post", "a.jpg", "image/jpeg", JPG).andExpect(status().isTooManyRequests());
-        사진(other); // 다른 사람은 따로 센다
-        // 글에 붙이면 자리가 난다
-        List<Long> ids = images.findAll().stream().filter(i -> i.getOwnerId().equals(members.findByLoginId("writer01").orElseThrow().getId()))
-                .map(Image::getId).limit(2).toList();
-        글쓰기(s, "[" + ids.get(0) + "," + ids.get(1) + "]").andExpect(status().isCreated());
-        사진(s);
+        long otherPhoto = 사진(other); // 다른 사람은 따로 센다
+        assertThat(images.countByOwnerIdAndUsedFalse(members.findByLoginId("writer01").orElseThrow().getId())).isEqualTo(10);
+        JsonNode newest = 올려서(s, "post", PNG, "n.png", "image/png"); // 11번째 — 거부되지 않는다
+        Long me = members.findByLoginId("writer01").orElseThrow().getId();
+        assertThat(images.countByOwnerIdAndUsedFalse(me)).isEqualTo(10); // 한도는 그대로
+        assertThat(images.findById(first.get("id").asLong())).isEmpty(); // 가장 오래된 것이 밀려났다
+        assertThat(Files.exists(파일(first.get("url").asText()))).isFalse();
+        assertThat(images.findById(newest.get("id").asLong())).isPresent();
+        assertThat(images.findById(otherPhoto)).isPresent();
+        // 밀려난 사진으로 저장하면 「다시 올려 주세요」
+        글쓰기(s, "[" + first.get("id") + "]").andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value(PostImages.BAD_IMAGES));
+        // 글에 붙은 사진은 한도에 세지 않고 밀려나지도 않는다
+        long keep = newest.get("id").asLong();
+        글쓰기(s, "[" + keep + "]").andExpect(status().isCreated());
+        for (int i = 0; i < 15; i++) {
+            사진(s);
+        }
+        assertThat(images.findById(keep).orElseThrow().isUsed()).isTrue();
+        assertThat(images.countByOwnerIdAndUsedFalse(me)).isEqualTo(10);
     }
 
     // ── 경계 ──
@@ -437,7 +451,7 @@ class ImageUploadTest {
     }
 
     @Test
-    void 정리는_글에_붙지_않은_오래된_사진과_떠도는_파일만_지운다() throws Exception {
+    void 정리는_안_쓰는_오래된_사진_행만_지우고_DB_에_없는_파일은_지우지_않는다() throws Exception {
         MockHttpSession s = 가입_로그인("writer01", "글쓴이");
         JsonNode temp = 올려서(s, "post", JPG, "t.jpg", "image/jpeg");
         JsonNode linked = 올려서(s, "post", PNG, "l.png", "image/png");
@@ -445,16 +459,149 @@ class ImageUploadTest {
         JsonNode prof = 올려서(s, "profile", PNG, "p.png", "image/png");
         mvc.perform(put("/api/auth/me").with(token()).session(s).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"nickname\":\"글쓴이\",\"bio\":\"\",\"photoId\":" + prof.get("id") + "}")).andExpect(status().isOk());
-        Path stray = Path.of(uploadDir).toAbsolutePath().resolve("0".repeat(32) + ".png"); // DB 에 없는 파일
+        Path stray = Path.of(uploadDir).toAbsolutePath().resolve("0".repeat(32) + ".png"); // DB 에 없는 파일(예: 옛 백업 DB 로 켬)
         Files.write(stray, PNG);
 
         assertThat(sweeper.sweep(Duration.ofHours(24))).isZero(); // 아직 새것이라 아무것도 안 지운다
-        assertThat(sweeper.sweep(Duration.ZERO)).isEqualTo(2); // 임시 사진 1 + 떠도는 파일 1
+        assertThat(sweeper.sweep(Duration.ZERO)).isEqualTo(1); // 안 쓰는 임시 사진 1 — 떠도는 파일은 세지도 지우지도 않는다
 
         assertThat(images.findById(temp.get("id").asLong())).isEmpty();
         assertThat(Files.exists(파일(temp.get("url").asText()))).isFalse();
-        assertThat(Files.exists(stray)).isFalse();
+        assertThat(Files.exists(stray)).as("DB 에 없는 파일은 지우지 않는다").isTrue();
         assertThat(Files.exists(파일(linked.get("url").asText()))).isTrue(); // 글에 붙은 것
         assertThat(Files.exists(파일(prof.get("url").asText()))).isTrue(); // 지금 쓰는 프로필 사진
+    }
+
+    // ── 겹침 (#1118 재작업) — 같은 일을 여러 번 되풀이해 한 번이라도 어긋나면 실패한다 ──
+
+    static final int ROUNDS = 40;
+
+    private <T> List<T> 동시에(List<java.util.concurrent.Callable<T>> jobs) throws Exception {
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(jobs.size());
+        try {
+            java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+            List<java.util.concurrent.Future<T>> fs = new java.util.ArrayList<>();
+            for (java.util.concurrent.Callable<T> j : jobs) {
+                fs.add(pool.submit(() -> {
+                    go.await();
+                    return j.call();
+                }));
+            }
+            go.countDown();
+            List<T> out = new java.util.ArrayList<>();
+            for (java.util.concurrent.Future<T> f : fs) {
+                out.add(f.get(60, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            return out;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private int 코드(ResultActions r) throws Exception {
+        return r.andReturn().getResponse().getStatus();
+    }
+
+    @Test
+    void 글에_붙이는_것과_버리기가_겹쳐도_저장된_사진은_남고_진_쪽은_500이_아니다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        int posted = 0;
+        for (int i = 0; i < ROUNDS; i++) {
+            JsonNode a = 올려서(s, "post", JPG, "a.jpg", "image/jpeg");
+            long id = a.get("id").asLong();
+            List<Integer> r = 동시에(List.of(() -> 코드(글쓰기(s, "[" + id + "]")), () -> 코드(mvc.perform(delete("/api/uploads/" + id).with(token()).session(s)))));
+            assertThat(r.get(0)).isIn(201, 400);
+            assertThat(r.get(1)).isIn(204, 409);
+            if (r.get(0) == 201) {
+                posted++;
+                assertThat(images.findById(id).orElseThrow().getPostId()).as("저장에 성공한 글의 사진 행").isNotNull();
+                assertThat(Files.exists(파일(a.get("url").asText()))).as("저장에 성공한 글의 사진 파일").isTrue();
+                assertThat(r.get(1)).as("붙은 사진은 버려지지 않는다").isEqualTo(409);
+            } else {
+                assertThat(images.findById(id)).as("글이 안 만들어졌으면 사진은 버려진 것").isEmpty();
+                assertThat(r.get(1)).isEqualTo(204);
+            }
+        }
+        assertThat(posts.count()).isEqualTo(posted);
+    }
+
+    @Test
+    void 두_글이_같은_사진을_동시에_붙이면_한_글만_성공한다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        for (int i = 0; i < ROUNDS; i++) {
+            long id = 사진(s);
+            long before = posts.count();
+            List<Integer> r = 동시에(List.of(() -> 코드(글쓰기(s, "[" + id + "]")), () -> 코드(글쓰기(s, "[" + id + "]"))));
+            assertThat(r).containsExactlyInAnyOrder(201, 400);
+            assertThat(posts.count()).isEqualTo(before + 1);
+            assertThat(images.findByPostIdOrderBySortOrderAscIdAsc(images.findById(id).orElseThrow().getPostId())).hasSize(1);
+        }
+    }
+
+    @Test
+    void 프로필_저장과_버리기가_겹쳐도_저장된_사진은_보인다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        for (int i = 0; i < ROUNDS; i++) {
+            JsonNode p = 올려서(s, "profile", PNG, "p.png", "image/png");
+            long id = p.get("id").asLong();
+            List<Integer> r = 동시에(List.of(
+                    () -> 코드(mvc.perform(put("/api/auth/me").with(token()).session(s).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"nickname\":\"글쓴이\",\"bio\":\"\",\"photoId\":" + id + "}"))),
+                    () -> 코드(mvc.perform(delete("/api/uploads/" + id).with(token()).session(s)))));
+            assertThat(r.get(0)).isIn(200, 400);
+            assertThat(r.get(1)).isIn(204, 409);
+            Member m = members.findByLoginId("writer01").orElseThrow();
+            if (r.get(0) == 200) {
+                assertThat(m.getPhotoName()).isEqualTo(images.findById(id).orElseThrow().getStoredName());
+                mvc.perform(get(p.get("url").asText()).session(s)).andExpect(status().isOk()); // 깨진 주소가 아니다
+            } else {
+                assertThat(m.getPhotoName()).as("저장 실패면 계정은 그대로").isNotEqualTo(p.get("url").asText().substring(12));
+                assertThat(images.findById(id)).isEmpty();
+            }
+            // 다음 판을 위해 기본으로 되돌린다
+            mvc.perform(put("/api/auth/me").with(token()).session(s).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"nickname\":\"글쓴이\",\"bio\":\"\",\"removePhoto\":true}")).andExpect(status().isOk());
+        }
+    }
+
+    @Test
+    void 글에_붙이는_것과_정리가_겹쳐도_저장된_사진은_남는다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        for (int i = 0; i < ROUNDS; i++) {
+            JsonNode a = 올려서(s, "post", JPG, "a.jpg", "image/jpeg");
+            long id = a.get("id").asLong();
+            // 기한이 지난 것으로 만들어 정리 대상이 되게 한다
+            jdbc.update("update image set created_at = ? where id = ?", java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusDays(3)), id);
+            List<Integer> r = 동시에(List.of(() -> 코드(글쓰기(s, "[" + id + "]")), () -> sweeper.sweep(Duration.ofHours(24))));
+            assertThat(r.get(0)).isIn(201, 400);
+            if (r.get(0) == 201) {
+                assertThat(images.findById(id).orElseThrow().getPostId()).isNotNull();
+                assertThat(Files.exists(파일(a.get("url").asText()))).as("저장에 성공한 글의 사진 파일").isTrue();
+            } else {
+                assertThat(images.findById(id)).isEmpty();
+            }
+        }
+    }
+
+    @Test
+    void 같은_회원의_프로필_저장이_겹쳐도_쓰는_사진은_하나만_남고_깨지지_않는다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        for (int i = 0; i < ROUNDS; i++) {
+            long x = 올려서(s, "profile", PNG, "x.png", "image/png").get("id").asLong();
+            long y = 올려서(s, "profile", JPG, "y.jpg", "image/jpeg").get("id").asLong();
+            List<Integer> r = 동시에(List.of(
+                    () -> 코드(mvc.perform(put("/api/auth/me").with(token()).session(s).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"nickname\":\"글쓴이\",\"bio\":\"\",\"photoId\":" + x + "}"))),
+                    () -> 코드(mvc.perform(put("/api/auth/me").with(token()).session(s).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"nickname\":\"글쓴이\",\"bio\":\"\",\"photoId\":" + y + "}")))));
+            assertThat(r).containsOnly(200);
+            Member m = members.findByLoginId("writer01").orElseThrow();
+            List<Image> used = images.findAll().stream().filter(im -> Image.PROFILE.equals(im.getKind()) && im.isUsed()).toList();
+            assertThat(used).as("쓰는 프로필 사진은 하나").hasSize(1);
+            assertThat(used.get(0).getStoredName()).isEqualTo(m.getPhotoName());
+            assertThat(Files.exists(파일("/" + m.getPhotoName()))).isTrue();
+            images.deleteAll();
+            jdbc.update("update member set photo_name = null");
+        }
     }
 }

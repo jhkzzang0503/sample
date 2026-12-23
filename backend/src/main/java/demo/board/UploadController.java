@@ -3,7 +3,6 @@ package demo.board;
 import java.io.IOException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -29,20 +28,18 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api")
 public class UploadController {
 
-    /** 글에 붙이지 않은 채 쌓아 둘 수 있는 임시 사진 수(한 사람). 남용 막이. */
+    /** 안 쓰는 임시 사진을 쌓아 둘 수 있는 수(한 사람). 남용 막이 — 닿으면 거부하지 않고 가장 오래된 것부터 비운다. */
     static final int MAX_TEMP = 10;
 
     private final ImageRepository images;
     private final PostRepository posts;
-    private final MemberRepository members;
     private final ImageStorage storage;
     /** 같은 사람이 동시에 올려도 한도를 넘지 않게 사람마다 한 줄로 세운다. */
     private final Map<Long, Object> locks = new ConcurrentHashMap<>();
 
-    UploadController(ImageRepository images, PostRepository posts, MemberRepository members, ImageStorage storage) {
+    UploadController(ImageRepository images, PostRepository posts, ImageStorage storage) {
         this.images = images;
         this.posts = posts;
-        this.members = members;
         this.storage = storage;
     }
 
@@ -66,10 +63,7 @@ public class UploadController {
         byte[] bytes = file.getBytes();
         ImageRules.Type type = ImageRules.check(file.getOriginalFilename(), file.getContentType(), bytes);
         synchronized (locks.computeIfAbsent(me.id(), k -> new Object())) {
-            if (images.countTemp(me.id()) >= MAX_TEMP) {
-                throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
-                        "아직 쓰지 않은 사진이 너무 많아요. 글을 올리거나 잠시 뒤에 다시 시도하세요");
-            }
+            makeRoom(me.id());
             String name = ImageStorage.newName(type);
             storage.write(name, bytes);
             try {
@@ -82,24 +76,36 @@ public class UploadController {
         }
     }
 
-    /** 아직 글에 붙지 않은 내 임시 사진을 버린다(화면에서 빼거나 다른 사진으로 바꿀 때). 이미 쓰는 사진은 지우지 않는다. */
+    /**
+     * 임시 사진이 한도(MAX_TEMP)에 닿았으면 가장 오래된 것부터 비워 한 장 들어갈 자리를 만든다.
+     * 밀려난 사진을 글에 붙이려 하면 「다시 올려 주세요」(400)로 답한다. 비우는 것도 「안 쓰는 것만」 조건이라 그 사이 글에 붙은 사진은 건드리지 않는다.
+     */
+    private void makeRoom(Long ownerId) {
+        for (int guard = 0; guard < MAX_TEMP && images.countByOwnerIdAndUsedFalse(ownerId) >= MAX_TEMP; guard++) {
+            Image oldest = images.findFirstByOwnerIdAndUsedFalseOrderByIdAsc(ownerId).orElse(null);
+            if (oldest == null) {
+                return;
+            }
+            if (images.deleteIfTemp(oldest.getId()) == 1) {
+                storage.deleteNow(oldest.getStoredName());
+            }
+        }
+    }
+
+    /** 내 임시 사진을 버린다(화면에서 빼거나 다른 사진으로 바꿀 때). 이미 쓰는 사진은 지우지 않고 409. */
     @DeleteMapping("/uploads/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void discard(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        // 읽고 나서 지우지 않고 「내 것 · 안 쓰는 것」 조건으로 한 번에 지운다 — 그 사이 글에 붙거나 프로필로 저장됐으면 0 행
         Image im = images.findById(id).filter(i -> me.id().equals(i.getOwnerId())).orElse(null);
         if (im == null) {
             return; // 없거나 남의 것 — 없는 것과 같게 답한다
         }
-        if (im.getPostId() != null || members.existsByPhotoName(im.getStoredName())) {
+        if (images.discardTemp(id, me.id()) == 1) {
+            storage.deleteNow(im.getStoredName());
+        } else if (images.findById(id).isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 쓰고 있는 사진이에요");
         }
-        try {
-            images.delete(im);
-            images.flush();
-        } catch (DataIntegrityViolationException e) {
-            return; // 동시에 지워졌다
-        }
-        storage.deleteNow(im.getStoredName());
     }
 
     /** 사진 보기 — 글에 붙은 사진은 보이는 글일 때만, 쓰는 중인 임시 사진은 올린 사람만, 프로필 사진은 로그인한 누구나. */
@@ -110,7 +116,7 @@ public class UploadController {
         if (im.getPostId() != null) {
             visible = posts.findById(im.getPostId()).filter(p -> !p.inHiddenBoard()).isPresent();
         } else {
-            visible = me.id().equals(im.getOwnerId()) || members.existsByPhotoName(name);
+            visible = me.id().equals(im.getOwnerId()) || im.isUsed(); // 쓰는 중인 글 없는 사진 = 프로필 사진
         }
         byte[] bytes = visible ? storage.read(name) : null;
         if (bytes == null) {

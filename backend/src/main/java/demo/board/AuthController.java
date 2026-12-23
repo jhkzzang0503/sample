@@ -138,7 +138,8 @@ public class AuthController {
     @PutMapping("/me")
     @Transactional
     public Map<String, String> updateMe(@Valid @RequestBody ProfileRequest req, @AuthenticationPrincipal MemberPrincipal me) {
-        Member m = members.findById(me.id())
+        // 같은 회원의 저장이 겹치면 줄을 세운다 — 옛 사진을 둘이 지우거나 새 사진이 어긋나지 않게 (#1118)
+        Member m = members.findByIdForUpdate(me.id())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다"));
         if (members.existsByNicknameAndIdNot(req.nickname(), m.getId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다");
@@ -164,10 +165,16 @@ public class AuthController {
         String next = old;
         if (req.photoId() != null) {
             Image im = images.findById(req.photoId()).orElse(null);
-            if (im == null || !Image.PROFILE.equals(im.getKind()) || !m.getId().equals(im.getOwnerId()) || im.getPostId() != null) {
+            if (im == null || !Image.PROFILE.equals(im.getKind()) || !m.getId().equals(im.getOwnerId())) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, PostImages.BAD_IMAGES);
             }
-            next = im.getStoredName();
+            if (!im.getStoredName().equals(old)) {
+                // 「내 프로필 사진이고 아직 안 쓰는 것만」 조건으로 쓰는 중으로 바꾼다 — 그 사이 버려지거나 정리됐으면 0 행
+                if (images.claimForProfile(im.getId(), m.getId()) != 1) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, PostImages.BAD_IMAGES);
+                }
+                next = im.getStoredName();
+            }
         } else if (Boolean.TRUE.equals(req.removePhoto())) {
             next = null;
         }

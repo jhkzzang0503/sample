@@ -34,6 +34,10 @@ public class Image {
     @Column(nullable = false, length = 8)
     private String kind;
 
+    /** 쓰는 중인가 — 글에 붙었거나 프로필 사진으로 저장됐다. 거짓이면 임시 사진(버리기 · 정리 대상). 바꾸는 것은 ImageRepository 의 조건부 문장뿐이다. */
+    @Column(nullable = false, insertable = false, updatable = false)
+    private boolean used;
+
     /** 붙은 글. 비어 있으면 임시 사진이거나 프로필 사진. */
     @Column
     private Long postId;
@@ -64,10 +68,7 @@ public class Image {
     Long getPostId() { return postId; }
     int getSortOrder() { return sortOrder; }
 
-    void attachTo(Long postId, int sortOrder) {
-        this.postId = postId;
-        this.sortOrder = sortOrder;
-    }
+    boolean isUsed() { return used; }
 
     static String urlOf(String storedName) {
         return storedName == null ? null : "/api/images/" + storedName;

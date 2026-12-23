@@ -73,6 +73,11 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const [asking, setAsking] = useState(false);
   const [done, setDone] = useState<Done | null>(null);
   const photos = usePhotos();
+  // 되살린 글이면 그때 올려 둔 사진을 번호째 되살린다 (#1118)
+  useEffect(() => {
+    if (restored?.photos?.length) photos.restore(restored.photos);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const mounted = useRef(true);
   const inflight = useRef(false); // 등록 · 저장 · 지우기를 연달아 눌러도 한 번만 보낸다
   // 게시판 불러오기가 401 로 끝났을 때 그 순간의 쓰던 글을 맡기려고 최신 값을 들고 있는다
@@ -107,7 +112,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           setForm({ title: post.title, content: post.content });
           setPicked(post.boardId);
         }
-        photos.load(post.images ?? []); // 글에 붙어 있던 사진 (#1118)
+        if (!restored) photos.load(post.images ?? []); // 글에 붙어 있던 사진 (#1118) — 되살린 글이면 그때 담아 둔 사진이 먼저다
         setLoaded({ kind: 'ok', post });
       })
       .catch((e: Error) => {
@@ -127,8 +132,10 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         // 세션이 끝났으면 로그인 화면으로 가니 쓰던 글을 맡겨 둔다 — 게시판을 아직 못 골랐어도(boardId 없음) 되살아난다
         const { form: f, picked: p, loadedOk } = latest.current;
         // 아무것도 안 썼으면 맡기지 않는다 — 안 그러면 「쓰던 글을 되살렸습니다」가 빈 글로 나온다. 고치던 글은 글을 불러온 뒤의 것만.
-        if (e instanceof ApiError && e.status === 401 && member && (!editing || (loadedOk && editId !== null)) && (f.title.trim() !== '' || f.content.trim() !== '')) {
-          saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f });
+        if (e instanceof ApiError && e.status === 401 && member && (!editing || (loadedOk && editId !== null)) && (f.title.trim() !== '' || f.content.trim() !== '' || photos.items.length > 0)) {
+          const snap = photos.snapshot();
+          saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f, photos: snap.photos, photosLost: snap.lost });
+          photos.keep(); // 되살릴 사진이니 버리지 않는다
         }
         if (alive) setBoardError(e.message);
       });
@@ -165,15 +172,21 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     inflight.current = true;
     setError('');
     setBusy(true);
+    photos.beginSave(); // 요청이 나가 있는 동안에는 화면을 떠나도 사진을 버리지 않는다
     try {
       const post = editing && editId !== null ? await updatePost(editId, { ...form, boardId, imageIds: photos.ids }) : await createPost({ ...form, boardId, imageIds: photos.ids });
       clearDraft();
-      photos.markSaved();
+      photos.endSave(true);
       // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
       if (mounted.current) setDone({ kind: editing ? 'edited' : 'posted', postId: post.id, boardName: post.boardName });
     } catch (err) {
       // 세션이 끝났으면 로그인 화면으로 가게 되니 쓰던 새 글을 메모리에 맡겨 둔다
-      if (err instanceof ApiError && err.status === 401 && member) saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form });
+      if (err instanceof ApiError && err.status === 401 && member) {
+        const snap = photos.snapshot();
+        saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form, photos: snap.photos, photosLost: snap.lost });
+        photos.keep();
+      }
+      photos.endSave(false); // 실패가 확인됐다 — 이미 떠난 화면이면 이제 올린 사진을 버린다(되살릴 것이면 keep 으로 남김)
       if (mounted.current) setError((err as Error).message);
     } finally {
       inflight.current = false;
@@ -235,7 +248,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           </div>
         ) : (
           <form onSubmit={submit} noValidate className="flex flex-col gap-[22px]">
-            {restored && <p role="status" className="text-sm font-semibold text-amber-800">로그인이 끝나기 전에 {editing ? '고치던' : '쓰던'} 글을 되살렸습니다</p>}
+            {restored && <p role="status" className="text-sm font-semibold text-amber-800">로그인이 끝나기 전에 {editing ? '고치던' : '쓰던'} 글을 되살렸습니다{restored.photosLost ? ' · 사진은 다시 넣어 주세요' : ''}</p>}
             <h1 className="text-[28px] font-black tracking-[-0.03em]">{editing ? '글 고치기' : '새 글 쓰기'}</h1>
 
             <div className="flex flex-col gap-2">

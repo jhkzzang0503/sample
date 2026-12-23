@@ -47,7 +47,7 @@ export default function ProfilePage() {
   const pendRef = useRef<Pending>(null); // 화면을 떠날 때 최신 값을 보려고
   const pickSeq = useRef(0); // 고른 차례 — 늦게 끝난 앞 올리기는 버린다
   const pickCtrl = useRef<AbortController | null>(null);
-  const savedPhoto = useRef(false);
+  const saving = useRef(false); // 저장 요청이 나가 있다 — 그 사이에는 화면을 떠나도 올려 둔 사진을 버리지 않는다
   pendRef.current = pend;
   useEffect(() => {
     mounted.current = true;
@@ -57,10 +57,10 @@ export default function ProfilePage() {
       pickCtrl.current?.abort();
       pickSeq.current++;
       const p = pendRef.current;
-      // 저장하지 않고 떠났다 — 올려 둔 임시 사진은 버린다
+      // 저장하지 않고 떠났다 — 올려 둔 임시 사진은 버린다. 저장 요청이 나가 있으면 결과를 본 뒤에 정한다(submit)
       if (p?.kind === 'new') {
         URL.revokeObjectURL(p.url);
-        if (p.id !== undefined && !savedPhoto.current) discardUpload(p.id).catch(() => undefined);
+        if (p.id !== undefined && !saving.current) discardUpload(p.id).catch(() => undefined);
       }
     };
   }, []);
@@ -167,12 +167,13 @@ export default function ProfilePage() {
     setGeneral('');
     if (checkNick(nick.trim()) || bioMsg) return;
     setBusy(true);
+    saving.current = true;
     const gen = currentAuthGen();
     try {
       const photo =
         pend?.kind === 'new' && pend.id !== undefined ? { photoId: pend.id } : pend?.kind === 'remove' ? { removePhoto: true } : {};
       const m = await updateProfile({ nickname: nick.trim(), bio: bio.trim(), ...photo });
-      if (pend?.kind === 'new') savedPhoto.current = true; // 올려 둔 사진은 이제 내 사진 — 떠나도 버리지 않는다
+      saving.current = false; // 올려 둔 사진은 이제 내 사진 — 떠나도 버리지 않는다
       setProfile(m, gen);
       if (!mounted.current) return;
       if (pend?.kind === 'new') URL.revokeObjectURL(pend.url);
@@ -183,7 +184,12 @@ export default function ProfilePage() {
       timer.current = window.setTimeout(() => setSaved(false), 2200);
     } catch (err) {
       // 저장하지 못해도 적던 내용은 그대로 둔다. 세션이 끝난 401 은 api 가 로그인 화면으로 보낸다.
-      if (!mounted.current) return;
+      saving.current = false;
+      // 저장이 실패로 확인됐다 — 이미 화면을 떠났다면 이제 올려 둔 사진을 버린다
+      if (!mounted.current) {
+        dropPending(pend);
+        return;
+      }
       const message = (err as Error).message;
       if (err instanceof ApiError && err.status === 409 && message.includes('닉네임')) setNickServer('이미 쓰고 있는 닉네임이에요'); // 시안 문구
       else if (err instanceof ApiError && message.includes('닉네임')) setNickServer(message);

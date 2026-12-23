@@ -3,10 +3,7 @@ package demo.board;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -27,7 +24,9 @@ class PostImages {
 
     /**
      * 글의 사진을 ids(순서 그대로)로 맞춘다. ids 가 null 이면 그대로 둔다. 빠진 사진은 지운다(파일은 커밋 뒤).
-     * 내가 올린 · 글에 쓰는 · 아직 다른 글에 붙지 않은(또는 이 글에 붙은) 사진만 받는다.
+     * 붙이는 것은 「내 글 사진이고 아직 안 쓰는(또는 이 글에 붙은) 것만」이라는 조건을 건 한 문장이고 바뀐 행 수를 본다 —
+     * 버리기 · 정리 · 다른 글이 먼저 가져간 사진은 0 행이라 400 으로 답하고, 부르는 쪽 트랜잭션이 통째로 되돌아간다.
+     * 같은 글을 동시에 고치는 요청은 글 행의 잠금(posts.edit)으로 한 줄로 선다.
      */
     void sync(Long postId, Long meId, List<Long> ids) {
         if (ids == null) {
@@ -37,14 +36,6 @@ class PostImages {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     ids.size() > ImageRules.MAX_PER_POST ? "사진은 " + ImageRules.MAX_PER_POST + "장까지 넣을 수 있어요" : BAD_IMAGES);
         }
-        Map<Long, Image> wanted = images.findAllById(ids).stream().collect(Collectors.toMap(Image::getId, Function.identity()));
-        for (Long id : ids) {
-            Image im = wanted.get(id);
-            if (im == null || !Image.POST.equals(im.getKind()) || !meId.equals(im.getOwnerId())
-                    || (im.getPostId() != null && !im.getPostId().equals(postId))) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, BAD_IMAGES);
-            }
-        }
         Set<Long> keep = new HashSet<>(ids);
         List<Image> removed = new ArrayList<>();
         for (Image cur : images.findByPostIdOrderBySortOrderAscIdAsc(postId)) {
@@ -52,12 +43,15 @@ class PostImages {
                 removed.add(cur);
             }
         }
-        images.deleteAll(removed);
-        storage.deleteAfterCommit(removed.stream().map(Image::getStoredName).toList());
-        for (int i = 0; i < ids.size(); i++) {
-            wanted.get(ids.get(i)).attachTo(postId, i);
+        if (!removed.isEmpty()) {
+            images.deleteFromPost(postId, removed.stream().map(Image::getId).toList());
+            storage.deleteAfterCommit(removed.stream().map(Image::getStoredName).toList());
         }
-        images.saveAll(wanted.values());
+        for (int i = 0; i < ids.size(); i++) {
+            if (images.claimForPost(ids.get(i), meId, postId, i) != 1) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, BAD_IMAGES);
+            }
+        }
     }
 
     List<ImageRef> of(Long postId) {
