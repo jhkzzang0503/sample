@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
-/** 목록 위 인사 카드 — 시안의 모양(제목 · 한 줄 설명 · 그림). 숫자 · 통계는 서버에 없어 넣지 않는다. */
-export function Hero({ title, sub, children }: { title: string; sub: string; children?: ReactNode }) {
+/** 목록 위 인사 카드 — 시안의 모양(제목 · 한 줄 설명 · 그림. 고른 게시판이면 이름(작은 글)과 한 줄 소개(큰 글)만 — 소개가 비면 그 줄을 감춘다). 숫자 · 통계는 서버에 없어 넣지 않는다. */
+export function Hero({ eyebrow, title, sub, children }: { eyebrow?: string; title?: string; sub?: string; children?: ReactNode }) {
   return (
     <section className="relative mb-5 flex flex-wrap items-center gap-4 overflow-hidden rounded-[28px] bg-gradient-to-br from-[#fff6d9] to-[#ffe7b0] px-5 py-6 xs:px-8 xs:py-8">
       <svg aria-hidden="true" viewBox="0 0 190 150" className="absolute -bottom-3 right-4 hidden h-[150px] w-[190px] fold:block">
@@ -19,10 +19,10 @@ export function Hero({ title, sub, children }: { title: string; sub: string; chi
       <div className="relative min-w-0 flex-1 basis-[260px]">
         <span className="inline-flex items-center gap-1.5 text-[13px] font-extrabold text-[#8a5a00]">
           <span className="size-2 rounded-full bg-[#f5b800]" />
-          게시판
+          {eyebrow ? `${eyebrow} 게시판` : '게시판'}
         </span>
-        <h1 className="mb-1 mt-2 text-2xl font-black tracking-tight xs:text-3xl">{title}</h1>
-        <p className="text-sm text-ink-sub xs:text-[15px]">{sub}</p>
+        {title && <h1 className="mb-1 mt-2 text-2xl font-black tracking-tight xs:text-3xl">{title}</h1>}
+        {sub && <p className="text-sm text-ink-sub xs:text-[15px]">{sub}</p>}
         {children}
       </div>
     </section>

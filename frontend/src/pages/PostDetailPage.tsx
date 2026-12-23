@@ -74,6 +74,7 @@ export default function PostDetailPage() {
         </Link>
       </Button>
       <Card className="p-5 xs:p-7">
+        <p className="mb-2 text-[13px] font-extrabold text-accent">{post.boardName}</p>
         <h1 className="break-words text-2xl font-black tracking-tight">{post.title}</h1>
         <p className="mt-3 flex min-w-0 items-center gap-2 text-sm text-ink-mute" title={formatDate(post.createdAt).full}>
           <Avatar name={post.author} className="size-7" />
