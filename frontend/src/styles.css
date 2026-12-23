@@ -53,6 +53,10 @@
 .toast { animation: toast 0.4s cubic-bezier(0.2, 1.2, 0.4, 1); }
 @keyframes toast { from { transform: translateY(16px); opacity: 0; } }
 
+/* 공감 하트가 통통 튄다 (글 상세 시안 · #1116) */
+.burst { animation: burst 0.55s cubic-bezier(0.2, 1.6, 0.4, 1); }
+@keyframes burst { 30% { transform: scale(1.5) rotate(-10deg); } 60% { transform: scale(0.9); } }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
