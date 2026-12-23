@@ -47,7 +47,14 @@ class PostImages {
             images.deleteFromPost(postId, removed.stream().map(Image::getId).toList());
             storage.deleteAfterCommit(removed.stream().map(Image::getStoredName).toList());
         }
+        // 사진 행은 번호(id) 순서로 잡는다 — 두 글이 같은 사진 둘을 반대 순서로 붙여도 서로를 기다리며 막히지 않는다.
+        // 화면에 보이는 순서(sortOrder)는 보낸 순서 그대로 준다.
+        List<Integer> byId = new ArrayList<>();
         for (int i = 0; i < ids.size(); i++) {
+            byId.add(i);
+        }
+        byId.sort(java.util.Comparator.comparing(ids::get));
+        for (int i : byId) {
             if (images.claimForPost(ids.get(i), meId, postId, i) != 1) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, BAD_IMAGES);
             }

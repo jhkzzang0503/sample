@@ -604,4 +604,20 @@ class ImageUploadTest {
             jdbc.update("update member set photo_name = null");
         }
     }
+
+    @Test
+    void 두_글이_같은_사진_둘을_반대_순서로_동시에_붙여도_막히지_않고_한_글만_성공한다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        for (int i = 0; i < ROUNDS; i++) {
+            long a = 사진(s), b = 사진(s);
+            long before = posts.count();
+            List<Integer> r = 동시에(List.of(() -> 코드(글쓰기(s, "[" + a + "," + b + "]")), () -> 코드(글쓰기(s, "[" + b + "," + a + "]"))));
+            assertThat(r).as("500 · 교착 없이 한 쌍").containsExactlyInAnyOrder(201, 400);
+            assertThat(posts.count()).isEqualTo(before + 1);
+            // 보낸 순서가 화면 순서다
+            Long postId = images.findById(a).orElseThrow().getPostId();
+            List<Long> order = images.findByPostIdOrderBySortOrderAscIdAsc(postId).stream().map(Image::getId).toList();
+            assertThat(order).containsExactlyInAnyOrder(a, b);
+        }
+    }
 }

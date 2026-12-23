@@ -72,7 +72,14 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [done, setDone] = useState<Done | null>(null);
-  const photos = usePhotos();
+  // 「사진 넣기」 · 「빼기」 에서 세션이 끝났음을 알게 되면 저장할 때와 똑같이 쓰던 글을 맡긴다 (#1118)
+  const photos = usePhotos((lostUpload) => {
+    const { form: f, picked: p, loadedOk } = latest.current;
+    if (!member || (editing && !(loadedOk && editId !== null))) return;
+    const snap = photos.snapshot(lostUpload);
+    saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f, photos: snap.photos, photosLost: snap.lost });
+    photos.keep();
+  });
   // 되살린 글이면 그때 올려 둔 사진을 번호째 되살린다 (#1118)
   useEffect(() => {
     if (restored?.photos?.length) photos.restore(restored.photos);

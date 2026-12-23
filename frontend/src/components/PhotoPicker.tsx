@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { discardUpload, uploadImage, type ImageRef } from '@/api';
+import { ApiError, discardUpload, uploadImage, type ImageRef } from '@/api';
 import { PHOTO_ACCEPT, PHOTO_MAX, checkPhotoFile } from '@/lib/photo';
 
 export type PhotoItem = {
@@ -36,11 +36,17 @@ const discardNew = (items: PhotoItem[]) => {
  *   그 사진을 서버가 글에 붙이는 중일 수 있다. 저장이 실패로 확인된 뒤에만(endSave(false)) 버린다.
  * - 세션이 끝나(401) 쓰던 글을 되살릴 때는 사진을 버리지 않고(keep) 번호째 담아 두었다가 되살린다(snapshot · restore).
  */
-export function usePhotos() {
+export function usePhotos(onSessionEnd?: (lostUpload: boolean) => void) {
   const [items, setItems] = useState<PhotoItem[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const ref = useRef<PhotoItem[]>([]);
+  // 세션이 끝나(401) 로그인 화면으로 가게 될 때 부르는 곳 — 쓰던 글을 맡기게 한다 (#1118)
+  const endRef = useRef(onSessionEnd);
+  endRef.current = onSessionEnd;
+  const sessionEnded = (e: unknown, lostUpload: boolean) => {
+    if (e instanceof ApiError && e.status === 401) endRef.current?.(lostUpload);
+  };
   const removed = useRef(new Set<string>());
   const seq = useRef(0);
   const saved = useRef(false); // 저장이 끝났다 — 올린 사진은 이제 글의 것
@@ -120,6 +126,7 @@ export function usePhotos() {
           commit((p) => p.filter((i) => i.key !== key));
           URL.revokeObjectURL(local);
           setError(e.message);
+          sessionEnded(e, true); // 올리던 사진은 못 담는다 — 되살릴 때 「다시 넣어 주세요」
         });
     }
   };
@@ -130,7 +137,7 @@ export function usePhotos() {
     if (!it) return;
     removed.current.add(key);
     if (it.state === 'uploading') it.ctrl?.abort();
-    else if (it.id !== undefined && !it.attached) discardUpload(it.id).catch(noop);
+    else if (it.id !== undefined && !it.attached) discardUpload(it.id).catch((e) => sessionEnded(e, false));
     if (it.local) URL.revokeObjectURL(it.local);
     setError('');
     commit((p) => p.filter((i) => i.key !== key));
@@ -161,9 +168,9 @@ export function usePhotos() {
       kept.current = true;
     },
     /** 되살리려고 담는 모습 — 올려 둔 것만(올리는 중이던 것은 lost). */
-    snapshot: (): { photos: SavedPhoto[]; lost: boolean } => ({
+    snapshot: (lostUpload = false): { photos: SavedPhoto[]; lost: boolean } => ({
       photos: ref.current.filter((i) => i.state === 'ready' && i.id !== undefined).map((i) => ({ id: i.id as number, url: i.server ?? i.url, attached: i.attached })),
-      lost: ref.current.some((i) => i.state === 'uploading'),
+      lost: lostUpload || ref.current.some((i) => i.state === 'uploading'),
     }),
   };
 }
