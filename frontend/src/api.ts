@@ -133,6 +133,12 @@ export const listBoards = () => call<Board[]>('/api/boards');
 export type QuestionStatus = 'waiting' | 'solved';
 export const listPosts = (page = 0, size = PAGE_SIZE, board?: number, status?: QuestionStatus) =>
   call<PostPage>(`/api/posts?page=${page}&size=${size}${board === undefined ? '' : `&board=${board}`}${status ? `&status=${status}` : ''}`);
+/** 글 검색 (#1124) — field: all · title · content · author. board 가 없으면 전체 게시판. signal 로 이어진 요청을 취소한다. */
+export const searchPosts = (a: { q: string; field: string; board?: number; page: number }, signal?: AbortSignal) =>
+  call<PostPage>(
+    `/api/posts/search?q=${encodeURIComponent(a.q)}&field=${a.field}&page=${a.page}&size=${PAGE_SIZE}${a.board === undefined ? '' : `&board=${a.board}`}`,
+    { signal },
+  );
 /** count=false 면 조회 수를 더하지 않는다 — 글 고치기 화면이 글을 불러올 때 (#1115). */
 export const getPost = (id: number, count = true) => call<Post>(`/api/posts/${id}${count ? '' : '?count=false'}`);
 export const createPost = (p: NewPost) => call<Post>('/api/posts', { method: 'POST', body: JSON.stringify(p) });

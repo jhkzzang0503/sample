@@ -8,11 +8,18 @@ import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
-public interface PostRepository extends JpaRepository<Post, Long> {
+public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificationExecutor<Post> {
+
+    /** 검색 한 쪽 (#1124) — 작성자 · 게시판을 한 번에 읽는다(글마다 따로 읽지 않게). 조건은 PostSearch. */
+    @Override
+    @EntityGraph(attributePaths = {"member", "board"})
+    Page<Post> findAll(Specification<Post> spec, Pageable pageable);
 
     /** 숨기지 않은 게시판의 최신 글(id 큰 것)부터 한 페이지 (#134 · #1113). */
     @EntityGraph(attributePaths = {"member", "board"}) // 작성자 · 게시판을 한 번에 읽는다 (글마다 따로 읽지 않게)
