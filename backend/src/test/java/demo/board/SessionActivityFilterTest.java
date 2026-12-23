@@ -60,13 +60,33 @@ class SessionActivityFilterTest {
     }
 
     @Test
-    void 확인_머리글이_있어도_다른_주소나_쓰기_요청은_사람_요청이다() throws Exception {
-        MockHttpSession s = 세션(분_전(31));
+    void 만료를_넘기면_사람_요청이든_다른_주소든_먼저_세션을_끝낸다() throws Exception {
+        for (String[] r : new String[][] {{"GET", "/api/posts"}, {"POST", "/api/alerts/1/read"}, {"GET", "/api/auth/me"}, {"POST", "/api/auth/login"}}) {
+            MockHttpSession s = 세션(분_전(31));
+            요청(s, r[0], r[1], true);
+            assertThat(s.isInvalid()).as(r[0] + " " + r[1]).isTrue();
+        }
+    }
+
+    @Test
+    void 만료_안이면_확인_머리글이_있어도_다른_주소나_쓰기_요청은_사람_요청이다() throws Exception {
+        MockHttpSession s = 세션(분_전(10));
         요청(s, "GET", "/api/posts", true);
-        assertThat(s.isInvalid()).isFalse();
-        MockHttpSession w = 세션(분_전(31));
+        assertThat((Long) s.getAttribute(SessionActivityFilter.LAST_HUMAN)).isGreaterThan(분_전(1));
+        MockHttpSession w = 세션(분_전(10));
         요청(w, "POST", "/api/alerts/1/read", true);
-        assertThat(w.isInvalid()).isFalse();
+        assertThat((Long) w.getAttribute(SessionActivityFilter.LAST_HUMAN)).isGreaterThan(분_전(1));
+    }
+
+    @Test
+    void 사진_요청은_사람_시각을_늘리지_않지만_만료를_넘기면_세션을_끝낸다() throws Exception {
+        long t = 분_전(10);
+        MockHttpSession s = 세션(t);
+        요청(s, "GET", "/api/images/abc.png", false);
+        assertThat(s.getAttribute(SessionActivityFilter.LAST_HUMAN)).isEqualTo(t);
+        MockHttpSession old = 세션(분_전(31));
+        요청(old, "GET", "/api/images/abc.png", false);
+        assertThat(old.isInvalid()).isTrue();
     }
 
     @Test

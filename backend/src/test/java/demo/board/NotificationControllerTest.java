@@ -219,4 +219,34 @@ class NotificationControllerTest {
         비로그인.perform(get("/api/alerts")).andExpect(status().isUnauthorized());
         비로그인.perform(get("/api/alerts/count")).andExpect(status().isUnauthorized());
     }
+
+    @Test
+    void 취소와_재공감이_겹쳐도_공감이_있으면_알림도_있고_없으면_안_읽은_알림도_없다() throws Exception {
+        String like = "/api/posts/" + 글.getId() + "/like";
+        이웃으로.perform(put(like)).andExpect(status().isOk());
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 20; i++) {
+                java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+                java.util.concurrent.Future<?> a = pool.submit(() -> {
+                    go.await();
+                    return 이웃으로.perform(delete(like)).andReturn().getResponse().getStatus();
+                });
+                java.util.concurrent.Future<?> b = pool.submit(() -> {
+                    go.await();
+                    return 이웃으로.perform(put(like)).andReturn().getResponse().getStatus();
+                });
+                go.countDown();
+                assertThat(a.get()).isEqualTo(200);
+                assertThat(b.get()).isEqualTo(200);
+                boolean liked = 이웃으로.perform(get("/api/posts/" + 글.getId())).andReturn().getResponse().getContentAsString().contains("\"liked\":true");
+                assertThat(alerts.count()).as("%d 번째 — 공감 %s", i, liked).isEqualTo(liked ? 1 : 0);
+                if (!liked) {
+                    이웃으로.perform(put(like)).andExpect(status().isOk()); // 다음 판을 위해 공감을 켜 둔다
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
 }

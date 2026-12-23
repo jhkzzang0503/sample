@@ -252,7 +252,7 @@ class FileDbMigrationTest {
     }
 
     @Test
-    void 글과_댓글이_있는_V8_DB_에_V11_알림_표를_적용해도_그대로이고_글_댓글_회원을_지우면_알림도_지워진다() {
+    void 글과_댓글이_있는_V8_DB_에_V11_알림_표를_적용해도_그대로이고_같은_알림은_한_번만_들어가며_글을_지우면_알림도_지워진다() {
         // V8 까지 적용해 회원 · 글 · 댓글을 넣고, 이어서 끝까지 올린다 — V9 · V10 은 같은 시기 다른 이슈의 번호라 없어도 된다 (#1120)
         try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=8",
                 "--spring.jpa.hibernate.ddl-auto=none")) {

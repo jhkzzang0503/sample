@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { alertCount, ApiError, currentAuthGen } from '@/api';
+import { alertCount, ApiError, currentAuthGen, setHumanOkHandler } from '@/api';
 
 /** 알림을 다시 확인하는 간격 — 실시간이 아니라 화면을 열 때와 30초마다 (#1120 · 질문 12). */
 export const ALERT_POLL_MS = 30_000;
@@ -13,7 +13,7 @@ type Alerts = {
   /** 한 번 확인이 끝날 때마다 올라간다 — 알림 화면이 목록을 새로 읽는 신호 */
   version: number;
   setUnread: (n: number) => void;
-  /** 사람이 한 동작 뒤의 확인 — 로그인 만료를 연장하는 보통 요청이다 */
+  /** 사람이 한 동작(읽음 등) 뒤에 서버 개수를 다시 받는다 — 100 에서 멈춘 개수를 낙관적으로 줄여 99 로 보이지 않게 */
   refresh: () => void;
 };
 
@@ -23,7 +23,7 @@ const AlertsContext = createContext<Alerts | null>(null);
  * 안 읽은 알림 수를 머리와 알림 화면이 함께 쓴다 (#1120). 로그인한 화면 틀(Layout) 안에서만 돈다 — 로그아웃하면 같이 사라진다.
  * - 열 때 한 번, 그다음 30초마다(탭이 숨은 동안은 쉬고 돌아오면 바로) 확인한다. 이 확인은 「스스로 보낸 요청」이라 서버가 로그인 만료를 늘리지 않는다.
  * - 확인이 401 을 받아도 로그인 화면으로 옮기지 않는다(긴 글을 쓰는 중일 수 있다) — 확인만 조용히 멈추고,
- *   사람이 다음에 누른 요청에서 보통의 401 처리가 돈다.
+ *   사람이 다음에 누른 요청에서 보통의 401 처리가 돈다. 멈춘 뒤 사람 요청이 성공하거나 탭으로 돌아와 확인이 성공하면 다시 돈다.
  * - 늦게 온 응답 · 로그인이 바뀐 뒤의 응답은 버린다.
  */
 export function AlertsProvider({ children }: { children: ReactNode }) {
@@ -33,8 +33,9 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
   const alive = useRef(true);
   const stopped = useRef(false);
 
-  const check = useCallback(async (background: boolean) => {
-    if (background && stopped.current) return;
+  /** background — 스스로 하는 확인. probe — 멈춰 있어도 한 번 시험해 본다(탭으로 돌아왔을 때). */
+  const check = useCallback(async (background: boolean, probe = false) => {
+    if (background && stopped.current && !probe) return;
     const mine = ++seq.current;
     const gen = currentAuthGen();
     try {
@@ -57,13 +58,17 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
       if (!document.hidden) void check(true);
     }, ALERT_POLL_MS);
     const onVisible = () => {
-      if (!document.hidden) void check(true);
+      if (!document.hidden) void check(true, true);
     };
+    setHumanOkHandler(() => {
+      stopped.current = false; // 사람이 한 요청이 성공했다 — 로그인이 살아 있으니 확인을 다시 돌린다
+    });
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       alive.current = false;
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      setHumanOkHandler(() => {});
     };
   }, [check]);
 

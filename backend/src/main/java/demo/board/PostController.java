@@ -254,8 +254,7 @@ public class PostController {
     @DeleteMapping("/{id}/like")
     public LikeResponse unlike(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
         visiblePost(id);
-        likes.remove(id, me.id());
-        likeService.dropAlert(id, me.id()); // 아직 안 읽은 공감 알림은 거둔다 (#1120)
+        likeService.remove(id, me.id()); // 글 행 잠금 안에서 공감과 안 읽은 공감 알림을 함께 지운다 (#1120)
         return new LikeResponse(false, likes.countById_PostId(id));
     }
 }

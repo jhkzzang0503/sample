@@ -35,8 +35,16 @@ public class PostLikeService {
         }
     }
 
-    /** 공감을 취소했다 — 아직 안 읽은 그 알림만 거둔다 (#1120). */
-    public void dropAlert(Long postId, Long memberId) {
+    /**
+     * 공감 취소 (#1120) — 켜기와 같은 글 행 잠금 안에서 공감 행과 아직 안 읽은 알림을 함께 지운다.
+     * 「공감이 있으면 알림도 있고 · 없으면 안 읽은 알림도 없다」가 취소와 재공감이 겹쳐도 깨지지 않는다.
+     * 글이 없으면 404 (취소는 공감하지 않은 글이어도 같은 응답).
+     */
+    @Transactional
+    public void remove(Long postId, Long memberId) {
+        posts.findForUpdate(postId).filter(p -> !p.inHiddenBoard())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "글이 없습니다"));
+        likes.remove(postId, memberId);
         alerts.unliked(postId, memberId);
     }
 }

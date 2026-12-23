@@ -111,6 +111,7 @@ public class CommentController {
     /** 본인 댓글 지우기 — 이미 지웠거나 없으면 404, 남의 것이면 403. */
     @DeleteMapping("/api/comments/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional // 지운 표시와 알림 거두기가 한 번에 (#1120)
     public void delete(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
         Comment c = comments.findById(id).filter(x -> !x.isDeleted())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "댓글이 없습니다"));

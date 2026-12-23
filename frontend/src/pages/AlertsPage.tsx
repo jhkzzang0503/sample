@@ -37,12 +37,13 @@ const FILTERS: Filter[] = ['전체', '안 읽음'];
 /** 알림 — 확정 시안의 「알림」 (#1120). 내 글 · 내 댓글에 댓글 · 답글 · 공감이 달린 것을 최근 100건까지. 눌러서 그 글로 가면 읽음이 된다. */
 export default function AlertsPage() {
   const nav = useNavigate();
-  const { unread, version, setUnread } = useAlerts();
+  const { unread, version, setUnread, refresh } = useAlerts();
   const [items, setItems] = useState<Alert[] | null>(null);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<Filter>('전체');
   const [busy, setBusy] = useState(false);
   const loaded = useRef(false);
+  const started = useRef(false);
   const seq = useRef(0);
   const alive = useRef(true);
 
@@ -72,9 +73,11 @@ export default function AlertsPage() {
     [setUnread],
   );
 
-  // 화면을 열 때 한 번, 그다음은 30초 확인이 끝날 때마다(개수가 확인될 때) 목록도 새로 읽는다
+  // 화면을 열 때 한 번(사람 요청), 그다음은 30초 확인이 끝날 때마다(개수가 확인될 때) 목록도 새로 읽는다 —
+  // 이 스스로 하는 목록 요청은 첫 불러오기가 실패했어도 모두 확인 요청이다(「다시 시도」만 사람 요청).
   useEffect(() => {
-    load(loaded.current);
+    load(started.current);
+    started.current = true;
   }, [load, version]);
 
   const shown = (items ?? []).filter((a) => filter === '전체' || !a.read);
@@ -88,14 +91,15 @@ export default function AlertsPage() {
     if (busy) return;
     if (!a.read) {
       setBusy(true);
-      seq.current++; // 이 사이 도착하는 옛 목록이 읽음 표시를 되돌리지 못하게
       setItems((cur) => cur && cur.map((x) => (x.id === a.id ? { ...x, read: true } : x)));
-      setUnread(unread - 1);
+      if (unread < 100) setUnread(unread - 1); // 100 은 「100 이상」이라 줄이지 않고 서버 개수를 다시 받는다
       try {
         await readAlert(a.id);
       } catch {
-        // 못 읽음으로 바꿔도 글로는 간다 — 개수는 다음 확인에서 서버 값으로 맞춰진다
+        // 못 읽음으로 바꿔도 글로는 간다 — 개수는 서버 값으로 다시 맞춰진다
       }
+      seq.current++; // 읽음이 끝난 뒤에 번호를 올려, 그 사이 떠난 옛 목록이 읽음 표시를 되돌리지 못하게
+      refresh();
       if (!alive.current) return;
       setBusy(false);
     }
@@ -106,12 +110,13 @@ export default function AlertsPage() {
     if (busy || !hasUnread) return;
     setBusy(true);
     setError('');
-    seq.current++;
     try {
       await readAllAlerts();
+      seq.current++; // POST 가 끝난 뒤에 번호를 올려, 그 사이 떠난 옛 목록을 버린다
       if (!alive.current) return;
       setItems((cur) => cur && cur.map((x) => ({ ...x, read: true })));
       setUnread(0);
+      refresh();
     } catch (e) {
       if (alive.current) setError(e instanceof Error ? e.message : '읽음으로 바꾸지 못했어요');
     } finally {

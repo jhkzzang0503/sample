@@ -78,6 +78,11 @@ export const bumpAuthGen = () => ++authGen;
 
 // 세션이 끝나 401 이 오면 로그인 화면으로 보내도록 알린다 (#1071) — 받는 쪽은 AuthProvider. gen 은 요청을 보낸 때의 번호.
 let onUnauthorized: (gen: number) => void = () => {};
+// 사람이 한 요청이 성공했다 (#1120) — 알림 확인이 401 로 멈춰 있었다면 다시 돌게 한다. 받는 쪽은 AlertsProvider.
+let onHumanOk: () => void = () => {};
+export const setHumanOkHandler = (fn: () => void) => {
+  onHumanOk = fn;
+};
 export const setUnauthorizedHandler = (fn: (gen: number) => void) => {
   onUnauthorized = fn;
 };
@@ -114,6 +119,7 @@ async function call<T>(path: string, init?: RequestInit, background = false): Pr
     if (res.status === 401 && path !== '/api/auth/login' && !background) onUnauthorized(gen);
     throw new ApiError(body?.message ?? `요청 실패 (${res.status})`, res.status);
   }
+  if (!background) onHumanOk();
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
