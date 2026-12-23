@@ -67,7 +67,8 @@ export default function AlertsPage() {
           setUnread(r.unread);
         })
         .catch((e) => {
-          if (!alive.current || mine !== seq.current || background) return; // 스스로 한 확인의 실패는 조용히
+          if (!alive.current || mine !== seq.current) return;
+          // 목록이 이미 보이는 동안의 스스로 한 확인 실패는 조용히 — 아직 한 번도 못 받았으면 어느 요청이든 안내와 「다시 시도」를 보인다
           if (!loaded.current) setError(e instanceof ApiError || e instanceof Error ? e.message : '알림을 불러오지 못했어요');
         });
     },

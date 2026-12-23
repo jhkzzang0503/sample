@@ -1,7 +1,6 @@
 -- V11: 알림 (#1120) — 내 글 · 내 댓글에 댓글 · 답글 · 공감이 달리면 한 줄씩. 받는 사람 것만 보인다.
 -- dedupe_key 는 같은 일이 두 번 쌓이지 않게 하는 유일 키(예: 「LIKE:글:누른사람」 · 「COMMENT:댓글:받는사람」) —
 --   공감을 껐다 켜도 한 줄만 남는다. 글 · 댓글이 지워지면 알림도 같이 지운다(ON DELETE CASCADE).
--- 번호는 V9 · V10(같은 시기에 만드는 다른 이슈)을 건너뛴다 — 머지 순서대로 채워진다.
 CREATE TABLE notification (
     id           BIGINT AUTO_INCREMENT PRIMARY KEY,
     recipient_id BIGINT       NOT NULL,
