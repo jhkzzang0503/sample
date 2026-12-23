@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Send } from 'lucide-react';
 import { ApiError, COMMENT_MAX, Comment, createComment, deleteComment, listComments } from '@/api';
-import { formatDate } from '@/formatDate';
+import { formatAgo, formatDate } from '@/formatDate';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
@@ -36,6 +36,9 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const sendingRef = useRef(false); // 등록 단추를 겹쳐 눌러도 한 번만
   const deletingRef = useRef(false);
   const loadSeq = useRef(0);
+  // 응답이 올 때의 칸 상태를 보기 위한 최신 값 — 보내는 사이 새로 쓴 글 · 다른 답글 칸을 지우지 않는다
+  const latest = useRef({ draft: '', replyTo: null as number | null, replyDraft: '' });
+  latest.current = { draft, replyTo, replyDraft };
 
   useEffect(() => {
     alive.current = true;
@@ -55,33 +58,6 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
 
   const total = list ? list.filter((c) => !c.deleted).length : 0;
 
-  const add = (c: Comment) =>
-    setList((prev) => {
-      if (!prev) return prev;
-      if (c.parentId === null) return [c, ...prev];
-      // 대댓글은 그 댓글 묶음의 맨 아래에
-      let at = prev.findIndex((x) => x.id === c.parentId);
-      if (at < 0) return prev; // 그사이 목록이 새로 와 부모가 없다 — 다음에 불러올 때 나온다
-      while (at + 1 < prev.length && prev[at + 1].parentId === c.parentId) at++;
-      return [...prev.slice(0, at + 1), c, ...prev.slice(at + 1)];
-    });
-
-  const drop = (id: number) =>
-    setList((prev) => {
-      if (!prev) return prev;
-      const target = prev.find((x) => x.id === id);
-      if (!target) return prev;
-      // 대댓글이 달려 있으면 「삭제된 댓글」로 남기고, 없으면 목록에서 뺀다
-      let next = prev.some((x) => x.parentId === id)
-        ? prev.map((x) => (x.id === id ? { ...x, deleted: true, content: '', author: '', mine: false } : x))
-        : prev.filter((x) => x.id !== id);
-      if (target.parentId !== null) {
-        const parent = next.find((x) => x.id === target.parentId);
-        if (parent?.deleted && !next.some((x) => x.parentId === parent.id)) next = next.filter((x) => x.id !== parent.id);
-      }
-      return next;
-    });
-
   const send = async (content: string, parentId?: number) => {
     const text = content.trim();
     if (!text || sendingRef.current || list === null) return;
@@ -92,18 +68,22 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     try {
       const c = await createComment(postId, text, parentId);
       if (!alive.current) return;
-      add(c);
-      setFresh(c.id);
-      if (parentId === undefined) setDraft('');
-      else {
-        setReplyDraft('');
+      // 보낸 글과 지금 칸의 글이 같을 때만 비운다 — 기다리는 사이 새로 쓴 글을 지우지 않는다. 답글 칸도 보낸 그 칸일 때만 닫는다.
+      if (parentId === undefined) {
+        if (latest.current.draft === content) setDraft('');
+      } else if (latest.current.replyTo === parentId) {
+        if (latest.current.replyDraft === content) setReplyDraft('');
         setReplyTo(null);
       }
+      setFresh(c.id);
       say(parentId === undefined ? '댓글을 남겼어요' : '답글을 남겼어요');
+      // 화면의 목록을 손으로 맞추지 않고 서버의 목록을 다시 받는다 — 앞서 보낸 목록 요청의 답은 load 가 버린다
+      load();
       onChanged();
     } catch (e) {
       if (!alive.current) return;
       setErr((e as Error).message);
+      say((e as Error).message); // 아래 입력줄에서 보냈거나 아래쪽 칸이면 위의 문구가 안 보인다 — 늘 보이는 자리에도 알린다
       // 그사이 글 · 댓글이 지워졌으면 보이는 목록이 틀린 것이다 — 다시 불러온다
       if (e instanceof ApiError && (e.status === 404 || e.status === 409)) {
         load();
@@ -123,8 +103,8 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     try {
       await deleteComment(id);
       if (!alive.current) return;
-      drop(id);
       say('댓글을 지웠어요');
+      load();
       onChanged();
     } catch (e) {
       if (!alive.current) return;
@@ -134,6 +114,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         onChanged();
       } else {
         setError((e as Error).message);
+        say((e as Error).message);
       }
     } finally {
       deletingRef.current = false;
@@ -225,7 +206,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                       <b className="break-words">{c.author}</b>
                       {c.postAuthor && <span className="rounded-md bg-[#e8f3ff] px-[7px] py-0.5 text-[11px] font-extrabold text-[#1b64da]">작성자</span>}
                       <span className="text-[13px] text-ink-mute" title={formatDate(c.createdAt).full}>
-                        {formatDate(c.createdAt).short}
+                        {formatAgo(c.createdAt)}
                       </span>
                     </div>
                     <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.65] text-[#333d4b]">{c.content}</p>
@@ -253,7 +234,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                 )}
                 {replyTo === c.id && !c.deleted && (
                   <>
-                    <div className="pop mt-1 flex gap-2">
+                    <div className="pop mt-1 flex scroll-mb-28 gap-2">
                       <label className="flex h-11 flex-1 items-center rounded-xl border-[1.5px] border-accent bg-white px-3">
                         <input
                           autoFocus

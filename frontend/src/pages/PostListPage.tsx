@@ -37,7 +37,9 @@ export default function PostListPage() {
   const status = isQuestion ? wanted : undefined;
   // 거르는 주소인데 게시판 목록이 아직 없으면 질문 게시판인지 몰라 글을 받지 않고 기다린다
   const waitBoards = wanted !== undefined && board !== null && boards === null;
-  const [stats, setStats] = useState<AnswerStats | null>(null);
+  // 어느 게시판의 숫자인지 함께 둔다 — 다른 게시판 · 앞 쪽의 숫자가 이 목록 옆에 남지 않게
+  const [statsData, setStats] = useState<{ board: number; stats: AnswerStats } | null>(null);
+  const stats = statsData !== null && statsData.board === board ? statsData.stats : null;
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState(''); // 글 목록 오류
   const [boardsError, setBoardsError] = useState(''); // 게시판 목록 오류 — 글 목록 오류와 따로 둔다
@@ -79,17 +81,17 @@ export default function PostListPage() {
   };
 
   // 질문 게시판 위 안내 띠의 숫자 — 못 받으면 띠의 숫자만 감춘다
+  // 글 목록을 다시 받을 때(쪽 · 거르기 · 다시 시도 · 이 화면에 다시 들어올 때)마다 숫자도 다시 받는다 — 숫자가 목록과 어긋나지 않게
   useEffect(() => {
     let alive = true;
-    setStats(null);
     if (!isQuestion || board === null) return;
     answerStats(board)
-      .then((r) => alive && setStats(r))
-      .catch(() => undefined);
+      .then((r) => alive && setStats({ board, stats: r }))
+      .catch(() => alive && setStats(null));
     return () => {
       alive = false;
     };
-  }, [isQuestion, board, tick]);
+  }, [isQuestion, board, tick, page, status]);
 
   useEffect(() => {
     let alive = true;

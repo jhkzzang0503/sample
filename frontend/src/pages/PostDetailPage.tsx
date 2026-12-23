@@ -31,6 +31,7 @@ export default function PostDetailPage() {
   const currentId = useRef(id);
   const inflight = useRef(false);
   const solving = useRef(false);
+  const metaSeq = useRef(0); // 글의 댓글 수 · 해결을 받는 요청의 순서 — 옛 요청의 답은 버린다
   const [solveBusy, setSolveBusy] = useState(false);
   const toastTimer = useRef<number | undefined>(undefined);
   currentId.current = id;
@@ -99,8 +100,9 @@ export default function PostDetailPage() {
   };
   // 댓글을 쓰거나 지운 뒤 글의 댓글 수 · 답변 수를 새로 받는다 — 조회 수는 올리지 않는다(count=false). 그사이 다른 글로 옮겼으면 쓰지 않는다.
   const refreshMeta = () => {
+    const seq = ++metaSeq.current;
     getPost(post.id, false)
-      .then((p) => mounted.current && currentId.current === id && setState({ kind: 'ok', post: { ...p, viewCount: post.viewCount } }))
+      .then((p) => mounted.current && currentId.current === id && seq === metaSeq.current && setState({ kind: 'ok', post: { ...p, viewCount: post.viewCount } }))
       .catch(() => undefined);
   };
   const toggleSolved = async () => {
@@ -111,6 +113,7 @@ export default function PostDetailPage() {
     try {
       const p = await setSolved(post.id, !post.solved);
       if (mounted.current && currentId.current === id) {
+        metaSeq.current++; // 해결을 누르기 전에 보낸 새로 받기가 늦게 와도 이 값을 되돌리지 못하게
         setState({ kind: 'ok', post: p });
         say(p.solved ? '해결로 표시했어요' : '해결 표시를 풀었어요');
       }

@@ -32,6 +32,8 @@ class CommentControllerTest {
     @Autowired CommentRepository comments;
     @Autowired MemberRepository members;
     @Autowired BoardRepository boards;
+    @Autowired jakarta.persistence.EntityManagerFactory emf;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     Member 글쓴이;
     Member 이웃;
@@ -222,6 +224,19 @@ class CommentControllerTest {
         내.perform(get("/api/posts").param("board", String.valueOf(질문)))
                 .andExpect(jsonPath("$.content[0].commentCount").value(3)).andExpect(jsonPath("$.content[0].answerCount").value(1))
                 .andExpect(jsonPath("$.content[0].solved").value(false));
+        // 글이 늘어도 질의가 늘지 않는다 — 글마다 댓글 수를 따로 세면 글 수만큼 늘어난다
+        for (int i = 0; i < 9; i++) {
+            Post q = 글(질문);
+            쓰기(남, q, "답 " + i, null);
+        }
+        org.hibernate.stat.Statistics stats = emf.unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        stats.setStatisticsEnabled(true);
+        stats.clear();
+        내.perform(get("/api/posts").param("board", String.valueOf(질문)).param("size", "10"))
+                .andExpect(jsonPath("$.content.length()").value(10)).andExpect(jsonPath("$.content[0].answerCount").value(1));
+        // 글 쪽지 한 번(댓글 수 · 답변 수는 그 안의 부분 질의) + 전체 개수 한 번 — 게시판 확인까지 합쳐도 글 수(10)에 비례하지 않는다
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(4);
+        stats.setStatisticsEnabled(false);
         남.perform(delete("/api/comments/" + a)).andExpect(status().isNoContent()); // 대댓글이 남은 삭제 댓글은 세지 않는다
         내.perform(get("/api/posts/" + p.getId() + "?count=false"))
                 .andExpect(jsonPath("$.commentCount").value(2)).andExpect(jsonPath("$.answerCount").value(0));
@@ -289,6 +304,49 @@ class CommentControllerTest {
         내.perform(get("/api/posts/answer-stats")).andExpect(status().isBadRequest());
     }
 
+    /** 글을 지우는 순간 댓글을 달아도 없는 글에 댓글 행이 남지 않는다 — 글을 쓰기 잠금으로 읽고 넣기 때문이다. */
+    @Test
+    void 글을_지우는_순간_댓글을_달아도_없는_글의_댓글이_남지_않는다() throws Exception {
+        int rounds = 40;
+        int created = 0;
+        int gone = 0;
+        for (int round = 0; round < rounds; round++) {
+            Post p = 글(자유);
+            int n = 3;
+            ExecutorService pool = Executors.newFixedThreadPool(n + 1);
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<Integer>> adds = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                int k = i;
+                adds.add(pool.submit(() -> {
+                    go.await();
+                    return 남.perform(post("/api/posts/" + p.getId() + "/comments").contentType(MediaType.APPLICATION_JSON)
+                            .content(본문("댓글 " + k, null))).andReturn().getResponse().getStatus();
+                }));
+            }
+            Future<Integer> del = pool.submit(() -> {
+                go.await();
+                return 내.perform(delete("/api/posts/" + p.getId())).andReturn().getResponse().getStatus();
+            });
+            go.countDown();
+            for (Future<Integer> f : adds) {
+                int s = f.get();
+                assertThat(s).as("댓글 등록 응답(500 이면 안 된다)").isIn(201, 404);
+                if (s == 201) {
+                    created++;
+                } else {
+                    gone++;
+                }
+            }
+            assertThat(del.get()).isEqualTo(204);
+            pool.shutdown();
+            Integer orphans = jdbc.queryForObject("select count(*) from post_comment where post_id not in (select id from post)", Integer.class);
+            assertThat(orphans).as("없는 글에 남은 댓글 행").isZero();
+        }
+        // 두 갈래가 다 나오면 겹침을 실제로 겪은 것이다(한쪽만 나와도 시험은 통과 — 시간에 달려 있다)
+        System.out.println("글 삭제 · 댓글 등록 동시 " + rounds + "판: 201 " + created + "건 · 404 " + gone + "건");
+    }
+
     /** 부모를 지우는 순간 대댓글이 달려도 500 도 없고 사라진 대댓글도 없다 — 달렸다고 답한 것은 반드시 목록에 있다. */
     @Test
     void 부모를_지우는_순간_대댓글이_달려도_500도_사라진_대댓글도_없다() throws Exception {
@@ -322,6 +380,9 @@ class CommentControllerTest {
             }
             assertThat(del.get()).isEqualTo(204);
             pool.shutdown();
+            // 삭제가 끝난 뒤에 시작한 답글은 늘 거부된다 — 겹친 순간의 결과가 아니라 순서가 있는 경우
+            내.perform(post("/api/posts/" + p.getId() + "/comments").contentType(MediaType.APPLICATION_JSON).content(본문("뒤늦은 답글", parent)))
+                    .andExpect(status().isConflict());
             // 201 로 답한 대댓글은 전부 남아 있고, 부모는 삭제된 댓글로 보인다
             String json = 내.perform(get("/api/posts/" + p.getId() + "/comments")).andReturn().getResponse().getContentAsString();
             long live = comments.findByPostIdOrderByIdAsc(p.getId()).stream().filter(c -> c.getParentId() != null && !c.isDeleted()).count();
