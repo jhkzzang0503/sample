@@ -21,6 +21,22 @@
   --breakpoint-lg: 1180px;
 }
 
+/* 움직임 — 확정 시안의 값 (#1159). 화면이 이름으로 가져다 쓴다: 배경 빛 drift · 떠다님 float · 흔들림 shake(shake2 는 같은 모양 — 번갈아 붙여 다시 흔들게 한다).
+   엇갈린 박자 · 거리는 변수로 받는다(--anim-delay · --drift-t · --drift-x · --drift-y · --drift-s) — 레이어 밖의 animation 축약이 animation-delay 유틸리티를 0 으로 되돌리기 때문.
+   「움직임 줄이기」를 켠 기기에서는 아래 맨 끝의 규칙이 모두 멈춘다. */
+.drift { animation: drift var(--drift-t, 14s) ease-in-out var(--anim-delay, 0s) infinite alternate; }
+@keyframes drift { to { transform: translate(var(--drift-x, 60px), var(--drift-y, 40px)) scale(var(--drift-s, 1.15)); } }
+.float { animation: float 6s ease-in-out var(--anim-delay, 0s) infinite alternate; }
+@keyframes float { to { transform: translateY(-14px); } }
+.shake { animation: shake 0.4s; }
+@keyframes shake { 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+.shake2 { animation: shake2 0.4s; }
+@keyframes shake2 { 25% { transform: translateX(-8px); } 75% { transform: translateX(8px); } }
+
+/* 저장 안내가 아래에서 살짝 떠오르며 나타난다 (내 정보 시안 · #1112) */
+.pop { animation: pop 0.35s cubic-bezier(0.2, 1.2, 0.4, 1); }
+@keyframes pop { from { transform: translateY(10px); opacity: 0.2; } }
+
 @layer base {
   html { word-break: keep-all; overflow-wrap: break-word; }
   body { margin: 0; background: var(--color-page); color: var(--color-ink); font-family: var(--font-sans); }
