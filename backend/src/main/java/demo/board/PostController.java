@@ -270,8 +270,7 @@ public class PostController {
     /** 반응 취소 (#1121) — 반응하지 않은 글이어도 같은 응답이다. */
     @DeleteMapping("/{id}/reaction")
     public LikeResponse unreact(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
-        visiblePost(id);
-        likes.remove(id, me.id());
+        likeService.clear(id, me.id()); // 글 행을 잠그고 지운다 — 바꾸기와 겹쳐도 차례로 일어난다. 글이 없으면 404
         return reactions(id, me.id());
     }
 }

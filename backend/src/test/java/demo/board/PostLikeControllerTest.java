@@ -112,11 +112,20 @@ class PostLikeControllerTest {
 
     @Test
     void 없는_글이거나_숨긴_게시판의_글은_404() throws Exception {
-        다른회원으로.perform(put("/api/posts/999999/like")).andExpect(status().isNotFound());
-        다른회원으로.perform(delete("/api/posts/999999/like")).andExpect(status().isNotFound());
+        다른회원으로.perform(고르기("/api/posts/999999/reaction", "LIKE")).andExpect(status().isNotFound());
+        다른회원으로.perform(delete("/api/posts/999999/reaction")).andExpect(status().isNotFound());
         Board 숨김 = boards.save(new Board("숨김", true, false));
         Post 숨은글 = posts.save(new Post(숨김, "숨은 글", "내용", 글쓴이));
         다른회원으로.perform(고르기("/api/posts/" + 숨은글.getId() + "/reaction", "LIKE")).andExpect(status().isNotFound());
+        다른회원으로.perform(delete("/api/posts/" + 숨은글.getId() + "/reaction")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void 본문이_없거나_비어_있는_고르기는_400() throws Exception {
+        다른회원으로.perform(put(url())).andExpect(status().isBadRequest());
+        다른회원으로.perform(put(url()).contentType(MediaType.APPLICATION_JSON)).andExpect(status().isBadRequest());
+        다른회원으로.perform(put(url()).contentType(MediaType.APPLICATION_JSON).content("")).andExpect(status().isBadRequest());
+        assertThat(likes.count()).isZero();
     }
 
     @Test
@@ -255,5 +264,56 @@ class PostLikeControllerTest {
         }
         pool.shutdown();
         assertThat(likes.count()).isEqualTo(1);
+    }
+
+    @Test
+    void 바꾸기와_취소가_겹쳐도_500_없이_한_건_이하로_남는다() throws Exception {
+        다른회원으로.perform(고르기("HELPFUL")).andExpect(status().isOk());
+        int n = 20;
+        ExecutorService pool = Executors.newFixedThreadPool(n);
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<Integer>> rs = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            boolean 취소 = i % 2 == 0;
+            rs.add(pool.submit(() -> {
+                go.await();
+                return (취소 ? 다른회원으로.perform(delete(url())) : 다른회원으로.perform(고르기("LIKE"))).andReturn().getResponse().getStatus();
+            }));
+        }
+        go.countDown();
+        for (Future<Integer> f : rs) {
+            assertThat(f.get()).isEqualTo(200);
+        }
+        pool.shutdown();
+        assertThat(likes.count()).isLessThanOrEqualTo(1);
+    }
+
+    @Test
+    void 글_삭제와_고르기_취소가_겹쳐도_200_또는_404_뿐이고_반응은_남지_않는다() throws Exception {
+        int n = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(n + 1);
+        CountDownLatch go = new CountDownLatch(1);
+        List<Future<Integer>> rs = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Member m = members.save(new Member("mix" + i, "섞임" + i, "해시"));
+            MockMvc mvc = as(context, m);
+            boolean 취소 = i % 2 == 0;
+            rs.add(pool.submit(() -> {
+                go.await();
+                return (취소 ? mvc.perform(delete(url())) : mvc.perform(고르기("FUNNY"))).andReturn().getResponse().getStatus();
+            }));
+        }
+        Future<?> 지움 = pool.submit(() -> {
+            go.await();
+            글쓴이로.perform(delete("/api/posts/" + 글.getId()));
+            return null;
+        });
+        go.countDown();
+        지움.get();
+        for (Future<Integer> f : rs) {
+            assertThat(f.get()).isIn(200, 404);
+        }
+        pool.shutdown();
+        assertThat(likes.count()).isZero();
     }
 }
