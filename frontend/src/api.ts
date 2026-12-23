@@ -154,11 +154,18 @@ export type Comment = {
   createdAt: string | null;
   /** 글쓴이의 프로필 사진 주소 (#1118) — 없으면 기본 아이콘 */
   authorPhoto?: string | null;
+  /** 댓글 공감 (#1119) — 공감 수 · 내가 공감했는가 */
+  likeCount: number;
+  liked: boolean;
 };
+/** 댓글 공감 켜기 · 취소 응답 (#1119) — 글 공감(LikeState)과 따로 둔다 */
+export type CommentLikeState = { liked: boolean; likeCount: number };
 export const COMMENT_MAX = 300;
 export const listComments = (postId: number) => call<Comment[]>(`/api/posts/${postId}/comments`);
 export const createComment = (postId: number, content: string, parentId?: number) =>
   call<Comment>(`/api/posts/${postId}/comments`, { method: 'POST', body: JSON.stringify({ content, parentId }) });
+export const likeComment = (id: number) => call<CommentLikeState>(`/api/comments/${id}/like`, { method: 'PUT' });
+export const unlikeComment = (id: number) => call<CommentLikeState>(`/api/comments/${id}/like`, { method: 'DELETE' });
 export const deleteComment = (id: number) => call<void>(`/api/comments/${id}`, { method: 'DELETE' });
 
 /** 알림 한 건 (#1120). quote 는 인용할 글 — 댓글 · 답글이면 그 댓글, 공감이면 글 제목. 종류는 문자열이라 뒤 이슈가 더할 수 있다. */

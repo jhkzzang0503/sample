@@ -1,8 +1,10 @@
 package demo.board;
 
 import jakarta.validation.Valid;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -12,6 +14,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -26,14 +29,19 @@ public class CommentController {
 
     static final String NOT_MINE = "본인이 쓴 댓글만 지울 수 있습니다";
     static final String NO_POST = "글이 없습니다";
+    static final String NO_COMMENT = "댓글이 없습니다";
 
     private final CommentRepository comments;
     private final PostRepository posts;
     private final MemberRepository members;
     private final NotificationService alerts;
+    private final CommentLikeRepository likes;
+    private final CommentLikeService likeService;
 
     public CommentController(CommentRepository comments, PostRepository posts, MemberRepository members,
-                             NotificationService alerts) {
+                             NotificationService alerts, CommentLikeRepository likes, CommentLikeService likeService) {
+        this.likes = likes;
+        this.likeService = likeService;
         this.comments = comments;
         this.posts = posts;
         this.members = members;
@@ -57,20 +65,34 @@ public class CommentController {
             }
         }
         Long postMember = post.memberId();
+        // 공감 수 · 내가 공감한 것은 댓글마다 묻지 않고 한 번씩만 묻는다 (#1119)
+        List<Long> ids = all.stream().filter(c -> !c.isDeleted()).map(Comment::getId).toList();
+        Map<Long, Long> counts = new HashMap<>();
+        Set<Long> mine = new HashSet<>();
+        if (!ids.isEmpty()) {
+            for (Object[] row : likes.countsOf(ids)) {
+                counts.put((Long) row[0], (Long) row[1]);
+            }
+            mine.addAll(likes.likedBy(me.id(), ids));
+        }
         java.util.ArrayList<CommentView> out = new java.util.ArrayList<>();
         for (int i = all.size() - 1; i >= 0; i--) { // 최신 댓글부터
             Comment top = all.get(i);
             if (top.getParentId() != null || (top.isDeleted() && !liveParents.contains(top.getId()))) {
                 continue;
             }
-            out.add(CommentView.of(top, postMember, me.id()));
+            out.add(view(top, postMember, me, counts, mine));
             for (Comment r : all) {
                 if (top.getId().equals(r.getParentId()) && !r.isDeleted()) {
-                    out.add(CommentView.of(r, postMember, me.id()));
+                    out.add(view(r, postMember, me, counts, mine));
                 }
             }
         }
         return out;
+    }
+
+    private static CommentView view(Comment c, Long postMember, MemberPrincipal me, Map<Long, Long> counts, Set<Long> mine) {
+        return CommentView.of(c, postMember, me.id(), counts.getOrDefault(c.getId(), 0L), mine.contains(c.getId()));
     }
 
     /** 댓글 · 대댓글 쓰기 — 대댓글의 대댓글 · 지운 댓글에 단 대댓글 · 다른 글의 댓글에 단 대댓글은 거부한다. */
@@ -111,7 +133,7 @@ public class CommentController {
     /** 본인 댓글 지우기 — 이미 지웠거나 없으면 404, 남의 것이면 403. */
     @DeleteMapping("/api/comments/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Transactional // 지운 표시와 알림 거두기가 한 번에 (#1120)
+    @Transactional // 지운 표시 · 공감 지우기 · 알림 거두기가 한 번에 (#1119 · #1120)
     public void delete(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
         Comment c = comments.findById(id).filter(x -> !x.isDeleted())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "댓글이 없습니다"));
@@ -123,6 +145,35 @@ public class CommentController {
         if (comments.markDeleted(id) == 0) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "댓글이 없습니다");
         }
-        alerts.commentRemoved(id); // 지운 댓글의 알림도 거둔다 (#1120)
+        likes.removeAll(id); // 지운 댓글에는 공감이 남지 않는다 (#1119)
+        alerts.commentRemoved(id); // 지운 댓글의 알림도 거둔다 — 댓글 공감 알림까지 (#1120)
+    }
+
+    /**
+     * 댓글 공감 켜기 (#1119) — 이미 공감했으면 그대로 두고 같은 응답을 준다(여러 번 보내도 결과가 같다).
+     * 동시에 두 요청이 들어와 기본 키가 겹치면 「이미 공감함」으로 답하고, 그 사이 댓글 · 글이 지워졌으면 404.
+     * 자기 댓글 공감은 막지 않는다.
+     */
+    @PutMapping("/api/comments/{id}/like")
+    public CommentLikeResponse like(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        try {
+            likeService.add(id, me.id()); // 댓글 행을 잠그고 넣는다 — 없거나 지웠으면 404
+        } catch (DataIntegrityViolationException e) {
+            // 그 사이 글이 지워져 댓글이 같이 사라졌거나(404), 기본 키가 겹친 것(이미 공감) — 트랜잭션 밖에서 다시 확인한다
+            if (!likes.existsById(new CommentLike.Key(id, me.id()))) {
+                if (comments.findById(id).filter(x -> !x.isDeleted()).isEmpty()) {
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, NO_COMMENT);
+                }
+                throw e;
+            }
+        }
+        return new CommentLikeResponse(true, likes.countById_CommentId(id));
+    }
+
+    /** 댓글 공감 취소 (#1119) — 공감하지 않은 댓글이어도 같은 응답이다. 저장소를 직접 부르지 않고 서비스가 같은 잠금 안에서 한다. */
+    @DeleteMapping("/api/comments/{id}/like")
+    public CommentLikeResponse unlike(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        likeService.remove(id, me.id());
+        return new CommentLikeResponse(false, likes.countById_CommentId(id));
     }
 }

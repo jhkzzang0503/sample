@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Send } from 'lucide-react';
-import { ApiError, COMMENT_MAX, Comment, createComment, deleteComment, listComments } from '@/api';
+import { ApiError, COMMENT_MAX, Comment, CommentLikeState, createComment, deleteComment, listComments } from '@/api';
 import { formatAgo, formatDate } from '@/formatDate';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { LikeButton } from '@/components/LikeButton';
+import { CommentLikeButton } from '@/components/CommentLikeButton';
 
 const grad = 'bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)]';
 const len = (s: string) => Array.from(s).length;
@@ -14,10 +15,49 @@ const len = (s: string) => Array.from(s).length;
 const clamp = (s: string) => (len(s) > COMMENT_MAX ? Array.from(s).slice(0, COMMENT_MAX).join('') : s);
 const textBtn = 'h-9 rounded-[10px] px-2.5 text-[13px] font-bold text-ink-sub hover:bg-ink/5';
 
+type Sort = '인기' | '최신';
+
+/** 줄 차례의 기억 (#1119) — 최상위 댓글의 차례와 베스트. 다시 정하는 때(처음 불러옴 · 정렬 단추 뒤 새 목록 · 최상위 댓글을 새로 씀)에만 만든다. */
+type Layout = { sort: Sort; tops: number[]; bestId: number | null };
+
+/**
+ * 차례를 새로 정한다 — 인기: 최상위 댓글을 공감 수 많은 순(같으면 먼저 쓴 것)으로, 최신: 늦게 쓴 것부터. 지운 줄(대댓글이 남은 것)은 공감이 없으므로 인기에서 뒤로 간다.
+ * 베스트는 인기순일 때 지우지 않은 최상위 중 공감 1 이상의 가장 많은 한 건(같으면 먼저 쓴 것). 서버가 준 공감 수로만 정한다.
+ */
+export function makeLayout(list: Comment[], sort: Sort): Layout {
+  const tops = list.filter((c) => c.parentId === null);
+  const live = tops.filter((c) => !c.deleted).sort((a, b) => b.likeCount - a.likeCount || a.id - b.id);
+  const best = live[0] && live[0].likeCount >= 1 ? live[0].id : null;
+  const order =
+    sort === '인기'
+      ? [...live, ...tops.filter((c) => c.deleted).sort((a, b) => a.id - b.id)]
+      : [...tops].sort((a, b) => b.id - a.id);
+  return { sort, tops: order.map((c) => c.id), bestId: sort === '인기' ? best : null };
+}
+
+/**
+ * 기억해 둔 차례대로 줄을 놓는다 — 새로 받은 목록에 없는 줄(지운 것)은 빠지고, 새 최상위 댓글(남이 쓴 것)은 맨 아래, 대댓글은 부모 아래에 오래된 순.
+ * 베스트는 기억해 둔 것이 아직 지우지 않은 줄일 때만 남는다.
+ */
+export function placeRows(list: Comment[], layout: Layout): { rows: Comment[]; bestId: number | null } {
+  const byId = new Map(list.map((c) => [c.id, c]));
+  const known = new Set(layout.tops);
+  const fresh = list.filter((c) => c.parentId === null && !known.has(c.id)).sort((a, b) => a.id - b.id).map((c) => c.id);
+  const rows: Comment[] = [];
+  for (const id of [...layout.tops, ...fresh]) {
+    const t = byId.get(id);
+    if (!t) continue;
+    rows.push(t);
+    list.filter((r) => r.parentId === id).sort((a, b) => a.id - b.id).forEach((r) => rows.push(r));
+  }
+  const best = layout.bestId !== null && byId.get(layout.bestId) && !byId.get(layout.bestId)!.deleted ? layout.bestId : null;
+  return { rows, bestId: layout.sort === '인기' ? best : null };
+}
+
 /**
  * 글 상세의 댓글 (#1117) — 확정 시안의 「글 상세의 댓글」. 댓글 · 대댓글(한 단계) · 본인 삭제.
  * 글마다 key 로 새로 만들어져, 다른 글로 옮기면 쓰던 글 · 열린 답글 칸 · 진행 중이던 요청의 결과가 남지 않는다.
- * 뒤 이슈에서 넣는다: 댓글 공감 · 베스트 · 인기순 · 정렬 단추(#1119) · 신고(#1127) · 관리자 삭제(#1128).
+ * 댓글 공감 · 베스트 · 인기순 · 정렬 단추는 #1119 — 공감을 눌러도 줄은 움직이지 않고, 차례는 처음 불러올 때 · 정렬 단추를 누를 때 · 최상위 댓글을 새로 쓸 때만 다시 정한다(시안과 일부러 다르게). 뒤 이슈에서 넣는다: 신고(#1127) · 관리자 삭제(#1128).
  */
 export function Comments({ postId, say, onChanged }: { postId: number; say: (text: string) => void; onChanged: () => void }) {
   const { member } = useAuth();
@@ -33,13 +73,25 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const [asking, setAsking] = useState<Comment | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [fresh, setFresh] = useState<number | null>(null);
+  const [sort, setSort] = useState<Sort>('인기');
+  const [layout, setLayout] = useState<Layout | null>(null);
   const alive = useRef(true);
   const sendingRef = useRef(false); // 등록 단추를 겹쳐 눌러도 한 번만
   const deletingRef = useRef(false);
   const loadSeq = useRef(0);
+  const listRef = useRef<Comment[] | null>(null);
+  const reorder = useRef<Sort | null>(null); // 다음에 적용되는 목록으로 차례를 새로 정해야 하면 그때의 정렬
+  const reorderByButton = useRef(false); // 그 표시가 정렬 단추에서 온 것인가(실패하면 되돌린다) — 댓글을 새로 쓴 것이면 실패해도 남겨 「다시 시도」가 이어받는다
+  const clock = useRef(0); // 공감을 누르거나 응답이 온 때 · 목록 요청을 보낸 때를 같은 눈금으로 센다
+  const touched = useRef(new Map<number, number>()); // 댓글 → 마지막으로 공감을 건드린 눈금
+  const confirmed = useRef(new Map<number, CommentLikeState>()); // 댓글 → 서버가 마지막으로 알려 준 공감 상태
   // 응답이 올 때의 칸 상태를 보기 위한 최신 값 — 보내는 사이 새로 쓴 글 · 다른 답글 칸을 지우지 않는다
   const latest = useRef({ draft: '', replyTo: null as number | null, replyDraft: '' });
   latest.current = { draft, replyTo, replyDraft };
+  const layoutRef = useRef<Layout | null>(null);
+  layoutRef.current = layout;
+  const sortRef = useRef<Sort>(sort);
+  sortRef.current = sort;
 
   useEffect(() => {
     alive.current = true;
@@ -48,16 +100,52 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     };
   }, []);
 
-  const load = () => {
+  const load = (nextSort?: Sort, byButton = false) => {
     const seq = ++loadSeq.current;
+    const sentAt = ++clock.current;
+    if (nextSort) {
+      reorder.current = nextSort;
+      reorderByButton.current = byButton;
+    }
     setLoadError('');
     listComments(postId)
-      .then((r) => alive.current && seq === loadSeq.current && setList(r))
-      .catch((e: Error) => alive.current && seq === loadSeq.current && setLoadError(e.message));
+      .then((r) => {
+        if (!alive.current || seq !== loadSeq.current) return; // 늦게 온 옛 요청의 답은 버린다 — 차례를 새로 정하라는 표시는 남아 다음 답이 받는다
+        // 목록을 요청한 뒤에 누른 공감(또는 그 뒤 끝난 응답)은 이 목록의 값으로 덮지 않는다 — 서버가 마지막으로 알려 준 값(없으면 지금 보이는 값)을 둔다
+        const prev = new Map((listRef.current ?? []).map((c) => [c.id, c]));
+        const merged = r.map((c) => {
+          if ((touched.current.get(c.id) ?? 0) <= sentAt) {
+            confirmed.current.delete(c.id); // 마지막 누름보다 나중에 요청한 목록이다 — 옛 확인 값은 더 쓰지 않는다
+            return c;
+          }
+          const conf = confirmed.current.get(c.id);
+          const old = prev.get(c.id);
+          return conf ? { ...c, liked: conf.liked, likeCount: conf.likeCount } : old ? { ...c, liked: old.liked, likeCount: old.likeCount } : c;
+        });
+        listRef.current = merged;
+        setList(merged);
+        if (reorder.current !== null || layoutRef.current === null) {
+          setLayout(makeLayout(merged, reorder.current ?? sortRef.current));
+          reorder.current = null;
+        }
+      })
+      .catch((e: Error) => {
+        if (!alive.current || seq !== loadSeq.current) return;
+        setLoadError(e.message);
+        if (reorder.current !== null && reorderByButton.current) {
+          reorder.current = null;
+          if (layoutRef.current) setSort(layoutRef.current.sort); // 정렬 단추는 보이는 차례를 따른다 — 「다시 시도」도 그 정렬로
+        }
+      });
+  };
+  const onLikeTouch = (id: number, res?: CommentLikeState) => {
+    touched.current.set(id, ++clock.current);
+    if (res) confirmed.current.set(id, res);
   };
   useEffect(load, [postId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const total = list ? list.filter((c) => !c.deleted).length : 0;
+  const { rows, bestId } = useMemo(() => (list && layout ? placeRows(list, layout) : { rows: [] as Comment[], bestId: null }), [list, layout]);
 
   const send = async (content: string, parentId?: number) => {
     const text = content.trim();
@@ -80,7 +168,9 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       setFresh(c.id);
       say(parentId === undefined ? '댓글을 남겼어요' : '답글을 남겼어요');
       // 화면의 목록을 손으로 맞추지 않고 서버의 목록을 다시 받는다 — 앞서 보낸 목록 요청의 답은 load 가 버린다
-      load();
+      // 최상위 댓글을 새로 쓰면 최신순으로 바꿔 내 댓글이 맨 위에 보인다(시안) — 답글은 정렬 · 차례를 바꾸지 않는다
+      if (parentId === undefined) setSort('최신');
+      load(parentId === undefined ? '최신' : undefined);
       onChanged();
     } catch (e) {
       if (!alive.current) return;
@@ -141,9 +231,28 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   return (
     <>
       <section className="glass-card flex flex-col gap-4 rounded-[28px] px-[18px] py-5 xs:px-8 xs:py-[26px]" aria-label="댓글">
-        <h2 className="text-xl font-black tracking-[-0.02em]">
-          댓글 <span className="text-accent">{total}</span>
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl font-black tracking-[-0.02em]">
+            댓글 <span className="text-accent">{total}</span>
+          </h2>
+          <div role="group" aria-label="댓글 정렬" className="inline-flex rounded-xl bg-ink/5 p-[3px]">
+            {(['인기', '최신'] as const).map((label) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={sort === label}
+                onClick={() => {
+                  if (sort === label) return;
+                  setSort(label);
+                  load(label, true); // 새 목록이 오면 한 번만 다시 줄을 세운다 — 그 전에는 지금 차례 그대로
+                }}
+                className={cn('h-[34px] rounded-[9px] px-3.5 text-sm', sort === label ? 'bg-white font-extrabold shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'font-medium text-ink')}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div className="flex items-start gap-2.5">
           <Avatar name={me || '?'} className="size-10 text-[15px]" />
@@ -184,16 +293,17 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         {loadError && (
           <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
             <span className="min-w-0 flex-1 break-words">{loadError}</span>
-            <button type="button" onClick={load} className="h-9 rounded-lg bg-white px-3 text-sm font-bold text-ink">다시 시도</button>
+            <button type="button" onClick={() => load()} className="h-9 rounded-lg bg-white px-3 text-sm font-bold text-ink">다시 시도</button>
           </div>
         )}
         {list === null && !loadError && <p className="py-4 text-center text-sm text-ink-mute">댓글을 불러오는 중…</p>}
         {list !== null && list.length === 0 && <p className="py-4 text-center text-sm text-ink-mute">아직 댓글이 없어요. 첫 댓글을 남겨 보세요.</p>}
 
-        {list?.map((c) => {
+        {rows.map((c) => {
           const reply = c.parentId !== null;
+          const best = c.id === bestId;
           return (
-            <div key={c.id} className={cn('flex gap-2.5 py-1', fresh === c.id && 'pop', reply && 'ml-9 xs:ml-12')}>
+            <div key={c.id} className={cn('flex gap-2.5 rounded-[18px]', best ? 'bg-[linear-gradient(135deg,rgba(255,154,60,0.08),rgba(255,92,138,0.08))] p-3.5' : 'py-1', fresh === c.id && 'pop', reply && 'ml-9 xs:ml-12')}>
               {c.deleted ? (
                 <span aria-hidden="true" className="inline-flex size-[38px] shrink-0 rounded-full bg-ink/5" />
               ) : (
@@ -207,12 +317,14 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                     <div className="flex flex-wrap items-center gap-1.5 text-sm">
                       <b className="break-words">{c.author}</b>
                       {c.postAuthor && <span className="rounded-md bg-[#e8f3ff] px-[7px] py-0.5 text-[11px] font-extrabold text-[#1b64da]">작성자</span>}
+                      {best && <span className="rounded-md bg-[linear-gradient(135deg,#ff9a3c,#ff5c8a)] px-[7px] py-0.5 text-[11px] font-extrabold text-white">베스트</span>}
                       <span className="text-[13px] text-ink-mute" title={formatDate(c.createdAt).full}>
                         {formatAgo(c.createdAt)}
                       </span>
                     </div>
                     <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.65] text-[#333d4b]">{c.content}</p>
                     <div className="-ml-2.5 flex gap-0.5">
+                      <CommentLikeButton commentId={c.id} liked={c.liked} count={c.likeCount} source={list} onNotice={say} onTouch={onLikeTouch} />
                       {!reply && (
                         <button
                           type="button"
