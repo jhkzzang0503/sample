@@ -8,13 +8,13 @@ export function AuthShell({ children, intro, cards }: { children: ReactNode; int
   return (
     <div className="flex min-h-screen flex-col bg-page fold2:flex-row">
       <section
-        className={`relative flex flex-col gap-8 overflow-hidden bg-[#13103a] px-6 py-7 text-white fold2:flex-1 fold2:px-14 fold2:py-12 ${
-          cards ? '[--drift-t:12s]' : 'fold2:justify-between'
+        className={`relative flex flex-col overflow-hidden bg-[#13103a] px-6 py-7 text-white fold2:flex-1 fold2:px-14 fold2:py-12 ${
+          cards ? '[--drift-t:12s] [--drift-x:70px] [--drift-y:50px] [--drift-s:1.2]' : 'gap-8 fold2:justify-between fold2:gap-10'
         }`}
       >
         <div aria-hidden="true" className="drift pointer-events-none absolute -left-40 -top-32 size-[520px] rounded-full bg-accent opacity-70 blur-[110px]" />
-        <div aria-hidden="true" className="drift pointer-events-none absolute -bottom-20 -right-36 size-[440px] rounded-full bg-[#ff6fa5] opacity-55 blur-[120px] [animation-delay:-4s]" />
-        <div aria-hidden="true" className="drift pointer-events-none absolute left-[40%] top-[40%] size-[300px] rounded-full bg-[#36d6c3] opacity-35 blur-[110px] [animation-delay:-8s]" />
+        <div aria-hidden="true" className="drift pointer-events-none absolute -bottom-20 -right-36 size-[440px] rounded-full bg-[#ff6fa5] opacity-55 blur-[120px] [--anim-delay:-4s]" />
+        <div aria-hidden="true" className="drift pointer-events-none absolute left-[40%] top-[40%] size-[300px] rounded-full bg-[#36d6c3] opacity-35 blur-[110px] [--anim-delay:-8s]" />
         <div className="relative flex items-center gap-2.5 text-[22px] font-black tracking-tight">
           <span className="inline-flex size-10 items-center justify-center rounded-[14px] border border-white/30 bg-white/15">
             <MessageCircle size={20} aria-hidden="true" />
@@ -22,7 +22,7 @@ export function AuthShell({ children, intro, cards }: { children: ReactNode; int
           우리끼리
         </div>
         {intro ?? (
-          <div className="relative max-w-[460px] fold2:mt-12">
+          <div className={`relative max-w-[460px] ${cards ? 'mt-7 fold2:mt-16' : ''}`}>
             <h2 className="text-3xl font-black leading-tight tracking-tight fold2:text-[44px] fold2:leading-[1.22]">
               회사에서 가장
               <br />
@@ -36,7 +36,7 @@ export function AuthShell({ children, intro, cards }: { children: ReactNode; int
           </div>
         )}
         {cards ? (
-          <div aria-hidden="true" className="relative mt-2 hidden min-h-[300px] flex-1 fold2:block">
+          <div aria-hidden="true" className="relative mt-8 hidden min-h-[300px] flex-1 fold2:block">
             {cards}
           </div>
         ) : (
@@ -69,9 +69,9 @@ export function LoginCards() {
         </div>
       </div>
       <div
-        className={`${glass} left-[clamp(0px,calc(100%-270px),190px)] top-[150px] box-border w-[270px] rounded-[20px] bg-white/90 px-4 py-3.5 text-ink shadow-[0_20px_50px_rgba(0,0,0,0.3)] [animation-delay:-2s]`}
+        className={`${glass} left-[clamp(0px,calc(100%-270px),190px)] top-[150px] box-border w-[270px] rounded-[20px] bg-white/90 px-4 py-3.5 text-ink shadow-[0_20px_50px_rgba(0,0,0,0.3)] [--anim-delay:-2s]`}
       >
-        <div className="text-xs font-extrabold text-[#c2410c]">오늘의 투표 · 37명</div>
+        <div className="text-xs font-extrabold text-[#c2410c]">오늘의 투표</div>
         <div className="mt-2 text-sm font-bold">연말 회식, 어떤 메뉴?</div>
         <div className="relative mt-2.5 h-[30px] overflow-hidden rounded-[9px] bg-[#f0f1f3]">
           <span className="absolute inset-y-0 left-0 right-[62%] bg-accent/20" />
@@ -81,7 +81,7 @@ export function LoginCards() {
           </span>
         </div>
       </div>
-      <div className={`${glass} left-[30px] top-[250px] inline-flex items-center gap-2 rounded-[14px] border border-white/25 bg-white/15 px-3.5 py-2.5 text-[13px] [animation-delay:-4s]`}>
+      <div className={`${glass} left-[30px] top-[250px] inline-flex items-center gap-2 rounded-[14px] border border-white/25 bg-white/15 px-3.5 py-2.5 text-[13px] [--anim-delay:-4s]`}>
         <span className="size-2 rounded-full bg-[#5cf2c8] shadow-[0_0_0_4px_rgba(92,242,200,0.3)]" />
         지금 동료들이 이야기 중
       </div>

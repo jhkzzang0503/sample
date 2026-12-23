@@ -58,7 +58,8 @@ export default function SignupPage() {
 
   const local = check(form);
   // 형식이 맞는 칸 — 아이디 · 닉네임이 이미 쓰이는지는 가입을 누를 때만 알 수 있어 「형식이 맞아요」까지만 말한다
-  const good = (k: Key) => !!form[k] && !local[k] && !server[k];
+  // 「한 번 더」는 적은 값이 위의 값과 실제로 같을 때만 (위 칸이 틀려도 local 에는 password2 오류가 안 생긴다)
+  const good = (k: Key) => !!form[k] && !local[k] && !server[k] && (k !== 'password2' || form.password2 === form.password);
   const shown = (k: Key) => server[k] ?? (tried || form[k] ? local[k] : undefined);
   const set = (k: Key, v: string) => {
     setForm({ ...form, [k]: v });
@@ -88,7 +89,7 @@ export default function SignupPage() {
 
   if (done) {
     return (
-      <AuthShell>
+      <AuthShell intro={<SignupIntro nickname={done} />}>
         <div className="pop flex flex-col items-center gap-3.5 text-center">
           <CheckCircle2 size={72} className="text-accent" aria-hidden="true" />
           <h1 className="break-words text-[26px] font-black tracking-tight">{done}님, 환영해요</h1>
