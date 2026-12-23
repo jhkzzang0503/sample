@@ -49,12 +49,14 @@ export default function PostListPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, tick]);
 
-  const shown = data && data.page === page ? data : null;
+  // 쪽을 넘기는 동안은 앞 쪽의 목록을 흐리게 두어 빈 화면이 번쩍이지 않게 한다 (오류가 나면 data 가 비워져 보이지 않는다)
+  const shown = data;
+  const loading = data !== null && data.page !== page;
   const from = location.pathname + location.search;
 
   return (
     <>
-      <Hero title="게시판" sub="이야기를 나누고 글을 남겨 보세요." />
+      <Hero title="오늘은 어떤 이야기가 있을까요?" sub="이야기를 나누고 글을 남겨 보세요." />
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-ink-mute">{shown ? `전체 ${shown.totalElements}건` : ''}</p>
@@ -74,10 +76,10 @@ export default function PostListPage() {
           </Button>
         </div>
       )}
-      {shown && shown.posts.length === 0 && <p className="py-10 text-center text-ink-mute">아직 글이 없습니다</p>}
+      {shown && shown.posts.length === 0 && !loading && <p className="py-10 text-center text-ink-mute">아직 글이 없습니다</p>}
 
       {shown && shown.posts.length > 0 && (
-        <Card className="overflow-hidden">
+        <Card aria-busy={loading} className={cn('overflow-hidden transition-opacity', loading && 'opacity-60')}>
           <ul>
             {shown.posts.map((p) => (
               <li key={p.id} className="border-b border-line last:border-b-0">
