@@ -27,12 +27,15 @@ public class PostController {
     private final MemberRepository members;
     private final BoardRepository boards;
     private final PostLikeRepository likes;
+    private final PostLikeService likeService;
 
-    public PostController(PostRepository posts, MemberRepository members, BoardRepository boards, PostLikeRepository likes) {
+    public PostController(PostRepository posts, MemberRepository members, BoardRepository boards, PostLikeRepository likes,
+                          PostLikeService likeService) {
         this.posts = posts;
         this.members = members;
         this.boards = boards;
         this.likes = likes;
+        this.likeService = likeService;
     }
 
     static final String NO_BOARD = "게시판이 없습니다";
@@ -155,16 +158,13 @@ public class PostController {
     @PutMapping("/{id}/like")
     public LikeResponse like(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
         visiblePost(id);
-        PostLike.Key key = new PostLike.Key(id, me.id());
-        if (!likes.existsById(key)) {
-            try {
-                likes.saveAndFlush(new PostLike(id, me.id()));
-            } catch (DataIntegrityViolationException e) {
-                // 겹쳐 들어온 같은 공감(기본 키)이거나, 공감하는 사이 글이 지워졌다(외래 키) — 어느 쪽인지 다시 본다
-                if (!likes.existsById(key)) {
-                    visiblePost(id); // 글이 없으면 404
-                    throw e;
-                }
+        try {
+            likeService.add(id, me.id()); // 글 행을 잠그고 넣는다 — 글이 없으면 404
+        } catch (DataIntegrityViolationException e) {
+            // 그래도 기본 키가 겹쳤다면 이미 공감한 것 — 트랜잭션 밖에서 다시 확인한다. 공감이 없으면 예상 밖이라 그대로 던진다
+            if (!likes.existsById(new PostLike.Key(id, me.id()))) {
+                visiblePost(id);
+                throw e;
             }
         }
         return new LikeResponse(true, likes.countById_PostId(id));

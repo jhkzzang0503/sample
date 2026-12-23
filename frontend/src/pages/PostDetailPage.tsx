@@ -8,6 +8,7 @@ import { boardTone } from '@/lib/board';
 import { readMinutes } from '@/lib/text';
 import { Avatar } from '@/components/Avatar';
 import { LikeButton } from '@/components/LikeButton';
+import { LikeScope } from '@/components/LikeScope';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Notice } from '@/components/Notice';
 
@@ -126,7 +127,7 @@ export default function PostDetailPage() {
   const glass = 'glass-card rounded-[28px]';
   const iconBtn = 'inline-flex size-11 items-center justify-center rounded-[14px] bg-ink/5 hover:bg-ink/10';
   return (
-    <>
+    <LikeScope key={post.id} postId={post.id} liked={post.liked ?? false} count={post.likeCount} onNotice={say}>
       <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-20 h-[3px]">
         <div className="h-[3px] bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] transition-[width] duration-100 ease-linear" style={{ width: `${progress}%` }} />
       </div>
@@ -187,7 +188,7 @@ export default function PostDetailPage() {
             <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-[#333d4b]">{post.content}</p>
             {/* 반응 줄 — 시안은 가운데 · 공감만 이 이슈 (반응 3종은 #1121) */}
             <div className="flex flex-wrap justify-center gap-2.5 pt-1.5">
-              <LikeButton key={post.id} postId={post.id} liked={post.liked ?? false} count={post.likeCount} onNotice={say} />
+              <LikeButton />
             </div>
           </article>
         </main>
@@ -240,6 +241,6 @@ export default function PostDetailPage() {
           <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
         </div>
       )}
-    </>
+    </LikeScope>
   );
 }
