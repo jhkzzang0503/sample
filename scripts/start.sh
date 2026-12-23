@@ -21,7 +21,7 @@
 #                   단계: plan-ok(계획 승인 → 수정 · 커밋 · push) · dev(dev PR · dev 머지 · qa PR) · prod-pr(qa 머지 뒤 prod PR 올리기)
 #                         · rework(재작업) · close(prod 머지 뒤 마무리 · 세션 닫기)
 #                   작업지시서가 없거나 4장 제목을 못 찾으면 바꾸지 않고 멈춤 · 같은 단계를 두 번 하면 같은 결과
-#                   --note 가 있으면 메시지 첫 줄과 4장 첫 줄에 「원래 세션 확인(오늘): <범위>」를 만들어 넣음 — 사람에게 물었으면 --by human (「· 사람 확인 · 질문 창」) · 기본 origin (#382)
+#                   --note 가 있으면 메시지 첫 줄과 4장 첫 줄에 「원래 세션 확인(오늘): <범위>」를 만들어 넣음 — 사람에게 물었으면 --by human (「· 사람 확인」) · 기본 origin (#382)
 #                   --msg-only        보낼 메시지(구분선 안의 줄)만 출력 — 손으로 자르지 않게 (#668 · 지시 파일 · 4장 · 댓글은 그대로 갱신 · 경고는 stderr)
 #                   --note-file <파일>  --note 를 파일로 받음(--note 와 같이 못 씀). 공백을 줄여 400자 이하면 --note 와 같고, 넘으면 파일의 첫 비어 있지 않은 줄(요약 · 400자 이하여야 함)만
 #                                     메시지 · 4장에 넣고 전문은 이슈 댓글 「원래 세션 결정」에 남김 (#668)
@@ -571,7 +571,7 @@ $CLOSE3" ;;
   CONFIRM=""
   if [ -n "$NOTE" ]; then
     type kst_date >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1   # 한국 날짜 (#943)
-    CTAG="$(if type kst_date >/dev/null 2>&1; then kst_date +%F; else date +%F; fi)"; [ "$BY" != human ] || CTAG="$CTAG · 사람 확인 · 질문 창"
+    CTAG="$(if type kst_date >/dev/null 2>&1; then kst_date +%F; else date +%F; fi)"; [ "$BY" != human ] || CTAG="$CTAG · 사람 확인"
     CONFIRM="원래 세션 확인($CTAG): $NOTE"
     S4="$CONFIRM"$'\n'"$S4"
   fi
