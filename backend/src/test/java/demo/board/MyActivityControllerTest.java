@@ -139,6 +139,39 @@ class MyActivityControllerTest {
     }
 
     @Test
+    void 개수와_쪽_수도_숨김_지움_남의_것을_뺀다() throws Exception {
+        // 결과가 쪽 크기보다 적으면 개수 질의가 나가지 않으니, size=1 로 개수 질의를 반드시 거친다
+        Post 남1 = 글(자유, 남, "남1");
+        Post 남2 = 글(자유, 남, "남2");
+        Post 숨은남 = 글(숨김, 남, "숨은 남의 글");
+        글(자유, 나, "내 글 1");
+        글(자유, 나, "내 글 2");
+        글(숨김, 나, "숨은 내 글");
+        comments.save(new Comment(남1.getId(), null, 나, "보임 1"));
+        comments.save(new Comment(남2.getId(), null, 나, "보임 2"));
+        comments.save(new Comment(숨은남.getId(), null, 나, "숨긴 게시판 댓글"));
+        comments.markDeleted(comments.save(new Comment(남1.getId(), null, 나, "지움")).getId());
+        comments.save(new Comment(남1.getId(), null, 남, "남의 댓글"));
+        likes.save(new PostLike(남1.getId(), 나.getId(), ReactionKind.LIKE));
+        likes.save(new PostLike(남2.getId(), 나.getId(), ReactionKind.FUNNY));
+        likes.save(new PostLike(숨은남.getId(), 나.getId(), ReactionKind.LIKE));   // 숨긴 게시판
+        likes.save(new PostLike(남1.getId(), 남.getId(), ReactionKind.LIKE));      // 남의 반응
+        likes.save(new PostLike(남2.getId(), 남.getId(), ReactionKind.HELPFUL));
+        likes.save(new PostLike(글(자유, 남, "남3 — 나는 반응 안 함").getId(), 남.getId(), ReactionKind.LIKE)); // 남만 반응한 글
+
+        for (String p : new String[] {"/api/me/posts", "/api/me/comments", "/api/me/likes"}) {
+            내가.perform(get(p).param("size", "1")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalElements").value(2)).andExpect(jsonPath("$.totalPages").value(2))
+                    .andExpect(jsonPath("$.content.length()").value(1));
+            내가.perform(get(p).param("size", "1").param("page", "1")).andExpect(jsonPath("$.content.length()").value(1));
+            내가.perform(get(p).param("size", "1").param("page", "2")).andExpect(jsonPath("$.content.length()").value(0));
+        }
+        // 공감한 글 둘째 쪽 — 첫 쪽과 겹치지 않고 최신 글부터 이어진다
+        내가.perform(get("/api/me/likes").param("size", "1")).andExpect(jsonPath("$.content[0].title").value("남2"));
+        내가.perform(get("/api/me/likes").param("size", "1").param("page", "1")).andExpect(jsonPath("$.content[0].title").value("남1"));
+    }
+
+    @Test
     void 잘못된_page_size는_400() throws Exception {
         for (String p : new String[] {"/api/me/posts", "/api/me/comments", "/api/me/likes"}) {
             내가.perform(get(p).param("page", "-1")).andExpect(status().isBadRequest());

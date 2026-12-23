@@ -20,7 +20,7 @@ const checkBio = (b: string) =>
 
 // 시안의 카드 — 반투명 흰 바탕 · 흐림 · 둥근 24px. 시안의 내 아이콘 색(고정 그라데이션).
 const CARD =
-  'rounded-3xl border-white/95 bg-white/80 p-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-8 xs:py-[30px]';
+  '!rounded-3xl border-white/95 bg-white/80 p-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-8 xs:py-[30px]';
 const MY_AVATAR = 'bg-[linear-gradient(135deg,#ffd9a0,#ffb4c6)] text-[#7a3d00]';
 
 /** 저장 전에 고른 사진 (#1118) — 「저장」을 눌러야 계정에 반영된다. new: 올려 둔 새 사진(id 는 올리기가 끝나면 생김) · remove: 기본 아이콘으로. */

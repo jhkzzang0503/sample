@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { listMyComments, listMyLikes, listMyPosts } from '@/api';
 import { formatAgo, formatDate, formatLong } from '@/formatDate';
 import { boardTone } from '@/lib/board';
+import { useAuth } from '@/lib/auth';
 import { parseCount } from '@/lib/author';
 import { clip, pageItems } from '@/lib/text';
 import { cn } from '@/lib/utils';
@@ -43,6 +44,11 @@ function when(iso: string): string {
  */
 export function MyActivity() {
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  // 글을 열면 「목록」 단추 · 글을 지운 뒤 이동이 이 주소(탭 · 쪽)로 돌아오게 넘긴다 — 게시판 목록과 같은 방식
+  const from = location.pathname + location.search;
+  // 닉네임을 바꿔 저장하면 목록을 다시 받는다 — 「공감한 글」 부제의 작성자 · 내 글의 이름이 새 닉네임으로 보이게(탭 · 쪽 · 화면 자리는 그대로)
+  const nickname = useAuth().member?.nickname;
   const tab = TABS.find((t) => t.key === params.get('tab'))?.key ?? 'posts';
   const page = Math.max(0, (parseCount(params.get('page'), PAGE_CAP) ?? 1) - 1);
   const [data, setData] = useState<Data | null>(null);
@@ -102,7 +108,7 @@ export function MyActivity() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, page, tick]);
+  }, [tab, page, tick, nickname]);
 
   // 다른 탭의 줄은 가린다 — 같은 탭에서 쪽만 넘길 때만 앞 쪽을 흐리게 둔다(빈 화면이 번쩍이지 않게)
   const shown = data !== null && data.tab === tab ? data : null;
@@ -154,6 +160,7 @@ export function MyActivity() {
               <li key={r.key}>
                 <Link
                   to={`/posts/${r.postId}`}
+                  state={{ from }}
                   className="flex flex-col gap-1.5 rounded-[10px] border-b border-ink/[0.07] px-2.5 py-4 transition-[background] duration-150 hover:bg-[rgba(91,91,247,.06)] motion-reduce:transition-none"
                 >
                   <span className="flex min-w-0 items-center gap-2">
