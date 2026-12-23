@@ -45,8 +45,6 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     @EntityGraph(attributePaths = {"member", "board"})
     Page<Post> findByBoard_IdAndSolvedOrderByIdDesc(Long boardId, boolean solved, Pageable pageable);
 
-    long countByBoard_Id(Long boardId);
-
     long countByBoard_IdAndSolvedTrue(Long boardId);
 
     /** 해결 표시 (#1117) — 글이 있을 때만 바꾸고 행 수를 돌려준다(0 이면 그사이 지워진 글). 조회 수 · 다른 칸은 건드리지 않는다. */
