@@ -11,4 +11,6 @@ public interface BoardRepository extends JpaRepository<Board, Long> {
 
     /** 숨긴 게시판은 없는 것과 같다. */
     Optional<Board> findByIdAndHiddenFalse(Long id);
+
+    boolean existsByName(String name);
 }

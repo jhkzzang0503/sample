@@ -3,6 +3,7 @@ package demo.board;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
+import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -36,4 +37,10 @@ public interface PostRepository extends JpaRepository<Post, Long> {
 
     /** 한 회원이 쓴 글 수 (#1115 · 글 상세의 작성자 카드). 숨긴 게시판의 글은 세지 않는다. */
     long countByMember_IdAndBoardHiddenFalse(Long memberId);
+
+    /** 게시판마다 글 수 — [게시판 번호, 개수]. 글이 없는 게시판은 나오지 않는다 (#1114). */
+    @Query("select p.board.id, count(p) from Post p group by p.board.id")
+    List<Object[]> countByBoard();
+
+    long countByBoard_Id(Long boardId);
 }
