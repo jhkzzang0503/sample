@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Send } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Heart, Send } from 'lucide-react';
 import { ApiError, COMMENT_MAX, Comment, createComment, deleteComment, listComments } from '@/api';
 import { formatAgo, formatDate } from '@/formatDate';
 import { useAuth } from '@/lib/auth';
@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { LikeButton } from '@/components/LikeButton';
+import { LikeScope, useLike } from '@/components/LikeScope';
 
 const grad = 'bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)]';
 const len = (s: string) => Array.from(s).length;
@@ -14,10 +15,47 @@ const len = (s: string) => Array.from(s).length;
 const clamp = (s: string) => (len(s) > COMMENT_MAX ? Array.from(s).slice(0, COMMENT_MAX).join('') : s);
 const textBtn = 'h-9 rounded-[10px] px-2.5 text-[13px] font-bold text-ink-sub hover:bg-ink/5';
 
+type Sort = '인기' | '최신';
+
+/**
+ * 보이는 차례 (#1119) — 인기: 최상위 댓글을 공감 수 많은 순(같으면 먼저 쓴 것)으로, 최신: 늦게 쓴 것부터. 대댓글은 어느 쪽이든 부모 아래에 오래된 순.
+ * 베스트는 인기순일 때 공감 1 이상 중 가장 많은 한 건(같으면 먼저 쓴 것). 서버가 준 공감 수로만 정하므로 누르는 동안에는 순서가 바뀌지 않는다.
+ */
+export function orderComments(list: Comment[], sort: Sort): { rows: Comment[]; bestId: number | null } {
+  const tops = list.filter((c) => c.parentId === null && !c.deleted);
+  const byPopular = [...tops].sort((a, b) => b.likeCount - a.likeCount || a.id - b.id);
+  const best = byPopular[0] && byPopular[0].likeCount >= 1 ? byPopular[0].id : null;
+  const deletedTops = list.filter((c) => c.parentId === null && c.deleted);
+  const topOrder = sort === '인기' ? [...byPopular, ...deletedTops.sort((a, b) => a.id - b.id)] : [...tops, ...deletedTops].sort((a, b) => b.id - a.id);
+  const rows: Comment[] = [];
+  for (const t of topOrder) {
+    rows.push(t);
+    list.filter((r) => r.parentId === t.id).sort((a, b) => a.id - b.id).forEach((r) => rows.push(r));
+  }
+  return { rows, bestId: sort === '인기' ? best : null };
+}
+
+/** 댓글 공감 단추 (#1119) — 시안: 테두리 없는 하트와 숫자. 상태와 요청은 LikeScope 가 갖는다(글 공감과 같은 규칙). */
+function CommentLike() {
+  const { liked, count, burst, toggle } = useLike();
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-pressed={liked}
+      aria-label={`공감 ${count.toLocaleString('ko-KR')}`}
+      className={cn('inline-flex h-9 items-center gap-[5px] rounded-[10px] px-2.5 text-[13px] font-bold hover:bg-ink/5', liked ? 'text-[#e5304a]' : 'text-ink-sub')}
+    >
+      <Heart size={16} strokeWidth={2.2} aria-hidden="true" className={burst ? 'burst' : ''} stroke="#f04452" fill={liked ? '#f04452' : 'none'} />
+      <span aria-hidden="true">{count.toLocaleString('ko-KR')}</span>
+    </button>
+  );
+}
+
 /**
  * 글 상세의 댓글 (#1117) — 확정 시안의 「글 상세의 댓글」. 댓글 · 대댓글(한 단계) · 본인 삭제.
  * 글마다 key 로 새로 만들어져, 다른 글로 옮기면 쓰던 글 · 열린 답글 칸 · 진행 중이던 요청의 결과가 남지 않는다.
- * 뒤 이슈에서 넣는다: 댓글 공감 · 베스트 · 인기순 · 정렬 단추(#1119) · 신고(#1127) · 관리자 삭제(#1128).
+ * 댓글 공감 · 베스트 · 인기순 · 정렬 단추는 #1119. 뒤 이슈에서 넣는다: 신고(#1127) · 관리자 삭제(#1128).
  */
 export function Comments({ postId, say, onChanged }: { postId: number; say: (text: string) => void; onChanged: () => void }) {
   const { member } = useAuth();
@@ -33,6 +71,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const [asking, setAsking] = useState<Comment | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [fresh, setFresh] = useState<number | null>(null);
+  const [sort, setSort] = useState<Sort>('인기');
   const alive = useRef(true);
   const sendingRef = useRef(false); // 등록 단추를 겹쳐 눌러도 한 번만
   const deletingRef = useRef(false);
@@ -58,6 +97,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   useEffect(load, [postId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const total = list ? list.filter((c) => !c.deleted).length : 0;
+  const { rows, bestId } = useMemo(() => orderComments(list ?? [], sort), [list, sort]);
 
   const send = async (content: string, parentId?: number) => {
     const text = content.trim();
@@ -78,6 +118,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         setReplyTo(null);
       }
       setFresh(c.id);
+      if (parentId === undefined) setSort('최신'); // 시안: 새 댓글을 남기면 최신순으로 바꿔 내 댓글이 맨 위에 보인다
       say(parentId === undefined ? '댓글을 남겼어요' : '답글을 남겼어요');
       // 화면의 목록을 손으로 맞추지 않고 서버의 목록을 다시 받는다 — 앞서 보낸 목록 요청의 답은 load 가 버린다
       load();
@@ -141,9 +182,28 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   return (
     <>
       <section className="glass-card flex flex-col gap-4 rounded-[28px] px-[18px] py-5 xs:px-8 xs:py-[26px]" aria-label="댓글">
-        <h2 className="text-xl font-black tracking-[-0.02em]">
-          댓글 <span className="text-accent">{total}</span>
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl font-black tracking-[-0.02em]">
+            댓글 <span className="text-accent">{total}</span>
+          </h2>
+          <div role="group" aria-label="댓글 정렬" className="inline-flex rounded-xl bg-ink/5 p-[3px]">
+            {(['인기', '최신'] as const).map((label) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={sort === label}
+                onClick={() => {
+                  if (sort === label) return;
+                  setSort(label);
+                  load(); // 그동안 눌린 공감을 반영한 순서로 — 누르는 동안은 바뀌지 않고, 정렬을 고를 때 맞춘다
+                }}
+                className={cn('h-[34px] rounded-[9px] px-3.5 text-sm', sort === label ? 'bg-white font-extrabold shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'font-medium text-ink-sub')}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div className="flex items-start gap-2.5">
           <Avatar name={me || '?'} className="size-10 text-[15px]" />
@@ -190,10 +250,11 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         {list === null && !loadError && <p className="py-4 text-center text-sm text-ink-mute">댓글을 불러오는 중…</p>}
         {list !== null && list.length === 0 && <p className="py-4 text-center text-sm text-ink-mute">아직 댓글이 없어요. 첫 댓글을 남겨 보세요.</p>}
 
-        {list?.map((c) => {
+        {rows.map((c) => {
           const reply = c.parentId !== null;
+          const best = c.id === bestId;
           return (
-            <div key={c.id} className={cn('flex gap-2.5 py-1', fresh === c.id && 'pop', reply && 'ml-9 xs:ml-12')}>
+            <div key={c.id} className={cn('flex gap-2.5 rounded-[18px]', best ? 'bg-[linear-gradient(135deg,rgba(255,154,60,0.08),rgba(255,92,138,0.08))] p-3.5' : 'py-1', fresh === c.id && 'pop', reply && 'ml-9 xs:ml-12')}>
               {c.deleted ? (
                 <span aria-hidden="true" className="inline-flex size-[38px] shrink-0 rounded-full bg-ink/5" />
               ) : (
@@ -207,12 +268,16 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                     <div className="flex flex-wrap items-center gap-1.5 text-sm">
                       <b className="break-words">{c.author}</b>
                       {c.postAuthor && <span className="rounded-md bg-[#e8f3ff] px-[7px] py-0.5 text-[11px] font-extrabold text-[#1b64da]">작성자</span>}
+                      {best && <span className="rounded-md bg-[linear-gradient(135deg,#ff9a3c,#ff5c8a)] px-[7px] py-0.5 text-[11px] font-extrabold text-white">베스트</span>}
                       <span className="text-[13px] text-ink-mute" title={formatDate(c.createdAt).full}>
                         {formatAgo(c.createdAt)}
                       </span>
                     </div>
                     <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.65] text-[#333d4b]">{c.content}</p>
                     <div className="-ml-2.5 flex gap-0.5">
+                      <LikeScope key={c.id} target="comment" postId={c.id} liked={c.liked} count={c.likeCount} onNotice={say}>
+                        <CommentLike />
+                      </LikeScope>
                       {!reply && (
                         <button
                           type="button"
