@@ -19,8 +19,8 @@ export function BoardTabs({ boards, current }: { boards: Board[]; current: numbe
   );
   return (
     <nav aria-label="게시판" className="mb-4 flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      {item('/', '전체', current === null)}
-      {boards.map((b) => item(`/?board=${b.id}`, b.name, current === b.id))}
+      {item('/boards', '전체', current === null)}
+      {boards.map((b) => item(`/boards?board=${b.id}`, b.name, current === b.id))}
     </nav>
   );
 }

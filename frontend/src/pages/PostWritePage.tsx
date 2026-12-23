@@ -229,7 +229,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   if (editing && loaded.kind === 'error') return <Notice title="글을 불러오지 못했습니다" detail={loaded.message} />;
 
   const cardCls = 'glass-card flex-[999_1_560px] min-w-0 p-5 xs:p-9';
-  const backTo = editing && editId !== null ? `/posts/${editId}` : boardId !== null ? `/?board=${boardId}` : '/';
+  const backTo = editing && editId !== null ? `/posts/${editId}` : boardId !== null ? `/boards?board=${boardId}` : '/boards';
 
   return (
     <div className="flex flex-wrap items-start gap-6">
@@ -246,7 +246,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               {done.kind === 'gone' ? '지운 글은 목록에서 사라졌어요. 댓글과 사진도 함께 정리했어요.' : `${done.boardName} 게시판에서 동료들이 볼 수 있어요.`}
             </p>
             <Link
-              to={done.kind === 'gone' ? '/' : `/posts/${done.postId}`}
+              to={done.kind === 'gone' ? '/boards' : `/posts/${done.postId}`}
               state={done.kind === 'gone' ? undefined : detailState}
               className="mt-2 inline-flex h-[50px] items-center rounded-2xl bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-6 font-extrabold text-white shadow-[0_10px_24px_#5b5bf755]"
             >
