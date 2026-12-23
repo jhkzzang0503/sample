@@ -1,14 +1,11 @@
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
-import { LikeState, likeComment, likePost, unlikeComment, unlikePost } from '@/api';
+import { likePost, unlikePost } from '@/api';
 
 type LikeValue = { liked: boolean; count: number; burst: boolean; toggle: () => void };
 
 const LikeContext = createContext<LikeValue | null>(null);
 
 type Props = {
-  /** 공감 대상 — 글(기본) 또는 댓글 (#1119). 요청 주소만 다르고 규칙은 같다. */
-  target?: 'post' | 'comment';
-  /** 글 번호 · 댓글이면 댓글 번호 */
   postId: number;
   liked: boolean;
   count: number;
@@ -24,7 +21,7 @@ type Props = {
  * 끝난 뒤 맞춘다. 화면을 떠나도 그 마지막 요청은 끝까지 보낸다(떠난 뒤에는 화면 갱신 · 안내만 막는다).
  * 실패하면 서버가 마지막으로 알려 준 상태로 되돌린다.
  */
-export function LikeScope({ target = 'post', postId, liked, count, onNotice, children }: Props) {
+export function LikeScope({ postId, liked, count, onNotice, children }: Props) {
   const [view, setView] = useState({ liked, count });
   const [burst, setBurst] = useState(false);
   const server = useRef({ liked, likeCount: count }); // 서버가 마지막으로 알려 준 상태
@@ -43,23 +40,13 @@ export function LikeScope({ target = 'post', postId, liked, count, onNotice, chi
     };
   }, []);
 
-  // 목록을 다시 받아 서버 값이 바뀌면 따라간다 — 요청 중이거나 아직 보낼 것이 남았으면(바라는 상태가 서버와 다르면) 건드리지 않는다 (#1119)
-  useEffect(() => {
-    if (sending.current || want.current !== server.current.liked) return;
-    server.current = { liked, likeCount: count };
-    want.current = liked;
-    setView({ liked, count });
-  }, [liked, count]);
-
   const flush = async () => {
     if (sending.current) return;
     sending.current = true;
     try {
       // 서버 상태가 바라는 것과 다르면 맞춘다 — 요청 중에 더 눌렀으면 끝난 뒤 한 번 더. 화면을 떠났어도 계속한다.
       while (server.current.liked !== want.current) {
-        const res: LikeState = await (target === 'comment'
-          ? want.current ? likeComment(postId) : unlikeComment(postId)
-          : want.current ? likePost(postId) : unlikePost(postId));
+        const res = await (want.current ? likePost(postId) : unlikePost(postId));
         server.current = res;
         if (mounted.current && res.liked === want.current) setView({ liked: res.liked, count: res.likeCount }); // 아니면 더 눌렀다 — 보이는 값은 두고 이어서 맞춘다
       }

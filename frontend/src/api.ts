@@ -150,12 +150,14 @@ export type Comment = {
   likeCount: number;
   liked: boolean;
 };
+/** 댓글 공감 켜기 · 취소 응답 (#1119) — 글 공감(LikeState)과 따로 둔다 */
+export type CommentLikeState = { liked: boolean; likeCount: number };
 export const COMMENT_MAX = 300;
 export const listComments = (postId: number) => call<Comment[]>(`/api/posts/${postId}/comments`);
 export const createComment = (postId: number, content: string, parentId?: number) =>
   call<Comment>(`/api/posts/${postId}/comments`, { method: 'POST', body: JSON.stringify({ content, parentId }) });
-export const likeComment = (id: number) => call<LikeState>(`/api/comments/${id}/like`, { method: 'PUT' });
-export const unlikeComment = (id: number) => call<LikeState>(`/api/comments/${id}/like`, { method: 'DELETE' });
+export const likeComment = (id: number) => call<CommentLikeState>(`/api/comments/${id}/like`, { method: 'PUT' });
+export const unlikeComment = (id: number) => call<CommentLikeState>(`/api/comments/${id}/like`, { method: 'DELETE' });
 export const deleteComment = (id: number) => call<void>(`/api/comments/${id}`, { method: 'DELETE' });
 
 export type SignupForm = { loginId: string; nickname: string; password: string };

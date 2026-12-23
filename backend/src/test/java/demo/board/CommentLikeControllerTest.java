@@ -30,6 +30,7 @@ class CommentLikeControllerTest {
     @Autowired PostRepository posts;
     @Autowired CommentRepository comments;
     @Autowired CommentLikeRepository likes;
+    @Autowired CommentLikeService service;
     @Autowired MemberRepository members;
     @Autowired BoardRepository boards;
 
@@ -174,58 +175,75 @@ class CommentLikeControllerTest {
     }
 
     @Test
-    void 공감하는_사이_댓글이_지워지면_404_또는_정상_그리고_공감은_남지_않는다() throws Exception {
-        int n = 8;
+    void 서비스는_새로_생김_그대로_취소됨_없었음을_구분해_돌려준다() {
+        assertThat(service.add(댓글.getId(), 다른회원.getId())).isEqualTo(CommentLikeService.Result.ADDED);
+        assertThat(service.add(댓글.getId(), 다른회원.getId())).isEqualTo(CommentLikeService.Result.UNCHANGED);
+        assertThat(service.remove(댓글.getId(), 다른회원.getId())).isEqualTo(CommentLikeService.Result.REMOVED);
+        assertThat(service.remove(댓글.getId(), 다른회원.getId())).isEqualTo(CommentLikeService.Result.ABSENT);
+    }
+
+    /** 누르는 쪽 · 취소하는 쪽 · 지우는 쪽을 한꺼번에 출발시킨다. 누르는 쪽 · 취소하는 쪽 응답은 200 · 404, 지우는 쪽은 204 · 404 만 허용(500 이 나오면 안 된다). */
+    private void 겹쳐_돌리고_확인(boolean 글을_지움, boolean 먼저_눌러_둠, int 회차) throws Exception {
+        int n = 6;
+        Post 이_글 = posts.save(new Post(boards.findAll().stream().filter(b -> b.getName().equals("자유")).findFirst().orElseThrow(), "겹침 글", "내용", 글쓴이));
+        Comment 이_댓글 = comments.save(new Comment(이_글.getId(), null, 글쓴이, "겹침 댓글"));
+        List<MockMvc> 사람들 = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            Member m = members.save(new Member("r" + 회차 + (글을_지움 ? "p" : "c") + (먼저_눌러_둠 ? "u" : "l") + i, "경쟁" + 회차 + (글을_지움 ? "글" : "댓") + (먼저_눌러_둠 ? "취" : "켬") + i, "해시"));
+            사람들.add(as(context, m));
+            if (먼저_눌러_둠) {
+                사람들.get(i).perform(put(url(이_댓글))).andExpect(status().isOk());
+            }
+        }
         ExecutorService pool = Executors.newFixedThreadPool(n + 1);
         CountDownLatch go = new CountDownLatch(1);
         List<Future<Integer>> rs = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
-            Member m = members.save(new Member("crace" + i, "경쟁" + i, "해시"));
-            MockMvc mvc = as(context, m);
+        for (MockMvc mvc : 사람들) {
             rs.add(pool.submit(() -> {
                 go.await();
-                return mvc.perform(put(url())).andReturn().getResponse().getStatus();
+                var req = 먼저_눌러_둠 ? delete(url(이_댓글)) : put(url(이_댓글));
+                return mvc.perform(req).andReturn().getResponse().getStatus();
             }));
         }
-        Future<?> 지움 = pool.submit(() -> {
+        Future<Integer> 지움 = pool.submit(() -> {
             go.await();
-            글쓴이로.perform(delete("/api/comments/" + 댓글.getId()));
-            return null;
+            return 글쓴이로.perform(delete(글을_지움 ? "/api/posts/" + 이_글.getId() : "/api/comments/" + 이_댓글.getId()))
+                    .andReturn().getResponse().getStatus();
         });
         go.countDown();
-        지움.get();
+        assertThat(지움.get()).as("지우는 쪽 응답").isIn(204, 404);
         for (Future<Integer> f : rs) {
-            assertThat(f.get()).isIn(200, 404); // 500 이 되면 안 된다
+            assertThat(f.get()).as("누르는·취소하는 쪽 응답").isIn(200, 404);
         }
         pool.shutdown();
-        assertThat(likes.count()).isZero();
+        assertThat(likes.countById_CommentId(이_댓글.getId())).as("지운 뒤 공감 행(고아)").isZero();
     }
 
     @Test
-    void 공감하는_사이_글이_지워지면_404_또는_정상_그리고_공감은_남지_않는다() throws Exception {
-        int n = 8;
-        ExecutorService pool = Executors.newFixedThreadPool(n + 1);
-        CountDownLatch go = new CountDownLatch(1);
-        List<Future<Integer>> rs = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
-            Member m = members.save(new Member("prace" + i, "경쟁" + i, "해시"));
-            MockMvc mvc = as(context, m);
-            rs.add(pool.submit(() -> {
-                go.await();
-                return mvc.perform(put(url())).andReturn().getResponse().getStatus();
-            }));
+    void 공감하는_사이_댓글이_지워져도_20번_모두_500_없이_공감이_남지_않는다() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            겹쳐_돌리고_확인(false, false, i);
         }
-        Future<?> 지움 = pool.submit(() -> {
-            go.await();
-            글쓴이로.perform(delete("/api/posts/" + 글.getId()));
-            return null;
-        });
-        go.countDown();
-        지움.get();
-        for (Future<Integer> f : rs) {
-            assertThat(f.get()).isIn(200, 404);
+    }
+
+    @Test
+    void 공감하는_사이_글이_지워져도_20번_모두_500_없이_공감이_남지_않는다() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            겹쳐_돌리고_확인(true, false, i);
         }
-        pool.shutdown();
-        assertThat(likes.count()).isZero();
+    }
+
+    @Test
+    void 취소하는_사이_댓글이_지워져도_20번_모두_500_없이_공감이_남지_않는다() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            겹쳐_돌리고_확인(false, true, i);
+        }
+    }
+
+    @Test
+    void 취소하는_사이_글이_지워져도_20번_모두_500_없이_공감이_남지_않는다() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            겹쳐_돌리고_확인(true, true, i);
+        }
     }
 }

@@ -143,39 +143,31 @@ public class CommentController {
         likes.removeAll(id); // 지운 댓글에는 공감이 남지 않는다 (#1119)
     }
 
-    /** 보이는 댓글인가 — 지웠거나 없거나 숨긴 게시판의 글에 달렸으면 404. */
-    private Comment visibleComment(Long id) {
-        Comment c = comments.findById(id).filter(x -> !x.isDeleted())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, NO_COMMENT));
-        visiblePost(c.getPostId());
-        return c;
-    }
-
     /**
      * 댓글 공감 켜기 (#1119) — 이미 공감했으면 그대로 두고 같은 응답을 준다(여러 번 보내도 결과가 같다).
      * 동시에 두 요청이 들어와 기본 키가 겹치면 「이미 공감함」으로 답하고, 그 사이 댓글 · 글이 지워졌으면 404.
      * 자기 댓글 공감은 막지 않는다.
      */
     @PutMapping("/api/comments/{id}/like")
-    public LikeResponse like(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
-        visibleComment(id);
+    public CommentLikeResponse like(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
         try {
-            likeService.add(id, me.id()); // 댓글 행을 잠그고 넣는다 — 지웠으면 404
+            likeService.add(id, me.id()); // 댓글 행을 잠그고 넣는다 — 없거나 지웠으면 404
         } catch (DataIntegrityViolationException e) {
             // 그 사이 글이 지워져 댓글이 같이 사라졌거나(404), 기본 키가 겹친 것(이미 공감) — 트랜잭션 밖에서 다시 확인한다
             if (!likes.existsById(new CommentLike.Key(id, me.id()))) {
-                visibleComment(id);
+                if (comments.findById(id).filter(x -> !x.isDeleted()).isEmpty()) {
+                    throw new ResponseStatusException(HttpStatus.NOT_FOUND, NO_COMMENT);
+                }
                 throw e;
             }
         }
-        return new LikeResponse(true, likes.countById_CommentId(id));
+        return new CommentLikeResponse(true, likes.countById_CommentId(id));
     }
 
-    /** 댓글 공감 취소 (#1119) — 공감하지 않은 댓글이어도 같은 응답이다. */
+    /** 댓글 공감 취소 (#1119) — 공감하지 않은 댓글이어도 같은 응답이다. 저장소를 직접 부르지 않고 서비스가 같은 잠금 안에서 한다. */
     @DeleteMapping("/api/comments/{id}/like")
-    public LikeResponse unlike(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
-        visibleComment(id);
-        likes.remove(id, me.id());
-        return new LikeResponse(false, likes.countById_CommentId(id));
+    public CommentLikeResponse unlike(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        likeService.remove(id, me.id());
+        return new CommentLikeResponse(false, likes.countById_CommentId(id));
     }
 }
