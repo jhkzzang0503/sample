@@ -194,7 +194,7 @@ export default function PostDetailPage() {
             </div>
             <h1 className="break-words text-[23px] font-black leading-[1.3] tracking-[-0.035em] xs:text-[32px]">{post.title}</h1>
             <div className="flex flex-wrap items-center gap-3">
-              <Avatar name={post.author} className="size-[46px] text-[17px]" />
+              <Avatar name={post.author} photo={post.authorPhoto} className="size-[46px] text-[17px]" />
               <span className="flex min-w-0 flex-col">
                 <span className="break-words font-extrabold">{post.author}</span>
                 <span className="text-[13px] text-ink-mute">
@@ -234,6 +234,21 @@ export default function PostDetailPage() {
             </div>
             {error && <p role="alert" className="break-words text-danger">{error}</p>}
             <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-[#333d4b]">{post.content}</p>
+            {post.images && post.images.length > 0 && (
+              // 글에 붙은 사진 (#1118) — 누르면 원본을 새 창에서 연다
+              <div className="flex flex-col gap-3">
+                {post.images.map((im, i) => (
+                  <a key={im.id} href={im.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-[18px] bg-ink/5">
+                    <img
+                      src={im.url}
+                      alt={`${post.title} 사진 ${i + 1}`}
+                      loading="lazy"
+                      className="max-h-[560px] w-full object-contain"
+                    />
+                  </a>
+                ))}
+              </div>
+            )}
             {/* 반응 줄 — 시안은 가운데 · 공감만 이 이슈 (반응 3종은 #1121) */}
             <div className="flex flex-wrap justify-center gap-2.5 pt-1.5">
               <LikeButton />
@@ -246,7 +261,7 @@ export default function PostDetailPage() {
         <aside className="sticky top-20 hidden flex-[1_1_280px] flex-row flex-wrap gap-4 fold:flex min-[1160px]:max-w-[320px] min-[1160px]:flex-col min-[1160px]:flex-nowrap">
           {/* 아래로 내려온 폭에서는 두 카드가 나란히 폭을 채우고, 옆에 놓이는 폭에서는 위아래로 쌓는다 */}
           <section className={`${glass} flex flex-[1_1_240px] flex-col items-center gap-2 p-[22px] text-center !rounded-3xl min-[1160px]:flex-none`}>
-            <Avatar name={post.author} className="size-16 text-2xl font-black shadow-[0_0_0_4px_#fff,0_0_0_6px_#e5e8ef]" />
+            <Avatar name={post.author} photo={post.authorPhoto} className="size-16 text-2xl font-black shadow-[0_0_0_4px_#fff,0_0_0_6px_#e5e8ef]" />
             <b className="break-words text-[17px]">{post.author}</b>
             {post.authorPostCount !== undefined && (
               <span className="text-[13px] text-ink-mute">
@@ -280,7 +295,7 @@ export default function PostDetailPage() {
       {asking && (
         <ConfirmDialog
           title="이 글을 지울까요?"
-          text="지우면 되돌릴 수 없어요."
+          text="댓글과 사진도 함께 사라지고 되돌릴 수 없어요."
           cancelLabel="그대로 두기"
           okLabel="지우기"
           busy={busy}

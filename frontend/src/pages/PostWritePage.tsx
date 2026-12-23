@@ -12,6 +12,7 @@ import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Notice } from '@/components/Notice';
+import { PhotoPicker, usePhotos } from '@/components/PhotoPicker';
 
 type Loaded = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing' } | { kind: 'forbidden' } | { kind: 'error'; message: string };
 type Done = { kind: 'posted' | 'edited'; postId: number; boardName: string } | { kind: 'gone' };
@@ -71,6 +72,19 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const [done, setDone] = useState<Done | null>(null);
+  // 「사진 넣기」 · 「빼기」 에서 세션이 끝났음을 알게 되면 저장할 때와 똑같이 쓰던 글을 맡긴다 (#1118)
+  const photos = usePhotos((lostUpload) => {
+    const { form: f, picked: p, loadedOk } = latest.current;
+    if (!member || (editing && !(loadedOk && editId !== null))) return;
+    const snap = photos.snapshot(lostUpload);
+    saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f, photos: snap.photos, photosLost: snap.lost });
+    photos.keep();
+  });
+  // 되살린 글이면 그때 올려 둔 사진을 번호째 되살린다 (#1118)
+  useEffect(() => {
+    if (restored?.photos?.length) photos.restore(restored.photos);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const mounted = useRef(true);
   const inflight = useRef(false); // 등록 · 저장 · 지우기를 연달아 눌러도 한 번만 보낸다
   // 게시판 불러오기가 401 로 끝났을 때 그 순간의 쓰던 글을 맡기려고 최신 값을 들고 있는다
@@ -105,6 +119,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           setForm({ title: post.title, content: post.content });
           setPicked(post.boardId);
         }
+        if (!restored) photos.load(post.images ?? []); // 글에 붙어 있던 사진 (#1118) — 되살린 글이면 그때 담아 둔 사진이 먼저다
         setLoaded({ kind: 'ok', post });
       })
       .catch((e: Error) => {
@@ -124,8 +139,10 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         // 세션이 끝났으면 로그인 화면으로 가니 쓰던 글을 맡겨 둔다 — 게시판을 아직 못 골랐어도(boardId 없음) 되살아난다
         const { form: f, picked: p, loadedOk } = latest.current;
         // 아무것도 안 썼으면 맡기지 않는다 — 안 그러면 「쓰던 글을 되살렸습니다」가 빈 글로 나온다. 고치던 글은 글을 불러온 뒤의 것만.
-        if (e instanceof ApiError && e.status === 401 && member && (!editing || (loadedOk && editId !== null)) && (f.title.trim() !== '' || f.content.trim() !== '')) {
-          saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f });
+        if (e instanceof ApiError && e.status === 401 && member && (!editing || (loadedOk && editId !== null)) && (f.title.trim() !== '' || f.content.trim() !== '' || photos.items.length > 0)) {
+          const snap = photos.snapshot();
+          saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f, photos: snap.photos, photosLost: snap.lost });
+          photos.keep(); // 되살릴 사진이니 버리지 않는다
         }
         if (alive) setBoardError(e.message);
       });
@@ -155,17 +172,28 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       setTried(true);
       return;
     }
+    if (photos.uploading) {
+      setError('사진을 올리는 중이에요. 잠깐만 기다려 주세요');
+      return;
+    }
     inflight.current = true;
     setError('');
     setBusy(true);
+    photos.beginSave(); // 요청이 나가 있는 동안에는 화면을 떠나도 사진을 버리지 않는다
     try {
-      const post = editing && editId !== null ? await updatePost(editId, { ...form, boardId }) : await createPost({ ...form, boardId });
+      const post = editing && editId !== null ? await updatePost(editId, { ...form, boardId, imageIds: photos.ids }) : await createPost({ ...form, boardId, imageIds: photos.ids });
       clearDraft();
+      photos.endSave(true);
       // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
       if (mounted.current) setDone({ kind: editing ? 'edited' : 'posted', postId: post.id, boardName: post.boardName });
     } catch (err) {
       // 세션이 끝났으면 로그인 화면으로 가게 되니 쓰던 새 글을 메모리에 맡겨 둔다
-      if (err instanceof ApiError && err.status === 401 && member) saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form });
+      if (err instanceof ApiError && err.status === 401 && member) {
+        const snap = photos.snapshot();
+        saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form, photos: snap.photos, photosLost: snap.lost });
+        photos.keep();
+      }
+      photos.endSave(false); // 실패가 확인됐다 — 이미 떠난 화면이면 이제 올린 사진을 버린다(되살릴 것이면 keep 으로 남김)
       if (mounted.current) setError((err as Error).message);
     } finally {
       inflight.current = false;
@@ -215,7 +243,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               {done.kind === 'gone' ? '글을 지웠어요' : done.kind === 'edited' ? '고친 내용을 저장했어요' : '글을 올렸어요'}
             </h1>
             <p className="text-ink-sub">
-              {done.kind === 'gone' ? '지운 글은 목록에서 사라졌어요.' : `${done.boardName} 게시판에서 동료들이 볼 수 있어요.`}
+              {done.kind === 'gone' ? '지운 글은 목록에서 사라졌어요. 댓글과 사진도 함께 정리했어요.' : `${done.boardName} 게시판에서 동료들이 볼 수 있어요.`}
             </p>
             <Link
               to={done.kind === 'gone' ? '/' : `/posts/${done.postId}`}
@@ -227,7 +255,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           </div>
         ) : (
           <form onSubmit={submit} noValidate className="flex flex-col gap-[22px]">
-            {restored && <p role="status" className="text-sm font-semibold text-amber-800">로그인이 끝나기 전에 {editing ? '고치던' : '쓰던'} 글을 되살렸습니다</p>}
+            {restored && <p role="status" className="text-sm font-semibold text-amber-800">로그인이 끝나기 전에 {editing ? '고치던' : '쓰던'} 글을 되살렸습니다{restored.photosLost ? ' · 사진은 다시 넣어 주세요' : ''}</p>}
             <h1 className="text-[28px] font-black tracking-[-0.03em]">{editing ? '글 고치기' : '새 글 쓰기'}</h1>
 
             <div className="flex flex-col gap-2">
@@ -316,6 +344,8 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               {tried && noContent && <span role="alert" className="text-[13px] font-bold text-[#b4232f]">내용을 적어 주세요</span>}
             </div>
 
+            <PhotoPicker photos={photos} disabled={busy} />
+
             {error && <p role="alert" className="break-words text-danger">{error}</p>}
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               {editing && (
@@ -337,7 +367,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               </Link>
               <button
                 type="submit"
-                disabled={busy || boardId === null}
+                disabled={busy || boardId === null || photos.uploading}
                 className="h-[52px] rounded-2xl bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-7 font-extrabold text-white shadow-[0_10px_24px_#5b5bf755] disabled:opacity-50"
               >
                 {editing ? '고친 내용 저장' : '올리기'}
@@ -352,7 +382,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           <h2 className="mx-1 mt-1 text-[15px] font-extrabold">목록에서는 이렇게 보여요</h2>
           <div className="glass-card flex flex-col gap-2.5 p-5">
             <div className="flex items-center gap-2 text-[13px]">
-              <Avatar name={member?.nickname ?? '?'} className="size-8 text-sm" />
+              <Avatar name={member?.nickname ?? '?'} photo={member?.photo} className="size-8 text-sm" />
               <b className="min-w-0 truncate">{member?.nickname}</b>
               <span className="shrink-0 text-[#5a6472]">· 방금</span>
               {boardName && (
@@ -365,6 +395,16 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
             <span className="text-sm leading-relaxed text-ink-sub [overflow-wrap:anywhere]">
               {clip(form.content.trim() || '내용 앞부분이 여기에 보여요', 90)}
             </span>
+            {photos.items.length > 0 && (
+              <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#00704f]">
+                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="5" width="18" height="14" rx="3" />
+                  <circle cx="9" cy="10" r="1.6" />
+                  <path d="M21 16l-5-5-8 8" />
+                </svg>
+                사진 {photos.items.length}장
+              </span>
+            )}
           </div>
           <p className="mx-1 text-[13px] leading-relaxed text-ink-sub">이름은 닉네임으로 저절로 들어가요. 올린 글은 나만 고치거나 지울 수 있어요.</p>
         </aside>
@@ -373,7 +413,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       {asking && (
         <ConfirmDialog
           title="이 글을 지울까요?"
-          text="지우면 되돌릴 수 없어요."
+          text="댓글과 사진도 함께 사라지고 되돌릴 수 없어요."
           cancelLabel="그대로 두기"
           okLabel="지우기"
           busy={busy}

@@ -12,6 +12,12 @@ export type Post = {
   mine?: boolean;
   /** 글 한 건을 받았을 때만 — 글쓴이가 쓴 글 수 */
   authorPostCount?: number;
+  /** 글 한 건을 받았을 때만 — 붙은 사진 (#1118). 목록에는 장수(imageCount)만 온다. */
+  images?: ImageRef[];
+  /** 목록에서만 — 붙은 사진 수 (#1118) */
+  imageCount?: number;
+  /** 글쓴이의 프로필 사진 주소 (#1118) — 없으면 기본 아이콘 */
+  authorPhoto?: string | null;
   /** 질문 게시판의 「해결」 표시 (#1117) */
   solved: boolean;
   /** 지우지 않은 댓글 수(대댓글 포함) · 답변 수(글쓴이가 아닌 사람의 최상위 댓글) (#1117) */
@@ -24,6 +30,9 @@ export type Post = {
   /** 글 한 건을 받았을 때만 — 글쓴이가 받은 공감 수 */
   authorLikeCount?: number;
 };
+
+/** 올려 둔 사진 한 장 (#1118) — 번호는 글 · 내 정보를 저장할 때 다시 보낸다. */
+export type ImageRef = { id: number; url: string };
 
 /** 공감 켜기 · 취소 응답 (#1116) */
 export type LikeState = { liked: boolean; likeCount: number };
@@ -43,10 +52,13 @@ export type PostPage = {
 export const PAGE_SIZE = 10;
 
 /** 글쓰기 요청 — 작성자는 서버가 로그인한 회원의 닉네임으로 채운다 (#1071). */
-export type NewPost = Pick<Post, 'title' | 'content' | 'boardId'>;
+export type NewPost = Pick<Post, 'title' | 'content' | 'boardId'> & {
+  /** 붙일 사진 번호(순서 그대로 · 최대 3장). 고치기에서 안 보내면 사진은 그대로 (#1118). */
+  imageIds?: number[];
+};
 
 /** 로그인한 회원 (#1071). admin — 관리자 화면 · 메뉴를 보일지(읽기용 · 막는 것은 서버 · #1114). */
-export type Member = { loginId: string; nickname: string; bio: string; admin?: boolean };
+export type Member = { loginId: string; nickname: string; bio: string; admin?: boolean; /** 프로필 사진 주소 (#1118) — 없으면 기본 아이콘 */ photo?: string };
 
 const OFFLINE = '서버에 연결할 수 없습니다';
 
@@ -79,7 +91,8 @@ function xsrfToken(): string | null {
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const gen = authGen;
   const method = (init?.method ?? 'GET').toUpperCase();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  // 사진 올리기(FormData)는 브라우저가 경계 문자열이 든 Content-Type 을 직접 붙인다
+  const headers: Record<string, string> = init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' };
   if (method !== 'GET' && method !== 'HEAD') {
     // 쿠키가 아직 없으면(처음 열자마자 · 쿠키를 지운 뒤) 한 번 받아 온다 — 응답 코드는 보지 않는다
     if (!xsrfToken()) await fetch('/api/auth/me').catch(() => undefined);
@@ -131,6 +144,8 @@ export type Comment = {
   deleted: boolean;
   content: string;
   createdAt: string | null;
+  /** 글쓴이의 프로필 사진 주소 (#1118) — 없으면 기본 아이콘 */
+  authorPhoto?: string | null;
 };
 export const COMMENT_MAX = 300;
 export const listComments = (postId: number) => call<Comment[]>(`/api/posts/${postId}/comments`);
@@ -146,8 +161,25 @@ export const logout = () => call<void>('/api/auth/logout', { method: 'POST' });
 export const me = () => call<Member>('/api/auth/me');
 
 /** 내 정보 고치기 (#1112) — 고칠 대상은 로그인한 본인이라 아이디 · 번호는 보내지 않는다. */
-export type ProfileForm = { nickname: string; bio: string };
+export type ProfileForm = {
+  nickname: string;
+  bio: string;
+  /** 먼저 올려 둔 프로필 사진으로 바꾼다 (#1118) */
+  photoId?: number;
+  /** 기본 아이콘으로 되돌린다 (#1118) */
+  removePhoto?: boolean;
+};
 export const updateProfile = (f: ProfileForm) => call<Member>('/api/auth/me', { method: 'PUT', body: JSON.stringify(f) });
+
+/** 사진 올리기 (#1118) — 임시로 올려 두고, 글 · 내 정보를 저장할 때 번호로 붙인다. signal 로 중간에 취소할 수 있다. */
+export const uploadImage = (file: File, kind: 'post' | 'profile', signal?: AbortSignal) => {
+  const body = new FormData();
+  body.append('file', file);
+  body.append('kind', kind);
+  return call<ImageRef>('/api/uploads', { method: 'POST', body, signal });
+};
+/** 아직 쓰지 않은 내 임시 사진을 버린다 (#1118). 이미 쓰는 사진이면 서버가 거절한다. */
+export const discardUpload = (id: number) => call<void>(`/api/uploads/${id}`, { method: 'DELETE' });
 
 /** 관리자 게시판 관리 (#1114) — 숨긴 게시판도 오고, postCount 는 숨긴 것도 센다. */
 export type AdminBoard = { id: number; name: string; postCount: number; hidden: boolean; adminOnly: boolean };
