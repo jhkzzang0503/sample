@@ -7,6 +7,7 @@ import { PHOTO_ACCEPT, checkPhotoFile } from '@/lib/photo';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
 import { Field } from '@/components/Field';
+import { MyActivity } from '@/components/MyActivity';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 
@@ -25,7 +26,7 @@ const MY_AVATAR = 'bg-[linear-gradient(135deg,#ffd9a0,#ffb4c6)] text-[#7a3d00]';
 /** 저장 전에 고른 사진 (#1118) — 「저장」을 눌러야 계정에 반영된다. new: 올려 둔 새 사진(id 는 올리기가 끝나면 생김) · remove: 기본 아이콘으로. */
 type Pending = { kind: 'new'; url: string; id?: number } | { kind: 'remove' } | null;
 
-/** 내 정보 (#1112) — 보기 상태와 고치기 상태. 프로필 사진 전에는 기본 아이콘(닉네임 첫 글자)이 보인다. */
+/** 내 정보 (#1112) — 보기 상태와 고치기 상태. 프로필 사진 전에는 기본 아이콘(닉네임 첫 글자)이 보인다. 아래에 내 활동(#1125). */
 export default function ProfilePage() {
   const { member, setProfile, logout } = useAuth();
   const [editing, setEditing] = useState(false);
@@ -200,7 +201,7 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       {saved && (
         <div role="status" className="pop pointer-events-none fixed inset-x-0 bottom-9 z-50 flex justify-center px-4">
           <span className="rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">
@@ -326,6 +327,7 @@ export default function ProfilePage() {
           </form>
         )}
       </Card>
+      <MyActivity />
     </div>
   );
 }
