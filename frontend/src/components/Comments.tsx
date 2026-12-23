@@ -267,7 +267,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       </section>
 
       {/* 좁은 화면 아래에 붙는 입력줄 — 시안의 모바일 바(공감 · 입력 · 보내기). 공감 단추는 #1116 의 것이라 본문 단추와 같은 상태를 나눈다 */}
-      <div className="glass-card fixed inset-x-0 bottom-0 z-[5] flex items-center gap-2 !rounded-none border-0 border-t border-ink/10 bg-white/90 px-3.5 pb-[18px] pt-2.5 fold:hidden">
+      <div className="glass-card fixed inset-x-0 bottom-0 z-[5] flex items-center gap-2 !rounded-none border-0 border-t !border-[rgba(25,31,40,0.08)] !bg-[rgba(255,255,255,0.88)] px-3.5 pb-[18px] pt-2.5 fold:hidden">
         <LikeButton size="md" />
         <label className="flex h-12 min-w-0 flex-1 items-center rounded-[14px] bg-ink/5 px-3.5">
           <input
