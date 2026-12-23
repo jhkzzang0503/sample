@@ -20,7 +20,7 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   // 실패할 때마다 올린다 — 홀짝으로 shake · shake2 를 번갈아 붙여 연달아 틀려도 다시 흔들린다 (#1159)
   const [shakes, setShakes] = useState(0);
-  // 틀린 칸의 빨간 테두리 — 빈 칸이면 그 칸 · 서버가 거부하면 어느 쪽이 틀렸는지 드러내지 않게 두 칸 모두 (server). 다시 적기 시작하면 걷는다.
+  // 틀린 칸의 빨간 테두리 — 빈 칸이면 그 칸 · 서버가 401 로 거부하면 어느 쪽이 틀렸는지 드러내지 않게 두 칸 모두 (server · 연결 실패 · 429 · 서버 오류는 안내 문구와 흔들림만). 다시 적기 시작하면 걷는다.
   const [bad, setBad] = useState({ id: false, pw: false, server: false });
   const mounted = useRef(true);
   useEffect(() => {
@@ -52,7 +52,7 @@ export default function LoginPage() {
     } catch (err) {
       if (!mounted.current) return;
       // 틀린 비밀번호(401) · 시도 횟수 초과(429)는 서버 문구를 그대로 보인다
-      fail(err instanceof ApiError || err instanceof Error ? err.message : '로그인하지 못했습니다', { id: true, pw: true, server: true });
+      fail(err instanceof ApiError || err instanceof Error ? err.message : '로그인하지 못했습니다', err instanceof ApiError && err.status === 401 ? { id: true, pw: true, server: true } : { id: false, pw: false, server: false });
       setBusy(false);
     }
   };
