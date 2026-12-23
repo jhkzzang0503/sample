@@ -124,8 +124,11 @@ public class PostController {
         if (!p.writtenBy(me.id())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, NOT_MINE);
         }
-        p.edit(writableBoard(req.boardId(), auth), req.title().strip(), req.content());
-        return response(posts.save(p), me);
+        // 읽은 뒤 다른 탭에서 지웠으면 새로 만들지 않고 404 (save 는 지워진 글을 되살릴 수 있다)
+        if (posts.edit(id, writableBoard(req.boardId(), auth), req.title().strip(), req.content()) == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "글이 없습니다");
+        }
+        return response(visiblePost(id), me);
     }
 
     @DeleteMapping("/{id}")

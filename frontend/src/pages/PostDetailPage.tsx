@@ -187,14 +187,15 @@ export default function PostDetailPage() {
           </article>
         </main>
 
-        <aside className="sticky top-20 hidden flex-[1_1_280px] max-w-[320px] flex-col gap-4 fold:flex">
-          <section className={`${glass} flex flex-col items-center gap-2 p-[22px] text-center !rounded-3xl`}>
+        <aside className="sticky top-20 hidden flex-[1_1_280px] flex-row flex-wrap gap-4 fold:flex min-[1160px]:max-w-[320px] min-[1160px]:flex-col min-[1160px]:flex-nowrap">
+          {/* 아래로 내려온 폭에서는 두 카드가 나란히 폭을 채우고, 옆에 놓이는 폭에서는 위아래로 쌓는다 */}
+          <section className={`${glass} flex flex-[1_1_240px] flex-col items-center gap-2 p-[22px] text-center !rounded-3xl min-[1160px]:flex-none`}>
             <Avatar name={post.author} className="size-16 text-2xl font-black shadow-[0_0_0_4px_#fff,0_0_0_6px_#e5e8ef]" />
             <b className="break-words text-[17px]">{post.author}</b>
             {post.authorPostCount !== undefined && <span className="text-[13px] text-ink-mute">글 {post.authorPostCount.toLocaleString('ko-KR')}</span>}
           </section>
           {related.length > 0 && (
-            <section className={`${glass} p-5 !rounded-3xl`}>
+            <section className={`${glass} flex-[1_1_240px] p-5 !rounded-3xl min-[1160px]:flex-none`}>
               <h2 className="mb-2 text-base font-black">이런 글은 어때요</h2>
               <ul>
                 {related.map((p) => (

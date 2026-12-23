@@ -552,4 +552,49 @@ class PostControllerTest {
         }
         assertThat(posts.findById(p.getId()).orElseThrow().getViewCount()).isEqualTo(40);
     }
+
+    @Test
+    void 기록이_없는_세션의_첫_요청들이_겹쳐도_한_번만_센다() throws Exception {
+        // 세션마다 16개 요청이 동시에 처음 들어온다 — 기록 칸을 읽고 만드는 사이에 끼어들면 둘 이상이 센다
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(16);
+        try {
+            for (int round = 0; round < 200; round++) {
+                MockHttpSession s = new MockHttpSession();
+                var gate = new java.util.concurrent.CyclicBarrier(16);
+                var tasks = new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+                for (int i = 0; i < 16; i++) {
+                    tasks.add(pool.submit(() -> {
+                        gate.await();
+                        return ViewDedupe.shouldCount(s, 7L, 1_000L);
+                    }));
+                }
+                int counted = 0;
+                for (var f : tasks) {
+                    if (f.get()) {
+                        counted++;
+                    }
+                }
+                assertThat(counted).as("라운드 " + round).isEqualTo(1);
+            }
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    @Test
+    void 고치는_사이_지워진_글은_되살아나지_않고_404() throws Exception {
+        Post p = 내_글("글");
+        Post 읽어_둔 = posts.findById(p.getId()).orElseThrow();
+        posts.deleteById(p.getId()); // 다른 탭에서 지웠다
+        Board 자유판 = boards.findById(자유).orElseThrow();
+        assertThat(posts.edit(읽어_둔.getId(), 자유판, "제목", "내용")).isZero();
+        assertThat(posts.count()).isZero();
+        mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(자유, "제목", "내용")))
+                .andExpect(status().isNotFound());
+        assertThat(posts.count()).isZero();
+        // 같은 일을 save 로 하면 새 번호로 되살아난다 — edit 를 쓰는 까닭
+        posts.save(읽어_둔);
+        assertThat(posts.count()).isEqualTo(1);
+        assertThat(posts.findAll().get(0).getId()).isNotEqualTo(p.getId());
+    }
 }

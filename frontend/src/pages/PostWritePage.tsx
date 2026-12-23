@@ -19,8 +19,33 @@ type Done = { kind: 'posted' | 'edited'; postId: number; boardName: string } | {
 const box = 'rounded-2xl border-[1.5px] bg-white transition-colors';
 const lineOf = (bad: boolean) => (bad ? 'border-[#f04452]' : 'border-ink/12 focus-within:border-accent');
 
-/** 글쓰기 · 글 고치기 (주소가 /posts/:id/edit 이면 고치기) — 확정 시안의 글쓰기 (#1115). */
+/**
+ * 글쓰기 · 글 고치기 (주소가 /posts/:id/edit 이면 고치기) — 확정 시안의 글쓰기 (#1115).
+ * 두 주소가 같은 화면 틀을 쓰므로 주소(새 글 · 어느 글)가 바뀌면 칸을 새로 만든다 — 앞 화면의 글 · 완료 화면 · 늦게 온 응답이 남지 않게.
+ * 완료 화면에서 메뉴 「글쓰기」를 다시 누르면 새 글 칸으로 돌아간다(쓰던 중에 다시 누르면 쓰던 글을 그대로 둔다).
+ */
 export default function PostWritePage() {
+  const { id } = useParams();
+  const { key } = useLocation();
+  const [gen, setGen] = useState(0);
+  const finished = useRef(false);
+  const mountedOnce = useRef(false);
+  useEffect(() => {
+    if (!mountedOnce.current) {
+      mountedOnce.current = true;
+      return;
+    }
+    if (finished.current) {
+      finished.current = false;
+      setGen((g) => g + 1);
+    }
+  }, [key]);
+  return <WriteForm key={`${id ?? 'new'}-${gen}`} onFinished={(v) => {
+      finished.current = v;
+    }} />;
+}
+
+function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) {
   const location = useLocation();
   const { id } = useParams();
   const [params] = useSearchParams();
@@ -32,7 +57,8 @@ export default function PostWritePage() {
   const detailState = from ? { from } : undefined;
 
   // 세션이 끝나 401 이 났던 새 글이 있으면(같은 회원일 때만) 되살린다 — 메모리에만 있는 것
-  const [restored] = useState(() => (!editing && member ? peekDraft(member.loginId) : null));
+  // 고치던 글이면 같은 글일 때만 — 새 글 · 다른 글의 것은 되살리지 않는다
+  const [restored] = useState(() => (member ? peekDraft(member.loginId, editing ? (editId ?? -1) : null) : null));
   const [form, setForm] = useState({ title: restored?.title ?? '', content: restored?.content ?? '' });
   // 고른 게시판 — 되살린 글의 것 > 주소(?board=) > 처음 쓸 수 있는 게시판. null 이면 아직 정하지 않음
   const [picked, setPicked] = useState<number | null>(restored?.boardId ?? parseCount(params.get('board')));
@@ -48,8 +74,11 @@ export default function PostWritePage() {
   const mounted = useRef(true);
   const inflight = useRef(false); // 등록 · 저장 · 지우기를 연달아 눌러도 한 번만 보낸다
   // 게시판 불러오기가 401 로 끝났을 때 그 순간의 쓰던 글을 맡기려고 최신 값을 들고 있는다
-  const latest = useRef({ form, picked });
-  latest.current = { form, picked };
+  const latest = useRef({ form, picked, loadedOk: false });
+  latest.current = { form, picked, loadedOk: loaded.kind === 'ok' };
+  useEffect(() => {
+    onFinished(done !== null);
+  }, [done, onFinished]);
   useEffect(() => {
     clearDraft(); // 한 번 되살렸으면 더는 들고 있지 않는다
     mounted.current = true;
@@ -71,8 +100,11 @@ export default function PostWritePage() {
       .then((post) => {
         if (!alive) return;
         if (!post.mine) return setLoaded({ kind: 'forbidden' });
-        setForm({ title: post.title, content: post.content });
-        setPicked(post.boardId);
+        // 세션이 끝나 맡겨 둔 고치던 내용이 있으면 그것을 그대로 둔다
+        if (!restored) {
+          setForm({ title: post.title, content: post.content });
+          setPicked(post.boardId);
+        }
         setLoaded({ kind: 'ok', post });
       })
       .catch((e: Error) => {
@@ -90,9 +122,11 @@ export default function PostWritePage() {
       .then((r) => alive && setBoards(r))
       .catch((e: Error) => {
         // 세션이 끝났으면 로그인 화면으로 가니 쓰던 글을 맡겨 둔다 — 게시판을 아직 못 골랐어도(boardId 없음) 되살아난다
-        const { form: f, picked: p } = latest.current;
-        // 아무것도 안 썼으면 맡기지 않는다 — 안 그러면 「쓰던 글을 되살렸습니다」가 빈 글로 나온다
-        if (!editing && e instanceof ApiError && e.status === 401 && member && (f.title.trim() !== '' || f.content.trim() !== '')) saveDraft({ loginId: member.loginId, boardId: p, ...f });
+        const { form: f, picked: p, loadedOk } = latest.current;
+        // 아무것도 안 썼으면 맡기지 않는다 — 안 그러면 「쓰던 글을 되살렸습니다」가 빈 글로 나온다. 고치던 글은 글을 불러온 뒤의 것만.
+        if (e instanceof ApiError && e.status === 401 && member && (!editing || (loadedOk && editId !== null)) && (f.title.trim() !== '' || f.content.trim() !== '')) {
+          saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f });
+        }
         if (alive) setBoardError(e.message);
       });
     return () => {
@@ -103,8 +137,12 @@ export default function PostWritePage() {
 
   // 쓸 수 있는 게시판 중에서만 고른 것으로 친다 — 그렇지 않으면 첫 번째
   const writable = boards?.filter((b) => b.writable) ?? [];
-  const boardId = writable.find((b) => b.id === picked)?.id ?? writable[0]?.id ?? null;
-  const boardName = boards?.find((b) => b.id === boardId)?.name ?? '';
+  // 고치기는 글이 있는 게시판을 저절로 다른 곳으로 바꾸지 않는다 — 지금 쓸 수 없는 게시판이면 회원이 직접 고를 때까지 비워 둔다
+  const pickedBoard = boards?.find((b) => b.id === picked);
+  const boardId = editing ? (pickedBoard?.writable ? pickedBoard.id : null) : (writable.find((b) => b.id === picked)?.id ?? writable[0]?.id ?? null);
+  const postBoardName = loaded.kind === 'ok' ? loaded.post.boardName : '';
+  const boardName = boards?.find((b) => b.id === boardId)?.name ?? (editing ? postBoardName : '');
+  const mustPick = editing && boards !== null && !boardError && boardId === null;
   const noTitle = form.title.trim() === '';
   const noContent = form.content.trim() === '';
   const titleCount = countChars(form.title);
@@ -127,7 +165,7 @@ export default function PostWritePage() {
       if (mounted.current) setDone({ kind: editing ? 'edited' : 'posted', postId: post.id, boardName: post.boardName });
     } catch (err) {
       // 세션이 끝났으면 로그인 화면으로 가게 되니 쓰던 새 글을 메모리에 맡겨 둔다
-      if (!editing && err instanceof ApiError && err.status === 401 && member) saveDraft({ loginId: member.loginId, boardId, ...form });
+      if (err instanceof ApiError && err.status === 401 && member) saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form });
       if (mounted.current) setError((err as Error).message);
     } finally {
       inflight.current = false;
@@ -189,7 +227,7 @@ export default function PostWritePage() {
           </div>
         ) : (
           <form onSubmit={submit} noValidate className="flex flex-col gap-[22px]">
-            {restored && <p role="status" className="text-sm font-semibold text-amber-800">로그인이 끝나기 전에 쓰던 글을 되살렸습니다</p>}
+            {restored && <p role="status" className="text-sm font-semibold text-amber-800">로그인이 끝나기 전에 {editing ? '고치던' : '쓰던'} 글을 되살렸습니다</p>}
             <h1 className="text-[28px] font-black tracking-[-0.03em]">{editing ? '글 고치기' : '새 글 쓰기'}</h1>
 
             <div className="flex flex-col gap-2">
@@ -233,6 +271,11 @@ export default function PostWritePage() {
                     ),
                   )}
                 </div>
+              )}
+              {mustPick && (
+                <p role="status" className="text-[13px] font-bold text-amber-800">
+                  이 글은 지금 「{postBoardName}」 게시판에 있어요. 지금은 그곳에 쓸 수 없어서, 저장하려면 옮길 게시판을 직접 골라 주세요.
+                </p>
               )}
             </div>
 
@@ -305,7 +348,7 @@ export default function PostWritePage() {
       </section>
 
       {!done && (
-        <aside className="flex flex-[1_1_280px] max-w-none flex-col gap-4 fold:max-w-[330px]">
+        <aside className="flex flex-[1_1_280px] max-w-none flex-col gap-4 min-[1160px]:max-w-[330px]">
           <h2 className="mx-1 mt-1 text-[15px] font-extrabold">목록에서는 이렇게 보여요</h2>
           <div className="glass-card flex flex-col gap-2.5 p-5">
             <div className="flex items-center gap-2 text-[13px]">

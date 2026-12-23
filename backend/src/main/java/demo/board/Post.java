@@ -72,11 +72,4 @@ public class Post {
     Long memberId() {
         return member == null ? null : member.getId();
     }
-
-    /** 고치기 (#1115) — 작성자 · 작성 시각 · 조회 수는 그대로. */
-    void edit(Board board, String title, String content) {
-        this.board = board;
-        this.title = title;
-        this.content = content;
-    }
 }

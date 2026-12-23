@@ -25,6 +25,15 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     @Query("update Post p set p.viewCount = p.viewCount + 1 where p.id = :id")
     int addView(@Param("id") Long id);
 
+    /**
+     * 고치기 (#1115) — 글이 있을 때만 바꾼다. 다른 탭에서 먼저 지웠으면 0 을 돌려주고 아무것도 만들지 않는다
+     * (읽어 둔 글을 save 하면 지워진 글이 새 번호로 되살아날 수 있다). 작성자 · 작성 시각 · 조회 수는 건드리지 않는다.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true)
+    @Query("update Post p set p.board = :board, p.title = :title, p.content = :content where p.id = :id")
+    int edit(@Param("id") Long id, @Param("board") Board board, @Param("title") String title, @Param("content") String content);
+
     /** 한 회원이 쓴 글 수 (#1115 · 글 상세의 작성자 카드). 숨긴 게시판의 글은 세지 않는다. */
     long countByMember_IdAndBoardHiddenFalse(Long memberId);
 }

@@ -16,19 +16,24 @@ final class ViewDedupe {
     static final long WINDOW_MILLIS = 30L * 60 * 1000;
     static final int MAX = 200;
 
+    /** 세션에 기록 칸을 처음 만드는 순간만 지키는 잠금 — 첫 요청들이 겹쳐도 칸이 하나만 만들어지게 한다. */
+    private static final Object CREATE_LOCK = new Object();
+
     private ViewDedupe() {
     }
 
     /** 이 세션이 이 글을 지금 세어야 하면 true 로 답하며 열었다고 적는다. */
     @SuppressWarnings("unchecked")
     static boolean shouldCount(HttpSession session, Long postId, long nowMillis) {
-        Object o = session.getAttribute(ATTR);
         Map<Long, Long> seen;
-        if (o instanceof Map<?, ?> m) {
-            seen = (Map<Long, Long>) m;
-        } else {
-            seen = new LinkedHashMap<>();
-            session.setAttribute(ATTR, seen);
+        synchronized (CREATE_LOCK) { // 읽고 만드는 사이에 다른 요청이 끼어들면 두 번 세게 된다
+            Object o = session.getAttribute(ATTR);
+            if (o instanceof Map<?, ?> m) {
+                seen = (Map<Long, Long>) m;
+            } else {
+                seen = new LinkedHashMap<>();
+                session.setAttribute(ATTR, seen);
+            }
         }
         synchronized (seen) {
             for (Iterator<Long> it = seen.values().iterator(); it.hasNext(); ) {
