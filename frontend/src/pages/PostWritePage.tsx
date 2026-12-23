@@ -1,32 +1,52 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Lock } from 'lucide-react';
-import { ApiError, Board, createPost, listBoards } from '@/api';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Check, Lock } from 'lucide-react';
+import { ApiError, Board, Post, createPost, deletePost, getPost, listBoards, updatePost } from '@/api';
 import { clearDraft, peekDraft, saveDraft } from '@/lib/draft';
 import { parseCount } from '@/lib/author';
+import { boardDot, boardTone } from '@/lib/board';
 import { useAuth } from '@/lib/auth';
-import { TITLE_MAX, contentLeft, countChars, cutChars, cutContent } from '@/lib/text';
+import { CONTENT_MAX, TITLE_MAX, clip, contentLeft, countChars, cutChars, cutContent } from '@/lib/text';
 import { cn } from '@/lib/utils';
+import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { Input, Textarea } from '@/components/ui/input';
-import { PageTitle } from '@/components/PageTitle';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { Notice } from '@/components/Notice';
 
-const Counter = ({ left }: { left: number }) => <span className="self-end text-xs text-ink-mute">{left}자 남음</span>;
+type Loaded = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing' } | { kind: 'forbidden' } | { kind: 'error'; message: string };
+type Done = { kind: 'posted' | 'edited'; postId: number; boardName: string } | { kind: 'gone' };
 
+const box = 'rounded-2xl border-[1.5px] bg-white transition-colors';
+const lineOf = (bad: boolean) => (bad ? 'border-[#f04452]' : 'border-ink/12 focus-within:border-accent');
+
+/** 글쓰기 · 글 고치기 (주소가 /posts/:id/edit 이면 고치기) — 확정 시안의 글쓰기 (#1115). */
 export default function PostWritePage() {
-  const navigate = useNavigate();
+  const location = useLocation();
+  const { id } = useParams();
   const [params] = useSearchParams();
   const { member } = useAuth();
-  // 세션이 끝나 401 이 났던 글이 있으면(같은 회원일 때만) 되살린다 — 메모리에만 있는 것
-  const [restored] = useState(() => (member ? peekDraft(member.loginId) : null));
+  const editing = id !== undefined;
+  const editId = editing ? parseCount(id) : null;
+  // 목록에서 열었던 글이면 보던 쪽 · 고친 뒤에도 그 상태를 이어 준다
+  const from = (location.state as { from?: string } | null)?.from;
+  const detailState = from ? { from } : undefined;
+
+  // 세션이 끝나 401 이 났던 새 글이 있으면(같은 회원일 때만) 되살린다 — 메모리에만 있는 것
+  const [restored] = useState(() => (!editing && member ? peekDraft(member.loginId) : null));
   const [form, setForm] = useState({ title: restored?.title ?? '', content: restored?.content ?? '' });
   // 고른 게시판 — 되살린 글의 것 > 주소(?board=) > 처음 쓸 수 있는 게시판. null 이면 아직 정하지 않음
   const [picked, setPicked] = useState<number | null>(restored?.boardId ?? parseCount(params.get('board')));
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [boardError, setBoardError] = useState('');
   const [tick, setTick] = useState(0);
+  const [loaded, setLoaded] = useState<Loaded>(editing ? { kind: 'loading' } : { kind: 'missing' });
+  const [tried, setTried] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [done, setDone] = useState<Done | null>(null);
   const mounted = useRef(true);
+  const inflight = useRef(false); // 등록 · 저장 · 지우기를 연달아 눌러도 한 번만 보낸다
   // 게시판 불러오기가 401 로 끝났을 때 그 순간의 쓰던 글을 맡기려고 최신 값을 들고 있는다
   const latest = useRef({ form, picked });
   latest.current = { form, picked };
@@ -37,6 +57,32 @@ export default function PostWritePage() {
       mounted.current = false;
     };
   }, []);
+
+  // 고치기 — 고칠 글을 불러온다(조회 수는 올리지 않는다). 본인 글이 아니면 폼을 열지 않는다.
+  useEffect(() => {
+    if (!editing) return;
+    let alive = true;
+    setLoaded({ kind: 'loading' });
+    if (editId === null || editId <= 0) {
+      setLoaded({ kind: 'missing' });
+      return;
+    }
+    getPost(editId, false)
+      .then((post) => {
+        if (!alive) return;
+        if (!post.mine) return setLoaded({ kind: 'forbidden' });
+        setForm({ title: post.title, content: post.content });
+        setPicked(post.boardId);
+        setLoaded({ kind: 'ok', post });
+      })
+      .catch((e: Error) => {
+        if (alive) setLoaded(e instanceof ApiError && e.status === 404 ? { kind: 'missing' } : { kind: 'error', message: e.message });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [editing, editId]);
+
   useEffect(() => {
     let alive = true;
     setBoardError('');
@@ -46,7 +92,7 @@ export default function PostWritePage() {
         // 세션이 끝났으면 로그인 화면으로 가니 쓰던 글을 맡겨 둔다 — 게시판을 아직 못 골랐어도(boardId 없음) 되살아난다
         const { form: f, picked: p } = latest.current;
         // 아무것도 안 썼으면 맡기지 않는다 — 안 그러면 「쓰던 글을 되살렸습니다」가 빈 글로 나온다
-        if (e instanceof ApiError && e.status === 401 && member && (f.title.trim() !== '' || f.content.trim() !== '')) saveDraft({ loginId: member.loginId, boardId: p, ...f });
+        if (!editing && e instanceof ApiError && e.status === 401 && member && (f.title.trim() !== '' || f.content.trim() !== '')) saveDraft({ loginId: member.loginId, boardId: p, ...f });
         if (alive) setBoardError(e.message);
       });
     return () => {
@@ -54,98 +100,244 @@ export default function PostWritePage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick]);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
 
   // 쓸 수 있는 게시판 중에서만 고른 것으로 친다 — 그렇지 않으면 첫 번째
   const writable = boards?.filter((b) => b.writable) ?? [];
   const boardId = writable.find((b) => b.id === picked)?.id ?? writable[0]?.id ?? null;
+  const boardName = boards?.find((b) => b.id === boardId)?.name ?? '';
+  const noTitle = form.title.trim() === '';
+  const noContent = form.content.trim() === '';
+  const titleCount = countChars(form.title);
+  const contentCount = CONTENT_MAX - contentLeft(form.content);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (boardId === null) return;
+    if (inflight.current || boardId === null) return;
+    if (noTitle || noContent) {
+      setTried(true);
+      return;
+    }
+    inflight.current = true;
     setError('');
     setBusy(true);
     try {
-      const post = await createPost({ ...form, boardId });
+      const post = editing && editId !== null ? await updatePost(editId, { ...form, boardId }) : await createPost({ ...form, boardId });
       clearDraft();
       // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
-      if (mounted.current) navigate(`/posts/${post.id}`);
+      if (mounted.current) setDone({ kind: editing ? 'edited' : 'posted', postId: post.id, boardName: post.boardName });
     } catch (err) {
-      // 세션이 끝났으면 로그인 화면으로 가게 되니 쓰던 글을 메모리에 맡겨 둔다
-      if (err instanceof ApiError && err.status === 401 && member) saveDraft({ loginId: member.loginId, boardId, ...form });
-      if (mounted.current) {
-        setError((err as Error).message);
-        setBusy(false);
-      }
+      // 세션이 끝났으면 로그인 화면으로 가게 되니 쓰던 새 글을 메모리에 맡겨 둔다
+      if (!editing && err instanceof ApiError && err.status === 401 && member) saveDraft({ loginId: member.loginId, boardId, ...form });
+      if (mounted.current) setError((err as Error).message);
+    } finally {
+      inflight.current = false;
+      if (mounted.current) setBusy(false);
     }
   };
 
+  const remove = async () => {
+    if (inflight.current || editId === null) return;
+    inflight.current = true;
+    setError('');
+    setBusy(true);
+    try {
+      await deletePost(editId);
+      if (mounted.current) {
+        setAsking(false);
+        setDone({ kind: 'gone' });
+      }
+    } catch (err) {
+      if (mounted.current) {
+        setAsking(false);
+        setError((err as Error).message);
+      }
+    } finally {
+      inflight.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  };
+
+  if (editing && loaded.kind === 'loading') return <p className="py-10 text-center text-ink-mute">불러오는 중…</p>;
+  if (editing && loaded.kind === 'missing') return <Notice title="글이 없습니다" detail="지워졌거나 주소가 잘못되었습니다." />;
+  if (editing && loaded.kind === 'forbidden') return <Notice title="고칠 수 없는 글입니다" detail="본인이 쓴 글만 고칠 수 있습니다." />;
+  if (editing && loaded.kind === 'error') return <Notice title="글을 불러오지 못했습니다" detail={loaded.message} />;
+
+  const cardCls = 'glass-card flex-[999_1_560px] min-w-0 p-5 xs:p-9';
+  const backTo = editing && editId !== null ? `/posts/${editId}` : boardId !== null ? `/?board=${boardId}` : '/';
+
   return (
-    <>
-      <PageTitle title="글쓰기" sub={member ? `${member.nickname} 님의 이름으로 올라갑니다` : undefined} />
-      {restored && <p role="status" className="mb-3 text-sm font-semibold text-amber-800">로그인이 끝나기 전에 쓰던 글을 되살렸습니다</p>}
-      <Card className="max-w-[760px] p-5 xs:p-7">
-        <form onSubmit={submit} className="grid gap-4">
-          <div className="flex flex-col gap-2">
-            <span className="text-sm font-bold" id="board-label">어디에 쓸까요?</span>
-            {boardError ? (
-              <div className="flex flex-wrap items-center gap-3 text-danger">
-                <span className="min-w-0 break-words">{boardError}</span>
-                <Button type="button" variant="outline" size="sm" onClick={() => setTick((t) => t + 1)}>
-                  다시 시도
-                </Button>
+    <div className="flex flex-wrap items-start gap-6">
+      <section className={cn(cardCls, 'flex flex-col gap-[22px]')}>
+        {done ? (
+          <div className="pop flex flex-col items-center gap-3.5 py-16 text-center">
+            <span className="inline-flex size-[84px] items-center justify-center rounded-full bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)]">
+              <Check size={42} strokeWidth={3} className="text-white" aria-hidden="true" />
+            </span>
+            <h1 className="text-[26px] font-black tracking-[-0.03em]">
+              {done.kind === 'gone' ? '글을 지웠어요' : done.kind === 'edited' ? '고친 내용을 저장했어요' : '글을 올렸어요'}
+            </h1>
+            <p className="text-ink-sub">
+              {done.kind === 'gone' ? '지운 글은 목록에서 사라졌어요.' : `${done.boardName} 게시판에서 동료들이 볼 수 있어요.`}
+            </p>
+            <Link
+              to={done.kind === 'gone' ? '/' : `/posts/${done.postId}`}
+              state={done.kind === 'gone' ? undefined : detailState}
+              className="mt-2 inline-flex h-[50px] items-center rounded-2xl bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-6 font-extrabold text-white shadow-[0_10px_24px_#5b5bf755]"
+            >
+              {done.kind === 'gone' ? '목록으로' : '내 글 보기'}
+            </Link>
+          </div>
+        ) : (
+          <form onSubmit={submit} noValidate className="flex flex-col gap-[22px]">
+            {restored && <p role="status" className="text-sm font-semibold text-amber-800">로그인이 끝나기 전에 쓰던 글을 되살렸습니다</p>}
+            <h1 className="text-[28px] font-black tracking-[-0.03em]">{editing ? '글 고치기' : '새 글 쓰기'}</h1>
+
+            <div className="flex flex-col gap-2">
+              <span className="text-sm font-bold" id="board-label">어디에 쓸까요?</span>
+              {boardError ? (
+                <div className="flex flex-wrap items-center gap-3 text-danger">
+                  <span className="min-w-0 break-words">{boardError}</span>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setTick((t) => t + 1)}>
+                    다시 시도
+                  </Button>
+                </div>
+              ) : (
+                <div role="group" aria-labelledby="board-label" className="flex flex-wrap gap-2">
+                  {boards === null && <span className="text-sm text-ink-mute">게시판을 불러오는 중…</span>}
+                  {boards?.map((b) =>
+                    b.writable ? (
+                      <button
+                        key={b.id}
+                        type="button"
+                        aria-pressed={b.id === boardId}
+                        onClick={() => setPicked(b.id)}
+                        className={cn(
+                          'inline-flex h-11 items-center gap-2 rounded-full border-[1.5px] px-[18px] text-[15px] font-bold',
+                          b.id === boardId ? 'border-accent bg-accent/[0.08]' : 'border-ink/12 bg-white hover:bg-white/70',
+                        )}
+                      >
+                        <span aria-hidden="true" className="size-2 rounded-full" style={{ background: boardDot(b.name) }} />
+                        {b.name}
+                      </button>
+                    ) : (
+                      <button
+                        key={b.id}
+                        type="button"
+                        disabled
+                        title="관리자만 쓸 수 있습니다"
+                        className="inline-flex h-11 cursor-not-allowed items-center gap-2 rounded-full border-[1.5px] border-ink/10 bg-ink/[0.03] px-[18px] text-[15px] font-bold opacity-50"
+                      >
+                        <Lock size={15} aria-hidden="true" />
+                        {b.name} · 관리자만
+                      </button>
+                    ),
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex justify-between text-sm">
+                <label htmlFor="w-title" className="font-bold">제목</label>
+                <span className={titleCount >= TITLE_MAX ? 'text-[#b4232f]' : 'text-[#5a6472]'}>{titleCount} / {TITLE_MAX}</span>
               </div>
-            ) : (
-              <div role="group" aria-labelledby="board-label" className="flex flex-wrap gap-2">
-                {boards === null && <span className="text-sm text-ink-mute">게시판을 불러오는 중…</span>}
-                {boards?.map((b) =>
-                  b.writable ? (
-                    <button
-                      key={b.id}
-                      type="button"
-                      aria-pressed={b.id === boardId}
-                      onClick={() => setPicked(b.id)}
-                      className={cn(
-                        'inline-flex h-11 items-center rounded-full border-[1.5px] px-[18px] text-[15px] font-bold',
-                        b.id === boardId ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-white text-ink hover:bg-white/70',
-                      )}
-                    >
-                      {b.name}
-                    </button>
-                  ) : (
-                    <button
-                      key={b.id}
-                      type="button"
-                      disabled
-                      title="관리자만 쓸 수 있습니다"
-                      className="inline-flex h-11 cursor-not-allowed items-center gap-2 rounded-full border-[1.5px] border-line bg-ink/5 px-[18px] text-[15px] font-bold text-ink-mute"
-                    >
-                      <Lock size={15} aria-hidden="true" />
-                      {b.name} · 관리자만
-                    </button>
-                  ),
-                )}
+              <div className={cn(box, 'flex h-[54px] items-center px-4', lineOf(tried && noTitle))}>
+                <input
+                  id="w-title"
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: cutChars(e.target.value, TITLE_MAX) })}
+                  placeholder="한눈에 알 수 있게 적어 주세요"
+                  aria-invalid={tried && noTitle}
+                  className="w-full bg-transparent text-lg font-bold outline-none placeholder:font-medium placeholder:text-ink-mute"
+                />
               </div>
-            )}
+              {tried && noTitle && <span role="alert" className="text-[13px] font-bold text-[#b4232f]">제목을 적어 주세요</span>}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex justify-between text-sm">
+                <label htmlFor="w-text" className="font-bold">내용</label>
+                <span className="text-[#5a6472]">{contentCount.toLocaleString('ko-KR')} / {CONTENT_MAX.toLocaleString('ko-KR')}</span>
+              </div>
+              <div className={cn(box, 'p-4', lineOf(tried && noContent))}>
+                <textarea
+                  id="w-text"
+                  rows={11}
+                  value={form.content}
+                  onChange={(e) => setForm({ ...form, content: cutContent(e.target.value) })}
+                  placeholder="동료에게 말하듯 편하게 적어 주세요"
+                  aria-invalid={tried && noContent}
+                  className="block w-full resize-y bg-transparent text-base leading-[1.75] outline-none placeholder:text-ink-mute"
+                />
+              </div>
+              {tried && noContent && <span role="alert" className="text-[13px] font-bold text-[#b4232f]">내용을 적어 주세요</span>}
+            </div>
+
+            {error && <p role="alert" className="break-words text-danger">{error}</p>}
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              {editing && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setAsking(true)}
+                  className="h-[52px] rounded-2xl bg-[#ffeef0] px-5 font-extrabold text-[#b4232f] disabled:opacity-50"
+                >
+                  글 삭제
+                </button>
+              )}
+              <Link
+                to={backTo}
+                state={detailState}
+                className="ml-auto inline-flex h-[52px] items-center rounded-2xl border-[1.5px] border-ink/12 bg-white px-[22px] font-bold"
+              >
+                취소
+              </Link>
+              <button
+                type="submit"
+                disabled={busy || boardId === null}
+                className="h-[52px] rounded-2xl bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-7 font-extrabold text-white shadow-[0_10px_24px_#5b5bf755] disabled:opacity-50"
+              >
+                {editing ? '고친 내용 저장' : '올리기'}
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+
+      {!done && (
+        <aside className="flex flex-[1_1_280px] max-w-none flex-col gap-4 fold:max-w-[330px]">
+          <h2 className="mx-1 mt-1 text-[15px] font-extrabold">목록에서는 이렇게 보여요</h2>
+          <div className="glass-card flex flex-col gap-2.5 p-5">
+            <div className="flex items-center gap-2 text-[13px]">
+              <Avatar name={member?.nickname ?? '?'} className="size-8 text-sm" />
+              <b className="min-w-0 truncate">{member?.nickname}</b>
+              <span className="shrink-0 text-[#5a6472]">· 방금</span>
+              {boardName && (
+                <span className="ml-auto shrink-0 rounded-[9px] px-[9px] py-1 text-xs font-extrabold" style={boardTone(boardName)}>
+                  {boardName}
+                </span>
+              )}
+            </div>
+            <b className="break-words text-[17px] leading-snug [overflow-wrap:anywhere]">{clip(form.title.trim() || '제목이 여기에 보여요', 60)}</b>
+            <span className="text-sm leading-relaxed text-ink-sub [overflow-wrap:anywhere]">
+              {clip(form.content.trim() || '내용 앞부분이 여기에 보여요', 90)}
+            </span>
           </div>
-          <div className="flex flex-col gap-1">
-            <Input aria-label="제목" placeholder="제목" value={form.title} onChange={(e) => setForm({ ...form, title: cutChars(e.target.value, TITLE_MAX) })} />
-            <Counter left={TITLE_MAX - countChars(form.title)} />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Textarea aria-label="내용" placeholder="내용" rows={8} value={form.content} onChange={(e) => setForm({ ...form, content: cutContent(e.target.value) })} />
-            <Counter left={contentLeft(form.content)} />
-          </div>
-          {error && <p className="text-danger">{error}</p>}
-          <div className="flex justify-end gap-2">
-            <Button asChild variant="outline">
-              <Link to="/">취소</Link>
-            </Button>
-            <Button type="submit" disabled={busy || boardId === null}>등록</Button>
-          </div>
-        </form>
-      </Card>
-    </>
+          <p className="mx-1 text-[13px] leading-relaxed text-ink-sub">이름은 닉네임으로 저절로 들어가요. 올린 글은 나만 고치거나 지울 수 있어요.</p>
+        </aside>
+      )}
+
+      {asking && (
+        <ConfirmDialog
+          title="이 글을 지울까요?"
+          text="지우면 되돌릴 수 없어요."
+          cancelLabel="그대로 두기"
+          okLabel="지우기"
+          busy={busy}
+          onCancel={() => setAsking(false)}
+          onOk={remove}
+        />
+      )}
+    </div>
   );
 }

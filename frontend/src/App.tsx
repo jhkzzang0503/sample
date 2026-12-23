@@ -9,7 +9,7 @@ import SignupPage from '@/pages/SignupPage';
 import ProfilePage from '@/pages/ProfilePage';
 import { RequireAuth } from '@/components/RequireAuth';
 
-/** 화면마다 주소를 갖는다 — 목록 `/` · 글 `/posts/:id` · 쓰기 `/write` (#1070) · 내 정보 `/profile` (#1112) · 로그인 `/login` · 가입 `/signup` (#1071). 앞의 넷은 로그인해야 열린다. */
+/** 화면마다 주소를 갖는다 — 목록 `/` · 글 `/posts/:id` · 쓰기 `/write` (#1070) · 고치기 `/posts/:id/edit` (#1115) · 내 정보 `/profile` (#1112) · 로그인 `/login` · 가입 `/signup` (#1071). 앞의 넷은 로그인해야 열린다. */
 export default function App() {
   return (
     <Routes>
@@ -20,6 +20,7 @@ export default function App() {
           <Route index element={<PostListPage />} />
           <Route path="posts/:id" element={<PostDetailPage />} />
           <Route path="write" element={<PostWritePage />} />
+          <Route path="posts/:id/edit" element={<PostWritePage />} />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>

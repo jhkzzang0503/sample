@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
-import { ApiError, deletePost, getPost, Post } from '@/api';
-import { formatDate } from '@/formatDate';
+import { ChevronLeft, Link2 } from 'lucide-react';
+import { ApiError, deletePost, getPost, listPosts, Post } from '@/api';
+import { formatLong } from '@/formatDate';
 import { parseCount } from '@/lib/author';
+import { boardTone } from '@/lib/board';
+import { readMinutes } from '@/lib/text';
 import { Avatar } from '@/components/Avatar';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Notice } from '@/components/Notice';
 
 type State = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing' } | { kind: 'error'; message: string };
 
+/** 글 상세 — 확정 시안의 글 상세 (#1115). 댓글 · 반응 · 저장 · 신고 등은 뒤 이슈. */
 export default function PostDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -18,28 +20,45 @@ export default function PostDetailPage() {
   // 목록에서 열었으면 보던 쪽으로 · 주소로 바로 열었으면 1쪽
   const back = (location.state as { from?: string } | null)?.from ?? '/';
   const [state, setState] = useState<State>({ kind: 'loading' });
+  const [related, setRelated] = useState<Post[]>([]);
   const [error, setError] = useState('');
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [toast, setToast] = useState('');
   const mounted = useRef(true);
   const currentId = useRef(id);
+  const inflight = useRef(false);
+  const toastTimer = useRef<number | undefined>(undefined);
   currentId.current = id;
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      window.clearTimeout(toastTimer.current);
     };
   }, []);
 
   useEffect(() => {
     let alive = true;
     setState({ kind: 'loading' });
+    setRelated([]);
     setError('');
+    setAsking(false);
     const n = parseCount(id);
     if (n === null || n <= 0) {
       setState({ kind: 'missing' });
       return;
     }
     getPost(n)
-      .then((post) => alive && setState({ kind: 'ok', post }))
+      .then((post) => {
+        if (!alive) return;
+        setState({ kind: 'ok', post });
+        // 같은 게시판의 다른 글 — 못 불러오면 칸을 감춘다
+        listPosts(0, 4, post.boardId)
+          .then((r) => alive && setRelated(r.content.filter((p) => p.id !== post.id).slice(0, 3)))
+          .catch(() => undefined);
+      })
       .catch((e: Error) => {
         if (!alive) return;
         setState(e instanceof ApiError && e.status === 404 ? { kind: 'missing' } : { kind: 'error', message: e.message });
@@ -49,48 +68,167 @@ export default function PostDetailPage() {
     };
   }, [id]);
 
+  // 읽은 정도 — 맨 위 가는 줄
+  useEffect(() => {
+    const onScroll = () => {
+      const el = document.documentElement;
+      const max = el.scrollHeight - window.innerHeight;
+      setProgress(max > 0 ? Math.min(100, Math.round((window.scrollY / max) * 100)) : 0);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, [state.kind, id]);
+
   if (state.kind === 'loading') return <p className="py-10 text-center text-ink-mute">불러오는 중…</p>;
   if (state.kind === 'missing') return <Notice title="글이 없습니다" detail="지워졌거나 주소가 잘못되었습니다." />;
   if (state.kind === 'error') return <Notice title="글을 불러오지 못했습니다" detail={state.message} />;
 
   const { post } = state;
+  const say = (text: string) => {
+    window.clearTimeout(toastTimer.current);
+    setToast(text);
+    toastTimer.current = window.setTimeout(() => setToast(''), 2200);
+  };
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      say('링크를 복사했어요');
+    } catch {
+      say('링크를 복사하지 못했어요');
+    }
+  };
   const remove = async () => {
+    if (inflight.current) return;
+    inflight.current = true;
     setError('');
+    setBusy(true);
     try {
       await deletePost(post.id);
       // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
       if (mounted.current && currentId.current === id) navigate(back);
     } catch (e) {
-      if (mounted.current && currentId.current === id) setError((e as Error).message);
+      if (mounted.current && currentId.current === id) {
+        setAsking(false);
+        setError((e as Error).message);
+      }
+    } finally {
+      inflight.current = false;
+      if (mounted.current) setBusy(false);
     }
   };
 
+  const glass = 'glass-card rounded-[28px]';
+  const iconBtn = 'inline-flex size-11 items-center justify-center rounded-[14px] bg-ink/5 hover:bg-ink/10';
   return (
     <>
-      <Button asChild variant="ghost" size="sm" className="mb-3 -ml-2">
-        <Link to={back}>
-          <ArrowLeft size={16} />
-          목록
+      <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-20 h-[3px]">
+        <div className="h-[3px] bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] transition-[width] duration-100 ease-linear" style={{ width: `${progress}%` }} />
+      </div>
+
+      <div className="mb-4 flex items-center gap-3">
+        <Link to={back} aria-label="목록" className={iconBtn}>
+          <ChevronLeft size={20} strokeWidth={2.4} aria-hidden="true" />
         </Link>
-      </Button>
-      <Card className="p-5 xs:p-7">
-        <p className="mb-2 text-[13px] font-extrabold text-accent">{post.boardName}</p>
-        <h1 className="break-words text-2xl font-black tracking-tight">{post.title}</h1>
-        <p className="mt-3 flex min-w-0 items-center gap-2 text-sm text-ink-mute" title={formatDate(post.createdAt).full}>
-          <Avatar name={post.author} className="size-7" />
-          <span className="min-w-0 break-words">
-            {post.author} · {formatDate(post.createdAt).short}
-          </span>
-        </p>
-        <hr className="my-5 border-line" />
-        <p className="whitespace-pre-wrap break-words leading-7">{post.content}</p>
-        <div className="mt-6 flex items-center justify-between gap-3">
-          <span className="min-w-0 break-words text-danger">{error}</span>
-          <Button variant="danger" size="sm" onClick={remove}>
-            삭제
-          </Button>
+        <span className="hidden text-sm text-ink-mute xs:inline">
+          ›{' '}
+          <Link to={`/?board=${post.boardId}`} className="hover:underline">
+            {post.boardName} 게시판
+          </Link>
+        </span>
+        <button type="button" onClick={copyLink} aria-label="링크 복사" className={`${iconBtn} ml-auto`}>
+          <Link2 size={20} strokeWidth={2.2} aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-start gap-6">
+        <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">
+          <article className={`${glass} flex flex-col gap-[18px] p-5 xs:px-9 xs:py-8`}>
+            <div className="flex flex-wrap gap-2">
+              <span className="rounded-[10px] px-2.5 py-[5px] text-xs font-extrabold" style={boardTone(post.boardName)}>
+                {post.boardName}
+              </span>
+            </div>
+            <h1 className="break-words text-[23px] font-black leading-[1.3] tracking-[-0.035em] xs:text-[32px]">{post.title}</h1>
+            <div className="flex flex-wrap items-center gap-3">
+              <Avatar name={post.author} className="size-[46px] text-[17px]" />
+              <span className="flex min-w-0 flex-col">
+                <span className="break-words font-extrabold">{post.author}</span>
+                <span className="text-[13px] text-ink-mute">
+                  {formatLong(post.createdAt)} · 조회 {post.viewCount.toLocaleString('ko-KR')} · 읽는 데 {readMinutes(post.content)}분
+                </span>
+              </span>
+              {post.mine && (
+                <span className="ml-auto flex gap-2">
+                  <Link
+                    to={`/posts/${post.id}/edit`}
+                    state={{ from: back }}
+                    className="inline-flex h-10 items-center rounded-xl border-[1.5px] border-ink/12 bg-white px-4 text-sm font-extrabold hover:bg-accent-soft"
+                  >
+                    수정
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setAsking(true)}
+                    className="h-10 rounded-xl bg-[#ffeef0] px-4 text-sm font-extrabold text-[#b4232f] disabled:opacity-50"
+                  >
+                    삭제
+                  </button>
+                </span>
+              )}
+            </div>
+            {error && <p role="alert" className="break-words text-danger">{error}</p>}
+            <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-[#333d4b]">{post.content}</p>
+          </article>
+        </main>
+
+        <aside className="sticky top-20 hidden flex-[1_1_280px] max-w-[320px] flex-col gap-4 fold:flex">
+          <section className={`${glass} flex flex-col items-center gap-2 p-[22px] text-center !rounded-3xl`}>
+            <Avatar name={post.author} className="size-16 text-2xl font-black shadow-[0_0_0_4px_#fff,0_0_0_6px_#e5e8ef]" />
+            <b className="break-words text-[17px]">{post.author}</b>
+            {post.authorPostCount !== undefined && <span className="text-[13px] text-ink-mute">글 {post.authorPostCount.toLocaleString('ko-KR')}</span>}
+          </section>
+          {related.length > 0 && (
+            <section className={`${glass} p-5 !rounded-3xl`}>
+              <h2 className="mb-2 text-base font-black">이런 글은 어때요</h2>
+              <ul>
+                {related.map((p) => (
+                  <li key={p.id} className="border-b border-ink/[0.06] last:border-b-0">
+                    <Link to={`/posts/${p.id}`} state={{ from: back }} className="flex flex-col gap-0.5 py-2.5">
+                      <span className="break-words text-[15px] font-bold">{p.title}</span>
+                      <span className="text-xs text-ink-mute">
+                        조회 {p.viewCount.toLocaleString('ko-KR')} · {p.author}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </aside>
+      </div>
+
+      {asking && (
+        <ConfirmDialog
+          title="이 글을 지울까요?"
+          text="지우면 되돌릴 수 없어요."
+          cancelLabel="그대로 두기"
+          okLabel="지우기"
+          busy={busy}
+          onCancel={() => setAsking(false)}
+          onOk={remove}
+        />
+      )}
+      {toast && (
+        <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-9 z-20 flex justify-center">
+          <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
         </div>
-      </Card>
+      )}
     </>
   );
 }

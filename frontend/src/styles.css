@@ -33,6 +33,10 @@
 .pop { animation: pop 0.35s cubic-bezier(0.2, 1.2, 0.4, 1); }
 @keyframes pop { from { transform: translateY(10px); opacity: 0.2; } }
 
+/* 안내가 아래에서 떠오른다 (글 상세 시안 · #1115) */
+.toast { animation: toast 0.4s cubic-bezier(0.2, 1.2, 0.4, 1); }
+@keyframes toast { from { transform: translateY(16px); opacity: 0; } }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }

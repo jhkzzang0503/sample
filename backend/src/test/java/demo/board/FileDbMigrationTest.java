@@ -156,4 +156,22 @@ class FileDbMigrationTest {
         assertThatThrownBy(() -> 띄우기(파일_DB_주소(), "--spring.flyway.locations=classpath:db/none"))
                 .hasStackTraceContaining("db/none");
     }
+
+    @Test
+    void 글이_있는_V4_DB_에_V5_를_적용하면_글은_그대로_조회_수는_0() {
+        // V4 까지 적용해 회원 · 글을 넣고, 이어서 V5 까지 올린다 (#1115)
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=4",
+                "--spring.jpa.hibernate.ddl-auto=none")) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            jdbc.update("INSERT INTO member (login_id, nickname, password_hash, created_at, bio) VALUES ('v4user', '브이넷', '해시', CURRENT_TIMESTAMP, '')");
+            jdbc.update("INSERT INTO post (title, content, member_id, board_id, created_at) "
+                    + "SELECT 'V4 글', '내용', m.id, b.id, CURRENT_TIMESTAMP FROM member m, board b WHERE b.name = '질문'");
+        }
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            Post p = ctx.getBean(PostRepository.class).findAll().stream()
+                    .filter(x -> x.getTitle().equals("V4 글")).findFirst().orElseThrow();
+            assertThat(p.getViewCount()).isZero();
+            assertThat(p.getBoardName()).isEqualTo("질문");
+        }
+    }
 }

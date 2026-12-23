@@ -6,6 +6,12 @@ export type Post = {
   createdAt: string;
   boardId: number;
   boardName: string;
+  /** 조회 수 (#1115) */
+  viewCount: number;
+  /** 글 한 건을 받았을 때만 — 지금 회원이 쓴 글인가(수정 · 삭제 단추를 보일지 · 막는 것은 서버). 목록에는 없다. */
+  mine?: boolean;
+  /** 글 한 건을 받았을 때만 — 글쓴이가 쓴 글 수 */
+  authorPostCount?: number;
 };
 
 /** 게시판 (#1113). writable — 지금 회원이 글을 쓸 수 있는지(막는 것은 서버). 숨긴 게시판은 오지 않는다. */
@@ -85,8 +91,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 export const listBoards = () => call<Board[]>('/api/boards');
 export const listPosts = (page = 0, size = PAGE_SIZE, board?: number) =>
   call<PostPage>(`/api/posts?page=${page}&size=${size}${board === undefined ? '' : `&board=${board}`}`);
-export const getPost = (id: number) => call<Post>(`/api/posts/${id}`);
+/** count=false 면 조회 수를 더하지 않는다 — 글 고치기 화면이 글을 불러올 때 (#1115). */
+export const getPost = (id: number, count = true) => call<Post>(`/api/posts/${id}${count ? '' : '?count=false'}`);
 export const createPost = (p: NewPost) => call<Post>('/api/posts', { method: 'POST', body: JSON.stringify(p) });
+export const updatePost = (id: number, p: NewPost) => call<Post>(`/api/posts/${id}`, { method: 'PUT', body: JSON.stringify(p) });
 export const deletePost = (id: number) => call<void>(`/api/posts/${id}`, { method: 'DELETE' });
 
 export type SignupForm = { loginId: string; nickname: string; password: string };

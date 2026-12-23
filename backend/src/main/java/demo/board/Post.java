@@ -38,6 +38,10 @@ public class Post {
     @Column(nullable = false)
     private LocalDateTime createdAt;
 
+    /** 조회 수 (#1115). 늘리는 것은 DB 에서 한 번에 더한다(PostRepository.addView) — 이 칸을 직접 바꾸지 않는다. */
+    @Column(nullable = false, insertable = false, updatable = false)
+    private long viewCount;
+
     protected Post() {
     }
 
@@ -58,4 +62,21 @@ public class Post {
     boolean inHiddenBoard() { return board.isHidden(); }
     public String getAuthor() { return member.getNickname(); }
     public LocalDateTime getCreatedAt() { return createdAt; }
+    public long getViewCount() { return viewCount; }
+
+    /** 글쓴이인가 — getter 이름이 아니라서 JSON 이 되지 않는다. */
+    boolean writtenBy(Long memberId) {
+        return member != null && memberId != null && memberId.equals(member.getId());
+    }
+
+    Long memberId() {
+        return member == null ? null : member.getId();
+    }
+
+    /** 고치기 (#1115) — 작성자 · 작성 시각 · 조회 수는 그대로. */
+    void edit(Board board, String title, String content) {
+        this.board = board;
+        this.title = title;
+        this.content = content;
+    }
 }

@@ -17,3 +17,12 @@ export function formatDate(iso: string | null | undefined, now: Date = new Date(
   if (day.slice(0, 4) === String(now.getFullYear())) return { short: day.slice(5), full };
   return { short: day, full };
 }
+
+/** 글 상세의 날짜 — 「12월 22일 11:40」 · 올해가 아니면 연도를 붙인다 (#1115). */
+export function formatLong(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return '';
+  const [day, time = ''] = iso.split('T');
+  const [y, m, d] = day.split('-').map(Number);
+  const md = `${m}월 ${d}일`;
+  return `${y === now.getFullYear() ? '' : `${y}년 `}${md}${time ? ` ${time.slice(0, 5)}` : ''}`;
+}
