@@ -44,14 +44,6 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     @EntityGraph(attributePaths = {"member", "board"})
     Page<Post> findByBoard_IdAndSolvedOrderByIdDesc(Long boardId, boolean solved, Pageable pageable);
 
-    /**
-     * 글을 쓰기 잠금으로 읽는다 (#1117) — 댓글을 달 때 쓴다. 같은 순간 글을 지우는 요청은 이것이 끝나기를 기다리므로,
-     * 지워진 글에 댓글 행이 남는 일이 없다(글이 이미 없으면 비어 돌아온다). 반드시 트랜잭션 안에서 부른다.
-     */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select p from Post p where p.id = :id")
-    Optional<Post> lockById(@Param("id") Long id);
-
     long countByBoard_Id(Long boardId);
 
     long countByBoard_IdAndSolvedTrue(Long boardId);
@@ -61,4 +53,9 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     @Modifying(clearAutomatically = true)
     @Query("update Post p set p.solved = :solved where p.id = :id")
     int markSolved(@Param("id") Long id, @Param("solved") boolean solved);
+
+    /** 글 행을 쓰기 잠금으로 읽는다 (#1116) — 공감 넣기와 글 삭제가 같은 행을 잠가 차례로 하게 한다. 트랜잭션 안에서만 쓴다. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Post p where p.id = :id")
+    Optional<Post> findForUpdate(@Param("id") Long id);
 }

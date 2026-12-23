@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -30,11 +31,17 @@ public class PostController {
     private final MemberRepository members;
     private final BoardRepository boards;
     private final CommentRepository comments;
+    private final PostLikeRepository likes;
+    private final PostLikeService likeService;
 
-    public PostController(PostRepository posts, MemberRepository members, BoardRepository boards, CommentRepository comments) {
+    public PostController(PostRepository posts, MemberRepository members, BoardRepository boards, PostLikeRepository likes,
+                          PostLikeService likeService,
+                          CommentRepository comments) {
         this.posts = posts;
         this.members = members;
         this.boards = boards;
+        this.likes = likes;
+        this.likeService = likeService;
         this.comments = comments;
     }
 
@@ -144,7 +151,9 @@ public class PostController {
     }
 
     private PostResponse response(Post p, MemberPrincipal me) {
-        return PostResponse.of(p, me.id(), posts.countByMember_IdAndBoardHiddenFalse(p.memberId()));
+        return PostResponse.of(p, me.id(), posts.countByMember_IdAndBoardHiddenFalse(p.memberId()),
+                likes.countById_PostId(p.getId()), likes.existsById(new PostLike.Key(p.getId(), me.id())),
+                likes.countReceivedBy(p.memberId()));
     }
 
     /**
@@ -207,5 +216,33 @@ public class PostController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, NOT_MINE);
         }
         posts.delete(p);
+    }
+
+    /**
+     * 공감 켜기 (#1116) — 이미 공감했으면 그대로 두고 같은 응답을 준다(여러 번 보내도 결과가 같다).
+     * 동시에 두 요청이 들어와 기본 키가 겹치면 「이미 공감함」으로 답하고, 그 사이 글이 지워졌으면 404.
+     * 조회 수는 오르지 않는다. 자기 글 공감은 막지 않는다.
+     */
+    @PutMapping("/{id}/like")
+    public LikeResponse like(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        visiblePost(id);
+        try {
+            likeService.add(id, me.id()); // 글 행을 잠그고 넣는다 — 글이 없으면 404
+        } catch (DataIntegrityViolationException e) {
+            // 그래도 기본 키가 겹쳤다면 이미 공감한 것 — 트랜잭션 밖에서 다시 확인한다. 공감이 없으면 예상 밖이라 그대로 던진다
+            if (!likes.existsById(new PostLike.Key(id, me.id()))) {
+                visiblePost(id);
+                throw e;
+            }
+        }
+        return new LikeResponse(true, likes.countById_PostId(id));
+    }
+
+    /** 공감 취소 (#1116) — 공감하지 않은 글이어도 같은 응답이다. */
+    @DeleteMapping("/{id}/like")
+    public LikeResponse unlike(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        visiblePost(id);
+        likes.remove(id, me.id());
+        return new LikeResponse(false, likes.countById_PostId(id));
     }
 }

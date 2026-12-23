@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { LikeButton } from '@/components/LikeButton';
 
 const grad = 'bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)]';
 const len = (s: string) => Array.from(s).length;
@@ -71,8 +72,9 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       // 보낸 글과 지금 칸의 글이 같을 때만 비운다 — 기다리는 사이 새로 쓴 글을 지우지 않는다. 답글 칸도 보낸 그 칸일 때만 닫는다.
       if (parentId === undefined) {
         if (latest.current.draft === content) setDraft('');
-      } else if (latest.current.replyTo === parentId) {
-        if (latest.current.replyDraft === content) setReplyDraft('');
+      } else if (latest.current.replyTo === parentId && latest.current.replyDraft === content) {
+        // 그 칸이 아직 열려 있고 보낸 글 그대로일 때만 비우고 닫는다 — 보내는 사이 같은 칸에 이어 쓴 글은 남긴다
+        setReplyDraft('');
         setReplyTo(null);
       }
       setFresh(c.id);
@@ -234,7 +236,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                 )}
                 {replyTo === c.id && !c.deleted && (
                   <>
-                    <div className="pop mt-1 flex scroll-mb-28 gap-2">
+                    <div className="pop mt-1 flex gap-2">
                       <label className="flex h-11 flex-1 items-center rounded-xl border-[1.5px] border-accent bg-white px-3">
                         <input
                           autoFocus
@@ -243,7 +245,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                           value={replyDraft}
                           onChange={(e) => setReplyDraft(clamp(e.target.value))}
                           onKeyDown={enter(() => send(replyDraft, c.id))}
-                          className="w-full min-w-0 border-0 bg-transparent text-sm outline-none"
+                          className="w-full min-w-0 scroll-mb-28 border-0 bg-transparent text-sm outline-none"
                         />
                       </label>
                       <button
@@ -264,8 +266,9 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         })}
       </section>
 
-      {/* 좁은 화면 아래에 붙는 입력줄 — 시안의 모바일 바. 공감 단추 자리는 #1116 이 떼어 둔 것을 쓴다 */}
+      {/* 좁은 화면 아래에 붙는 입력줄 — 시안의 모바일 바(공감 · 입력 · 보내기). 공감 단추는 #1116 의 것이라 본문 단추와 같은 상태를 나눈다 */}
       <div className="glass-card fixed inset-x-0 bottom-0 z-[5] flex items-center gap-2 !rounded-none border-0 border-t border-ink/10 bg-white/90 px-3.5 pb-[18px] pt-2.5 fold:hidden">
+        <LikeButton size="md" />
         <label className="flex h-12 min-w-0 flex-1 items-center rounded-[14px] bg-ink/5 px-3.5">
           <input
             aria-label="댓글 쓰기 (아래 입력줄)"

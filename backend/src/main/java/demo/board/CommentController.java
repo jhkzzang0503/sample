@@ -77,7 +77,7 @@ public class CommentController {
     public CommentView create(@PathVariable Long postId, @Valid @RequestBody CommentRequest req,
                               @AuthenticationPrincipal MemberPrincipal me) {
         // 글을 쓰기 잠금으로 읽는다 — 같은 순간 글을 지우는 요청과 겹쳐도 지워진 글에 댓글 행이 남지 않는다(글이 없으면 404)
-        Post post = posts.lockById(postId).filter(p -> !p.inHiddenBoard())
+        Post post = posts.findForUpdate(postId).filter(p -> !p.inHiddenBoard())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, NO_POST));
         Member member = members.findById(me.id())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다"));
