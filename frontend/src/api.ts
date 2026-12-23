@@ -45,8 +45,8 @@ export const PAGE_SIZE = 10;
 /** 글쓰기 요청 — 작성자는 서버가 로그인한 회원의 닉네임으로 채운다 (#1071). */
 export type NewPost = Pick<Post, 'title' | 'content' | 'boardId'>;
 
-/** 로그인한 회원 (#1071). */
-export type Member = { loginId: string; nickname: string; bio: string };
+/** 로그인한 회원 (#1071). admin — 관리자 화면 · 메뉴를 보일지(읽기용 · 막는 것은 서버 · #1114). */
+export type Member = { loginId: string; nickname: string; bio: string; admin?: boolean };
 
 const OFFLINE = '서버에 연결할 수 없습니다';
 
@@ -148,3 +148,12 @@ export const me = () => call<Member>('/api/auth/me');
 /** 내 정보 고치기 (#1112) — 고칠 대상은 로그인한 본인이라 아이디 · 번호는 보내지 않는다. */
 export type ProfileForm = { nickname: string; bio: string };
 export const updateProfile = (f: ProfileForm) => call<Member>('/api/auth/me', { method: 'PUT', body: JSON.stringify(f) });
+
+/** 관리자 게시판 관리 (#1114) — 숨긴 게시판도 오고, postCount 는 숨긴 것도 센다. */
+export type AdminBoard = { id: number; name: string; postCount: number; hidden: boolean; adminOnly: boolean };
+export const adminBoards = () => call<AdminBoard[]>('/api/admin/boards');
+export const addAdminBoard = (name: string) =>
+  call<AdminBoard>('/api/admin/boards', { method: 'POST', body: JSON.stringify({ name }) });
+/** 숨김 여부를 정해서 보낸다(켜고 끄기가 아님) — 빠르게 두 번 눌러도 같은 결과. */
+export const setBoardHidden = (id: number, hidden: boolean) =>
+  call<AdminBoard>(`/api/admin/boards/${id}/hidden`, { method: 'PUT', body: JSON.stringify({ hidden }) });
