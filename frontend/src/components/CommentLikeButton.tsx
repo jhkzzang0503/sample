@@ -8,6 +8,8 @@ type Props = {
   /** 목록이 알려 준 상태 — 다시 받은 목록의 값은 보낼 것이 없을 때만 따라간다 */
   liked: boolean;
   count: number;
+  /** 이 값을 받은 목록(새 목록이 올 때마다 달라진다) — 값이 전과 같아도 새 목록이 오면 서버 값을 다시 따라간다 */
+  source: unknown;
   /** 안내 한 줄 (실패했을 때) */
   onNotice?: (text: string) => void;
   /** 누르거나 서버 응답이 올 때 부른다 — 응답이면 서버가 알려 준 상태. 늦게 온 목록이 이 값을 덮지 않게 부르는 쪽이 기억한다. */
@@ -19,7 +21,7 @@ type Props = {
  * 누르면 바로 바뀌어 보이고, 요청은 한 번에 하나만 보낸다 — 요청 중에 또 누르면 마지막에 원하는 상태만 기억했다가 끝난 뒤 맞춘다.
  * 화면을 떠나도 그 마지막 요청은 끝까지 보낸다(떠난 뒤에는 화면 갱신 · 안내만 막는다). 실패하면 서버가 마지막으로 알려 준 상태로 되돌린다.
  */
-export function CommentLikeButton({ commentId, liked, count, onNotice, onTouch }: Props) {
+export function CommentLikeButton({ commentId, liked, count, source, onNotice, onTouch }: Props) {
   const [view, setView] = useState({ liked, count });
   const [burst, setBurst] = useState(false);
   const server = useRef({ liked, likeCount: count }); // 서버가 마지막으로 알려 준 상태
@@ -44,8 +46,9 @@ export function CommentLikeButton({ commentId, liked, count, onNotice, onTouch }
   useEffect(() => {
     if (sending.current || want.current !== server.current.liked) return;
     server.current = { liked, likeCount: count };
+    want.current = liked; // 바라는 상태도 서버 값에 맞춘다 — 안 그러면 다음 누름이 서버 값과 같은 쪽으로 계산돼 요청이 나가지 않는다
     setView({ liked, count });
-  }, [liked, count]);
+  }, [liked, count, source]);
 
   const flush = async () => {
     if (sending.current) return;

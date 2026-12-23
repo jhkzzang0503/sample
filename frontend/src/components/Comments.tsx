@@ -81,6 +81,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const loadSeq = useRef(0);
   const listRef = useRef<Comment[] | null>(null);
   const reorder = useRef<Sort | null>(null); // 다음에 적용되는 목록으로 차례를 새로 정해야 하면 그때의 정렬
+  const reorderByButton = useRef(false); // 그 표시가 정렬 단추에서 온 것인가(실패하면 되돌린다) — 댓글을 새로 쓴 것이면 실패해도 남겨 「다시 시도」가 이어받는다
   const clock = useRef(0); // 공감을 누르거나 응답이 온 때 · 목록 요청을 보낸 때를 같은 눈금으로 센다
   const touched = useRef(new Map<number, number>()); // 댓글 → 마지막으로 공감을 건드린 눈금
   const confirmed = useRef(new Map<number, CommentLikeState>()); // 댓글 → 서버가 마지막으로 알려 준 공감 상태
@@ -99,10 +100,13 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     };
   }, []);
 
-  const load = (nextSort?: Sort) => {
+  const load = (nextSort?: Sort, byButton = false) => {
     const seq = ++loadSeq.current;
     const sentAt = ++clock.current;
-    if (nextSort) reorder.current = nextSort;
+    if (nextSort) {
+      reorder.current = nextSort;
+      reorderByButton.current = byButton;
+    }
     setLoadError('');
     listComments(postId)
       .then((r) => {
@@ -110,7 +114,10 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         // 목록을 요청한 뒤에 누른 공감(또는 그 뒤 끝난 응답)은 이 목록의 값으로 덮지 않는다 — 서버가 마지막으로 알려 준 값(없으면 지금 보이는 값)을 둔다
         const prev = new Map((listRef.current ?? []).map((c) => [c.id, c]));
         const merged = r.map((c) => {
-          if ((touched.current.get(c.id) ?? 0) <= sentAt) return c;
+          if ((touched.current.get(c.id) ?? 0) <= sentAt) {
+            confirmed.current.delete(c.id); // 마지막 누름보다 나중에 요청한 목록이다 — 옛 확인 값은 더 쓰지 않는다
+            return c;
+          }
           const conf = confirmed.current.get(c.id);
           const old = prev.get(c.id);
           return conf ? { ...c, liked: conf.liked, likeCount: conf.likeCount } : old ? { ...c, liked: old.liked, likeCount: old.likeCount } : c;
@@ -125,9 +132,9 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       .catch((e: Error) => {
         if (!alive.current || seq !== loadSeq.current) return;
         setLoadError(e.message);
-        if (reorder.current !== null) {
+        if (reorder.current !== null && reorderByButton.current) {
           reorder.current = null;
-          if (layoutRef.current) setSort(layoutRef.current.sort); // 정렬 단추는 보이는 차례를 따른다
+          if (layoutRef.current) setSort(layoutRef.current.sort); // 정렬 단추는 보이는 차례를 따른다 — 「다시 시도」도 그 정렬로
         }
       });
   };
@@ -237,7 +244,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                 onClick={() => {
                   if (sort === label) return;
                   setSort(label);
-                  load(label); // 새 목록이 오면 한 번만 다시 줄을 세운다 — 그 전에는 지금 차례 그대로
+                  load(label, true); // 새 목록이 오면 한 번만 다시 줄을 세운다 — 그 전에는 지금 차례 그대로
                 }}
                 className={cn('h-[34px] rounded-[9px] px-3.5 text-sm', sort === label ? 'bg-white font-extrabold shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'font-medium text-ink')}
               >
@@ -317,7 +324,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                     </div>
                     <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.65] text-[#333d4b]">{c.content}</p>
                     <div className="-ml-2.5 flex gap-0.5">
-                      <CommentLikeButton commentId={c.id} liked={c.liked} count={c.likeCount} onNotice={say} onTouch={onLikeTouch} />
+                      <CommentLikeButton commentId={c.id} liked={c.liked} count={c.likeCount} source={list} onNotice={say} onTouch={onLikeTouch} />
                       {!reply && (
                         <button
                           type="button"
