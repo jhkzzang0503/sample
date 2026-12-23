@@ -99,7 +99,7 @@ t_stack() {
   body 303 "선행: #300"
   git checkout -q -b issue/303-d origin/prod && git merge -q --no-ff origin/dev -m "dev 머지" && git merge -q --no-ff origin/issue/300-a -m "#303 선행 #300 받음" \
     && echo "// 303" >> docs/d303.md && git add -A && git commit -q -m "#303 d" && git push -q origin issue/303-d 2>/dev/null
-  check "dev(다른 이슈가 머지된 것)에서 시작한 뒤 선행을 받음 → 실패(dev 머지 · dev 커밋을 ①②가 막음)" 1 "② 기준이 아닌 머지" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/303-d 303
+  check "dev 를 받은 뒤 선행을 받음 → 실패(dev 머지 · dev 커밋을 ①②가 막음)" 1 "② 기준이 아닌 머지" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/303-d 303
   body 304 "선행: #300"
   git checkout -q -b issue/304-e origin/prod && git merge -q --no-ff origin/issue/300-a -m "#304 선행 #300 받음" && git merge -q --no-ff origin/dev -m "dev 머지" \
     && echo "// 304" >> docs/e304.md && git add -A && git commit -q -m "#304 e" && git push -q origin issue/304-e 2>/dev/null
