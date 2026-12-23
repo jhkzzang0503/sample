@@ -76,11 +76,11 @@ mixeval() {
   done < <(git log --merges --format='%H %P' "origin/$B" "^$BASE" "${EX[@]}")
   O2="${O2%$'\n'}"
   C2=0; [ -z "$O2" ] || C2="$(printf '%s\n' "$O2" | wc -l | tr -d ' ')"
-  # ③ 시작점 — 첫 커밋의 부모가 기준(또는 허용한 선행 끝) 안
+  # ③ 시작점 — 첫 커밋의 부모가 기준(또는 허용한 선행 끝) 안 · 선행을 받은 머지는 첫째 부모로 건너 본다(#1160 · gh-lib.sh stack_start_ok)
   # 목록을 다 받은 뒤 첫 줄 — 「| head -1」 은 git 이 SIGPIPE(141)로 멈춤 (#469). 「-n 1」 은 --reverse 보다 먼저 적용돼 쓰지 않음
   F="$(git rev-list --reverse --no-merges "origin/$B" "^$BASE" "${EX[@]}")"; F="${F%%$'\n'*}"
   if [ -z "$F" ]; then R3="커밋 없음"
-  elif git merge-base --is-ancestor "$F^" "$BASE" || stack_in "$F^" "${TIPS[@]}"; then R3="OK"
+  elif stack_start_ok "$F^" "$BASE" "${TIPS[@]}"; then R3="OK"
   else R3="기준 밖"; fi
 }
 mixeval

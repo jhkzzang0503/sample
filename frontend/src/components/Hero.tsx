@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 
-/** 목록 위 인사 카드 — 시안의 모양(제목 · 한 줄 설명 · 그림. 고른 게시판이면 이름(작은 글)과 한 줄 소개(큰 글)만 — 소개가 비면 그 줄을 감춘다). 숫자 · 통계는 서버에 없어 넣지 않는다. */
-export function Hero({ eyebrow, title, sub, children }: { eyebrow?: string; title?: string; sub?: string; children?: ReactNode }) {
+/** 목록 위 인사 카드 — 시안의 모양(제목 · 한 줄 설명 · 그림. 고른 게시판이면 이름(작은 글)과 한 줄 소개(큰 글)만 — 소개가 비면 그 줄을 감춘다). 숫자 · 통계는 aside 로 받은 것만 보인다(질문 게시판의 해결률 · 첫 답까지 — #1117). */
+export function Hero({ eyebrow, title, sub, aside, children }: { eyebrow?: string; title?: string; sub?: string; aside?: ReactNode; children?: ReactNode }) {
   return (
     <section className="relative mb-5 flex flex-wrap items-center gap-4 overflow-hidden rounded-[28px] bg-gradient-to-br from-[#fff6d9] to-[#ffe7b0] px-5 py-6 xs:px-8 xs:py-8">
-      <svg aria-hidden="true" viewBox="0 0 190 150" className="absolute -bottom-3 right-4 hidden h-[150px] w-[190px] fold:block">
+      <svg aria-hidden="true" viewBox="0 0 190 150" className={`absolute -bottom-3 ${aside ? 'right-[250px]' : 'right-4'} hidden h-[150px] w-[190px] fold:block`}>
         <defs>
           <linearGradient id="hero-g" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0" stopColor="#ffd45c" />
@@ -25,6 +25,7 @@ export function Hero({ eyebrow, title, sub, children }: { eyebrow?: string; titl
         {sub && <p className="text-sm text-ink-sub xs:text-[15px]">{sub}</p>}
         {children}
       </div>
+      {aside && <div className="relative flex gap-2.5">{aside}</div>}
     </section>
   );
 }

@@ -1,7 +1,16 @@
 // 세션이 끝난 채 「등록」을 눌러 401 이 왔을 때 쓰던 글을 메모리에만 잠깐 둔다 (#1071). 고른 게시판도 함께 담는다 (#1113).
 // 브라우저 저장소에는 쓰지 않는다 — 새로 고치면 사라진다. 같은 회원이 다시 로그인하면 되살리고, 다른 회원이면 버린다.
 // postId — 고치던 글의 번호(새 글이면 null). 같은 회원이 같은 글을 다시 열 때만 되살린다 (#1115).
-type Draft = { loginId: string; postId?: number | null; boardId: number | null; title: string; content: string };
+// photos — 그때 올려 둔 사진(번호째 · #1118). photosLost — 올리는 중이라 담지 못한 사진이 있었다.
+type Draft = {
+  loginId: string;
+  postId?: number | null;
+  boardId: number | null;
+  title: string;
+  content: string;
+  photos?: { id: number; url: string; attached: boolean }[];
+  photosLost?: boolean;
+};
 let draft: Draft | null = null;
 
 export const saveDraft = (d: Draft) => {

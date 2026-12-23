@@ -11,7 +11,14 @@ import jakarta.validation.constraints.Pattern;
  */
 public record ProfileRequest(
         @NotBlank(message = "닉네임을 입력하세요") @Pattern(regexp = ProfileRules.NICKNAME_REGEX, message = ProfileRules.NICKNAME_MESSAGE) String nickname,
-        @NotNull(message = "소개를 보내 주세요(없으면 빈 글)") @Pattern(regexp = ProfileRules.BIO_REGEX, message = ProfileRules.BIO_CHAR_MESSAGE) String bio) {
+        @NotNull(message = "소개를 보내 주세요(없으면 빈 글)") @Pattern(regexp = ProfileRules.BIO_REGEX, message = ProfileRules.BIO_CHAR_MESSAGE) String bio,
+        Long photoId, Boolean removePhoto) {
+
+    /** 프로필 사진 (#1118) — photoId: 먼저 올려 둔 프로필 사진으로 바꿈 · removePhoto: 기본 아이콘으로 되돌림 · 둘 다 없으면 그대로. */
+    @AssertTrue(message = "사진을 바꾸면서 지울 수는 없어요")
+    boolean isPhotoChoiceClear() {
+        return photoId == null || !Boolean.TRUE.equals(removePhoto);
+    }
 
     @AssertTrue(message = ProfileRules.BIO_LENGTH_MESSAGE)
     boolean isBioWithinLength() {

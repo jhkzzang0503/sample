@@ -14,3 +14,12 @@ export const boardTone = (name: string) => {
 };
 /** 고르기 알약 앞의 점 색 */
 export const boardDot = (name: string) => DOT[name] ?? '#5b5bf7';
+
+/** 「답 기다림 · 답변 · 해결」을 쓰는 게시판 이름 (#1117) — 서버도 이 이름으로 알아본다. 다른 게시판으로 옮긴 글에는 보이지 않는다. */
+export const QUESTION_BOARD = '질문';
+/** 질문 글의 상태 — 해결 > 답 기다림(답변 0) > 답변. 시안 질문 게시판의 색. */
+export function questionStatus(p: { solved: boolean; answerCount: number }) {
+  if (p.solved) return { label: '해결', bg: '#e5fbf1', fg: '#0b7a54' };
+  if (p.answerCount === 0) return { label: '답 기다림', bg: 'rgba(240,68,82,0.08)', fg: '#c92a3a' };
+  return { label: '답변', bg: 'rgba(25,31,40,0.05)', fg: '#4e5968' };
+}

@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { CircleAlert, Loader2 } from 'lucide-react';
-import { ApiError, currentAuthGen, updateProfile } from '@/api';
+import { ApiError, currentAuthGen, discardUpload, updateProfile, uploadImage } from '@/api';
 import { useAuth } from '@/lib/auth';
 import { BIO_MAX, countChars } from '@/lib/text';
+import { PHOTO_ACCEPT, checkPhotoFile } from '@/lib/photo';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
 import { Field } from '@/components/Field';
@@ -21,6 +22,9 @@ const CARD =
   'rounded-3xl border-white/95 bg-white/80 p-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-8 xs:py-[30px]';
 const MY_AVATAR = 'bg-[linear-gradient(135deg,#ffd9a0,#ffb4c6)] text-[#7a3d00]';
 
+/** 저장 전에 고른 사진 (#1118) — 「저장」을 눌러야 계정에 반영된다. new: 올려 둔 새 사진(id 는 올리기가 끝나면 생김) · remove: 기본 아이콘으로. */
+type Pending = { kind: 'new'; url: string; id?: number } | { kind: 'remove' } | null;
+
 /** 내 정보 (#1112) — 보기 상태와 고치기 상태. 프로필 사진 전에는 기본 아이콘(닉네임 첫 글자)이 보인다. */
 export default function ProfilePage() {
   const { member, setProfile, logout } = useAuth();
@@ -34,15 +38,95 @@ export default function ProfilePage() {
   const [saved, setSaved] = useState(false);
   const [outBusy, setOutBusy] = useState(false);
   const [outError, setOutError] = useState('');
+  const [pend, setPend] = useState<Pending>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoMsg, setPhotoMsg] = useState('');
   const mounted = useRef(true);
   const timer = useRef<number | undefined>(undefined);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const pendRef = useRef<Pending>(null); // 화면을 떠날 때 최신 값을 보려고
+  const pickSeq = useRef(0); // 고른 차례 — 늦게 끝난 앞 올리기는 버린다
+  const pickCtrl = useRef<AbortController | null>(null);
+  const saving = useRef(false); // 저장 요청이 나가 있다 — 그 사이에는 화면을 떠나도 올려 둔 사진을 버리지 않는다
+  pendRef.current = pend;
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       window.clearTimeout(timer.current);
+      pickCtrl.current?.abort();
+      pickSeq.current++;
+      const p = pendRef.current;
+      // 저장하지 않고 떠났다 — 올려 둔 임시 사진은 버린다. 저장 요청이 나가 있으면 결과를 본 뒤에 정한다(submit)
+      if (p?.kind === 'new') {
+        URL.revokeObjectURL(p.url);
+        if (p.id !== undefined && !saving.current) discardUpload(p.id).catch(() => undefined);
+      }
     };
   }, []);
+
+  /** 저장 전에 고른 사진을 놓는다 — 올려 둔 임시 사진이 있으면 버린다. */
+  const dropPending = (p: Pending) => {
+    if (p?.kind === 'new') {
+      URL.revokeObjectURL(p.url);
+      if (p.id !== undefined) discardUpload(p.id).catch(() => undefined);
+    }
+  };
+
+  const pickPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    const bad = checkPhotoFile(f);
+    setPhotoMsg(bad);
+    if (bad) return;
+    const seq = ++pickSeq.current;
+    pickCtrl.current?.abort();
+    const ctrl = new AbortController();
+    pickCtrl.current = ctrl;
+    const before = pendRef.current;
+    dropPending(before);
+    const local = URL.createObjectURL(f);
+    setPend({ kind: 'new', url: local });
+    setPhotoBusy(true);
+    uploadImage(f, 'profile', ctrl.signal)
+      .then((r) => {
+        if (seq !== pickSeq.current || !mounted.current) {
+          discardUpload(r.id).catch(() => undefined);
+          return;
+        }
+        setPend({ kind: 'new', url: local, id: r.id });
+      })
+      .catch((err: Error) => {
+        if (seq !== pickSeq.current || !mounted.current) return;
+        URL.revokeObjectURL(local);
+        setPend(before?.kind === 'remove' ? before : null); // 앞서 고른 새 사진은 이미 버렸으니 처음 상태로
+        setPhotoMsg(err.message);
+      })
+      .finally(() => {
+        if (seq === pickSeq.current && mounted.current) setPhotoBusy(false);
+      });
+  };
+
+  /** 기본 아이콘으로 되돌린다 — 지금 쓰는 사진이 있으면 저장할 때 지워지고, 없으면 방금 고른 것만 놓는다. */
+  const revertPhoto = () => {
+    setPhotoMsg('');
+    pickSeq.current++;
+    pickCtrl.current?.abort();
+    setPhotoBusy(false);
+    dropPending(pendRef.current);
+    setPend(member?.photo ? { kind: 'remove' } : null);
+  };
+
+  const cancelEdit = () => {
+    pickSeq.current++;
+    pickCtrl.current?.abort();
+    setPhotoBusy(false);
+    dropPending(pendRef.current);
+    setPend(null);
+    setPhotoMsg('');
+    setEditing(false);
+  };
 
   if (!member) return null; // RequireAuth 안이라 오지 않는다
 
@@ -53,6 +137,8 @@ export default function ProfilePage() {
     setNickServer('');
     setGeneral('');
     setSaved(false);
+    setPend(null);
+    setPhotoMsg('');
     setEditing(true);
   };
 
@@ -75,24 +161,35 @@ export default function ProfilePage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || photoBusy) return;
     setTried(true);
     setNickServer('');
     setGeneral('');
     if (checkNick(nick.trim()) || bioMsg) return;
     setBusy(true);
+    saving.current = true;
     const gen = currentAuthGen();
     try {
-      const m = await updateProfile({ nickname: nick.trim(), bio: bio.trim() });
+      const photo =
+        pend?.kind === 'new' && pend.id !== undefined ? { photoId: pend.id } : pend?.kind === 'remove' ? { removePhoto: true } : {};
+      const m = await updateProfile({ nickname: nick.trim(), bio: bio.trim(), ...photo });
+      saving.current = false; // 올려 둔 사진은 이제 내 사진 — 떠나도 버리지 않는다
       setProfile(m, gen);
       if (!mounted.current) return;
+      if (pend?.kind === 'new') URL.revokeObjectURL(pend.url);
+      setPend(null);
       setEditing(false);
       setSaved(true);
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => setSaved(false), 2200);
     } catch (err) {
       // 저장하지 못해도 적던 내용은 그대로 둔다. 세션이 끝난 401 은 api 가 로그인 화면으로 보낸다.
-      if (!mounted.current) return;
+      saving.current = false;
+      // 저장이 실패로 확인됐다 — 이미 화면을 떠났다면 이제 올려 둔 사진을 버린다
+      if (!mounted.current) {
+        dropPending(pend);
+        return;
+      }
       const message = (err as Error).message;
       if (err instanceof ApiError && err.status === 409 && message.includes('닉네임')) setNickServer('이미 쓰고 있는 닉네임이에요'); // 시안 문구
       else if (err instanceof ApiError && message.includes('닉네임')) setNickServer(message);
@@ -114,7 +211,7 @@ export default function ProfilePage() {
       <Card className={CARD}>
         {!editing ? (
           <div className="flex flex-wrap items-center gap-5">
-            <Avatar name={member.nickname} className={cn(MY_AVATAR, 'size-[92px] text-4xl shadow-[0_0_0_4px_#fff,0_0_0_6px_#ffd9c2]')} />
+            <Avatar name={member.nickname} photo={member.photo} className={cn(MY_AVATAR, 'size-[92px] text-4xl shadow-[0_0_0_4px_#fff,0_0_0_6px_#ffd9c2]')} />
             <div className="min-w-0 flex-1 basis-60">
               <h1 className="break-words text-[28px] font-black tracking-tight [overflow-wrap:anywhere]">{member.nickname}</h1>
               <p className={cn('mt-1.5 text-base [overflow-wrap:anywhere]', member.bio ? 'text-ink-sub' : 'text-ink-mute')}>
@@ -145,7 +242,32 @@ export default function ProfilePage() {
         ) : (
           <form onSubmit={submit} noValidate className="flex flex-wrap gap-7">
             <div className="flex flex-col items-center gap-3">
-              <Avatar name={nick.trim() || member.nickname} className={cn(MY_AVATAR, 'size-[104px] text-[40px]')} />
+              <Avatar
+                name={nick.trim() || member.nickname}
+                photo={pend?.kind === 'new' ? pend.url : pend?.kind === 'remove' ? null : member.photo}
+                className={cn(MY_AVATAR, 'size-[104px] text-[40px]', photoBusy && 'opacity-60')}
+              />
+              <input ref={fileInput} type="file" accept={PHOTO_ACCEPT} hidden onChange={pickPhoto} />
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 rounded-xl border-[1.5px] px-3.5 text-sm"
+                disabled={busy}
+                onClick={() => fileInput.current?.click()}
+              >
+                {photoBusy && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
+                {pend?.kind === 'new' || (member.photo && pend?.kind !== 'remove') ? '사진 바꾸기' : '사진 올리기'}
+              </Button>
+              {(pend?.kind === 'new' || (member.photo && pend?.kind !== 'remove')) && (
+                <Button type="button" variant="ghost" className="h-11 rounded-xl px-3.5 text-sm" disabled={busy} onClick={revertPhoto}>
+                  기본으로 되돌리기
+                </Button>
+              )}
+              {photoMsg && (
+                <span role="alert" className="max-w-[160px] text-center text-[13px] font-semibold text-[#b4232f]">
+                  {photoMsg}
+                </span>
+              )}
             </div>
             <div className="flex min-w-0 flex-1 basis-72 flex-col gap-3.5">
               <Field
@@ -192,10 +314,10 @@ export default function ProfilePage() {
                 </div>
               )}
               <div className="flex justify-end gap-2.5">
-                <Button type="button" variant="outline" className="h-12 rounded-[14px] px-5" disabled={busy} onClick={() => setEditing(false)}>
+                <Button type="button" variant="outline" className="h-12 rounded-[14px] px-5" disabled={busy} onClick={cancelEdit}>
                   취소
                 </Button>
-                <Button type="submit" className="h-12 rounded-[14px] px-6 font-extrabold" disabled={busy}>
+                <Button type="submit" className="h-12 rounded-[14px] px-6 font-extrabold" disabled={busy || photoBusy}>
                   {busy && <Loader2 size={18} className="animate-spin" aria-hidden="true" />}
                   저장
                 </Button>

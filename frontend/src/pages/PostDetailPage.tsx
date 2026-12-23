@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, Link2 } from 'lucide-react';
-import { ApiError, deletePost, getPost, listPosts, Post } from '@/api';
+import { ApiError, deletePost, getPost, listPosts, Post, setSolved } from '@/api';
 import { formatLong } from '@/formatDate';
 import { parseCount } from '@/lib/author';
-import { boardTone } from '@/lib/board';
+import { boardTone, QUESTION_BOARD, questionStatus } from '@/lib/board';
 import { readMinutes } from '@/lib/text';
 import { Avatar } from '@/components/Avatar';
+import { Comments } from '@/components/Comments';
+import { LikeButton } from '@/components/LikeButton';
+import { LikeScope } from '@/components/LikeScope';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Notice } from '@/components/Notice';
 
 type State = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing' } | { kind: 'error'; message: string };
 
-/** 글 상세 — 확정 시안의 글 상세 (#1115). 댓글 · 반응 · 저장 · 신고 등은 뒤 이슈. */
+/** 글 상세 — 확정 시안의 글 상세 (#1115) · 댓글 · 질문 글의 해결 표시 (#1117). 반응 · 저장 · 신고 등은 뒤 이슈. */
 export default function PostDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -29,6 +32,9 @@ export default function PostDetailPage() {
   const mounted = useRef(true);
   const currentId = useRef(id);
   const inflight = useRef(false);
+  const solving = useRef(false);
+  const metaSeq = useRef(0); // 글의 댓글 수 · 해결을 받는 요청의 순서 — 옛 요청의 답은 버린다
+  const [solveBusy, setSolveBusy] = useState(false);
   const toastTimer = useRef<number | undefined>(undefined);
   currentId.current = id;
   useEffect(() => {
@@ -94,6 +100,32 @@ export default function PostDetailPage() {
     setToast(text);
     toastTimer.current = window.setTimeout(() => setToast(''), 2200);
   };
+  // 댓글을 쓰거나 지운 뒤 글의 댓글 수 · 답변 수를 새로 받는다 — 조회 수는 올리지 않는다(count=false). 그사이 다른 글로 옮겼으면 쓰지 않는다.
+  const refreshMeta = () => {
+    const seq = ++metaSeq.current;
+    getPost(post.id, false)
+      .then((p) => mounted.current && currentId.current === id && seq === metaSeq.current && setState({ kind: 'ok', post: { ...p, viewCount: post.viewCount } }))
+      .catch(() => undefined);
+  };
+  const toggleSolved = async () => {
+    if (solving.current) return;
+    solving.current = true;
+    setSolveBusy(true);
+    setError('');
+    try {
+      const p = await setSolved(post.id, !post.solved);
+      if (mounted.current && currentId.current === id) {
+        metaSeq.current++; // 해결을 누르기 전에 보낸 새로 받기가 늦게 와도 이 값을 되돌리지 못하게
+        setState({ kind: 'ok', post: p });
+        say(p.solved ? '해결로 표시했어요' : '해결 표시를 풀었어요');
+      }
+    } catch (e) {
+      if (mounted.current && currentId.current === id) setError((e as Error).message);
+    } finally {
+      solving.current = false;
+      if (mounted.current) setSolveBusy(false);
+    }
+  };
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
@@ -122,10 +154,11 @@ export default function PostDetailPage() {
     }
   };
 
+  const status = questionStatus(post);
   const glass = 'glass-card rounded-[28px]';
   const iconBtn = 'inline-flex size-11 items-center justify-center rounded-[14px] bg-ink/5 hover:bg-ink/10';
   return (
-    <>
+    <LikeScope key={post.id} postId={post.id} initial={{ my: post.myReaction ?? null, LIKE: post.likeCount, HELPFUL: post.helpfulCount ?? 0, FUNNY: post.funnyCount ?? 0 }} onNotice={say}>
       <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-20 h-[3px]">
         <div className="h-[3px] bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] transition-[width] duration-100 ease-linear" style={{ width: `${progress}%` }} />
       </div>
@@ -152,10 +185,16 @@ export default function PostDetailPage() {
               <span className="rounded-[10px] px-2.5 py-[5px] text-xs font-extrabold" style={boardTone(post.boardName)}>
                 {post.boardName}
               </span>
+              {post.boardName === QUESTION_BOARD && (
+                <span className="rounded-[10px] px-2.5 py-[5px] text-xs font-extrabold" style={{ backgroundColor: status.bg, color: status.fg }}>
+                  {status.label}
+                  {!post.solved && post.answerCount > 0 && ` ${post.answerCount}`}
+                </span>
+              )}
             </div>
             <h1 className="break-words text-[23px] font-black leading-[1.3] tracking-[-0.035em] xs:text-[32px]">{post.title}</h1>
             <div className="flex flex-wrap items-center gap-3">
-              <Avatar name={post.author} className="size-[46px] text-[17px]" />
+              <Avatar name={post.author} photo={post.authorPhoto} className="size-[46px] text-[17px]" />
               <span className="flex min-w-0 flex-col">
                 <span className="break-words font-extrabold">{post.author}</span>
                 <span className="text-[13px] text-ink-mute">
@@ -163,7 +202,18 @@ export default function PostDetailPage() {
                 </span>
               </span>
               {post.mine && (
-                <span className="ml-auto flex gap-2">
+                <span className="ml-auto flex flex-wrap gap-2">
+                  {post.boardName === QUESTION_BOARD && (
+                    <button
+                      type="button"
+                      disabled={solveBusy}
+                      aria-pressed={post.solved}
+                      onClick={toggleSolved}
+                      className={`h-10 rounded-xl px-4 text-sm font-extrabold disabled:opacity-50 ${post.solved ? 'border-[1.5px] border-ink/12 bg-white' : 'bg-[#e5fbf1] text-[#0b7a54]'}`}
+                    >
+                      {post.solved ? '해결 취소' : '해결'}
+                    </button>
+                  )}
                   <Link
                     to={`/posts/${post.id}/edit`}
                     state={{ from: back }}
@@ -184,15 +234,43 @@ export default function PostDetailPage() {
             </div>
             {error && <p role="alert" className="break-words text-danger">{error}</p>}
             <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-[#333d4b]">{post.content}</p>
+            {post.images && post.images.length > 0 && (
+              // 글에 붙은 사진 (#1118) — 누르면 원본을 새 창에서 연다
+              <div className="flex flex-col gap-3">
+                {post.images.map((im, i) => (
+                  <a key={im.id} href={im.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-[18px] bg-ink/5">
+                    <img
+                      src={im.url}
+                      alt={`${post.title} 사진 ${i + 1}`}
+                      loading="lazy"
+                      className="max-h-[560px] w-full object-contain"
+                    />
+                  </a>
+                ))}
+              </div>
+            )}
+            {/* 반응 줄 — 시안대로 가운데 · 공감 · 도움돼요 · 재밌어요 (#1121) */}
+            <div className="flex flex-wrap justify-center gap-2.5 pt-1.5" role="group" aria-label="반응">
+              <LikeButton kind="LIKE" />
+              <LikeButton kind="HELPFUL" />
+              <LikeButton kind="FUNNY" />
+            </div>
           </article>
+
+          <Comments key={post.id} postId={post.id} say={say} onChanged={refreshMeta} />
         </main>
 
         <aside className="sticky top-20 hidden w-full flex-row flex-wrap gap-4 fold:flex lg:w-auto lg:max-w-[320px] lg:flex-[1_1_280px] lg:flex-col lg:flex-nowrap">
           {/* 아래로 내려온 폭에서는 두 카드가 나란히 폭을 채우고, 옆에 놓이는 폭에서는 위아래로 쌓는다 */}
           <section className={`${glass} flex flex-[1_1_240px] flex-col items-center gap-2 p-[22px] text-center !rounded-3xl lg:flex-none`}>
-            <Avatar name={post.author} className="size-16 text-2xl font-black shadow-[0_0_0_4px_#fff,0_0_0_6px_#e5e8ef]" />
+            <Avatar name={post.author} photo={post.authorPhoto} className="size-16 text-2xl font-black shadow-[0_0_0_4px_#fff,0_0_0_6px_#e5e8ef]" />
             <b className="break-words text-[17px]">{post.author}</b>
-            {post.authorPostCount !== undefined && <span className="text-[13px] text-ink-mute">글 {post.authorPostCount.toLocaleString('ko-KR')}</span>}
+            {post.authorPostCount !== undefined && (
+              <span className="text-[13px] text-ink-mute">
+                글 {post.authorPostCount.toLocaleString('ko-KR')}
+                {post.authorLikeCount !== undefined && ` · 받은 공감 ${post.authorLikeCount.toLocaleString('ko-KR')}`}
+              </span>
+            )}
           </section>
           {related.length > 0 && (
             <section className={`${glass} flex-[1_1_240px] p-5 !rounded-3xl lg:flex-none`}>
@@ -203,7 +281,7 @@ export default function PostDetailPage() {
                     <Link to={`/posts/${p.id}`} state={{ from: back }} className="flex flex-col gap-0.5 py-2.5">
                       <span className="break-words text-[15px] font-bold">{p.title}</span>
                       <span className="text-xs text-ink-mute">
-                        조회 {p.viewCount.toLocaleString('ko-KR')} · {p.author}
+                        공감 {p.likeCount.toLocaleString('ko-KR')} · 댓글 {p.commentCount.toLocaleString('ko-KR')} · {p.author}
                       </span>
                     </Link>
                   </li>
@@ -214,10 +292,12 @@ export default function PostDetailPage() {
         </aside>
       </div>
 
+      {/* 좁은 화면에서는 아래 입력줄에 가리지 않게 */}
+      <div aria-hidden="true" className="h-24 fold:hidden" />
       {asking && (
         <ConfirmDialog
           title="이 글을 지울까요?"
-          text="지우면 되돌릴 수 없어요."
+          text="댓글과 사진도 함께 사라지고 되돌릴 수 없어요."
           cancelLabel="그대로 두기"
           okLabel="지우기"
           busy={busy}
@@ -226,10 +306,10 @@ export default function PostDetailPage() {
         />
       )}
       {toast && (
-        <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-9 z-20 flex justify-center">
+        <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-24 z-20 fold:bottom-9 flex justify-center">
           <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
         </div>
       )}
-    </>
+    </LikeScope>
   );
 }

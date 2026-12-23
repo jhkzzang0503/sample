@@ -18,6 +18,21 @@ export function formatDate(iso: string | null | undefined, now: Date = new Date(
   return { short: day, full };
 }
 
+/**
+ * 댓글 시간 (#1117 · 시안의 「n분 전」) — 방금(1분 안) · n분 전 · n시간 전 · 하루가 넘으면 기존 날짜(formatDate 의 short).
+ * createdAt 은 시간대 없는 서버 시각이라 이 PC 의 시각으로 읽는다. 앞선 시각(시계 차이)은 「방금」.
+ */
+export function formatAgo(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return '';
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return formatDate(iso, now).short;
+  const min = Math.floor((now.getTime() - t) / 60000);
+  if (min < 1) return '방금';
+  if (min < 60) return `${min}분 전`;
+  if (min < 60 * 24) return `${Math.floor(min / 60)}시간 전`;
+  return formatDate(iso, now).short;
+}
+
 /** 글 상세의 날짜 — 「12월 22일 11:40」 · 올해가 아니면 연도를 붙인다 (#1115). */
 export function formatLong(iso: string | null | undefined, now: Date = new Date()): string {
   if (!iso) return '';
