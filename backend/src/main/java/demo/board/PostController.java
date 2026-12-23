@@ -154,8 +154,9 @@ public class PostController {
     }
 
     private PostResponse response(Post p, MemberPrincipal me) {
+        LikeResponse r = reactions(p.getId(), me.id());
         return PostResponse.of(p, me.id(), posts.countByMember_IdAndBoardHiddenFalse(p.memberId()),
-                likes.countById_PostId(p.getId()), likes.existsById(new PostLike.Key(p.getId(), me.id())),
+                r.likeCount(), r.helpfulCount(), r.funnyCount(), r.myReaction(),
                 likes.countReceivedBy(p.memberId()), postImages.of(p.getId()));
     }
 
@@ -230,31 +231,46 @@ public class PostController {
         posts.delete(p);
     }
 
-    /**
-     * 공감 켜기 (#1116) — 이미 공감했으면 그대로 두고 같은 응답을 준다(여러 번 보내도 결과가 같다).
-     * 동시에 두 요청이 들어와 기본 키가 겹치면 「이미 공감함」으로 답하고, 그 사이 글이 지워졌으면 404.
-     * 조회 수는 오르지 않는다. 자기 글 공감은 막지 않는다.
-     */
-    @PutMapping("/{id}/like")
-    public LikeResponse like(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
-        visiblePost(id);
-        try {
-            likeService.add(id, me.id()); // 글 행을 잠그고 넣는다 — 글이 없으면 404
-        } catch (DataIntegrityViolationException e) {
-            // 그래도 기본 키가 겹쳤다면 이미 공감한 것 — 트랜잭션 밖에서 다시 확인한다. 공감이 없으면 예상 밖이라 그대로 던진다
-            if (!likes.existsById(new PostLike.Key(id, me.id()))) {
-                visiblePost(id);
-                throw e;
-            }
+    /** 한 글의 종류별 반응 수와 이 회원의 반응 (#1121). */
+    private LikeResponse reactions(Long postId, Long meId) {
+        long[] n = new long[ReactionKind.values().length];
+        for (Object[] row : likes.countsByKind(postId)) {
+            n[((ReactionKind) row[0]).ordinal()] = (Long) row[1];
         }
-        return new LikeResponse(true, likes.countById_PostId(id));
+        String mine = likes.findById(new PostLike.Key(postId, meId)).map(l -> l.getKind().name()).orElse(null);
+        return new LikeResponse(mine, n[ReactionKind.LIKE.ordinal()], n[ReactionKind.HELPFUL.ordinal()], n[ReactionKind.FUNNY.ordinal()]);
     }
 
-    /** 공감 취소 (#1116) — 공감하지 않은 글이어도 같은 응답이다. */
-    @DeleteMapping("/{id}/like")
-    public LikeResponse unlike(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+    /**
+     * 반응 고르기 (#1116 · #1121) — 공감 · 도움돼요 · 재밌어요 중 하나. 한 사람이 한 글에 하나만 남고,
+     * 다른 것을 고르면 바뀌며 같은 것을 또 보내도 결과가 같다(여러 번 보내도 같음).
+     * 동시에 두 요청이 들어와 기본 키가 겹치면 이미 있는 것으로 보고 다시 고르며, 그 사이 글이 지워졌으면 404.
+     * 조회 수는 오르지 않는다. 자기 글에도 고를 수 있다.
+     */
+    @PutMapping("/{id}/reaction")
+    public LikeResponse react(@PathVariable Long id, @Valid @RequestBody ReactionRequest req,
+                              @AuthenticationPrincipal MemberPrincipal me) {
         visiblePost(id);
-        likeService.remove(id, me.id()); // 글 행 잠금 안에서 공감과 안 읽은 공감 알림을 함께 지운다 (#1120)
-        return new LikeResponse(false, likes.countById_PostId(id));
+        try {
+            likeService.set(id, me.id(), req.kind()); // 글 행을 잠그고 넣거나 바꾼다 — 글이 없으면 404
+        } catch (DataIntegrityViolationException e) {
+            // 기본 키가 겹쳤다면 같은 사람이 동시에 보낸 것 — 트랜잭션 밖에서 다시 한 번 한다. 그래도 안 되면 예상 밖이라 그대로 던진다
+            visiblePost(id);
+            try {
+                likeService.set(id, me.id(), req.kind());
+            } catch (DataIntegrityViolationException again) {
+                if (!likes.existsById(new PostLike.Key(id, me.id()))) {
+                    throw again;
+                }
+            }
+        }
+        return reactions(id, me.id());
+    }
+
+    /** 반응 취소 (#1121) — 반응하지 않은 글이어도 같은 응답이다. */
+    @DeleteMapping("/{id}/reaction")
+    public LikeResponse unreact(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        likeService.clear(id, me.id()); // 글 행을 잠그고 지운다 — 바꾸기와 겹쳐도 차례로 일어난다. 글이 없으면 404
+        return reactions(id, me.id());
     }
 }

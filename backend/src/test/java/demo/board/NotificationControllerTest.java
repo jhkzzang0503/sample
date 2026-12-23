@@ -28,6 +28,7 @@ class NotificationControllerTest {
     @Autowired MemberRepository members;
     @Autowired BoardRepository boards;
     @Autowired NotificationRepository alerts;
+    @Autowired PostLikeRepository likes;
 
     Member 글쓴이;
     Member 이웃;
@@ -71,6 +72,14 @@ class NotificationControllerTest {
         return first(res, "\"id\":(\\d+)");
     }
 
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder 반응(String kind) {
+        return put("/api/posts/" + 글.getId() + "/reaction").contentType(MediaType.APPLICATION_JSON).content("{\"kind\":\"" + kind + "\"}");
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder 댓글공감(Long commentId) {
+        return put("/api/comments/" + commentId + "/like");
+    }
+
     private static long first(String json, String regex) {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(regex).matcher(json);
         assertThat(m.find()).isTrue();
@@ -104,7 +113,7 @@ class NotificationControllerTest {
     @Test
     void 내가_내_글에_단_댓글과_공감은_알리지_않는다() throws Exception {
         댓글(글쓴이로, 글, "내 글에 내가", null);
-        글쓴이로.perform(put("/api/posts/" + 글.getId() + "/like")).andExpect(status().isOk());
+        글쓴이로.perform(반응("LIKE")).andExpect(status().isOk());
         assertThat(개수(글쓴이로)).isZero();
         assertThat(alerts.count()).isZero();
     }
@@ -130,9 +139,9 @@ class NotificationControllerTest {
 
     @Test
     void 공감을_껐다_켜도_알림이_쌓이지_않고_안_읽은_알림은_취소하면_사라진다() throws Exception {
-        String like = "/api/posts/" + 글.getId() + "/like";
-        이웃으로.perform(put(like)).andExpect(status().isOk());
-        이웃으로.perform(put(like)).andExpect(status().isOk());
+        String like = "/api/posts/" + 글.getId() + "/reaction";
+        이웃으로.perform(반응("LIKE")).andExpect(status().isOk());
+        이웃으로.perform(반응("LIKE")).andExpect(status().isOk());
         assertThat(개수(글쓴이로)).isEqualTo(1);
         글쓴이로.perform(get("/api/alerts")).andExpect(jsonPath("$.items[0].kind").value("LIKE"))
                 .andExpect(jsonPath("$.items[0].quote").value("알림 글"));
@@ -140,15 +149,15 @@ class NotificationControllerTest {
         assertThat(개수(글쓴이로)).isZero();
         assertThat(alerts.count()).isZero();
         for (int i = 0; i < 5; i++) {
-            이웃으로.perform(put(like)).andExpect(status().isOk());
+            이웃으로.perform(반응("LIKE")).andExpect(status().isOk());
             이웃으로.perform(delete(like)).andExpect(status().isOk());
         }
-        이웃으로.perform(put(like)).andExpect(status().isOk());
+        이웃으로.perform(반응("LIKE")).andExpect(status().isOk());
         assertThat(alerts.count()).isEqualTo(1);
         // 읽은 뒤에는 껐다 켜도 새 알림이 생기지 않고, 읽은 알림은 취소해도 남는다
         글쓴이로.perform(post("/api/alerts/read-all")).andExpect(status().isNoContent());
         이웃으로.perform(delete(like)).andExpect(status().isOk());
-        이웃으로.perform(put(like)).andExpect(status().isOk());
+        이웃으로.perform(반응("LIKE")).andExpect(status().isOk());
         assertThat(alerts.count()).isEqualTo(1);
         assertThat(개수(글쓴이로)).isZero();
     }
@@ -177,7 +186,7 @@ class NotificationControllerTest {
     @Test
     void 글을_지우면_알림도_같이_지워진다() throws Exception {
         댓글(이웃으로, 글, "곧 사라질 글", null);
-        이웃으로.perform(put("/api/posts/" + 글.getId() + "/like")).andExpect(status().isOk());
+        이웃으로.perform(반응("LIKE")).andExpect(status().isOk());
         assertThat(개수(글쓴이로)).isEqualTo(2);
         글쓴이로.perform(delete("/api/posts/" + 글.getId())).andExpect(status().isNoContent());
         assertThat(개수(글쓴이로)).isZero();
@@ -222,8 +231,8 @@ class NotificationControllerTest {
 
     @Test
     void 취소와_재공감이_겹쳐도_공감이_있으면_알림도_있고_없으면_안_읽은_알림도_없다() throws Exception {
-        String like = "/api/posts/" + 글.getId() + "/like";
-        이웃으로.perform(put(like)).andExpect(status().isOk());
+        String like = "/api/posts/" + 글.getId() + "/reaction";
+        이웃으로.perform(반응("LIKE")).andExpect(status().isOk());
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
         try {
             for (int i = 0; i < 20; i++) {
@@ -234,19 +243,70 @@ class NotificationControllerTest {
                 });
                 java.util.concurrent.Future<?> b = pool.submit(() -> {
                     go.await();
-                    return 이웃으로.perform(put(like)).andReturn().getResponse().getStatus();
+                    return 이웃으로.perform(반응("LIKE")).andReturn().getResponse().getStatus();
                 });
                 go.countDown();
                 assertThat(a.get()).isEqualTo(200);
                 assertThat(b.get()).isEqualTo(200);
-                boolean liked = 이웃으로.perform(get("/api/posts/" + 글.getId())).andReturn().getResponse().getContentAsString().contains("\"liked\":true");
+                boolean liked = likes.findById(new PostLike.Key(글.getId(), 이웃.getId())).isPresent();
                 assertThat(alerts.count()).as("%d 번째 — 공감 %s", i, liked).isEqualTo(liked ? 1 : 0);
                 if (!liked) {
-                    이웃으로.perform(put(like)).andExpect(status().isOk()); // 다음 판을 위해 공감을 켜 둔다
+                    이웃으로.perform(반응("LIKE")).andExpect(status().isOk()); // 다음 판을 위해 공감을 켜 둔다
                 }
             }
         } finally {
             pool.shutdownNow();
         }
+    }
+
+    @Test
+    void 공감만_알리고_도움돼요_재밌어요는_알리지_않으며_바꾸면_공감_알림이_따라간다() throws Exception {
+        String url = "/api/posts/" + 글.getId() + "/reaction";
+        이웃으로.perform(반응("HELPFUL")).andExpect(status().isOk());
+        셋째로.perform(반응("FUNNY")).andExpect(status().isOk());
+        assertThat(alerts.count()).isZero();
+        이웃으로.perform(반응("LIKE")).andExpect(status().isOk()); // 도움돼요 → 공감은 새 공감과 같다
+        assertThat(개수(글쓴이로)).isEqualTo(1);
+        이웃으로.perform(반응("HELPFUL")).andExpect(status().isOk()); // 공감 → 다른 반응은 취소와 같다 (안 읽은 알림이 사라짐)
+        assertThat(alerts.count()).isZero();
+        이웃으로.perform(반응("LIKE")).andExpect(status().isOk());
+        이웃으로.perform(반응("LIKE")).andExpect(status().isOk()); // 같은 것을 또 보내도 그대로
+        assertThat(alerts.count()).isEqualTo(1);
+        글쓴이로.perform(post("/api/alerts/read-all")).andExpect(status().isNoContent());
+        이웃으로.perform(delete(url)).andExpect(status().isOk()); // 읽은 알림은 취소해도 남는다
+        assertThat(alerts.count()).isEqualTo(1);
+        assertThat(개수(글쓴이로)).isZero();
+    }
+
+    @Test
+    void 댓글_공감은_댓글_쓴_사람에게_가고_취소하면_안_읽은_것이_사라지며_내_댓글은_알리지_않는다() throws Exception {
+        long 글쓴이댓글 = 댓글(글쓴이로, 글, "고마워요 덕분에 해결", null);
+        글쓴이로.perform(댓글공감(글쓴이댓글)).andExpect(status().isOk());
+        assertThat(alerts.count()).isZero(); // 내 댓글에 내가
+        이웃으로.perform(댓글공감(글쓴이댓글)).andExpect(status().isOk());
+        이웃으로.perform(댓글공감(글쓴이댓글)).andExpect(status().isOk()); // 또 눌러도 한 줄
+        assertThat(개수(글쓴이로)).isEqualTo(1);
+        글쓴이로.perform(get("/api/alerts")).andExpect(jsonPath("$.items[0].kind").value("COMMENT_LIKE"))
+                .andExpect(jsonPath("$.items[0].actor").value("이웃"))
+                .andExpect(jsonPath("$.items[0].quote").value("고마워요 덕분에 해결"))
+                .andExpect(jsonPath("$.items[0].commentId").value(글쓴이댓글));
+        이웃으로.perform(delete("/api/comments/" + 글쓴이댓글 + "/like")).andExpect(status().isOk());
+        assertThat(alerts.count()).isZero();
+        이웃으로.perform(댓글공감(글쓴이댓글)).andExpect(status().isOk());
+        셋째로.perform(댓글공감(글쓴이댓글)).andExpect(status().isOk());
+        assertThat(개수(글쓴이로)).isEqualTo(2);
+        // 댓글을 지우면 그 댓글의 알림이 종류와 관계없이 모두 사라진다
+        글쓴이로.perform(delete("/api/comments/" + 글쓴이댓글)).andExpect(status().isNoContent());
+        assertThat(alerts.count()).isZero();
+    }
+
+    @Test
+    void 댓글_공감_알림도_남의_것은_못_보고_눌러_읽으면_줄어든다() throws Exception {
+        long c = 댓글(글쓴이로, 글, "내 댓글", null);
+        이웃으로.perform(댓글공감(c)).andExpect(status().isOk());
+        Long id = alerts.findAll().get(0).getId();
+        셋째로.perform(post("/api/alerts/" + id + "/read")).andExpect(status().isNotFound());
+        글쓴이로.perform(post("/api/alerts/" + id + "/read")).andExpect(status().isNoContent());
+        assertThat(개수(글쓴이로)).isZero();
     }
 }

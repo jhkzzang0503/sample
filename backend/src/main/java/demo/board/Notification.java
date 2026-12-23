@@ -18,6 +18,7 @@ public class Notification {
     static final String COMMENT = "COMMENT"; // 내 글에 댓글
     static final String REPLY = "REPLY";     // 내 댓글에 답글
     static final String LIKE = "LIKE";       // 내 글에 공감
+    static final String COMMENT_LIKE = "COMMENT_LIKE"; // 내 댓글에 공감
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

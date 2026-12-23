@@ -16,6 +16,7 @@ const WHAT: Record<string, string> = {
   COMMENT: '님이 내 글에 댓글을 남겼어요',
   REPLY: '님이 내 댓글에 답글을 남겼어요',
   LIKE: '님이 내 글에 공감했어요',
+  COMMENT_LIKE: '님이 내 댓글에 공감했어요',
 };
 
 /** 시안의 시각 — 방금 · n분 전 · n시간 전 · 어제 · 12월 20일 (올해가 아니면 연도도). */
@@ -173,8 +174,8 @@ export default function AlertsPage() {
         <section key={g.name} aria-label={g.name} className="glass-card px-3.5 pb-2 pt-[18px]">
           <h2 className="mx-2.5 mb-1.5 text-sm font-extrabold text-ink-sub">{g.name}</h2>
           {g.items.map((a) => {
-            const like = a.kind === 'LIKE';
-            const quoted = a.kind === 'COMMENT' || a.kind === 'REPLY';
+            const like = a.kind === 'LIKE' || a.kind === 'COMMENT_LIKE'; // 하트 뱃지
+            const quoted = a.kind !== 'LIKE'; // 글 공감만 글 제목을 그대로, 나머지는 「댓글 내용」
             return (
               <button
                 key={a.id}

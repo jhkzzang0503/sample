@@ -22,7 +22,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * - 그 시각에서 만료 시간이 지났으면 요청이 어떤 종류든(사람 요청이어도) 먼저 세션을 끝낸다 — 그 뒤는 평소처럼 401 이고,
  *   로그인 요청은 새 세션으로 그대로 성공한다. 서버 세션은 확인 요청이 계속 닿아 살아 있을 수 있어서 이 필터가 끝낸다.
  * 보안 필터보다 먼저 돈다 — 끝낸 세션으로는 로그인 상태가 읽히지 않는다.
- * 만료 시간은 기본이 서버 세션 만료와 같다(board.session.idle-limit 로 시험에서만 줄인다).
+ * 만료 시간은 서버 세션 만료 설정(server.servlet.session.timeout)을 그대로 쓴다.
  */
 @Component
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
@@ -34,7 +34,7 @@ public class SessionActivityFilter extends OncePerRequestFilter implements Order
 
     private final long timeoutMillis;
 
-    public SessionActivityFilter(@Value("${board.session.idle-limit:${server.servlet.session.timeout:30m}}") Duration timeout) {
+    public SessionActivityFilter(@Value("${server.servlet.session.timeout:30m}") Duration timeout) {
         this.timeoutMillis = timeout.toMillis();
     }
 

@@ -17,9 +17,9 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 
 /**
  * 실제 포트로 띄워 본 로그인 만료 (#1120) — 사람이 없는 동안 알림 확인이 계속 돌아도 만료 시간이 지나면 401 이고,
- * 확인이 멈춘 뒤의 사람 요청도 401 이며, 만료된 쿠키를 든 로그인 요청은 새 세션으로 성공한다. 만료 시간은 3초로 줄여 시험한다.
+ * 확인이 멈춘 뒤의 사람 요청도 401 이며, 만료된 쿠키를 든 로그인 요청은 새 세션으로 성공한다. 만료 시간은 시험 쪽 설정(server.servlet.session.timeout=3s)으로 줄인다 — 서버 세션 자체는 1분 밑으로 줄지 않으므로 이 필터가 끝낸다.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "board.session.idle-limit=3s")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "server.servlet.session.timeout=3s")
 class SessionExpiryRealPortTest {
 
     @LocalServerPort

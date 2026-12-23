@@ -10,7 +10,7 @@ public record AlertView(Long id, String kind, String actor, String actorPhoto, L
                         String quote, LocalDateTime createdAt, boolean read) {
 
     static AlertView of(AlertRow r) {
-        boolean byComment = Notification.COMMENT.equals(r.kind()) || Notification.REPLY.equals(r.kind());
+        boolean byComment = !Notification.LIKE.equals(r.kind()); // 글 공감만 글 제목을 인용하고, 나머지는 댓글 내용
         String quote = byComment && r.commentContent() != null ? r.commentContent() : r.postTitle();
         return new AlertView(r.id(), r.kind(), r.actor(), Image.urlOf(r.actorPhotoName()), r.postId(), r.commentId(),
                 quote, r.createdAt(), r.readAt() != null);

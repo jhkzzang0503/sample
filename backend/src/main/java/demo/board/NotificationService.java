@@ -38,6 +38,22 @@ public class NotificationService {
         put(postMemberId, actorId, Notification.LIKE, postId, null, likeKey(postId, actorId));
     }
 
+    /** 댓글에 공감이 눌렸다 — 댓글 쓴 사람에게. 껐다 켜도 한 줄만 있다. 호출 쪽의 댓글 행 잠금 안에서 부른다. */
+    @Transactional
+    public void commentLiked(Comment c, Long actorId) {
+        put(c.getMember().getId(), actorId, Notification.COMMENT_LIKE, c.getPostId(), c.getId(), commentLikeKey(c.getId(), actorId));
+    }
+
+    /** 댓글 공감이 취소됐다 — 아직 안 읽은 알림만 거둔다. */
+    @Transactional
+    public void commentUnliked(Long commentId, Long actorId) {
+        alerts.deleteUnreadByKey(commentLikeKey(commentId, actorId));
+    }
+
+    private static String commentLikeKey(Long commentId, Long actorId) {
+        return Notification.COMMENT_LIKE + ":" + commentId + ":" + actorId;
+    }
+
     /** 공감이 취소됐다 — 아직 안 읽은 알림만 거둔다. */
     @Transactional
     public void unliked(Long postId, Long actorId) {

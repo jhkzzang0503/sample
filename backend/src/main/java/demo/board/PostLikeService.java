@@ -6,7 +6,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * 공감 넣기 (#1116) — 짧은 트랜잭션에서 글 행을 쓰기 잠금으로 읽고 넣는다.
+ * 반응 고르기 (#1116 · #1121) — 짧은 트랜잭션에서 글 행을 쓰기 잠금으로 읽고 넣는다.
  * 글 삭제도 같은 행을 잠그므로 둘이 겹쳐도 차례로 일어난다: 삭제가 먼저면 글이 없어 404, 공감이 먼저면 삭제가 공감도 함께 지운다
  * (없는 글에 공감 행이 남지 않는다). 같은 사람의 겹친 요청은 잠금 덕에 차례로 오고, 뒤 요청은 이미 있음을 보고 넘어간다.
  * 기본 키 위반이 나더라도 이 트랜잭션은 그대로 닫히고, 다시 확인하는 일은 부른 쪽(컨트롤러)이 트랜잭션 밖에서 한다.
@@ -24,27 +24,57 @@ public class PostLikeService {
         this.alerts = alerts;
     }
 
+    /** 반응을 고른다 — 없으면 넣고, 다른 종류가 있으면 바꾸고(행은 두고 종류만 고침), 같으면 그대로 둔다(한 사람 한 글 하나). 무엇이 일어났는지 돌려준다. */
     @Transactional
-    public void add(Long postId, Long memberId) {
-        Post post = posts.findForUpdate(postId).filter(p -> !p.inHiddenBoard())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "글이 없습니다"));
+    public ReactionChange set(Long postId, Long memberId, ReactionKind kind) {
+        Post post = lockVisiblePost(postId);
         PostLike.Key key = new PostLike.Key(postId, memberId);
-        if (!likes.existsById(key)) {
-            likes.saveAndFlush(new PostLike(postId, memberId));
-            alerts.liked(postId, post.memberId(), memberId); // 같은 트랜잭션 · 같은 잠금 안에서 (#1120)
+        PostLike have = likes.findById(key).orElse(null);
+        if (have == null) {
+            likes.saveAndFlush(new PostLike(postId, memberId, kind));
+            return alert(post, memberId, new ReactionChange(null, kind));
         }
+        ReactionKind before = have.getKind();
+        if (before != kind) {
+            have.setKind(kind);
+            likes.flush();
+        }
+        return alert(post, memberId, new ReactionChange(before, kind));
     }
 
     /**
-     * 공감 취소 (#1120) — 켜기와 같은 글 행 잠금 안에서 공감 행과 아직 안 읽은 알림을 함께 지운다.
-     * 「공감이 있으면 알림도 있고 · 없으면 안 읽은 알림도 없다」가 취소와 재공감이 겹쳐도 깨지지 않는다.
-     * 글이 없으면 404 (취소는 공감하지 않은 글이어도 같은 응답).
+     * 반응을 지운다 — 고르기와 같은 글 행 잠금 아래에서 하므로 바꾸기 · 지우기가 겹쳐도 차례로 일어난다.
+     * 반응이 없었어도 오류가 아니다(before 가 null 인 결과).
      */
     @Transactional
-    public void remove(Long postId, Long memberId) {
-        posts.findForUpdate(postId).filter(p -> !p.inHiddenBoard())
+    public ReactionChange clear(Long postId, Long memberId) {
+        Post post = lockVisiblePost(postId);
+        PostLike.Key key = new PostLike.Key(postId, memberId);
+        ReactionKind before = likes.findById(key).map(PostLike::getKind).orElse(null);
+        if (before != null) {
+            likes.remove(postId, memberId);
+        }
+        return alert(post, memberId, new ReactionChange(before, null));
+    }
+
+    /**
+     * 알림은 「공감」만 (#1120) — 같은 트랜잭션 · 같은 글 잠금 안에서 반응이 바뀐 결과로 정한다.
+     * 공감이 아니던 것이 공감이 되면 알리고(처음 · 도움돼요 → 공감), 공감이던 것이 공감이 아니게 되면(취소 · 도움돼요로 바꿈)
+     * 아직 안 읽은 그 알림만 거둔다. 도움돼요 · 재밌어요는 알리지 않는다.
+     */
+    private ReactionChange alert(Post post, Long memberId, ReactionChange c) {
+        boolean wasLike = c.before() == ReactionKind.LIKE;
+        boolean isLike = c.after() == ReactionKind.LIKE;
+        if (isLike && !wasLike) {
+            alerts.liked(post.getId(), post.memberId(), memberId);
+        } else if (wasLike && !isLike) {
+            alerts.unliked(post.getId(), memberId);
+        }
+        return c;
+    }
+
+    private Post lockVisiblePost(Long postId) {
+        return posts.findForUpdate(postId).filter(p -> !p.inHiddenBoard())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "글이 없습니다"));
-        likes.remove(postId, memberId);
-        alerts.unliked(postId, memberId);
     }
 }
