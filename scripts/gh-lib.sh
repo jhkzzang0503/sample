@@ -750,6 +750,18 @@ stack_in() {   # stack_in <커밋> [허용 끝 커밋…] — 그 끝 커밋 중
   for t in "$@"; do git merge-base --is-ancestor "$c" "$t" 2>/dev/null && return 0; done
   return 1
 }
+stack_start_ok() {   # stack_start_ok <커밋> <기준> [허용 끝 커밋…] — 시작점 판정(#1160): 그 커밋이 기준 · 허용한 선행 끝 안이면 0. 아니면 부모가 정확히 둘인 머지이고 들여온 쪽(둘째 부모)이 기준 · 허용한 선행 안일 때만 첫째 부모로 거슬러 올라가 다시 본다(첫 커밋 전에 선행을 다시 받은 모양) — 그 밖(dev · qa · 선언하지 않은 이슈 · 부모 셋 · 부모 없음)은 1
+  local c="$1" base="$2" ps p1 p2 p3; shift 2
+  while :; do
+    git rev-parse --verify --quiet "$c^{commit}" >/dev/null 2>&1 || return 1
+    { git merge-base --is-ancestor "$c" "$base" 2>/dev/null || stack_in "$c" "$@"; } && return 0
+    ps="$(git log -1 --format=%P "$c" 2>/dev/null)" || return 1
+    read -r p1 p2 p3 <<< "$ps"
+    [ -n "${p2:-}" ] && [ -z "${p3:-}" ] || return 1
+    { git merge-base --is-ancestor "$p2" "$base" 2>/dev/null || stack_in "$p2" "$@"; } || return 1
+    c="$p1"
+  done
+}
 stack_taken() {   # stack_taken <선행 번호> <선행 브랜치> <이 브랜치 ref> <기준> — 이 브랜치에 그 선행 이슈 자신의 커밋(#n …)이 하나라도 들어 있으면 0
   local cs c
   cs="$(git log --no-merges --format=%H -E --grep="^#$1( |\$)" "$2" "^$4" 2>/dev/null)" || return 1
@@ -793,7 +805,7 @@ stack_verify() {   # stack_verify <선행 번호> <기준> <지나온 번호들>
     if [ -n "${rest:-}" ] || ! { git merge-base --is-ancestor "$p2" "$base" 2>/dev/null || stack_in "$p2" $all; }; then STACK_ERR="선행 #$p 브랜치에 기준 · 허용한 선행이 아닌 머지가 있음: $(git log -1 --format='%h %s' "$c")"; return 1; fi
   done < <(git log --merges --format='%H %P' "$br" "^$base" "${ex[@]}")
   F="$(git rev-list --reverse --no-merges "$br" "^$base" "${ex[@]}")"; F="${F%%$'\n'*}"
-  if [ -n "$F" ] && ! { git merge-base --is-ancestor "$F^" "$base" 2>/dev/null || stack_in "$F^" $all; }; then STACK_ERR="선행 #$p 브랜치의 시작점이 기준 · 허용한 선행 밖"; return 1; fi
+  if [ -n "$F" ] && ! stack_start_ok "$F^" "$base" $all; then STACK_ERR="선행 #$p 브랜치의 시작점이 기준 · 허용한 선행 밖"; return 1; fi
   cnt="$(git rev-list --no-merges --count "$br" "^$base" "${ex[@]}")"
   STACK_SEEN[$p]="$tip$all"; STACK_CNT[$p]="$cnt"
   return 0

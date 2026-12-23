@@ -85,6 +85,42 @@ t_stack() {
   check "시작 전인 선행이 함께 있어도 받은 선행만 허용 · 통과" 0 "이어 쌓기 허용 #20" "혼입 검사: 실패" -- bash scripts/check-mix.sh issue/95-two 95
   mk issue/97-note origin/issue/20-a "#97 note" docs/note.md
   check "「선행: 없음 (참고 #20)」 은 선언이 아님 → 실패" 1 "① 다른 이슈 커밋" "이어 쌓기 허용" -- bash scripts/check-mix.sh issue/97-note 97
+  # 첫 커밋 전에 선행을 (다시) 받은 모양 — ③ 은 선행을 받은 머지를 첫째 부모로 건너 본다 (#1160)
+  body 300 "목적"; body 301 "선행: #300"; body 302 "선행: #301"
+  mk issue/300-a origin/prod "#300 a" docs/a300.md
+  git checkout -q -b issue/301-b origin/prod && git merge -q --no-ff origin/issue/300-a -m "#301 선행 #300 받음"
+  more issue/300-a "#300 더함" docs/a300.md
+  git checkout -q issue/301-b && git merge -q --no-ff origin/issue/300-a -m "#301 선행 #300 받음" \
+    && echo "// 301" >> docs/b301.md && git add -A && git commit -q -m "#301 b" && git push -q origin issue/301-b 2>/dev/null
+  check "첫 커밋 전에 선행을 두 번 받은 브랜치(머지 둘 이어짐) → 통과" 0 "③ 시작점 OK" "③ 시작점이 기준 밖" -- bash scripts/check-mix.sh issue/301-b 301
+  mk issue/302-c origin/issue/301-b "#302 c" docs/c302.md
+  check "그런 브랜치를 선행으로 둔 브랜치 → 통과 · 선행의 선행도 허용" 0 "이어 쌓기 허용 #300(커밋 2) #301(커밋 1)" "혼입 검사: 실패" -- bash scripts/check-mix.sh issue/302-c 302
+  # 막아야 하는 모양 — 선행을 받기 전에 dev · qa · 선언하지 않은 이슈를 받았다 · 부모가 셋인 머지
+  body 303 "선행: #300"
+  git checkout -q -b issue/303-d origin/prod && git merge -q --no-ff origin/dev -m "dev 머지" && git merge -q --no-ff origin/issue/300-a -m "#303 선행 #300 받음" \
+    && echo "// 303" >> docs/d303.md && git add -A && git commit -q -m "#303 d" && git push -q origin issue/303-d 2>/dev/null
+  check "dev(다른 이슈가 머지된 것)에서 시작한 뒤 선행을 받음 → 실패(dev 머지 · dev 커밋을 ①②가 막음)" 1 "② 기준이 아닌 머지" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/303-d 303
+  body 304 "선행: #300"
+  git checkout -q -b issue/304-e origin/prod && git merge -q --no-ff origin/issue/300-a -m "#304 선행 #300 받음" && git merge -q --no-ff origin/dev -m "dev 머지" \
+    && echo "// 304" >> docs/e304.md && git add -A && git commit -q -m "#304 e" && git push -q origin issue/304-e 2>/dev/null
+  check "선행을 받은 뒤 dev 를 받음 → 실패" 1 "② 기준이 아닌 머지" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/304-e 304
+  body 305 "선행: #300"
+  git checkout -q -b issue/305-f origin/prod && git merge -q --no-ff origin/issue/300-a -m "#305 선행 #300 받음" && git merge -q --no-ff origin/issue/20-a -m "선언 안 한 이슈 받음" \
+    && echo "// 305" >> docs/f305.md && git add -A && git commit -q -m "#305 f" && git push -q origin issue/305-f 2>/dev/null
+  check "선언하지 않은 이슈 브랜치를 받음 → 실패" 1 "② 기준이 아닌 머지" "혼입 검사: 통과" -- bash scripts/check-mix.sh issue/305-f 305
+  body 306 "선행: #300 #30"
+  git checkout -q -b issue/306-g origin/prod && git merge -q --no-ff origin/issue/300-a origin/issue/30-x -m "#306 선행 둘 받음(부모 셋)" \
+    && echo "// 306" >> docs/g306.md && git add -A && git commit -q -m "#306 g" && git push -q origin issue/306-g 2>/dev/null
+  check "부모가 셋인 머지로 선행을 받음 → ③ 실패(멈추지 않음)" 1 "③ 시작점이 기준 밖" "③ 시작점 OK" -- bash scripts/check-mix.sh issue/306-g 306
+  # ③ 의 시작점 판정 함수 — 첫 커밋 전에 dev 가 섞이면 첫 커밋이 dev 의 커밋이라 ③ 이 아니라 ①② 가 막는다. 거슬러 올라가는 판정 자체는 함수를 직접 불러 본다
+  sv() { ( . scripts/gh-lib.sh && if stack_start_ok "$@"; then echo OK; else echo NG; fi ); }
+  check "시작점 판정 — 선행을 두 번 받은 머지 둘 → 거슬러 올라가 기준에 닿음" 0 "OK" "NG" -- sv origin/issue/301-b^ origin/prod origin/issue/300-a
+  check "시작점 판정 — 허용한 선행 끝을 안 주면 선행을 받은 머지는 통과하지 못함" 0 "NG" "OK" -- sv origin/issue/301-b^ origin/prod
+  check "시작점 판정 — dev 에서 시작한 뒤 선행을 받음 → dev 머지를 만나 실패" 0 "NG" "OK" -- sv origin/issue/303-d^ origin/prod origin/issue/300-a
+  check "시작점 판정 — 선행을 받은 뒤 dev 를 받음 → 실패" 0 "NG" "OK" -- sv origin/issue/304-e^ origin/prod origin/issue/300-a
+  check "시작점 판정 — 선언하지 않은 이슈 브랜치를 받음 → 실패" 0 "NG" "OK" -- sv origin/issue/305-f^ origin/prod origin/issue/300-a
+  check "시작점 판정 — 부모가 셋인 머지 → 실패(멈추지 않음)" 0 "NG" "OK" -- sv origin/issue/306-g^ origin/prod origin/issue/300-a origin/issue/30-x
+  check "시작점 판정 — 기준 안의 커밋은 그대로 통과" 0 "OK" "NG" -- sv origin/prod origin/prod
   # 선행을 받은 머지 커밋이 자동 머지와 다르게 만든 파일 — 충돌을 손으로 푼 파일은 ④ · 카드의 🟡 확인에 보인다
   body 200 "목적"; body 201 "선행: #200"
   mk issue/200-p prod "#200 p" docs/zz.md && mk issue/201-q origin/issue/200-p "#201 q" docs/y1.md \
