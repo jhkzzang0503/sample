@@ -27,6 +27,10 @@ public class Board {
     @Column(nullable = false)
     private boolean adminOnly;
 
+    /** 한 줄 소개 — 목록 위 카드에 보인다. 비어 있으면 화면이 그 줄을 감춘다. */
+    @Column(nullable = false, length = 100)
+    private String intro = "";
+
     protected Board() {
     }
 
@@ -40,4 +44,5 @@ public class Board {
     public String getName() { return name; }
     public boolean isHidden() { return hidden; }
     public boolean isAdminOnly() { return adminOnly; }
+    public String getIntro() { return intro; }
 }

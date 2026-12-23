@@ -9,7 +9,7 @@ export type Post = {
 };
 
 /** 게시판 (#1113). writable — 지금 회원이 글을 쓸 수 있는지(막는 것은 서버). 숨긴 게시판은 오지 않는다. */
-export type Board = { id: number; name: string; writable: boolean; adminOnly: boolean };
+export type Board = { id: number; name: string; writable: boolean; adminOnly: boolean; intro: string };
 
 /** 글 목록 한 페이지 (#134). page 는 0부터. */
 export type PostPage = {

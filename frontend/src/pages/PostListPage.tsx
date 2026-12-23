@@ -37,6 +37,7 @@ export default function PostListPage() {
   const [notice, setNotice] = useState<Post | null>(null); // 목록 상자 맨 위의 공지 한 줄
 
   // 공지 게시판 = 「관리자만 쓰는」 게시판 (이름으로 알아보지 않는다). 최신 글 1건만 가져온다.
+  const current = boards?.find((b) => b.id === board);
   const noticeBoard = boards?.find((b) => b.adminOnly)?.id ?? null;
   useEffect(() => {
     let alive = true;
@@ -110,7 +111,12 @@ export default function PostListPage() {
 
   return (
     <>
-      <Hero eyebrow={board === null || missing ? undefined : boards?.find((b) => b.id === board)?.name} title="오늘은 어떤 이야기가 있을까요?" sub="이야기를 나누고 글을 남겨 보세요." />
+      {/* 게시판을 고르면 그 이름 · 한 줄 소개, 전체는 인사말 */}
+      {board === null || missing ? (
+        <Hero title="오늘은 어떤 이야기가 있을까요?" sub="이야기를 나누고 글을 남겨 보세요." />
+      ) : (
+        <Hero eyebrow={current?.name} title={current?.intro || undefined} />
+      )}
 
       {boards && <BoardTabs boards={boards} current={missing ? -1 : board} />}
 

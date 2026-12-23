@@ -40,6 +40,15 @@ class FileDbMigrationTest {
     }
 
     @Test
+    void 기본_게시판_넷에_한_줄_소개가_채워진다() {
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            List<String> intros = ctx.getBean(JdbcTemplate.class)
+                    .queryForList("SELECT intro FROM board ORDER BY id", String.class);
+            assertThat(intros).containsExactly("편하게 이야기해요", "모르는 건 물어보면 돼요", "알면 도움 되는 걸 나눠요", "꼭 알아야 할 소식이에요");
+        }
+    }
+
+    @Test
     void 공지만_관리자만_쓰기로_표시되고_숨긴_게시판은_없다() {
         try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
             List<String> adminOnly = ctx.getBean(JdbcTemplate.class)
