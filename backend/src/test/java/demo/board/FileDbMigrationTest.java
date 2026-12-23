@@ -228,4 +228,26 @@ class FileDbMigrationTest {
             assertThat(ctx.getBean(CommentRepository.class).count()).isZero();
         }
     }
+    @Test
+    void 글이_있는_V5_DB_에_V6_V7_V8_이_차례로_적용되어도_글은_그대로다() {
+        // V5 까지 적용해 회원 · 글을 넣고, 이어서 끝까지(V6 공감 · V7 댓글 · V8 사진) 올린다 (#1118)
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=5",
+                "--spring.jpa.hibernate.ddl-auto=none")) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            jdbc.update("INSERT INTO member (login_id, nickname, password_hash, created_at, bio) VALUES ('v5user', '브이파이브', '해시', CURRENT_TIMESTAMP, '')");
+            jdbc.update("INSERT INTO post (title, content, member_id, board_id, created_at) "
+                    + "SELECT 'V5 끝까지 글', '내용', m.id, b.id, CURRENT_TIMESTAMP FROM member m, board b WHERE b.name = '질문'");
+        }
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            assertThat(jdbc.queryForList("SELECT \"version\" FROM \"flyway_schema_history\" WHERE \"success\" = TRUE AND \"version\" IS NOT NULL ORDER BY \"installed_rank\"", String.class))
+                    .containsSubsequence("5", "6", "7", "8");
+            Post p = ctx.getBean(PostRepository.class).findAll().stream()
+                    .filter(x -> x.getTitle().equals("V5 끝까지 글")).findFirst().orElseThrow();
+            assertThat(p.getLikeCount()).isZero();
+            assertThat(p.getCommentCount()).isZero();
+            assertThat(p.getImageCount()).isZero();
+            assertThat(p.getAuthorPhoto()).isNull();
+        }
+    }
 }

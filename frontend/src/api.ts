@@ -144,6 +144,8 @@ export type Comment = {
   deleted: boolean;
   content: string;
   createdAt: string | null;
+  /** 글쓴이의 프로필 사진 주소 (#1118) — 없으면 기본 아이콘 */
+  authorPhoto?: string | null;
 };
 export const COMMENT_MAX = 300;
 export const listComments = (postId: number) => call<Comment[]>(`/api/posts/${postId}/comments`);

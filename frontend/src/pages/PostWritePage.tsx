@@ -243,7 +243,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               {done.kind === 'gone' ? '글을 지웠어요' : done.kind === 'edited' ? '고친 내용을 저장했어요' : '글을 올렸어요'}
             </h1>
             <p className="text-ink-sub">
-              {done.kind === 'gone' ? '지운 글은 목록에서 사라졌어요. 사진도 함께 정리했어요.' : `${done.boardName} 게시판에서 동료들이 볼 수 있어요.`}
+              {done.kind === 'gone' ? '지운 글은 목록에서 사라졌어요. 댓글과 사진도 함께 정리했어요.' : `${done.boardName} 게시판에서 동료들이 볼 수 있어요.`}
             </p>
             <Link
               to={done.kind === 'gone' ? '/' : `/posts/${done.postId}`}
@@ -413,7 +413,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       {asking && (
         <ConfirmDialog
           title="이 글을 지울까요?"
-          text="사진도 함께 사라지고 되돌릴 수 없어요."
+          text="댓글과 사진도 함께 사라지고 되돌릴 수 없어요."
           cancelLabel="그대로 두기"
           okLabel="지우기"
           busy={busy}

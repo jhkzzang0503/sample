@@ -176,6 +176,11 @@ class ImageUploadTest {
         mvc.perform(get("/api/auth/me").session(s)).andExpect(jsonPath("$.photo").value(p.get("url").asText()));
         mvc.perform(get("/api/posts").session(s)).andExpect(jsonPath("$.content[0].authorPhoto").value(p.get("url").asText()));
         mvc.perform(get("/api/posts/" + 글번호(글쓰기(s, "[]"))).session(s)).andExpect(jsonPath("$.authorPhoto").value(p.get("url").asText()));
+        // 댓글 줄 아바타에도 프로필 사진이 온다 (댓글 목록 질의 하나로 — 댓글마다 따로 묻지 않는다)
+        long pid = 글번호(글쓰기(s, "[]"));
+        mvc.perform(post("/api/posts/" + pid + "/comments").with(token()).session(s).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"content\":\"댓글\"}")).andExpect(status().isCreated());
+        mvc.perform(get("/api/posts/" + pid + "/comments").session(s)).andExpect(jsonPath("$[0].authorPhoto").value(p.get("url").asText()));
         // 다른 회원도 프로필 사진은 본다
         MockHttpSession other = 가입_로그인("other01", "다른이");
         mvc.perform(get(p.get("url").asText()).session(other)).andExpect(status().isOk()).andExpect(content().bytes(PNG));
@@ -618,6 +623,29 @@ class ImageUploadTest {
             Long postId = images.findById(a).orElseThrow().getPostId();
             List<Long> order = images.findByPostIdOrderBySortOrderAscIdAsc(postId).stream().map(Image::getId).toList();
             assertThat(order).containsExactlyInAnyOrder(a, b);
+        }
+    }
+    @Test
+    void 글을_지우는_것과_고치며_사진을_붙이는_것이_겹쳐도_파일이_남지_않는다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        for (int i = 0; i < ROUNDS; i++) {
+            JsonNode a = 올려서(s, "post", JPG, "a.jpg", "image/jpeg");
+            JsonNode b = 올려서(s, "post", PNG, "b.png", "image/png");
+            long postId = 글번호(글쓰기(s, "[" + a.get("id") + "]").andExpect(status().isCreated()));
+            List<Integer> r = 동시에(List.of(
+                    () -> 코드(고치기(s, postId, "고침", "[" + a.get("id") + "," + b.get("id") + "]")),
+                    () -> 코드(mvc.perform(delete("/api/posts/" + postId).with(token()).session(s)))));
+            assertThat(r.get(1)).as("삭제는 항상 성공").isEqualTo(204);
+            assertThat(r.get(0)).as("고치기는 먼저면 200 · 늦으면 404 (500 아님)").isIn(200, 404);
+            assertThat(posts.existsById(postId)).isFalse();
+            for (JsonNode im : List.of(a, b)) {
+                boolean row = images.findById(im.get("id").asLong()).isPresent();
+                boolean file = Files.exists(파일(im.get("url").asText()));
+                assertThat(file).as("행이 없으면 파일도 없고 · 행이 있으면(임시) 파일도 있다 round " + i).isEqualTo(row);
+                if (row) {
+                    assertThat(images.findById(im.get("id").asLong()).orElseThrow().getPostId()).isNull();
+                }
+            }
         }
     }
 }

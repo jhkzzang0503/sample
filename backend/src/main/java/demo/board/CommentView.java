@@ -7,14 +7,15 @@ import java.time.LocalDateTime;
  * mine 은 지금 로그인한 회원의 것인가(삭제 단추를 보일지 — 막는 것은 서버) · postAuthor 는 글쓴이의 댓글인가(「작성자」 표시).
  */
 public record CommentView(Long id, Long parentId, String author, boolean postAuthor, boolean mine, boolean deleted,
-                          String content, LocalDateTime createdAt) {
+                          String content, LocalDateTime createdAt, String authorPhoto) {
 
     static CommentView of(Comment c, Long postMemberId, Long meId) {
         if (c.isDeleted()) {
-            return new CommentView(c.getId(), c.getParentId(), "", false, false, true, "", null);
+            return new CommentView(c.getId(), c.getParentId(), "", false, false, true, "", null, null);
         }
         Long writer = c.getMember().getId();
         return new CommentView(c.getId(), c.getParentId(), c.getMember().getNickname(),
-                writer.equals(postMemberId), writer.equals(meId), false, c.getContent(), c.getCreatedAt());
+                writer.equals(postMemberId), writer.equals(meId), false, c.getContent(), c.getCreatedAt(),
+                Image.urlOf(c.getMember().getPhotoName()));
     }
 }

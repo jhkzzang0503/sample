@@ -219,7 +219,9 @@ public class PostController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional
     public void delete(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
-        Post p = visiblePost(id);
+        // 글 행을 먼저 잠근다 — 같은 글을 고치는 요청(사진 붙이기)이 끝난 뒤에 사진 목록을 읽어야 파일이 남지 않는다 (#1118)
+        Post p = posts.findForUpdate(id).filter(x -> !x.inHiddenBoard())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "글이 없습니다"));
         // 본인 글만 지운다 — 작성자가 없는 글은 아무도 지우지 못한다 (관리자가 남의 글을 다루는 것은 #1128)
         if (!p.writtenBy(me.id())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, NOT_MINE);

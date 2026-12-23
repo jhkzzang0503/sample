@@ -295,7 +295,7 @@ export default function PostDetailPage() {
       {asking && (
         <ConfirmDialog
           title="이 글을 지울까요?"
-          text="사진도 함께 사라지고 되돌릴 수 없어요."
+          text="댓글과 사진도 함께 사라지고 되돌릴 수 없어요."
           cancelLabel="그대로 두기"
           okLabel="지우기"
           busy={busy}

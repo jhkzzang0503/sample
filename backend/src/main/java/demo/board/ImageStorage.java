@@ -73,7 +73,7 @@ class ImageStorage {
         try {
             Files.deleteIfExists(pathOf(name));
         } catch (IOException | IllegalArgumentException e) {
-            LOG.warn("사진 파일을 지우지 못했습니다 name={}", name); // 남은 파일은 정리 작업이 다시 지운다
+            LOG.warn("사진 파일을 지우지 못했습니다 name={}", name); // 지우지 못한 파일은 DB 에 행이 없어 정리 작업도 지우지 않는다 — 경고 기록만 남는다(「남은 위험」)
         }
     }
 

@@ -197,7 +197,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
               {c.deleted ? (
                 <span aria-hidden="true" className="inline-flex size-[38px] shrink-0 rounded-full bg-ink/5" />
               ) : (
-                <Avatar name={c.author} className="size-[38px] text-sm" />
+                <Avatar name={c.author} photo={c.authorPhoto} className="size-[38px] text-sm" />
               )}
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 {c.deleted ? (
