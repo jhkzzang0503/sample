@@ -58,6 +58,27 @@ class FileDbMigrationTest {
     }
 
     @Test
+    void 회원이_있는_V2_DB_에_V3_를_적용하면_기존_회원의_소개는_빈_글이다() {
+        // V2 까지만 적용해 회원을 넣고, 이어서 V3 까지 올린다
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=2",
+                "--spring.jpa.hibernate.ddl-auto=none")) {
+            ctx.getBean(JdbcTemplate.class).update("INSERT INTO member (login_id, nickname, password_hash, created_at) "
+                    + "VALUES ('old0001', '옛회원', '해시', CURRENT_TIMESTAMP)");
+        }
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            MemberRepository members = ctx.getBean(MemberRepository.class);
+            // 기존 회원은 그대로 있고 소개는 빈 글
+            Member old = members.findByLoginId("old0001").orElseThrow();
+            assertThat(old.getNickname()).isEqualTo("옛회원");
+            assertThat(old.getBio()).isEmpty();
+            // 이모지 60자(UTF-16 120 단위)도 들어가는 칸 — 서버가 60자(코드포인트)로 막는다
+            old.updateProfile("옛회원", "😀".repeat(60));
+            members.saveAndFlush(old);
+            assertThat(members.findById(old.getId()).orElseThrow().getBio()).isEqualTo("😀".repeat(60));
+        }
+    }
+
+    @Test
     void 옛_글이_있는_V1_DB_에_V2_를_적용하면_글이_비워지고_회원_표가_생긴다() {
         // V1 까지만 적용해 옛 글을 넣고(연습용 · 작성자 이름 직접 입력), V2 까지 올린다
         try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=1",

@@ -8,14 +8,14 @@ import { Button } from '@/components/ui/button';
 
 type Item = { label: string; icon: ReactNode; to?: string; match?: (path: string) => boolean };
 
-// to 가 없는 것은 아직 못 쓰는 자리(홈 · 알림 · 내 정보 등) — 비활성으로 보인다.
+// to 가 없는 것은 아직 못 쓰는 자리(홈 · 알림 등) — 비활성으로 보인다.
 // 글 상세(/posts/…)에서도 「게시판」이 선택돼 보인다.
 const MENU: Item[] = [
   { label: '홈', icon: <Home size={18} /> },
   { label: '게시판', icon: <FileText size={18} />, to: '/', match: (p) => p === '/' || p.startsWith('/posts/') },
   { label: '글쓰기', icon: <PenLine size={18} />, to: '/write', match: (p) => p === '/write' },
   { label: '알림', icon: <Bell size={18} /> },
-  { label: '내 정보', icon: <User size={18} /> },
+  { label: '내 정보', icon: <User size={18} />, to: '/profile', match: (p) => p === '/profile' },
 ];
 
 const base = 'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-2.5 text-[15px] xs:px-3.5';
