@@ -58,8 +58,8 @@ public class Post {
     /** 답변 수 (#1117) — 글쓴이가 아닌 사람이 단, 지우지 않은 최상위 댓글. */
     @Formula("(select count(*) from post_comment c where c.post_id = id and c.parent_id is null and c.deleted = false and c.member_id <> member_id)")
     private long answerCount;
-    /** 공감 수 (#1116) — 글을 읽는 같은 질의에서 센다(목록에서 글마다 따로 묻지 않게). 읽기 전용. */
-    @Formula("(select count(*) from post_like pl where pl.post_id = id)")
+    /** 공감(LIKE) 수 (#1116 · #1121 — 도움돼요 · 재밌어요는 세지 않음) — 글을 읽는 같은 질의에서 센다(목록에서 글마다 따로 묻지 않게). 읽기 전용. */
+    @Formula("(select count(*) from post_like pl where pl.post_id = id and pl.kind = 'LIKE')")
     private long likeCount;
 
     protected Post() {

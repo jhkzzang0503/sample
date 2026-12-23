@@ -65,6 +65,24 @@ class FileDbMigrationTest {
     }
 
     @Test
+    void V8_공감이_있는_DB_에_V10_을_적용하면_공감은_그대로_공감_종류로_남고_세_가지_밖은_거부() {
+        // V8 까지 적용해 회원 · 글 · 공감을 넣고, 이어서 끝까지 올린다 (#1121)
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=8",
+                "--spring.jpa.hibernate.ddl-auto=none")) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            jdbc.update("INSERT INTO member (login_id, nickname, password_hash, created_at, bio) VALUES ('v8user', '브이에잇', '해시', CURRENT_TIMESTAMP, '')");
+            jdbc.update("INSERT INTO post (title, content, member_id, board_id, created_at) "
+                    + "SELECT 'V8 글', '내용', m.id, b.id, CURRENT_TIMESTAMP FROM member m, board b WHERE b.name = '질문'");
+            jdbc.update("INSERT INTO post_like (post_id, member_id) SELECT p.id, p.member_id FROM post p");
+        }
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            assertThat(jdbc.queryForList("SELECT kind FROM post_like", String.class)).containsExactly("LIKE");
+            assertThatThrownBy(() -> jdbc.update("UPDATE post_like SET kind = 'ANGRY'")).isInstanceOf(Exception.class);
+        }
+    }
+
+    @Test
     void 공지만_관리자만_쓰기로_표시되고_숨긴_게시판은_없다() {
         try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
             List<String> adminOnly = ctx.getBean(JdbcTemplate.class)
