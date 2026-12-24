@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,6 +41,8 @@ class PostSaveControllerTest {
     Board 숨김;
     MockMvc 내가;
     MockMvc 남이;
+    /** 이 시험이 만든 게시판 — 끝나면(실패해도) 치운다. 숨김을 풀어 남기면 게시판 시험이 순서에 따라 깨진다. */
+    final List<Board> 만든판 = new ArrayList<>();
 
     private static MockMvc as(WebApplicationContext c, Member m) {
         return TestAuth.loggedIn(c, new MemberPrincipal(m.getId(), m.getLoginId(), m.getNickname()));
@@ -51,11 +54,24 @@ class PostSaveControllerTest {
         members.deleteAll();
         boards.findAll().stream().filter(Board::isHidden).forEach(b -> boards.delete(b));
         자유 = boards.findAll().stream().filter(b -> b.getName().equals("자유")).findFirst().orElseThrow();
-        숨김 = boards.save(new Board("숨김판", true, false));
+        숨김 = 판("숨김판", true);
         나 = members.save(new Member("save0001", "나나", "해시"));
         남 = members.save(new Member("save0002", "남남", "해시"));
         내가 = as(context, 나);
         남이 = as(context, 남);
+    }
+
+    private Board 판(String name, boolean hidden) {
+        Board b = boards.save(new Board(name, hidden, false));
+        만든판.add(b);
+        return b;
+    }
+
+    @AfterEach
+    void 치움() {
+        posts.deleteAll(); // 게시판을 지우려면 그 글이 먼저 없어야 한다
+        만든판.forEach(b -> boards.deleteById(b.getId()));
+        만든판.clear();
     }
 
     private Post 글(Board b, Member m, String title) {
@@ -137,7 +153,7 @@ class PostSaveControllerTest {
         Post 숨은글 = 글(숨김, 남, "숨은 글");
         내가.perform(put(url(숨은글))).andExpect(status().isNotFound());
 
-        Board 곧숨김 = boards.save(new Board("곧숨김", false, false));
+        Board 곧숨김 = 판("곧숨김", false);
         Post 글 = 글(곧숨김, 남, "곧 숨겨질 글");
         Post 보임 = 글(자유, 남, "보임");
         내가.perform(put(url(글))).andExpect(status().isOk());
@@ -160,6 +176,24 @@ class PostSaveControllerTest {
         곧숨김.setHidden(false);
         boards.save(곧숨김);
         내가.perform(get("/api/me/saves")).andExpect(jsonPath("$.totalElements").value(2));
+    }
+
+    @Test
+    void 저장이_한_쪽을_넘고_숨긴_글이_섞여도_전체_수와_쪽_수가_보이는_글만_센다() throws Exception {
+        Board 곧숨김 = 판("곧숨김", false);
+        for (int i = 0; i < 12; i++) {
+            내가.perform(put(url(글(자유, 남, "보임 " + i)))).andExpect(status().isOk());
+        }
+        for (int i = 0; i < 13; i++) {
+            내가.perform(put(url(글(곧숨김, 남, "숨길 " + i)))).andExpect(status().isOk());
+        }
+        곧숨김.setHidden(true);
+        boards.save(곧숨김);
+        // 보이는 글 12건 = 2쪽. 숨긴 글(13건)까지 세면 25건 = 3쪽이 된다
+        내가.perform(get("/api/me/saves")).andExpect(jsonPath("$.totalElements").value(12)).andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.content.length()").value(10));
+        내가.perform(get("/api/me/saves").param("page", "1")).andExpect(jsonPath("$.content.length()").value(2));
+        내가.perform(get("/api/me/saves").param("page", "2")).andExpect(jsonPath("$.content.length()").value(0));
     }
 
     @Test
