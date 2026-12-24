@@ -1,4 +1,4 @@
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigationType } from 'react-router-dom';
 import { parseCount } from '@/lib/author';
 import { Bell, FileText, Home, Lock, LogOut, MessageCircle, PenLine, Plus, User } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -8,7 +8,7 @@ import { Avatar } from '@/components/Avatar';
 import { AlertBell } from '@/components/AlertBell';
 import { AlertsProvider, useAlerts } from '@/lib/alerts';
 import { Button } from '@/components/ui/button';
-import { GLOWS, glowIdFor, lightStyle } from '@/lib/glow';
+import { GLOWS, glowIdFor, lightStyle, trimSlash } from '@/lib/glow';
 
 type Item = { label: string; icon: ReactNode; to?: string; match?: (path: string) => boolean };
 
@@ -25,9 +25,9 @@ const MENU: Item[] = [
 // 관리자에게만 보이는 줄 (#1114) — 시안에 없는 진입 줄. 막는 것은 서버다.
 const ADMIN_ITEM: Item = { label: '관리자', icon: <Lock size={18} />, to: '/admin', match: (p) => p === '/admin' };
 
-const base = 'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-2.5 text-[15px] xs:px-3.5';
-// 휴대폰에서는 글자만 — 360px 에서도 다섯 개가 다 보인다. 아이콘은 560px 부터.
-const icon = 'hidden xs:inline-flex';
+const base = 'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-3.5 text-[15px]';
+// 위 한 줄 메뉴는 560px 부터 보이고(그 아래는 아래 고정 메뉴) 아이콘도 함께 보인다.
+const icon = 'inline-flex';
 
 function MenuItem({ item, path, to, className }: { item: Item; path: string; to?: string; className?: string }) {
   if (!item.to) {
@@ -85,7 +85,7 @@ function DockItem({ item, path }: { item: Item; path: string }) {
   );
 }
 
-/** 공통 틀 — 머리 · 왼쪽 메뉴(900px 이상) · 본문. 좁으면 메뉴가 머리 아래 한 줄로 옮겨 간다 (#1070). */
+/** 공통 틀 — 머리 · 왼쪽 메뉴(900px 이상) · 본문. 560 ~ 899px 에서는 메뉴가 머리 아래 한 줄로(#1070), 560px 미만에서는 화면 아래 고정 메뉴로 옮겨 간다 (#1189). */
 export function Layout() {
   return (
     <AlertsProvider>
@@ -95,15 +95,20 @@ export function Layout() {
 }
 
 function Frame() {
-  const { pathname, search } = useLocation();
+  const loc = useLocation();
+  const navType = useNavigationType();
+  const { search } = loc;
+  // 주소 끝의 `/` 는 뗀다 — 빛 · 메뉴 · 글쓰기 단추가 같은 주소로 견준다
+  const pathname = trimSlash(loc.pathname);
   // 게시판을 보고 있을 때는 메뉴의 「글쓰기」도 그 게시판이 골라진 채 열린다
   const viewing = pathname === '/' ? parseCount(new URLSearchParams(search).get('board')) : null;
   const writeTo = viewing !== null ? `/write?board=${viewing}` : undefined;
   const { member, logout } = useAuth();
   const glow = GLOWS[glowIdFor(pathname)];
-  // 휴대폰에서 화면을 옮기면 앞 화면의 스크롤 자리가 남지 않게 맨 위에서 시작한다
+  // 휴대폰에서 새 화면을 열면 앞 화면의 스크롤 자리가 남지 않게 맨 위에서 시작한다. 뒤로 · 앞으로 가기(POP)와 주소를 바꿔 쓰는 이동(REPLACE)은 건드리지 않는다.
   useEffect(() => {
-    if (window.matchMedia('(max-width: 559.98px)').matches) window.scrollTo(0, 0);
+    if (navType === 'PUSH' && window.matchMedia('(max-width: 559.98px)').matches) window.scrollTo(0, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
   // 글쓰기 · 고치기 화면에서는 떠 있는 글쓰기 단추를 숨기고, 글 상세에서도 숨긴다(아래 댓글 입력줄을 가린다)
   const showFab = pathname !== '/write' && !/^\/posts\/[^/]+(\/edit)?$/.test(pathname);
@@ -146,7 +151,7 @@ function Frame() {
             {member && (
               <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>
                 <Avatar name={member.nickname} photo={member.photo} className="size-8 text-sm" />
-                <span className="hidden max-w-[140px] truncate xs:inline">{member.nickname}</span>
+                <span className="max-w-[140px] truncate">{member.nickname}</span>
               </span>
             )}
             <Button variant="outline" size="sm" onClick={out} disabled={outBusy}>

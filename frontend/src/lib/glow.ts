@@ -48,9 +48,12 @@ export const PHONE: { s: number; b: number; pos: Light['pos'] }[] = [
   { s: 280, b: 100, pos: { r: -120, t: 300 } },
 ];
 
+/** 주소 끝의 `/` 를 뗀다 (`/write/` → `/write` · 맨 처음 `/` 는 그대로). */
+export const trimSlash = (pathname: string) => (pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname);
+
 /** 주소 → 화면의 빛. `/` 는 홈 · `/boards` 는 게시판 · 모르는 주소는 게시판 빛으로 둔다. */
 export function glowIdFor(pathname: string): GlowId {
-  const p = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  const p = trimSlash(pathname);
   if (p === '/') return 'home';
   if (p === '/write' || /^\/posts\/[^/]+\/edit$/.test(p)) return 'write';
   if (/^\/posts\/[^/]+$/.test(p)) return 'post';

@@ -43,7 +43,7 @@ export function AuthShell({ children, intro, cards, phoneCards }: { children: Re
             </div>
             {/* 좁은 화면(사람 결정 · 시안은 숨김) — 작은 카드 둘만 띄운다. 글 · 입력 칸과 겹치지 않는 자기 자리가 있고 읽어 주는 도구에는 읽히지 않는다 (#1189) */}
             {phoneCards && (
-              <div aria-hidden="true" className="relative mt-3 h-[76px] fold2:hidden">
+              <div aria-hidden="true" className="relative mt-3 h-[104px] fold2:hidden">
                 {phoneCards}
               </div>
             )}
@@ -110,7 +110,7 @@ export function LoginPhoneCards() {
         </div>
         <div className="mt-1.5 truncate text-sm font-bold">점심 맛집 지도 같이 만들어요</div>
       </div>
-      <div className={`${glass} right-0 top-[40px] inline-flex items-center gap-2 rounded-[14px] border border-white/25 bg-white/20 px-3 py-2 text-xs [--anim-delay:-3s]`}>
+      <div className={`${glass} right-0 top-[72px] inline-flex items-center gap-2 rounded-[14px] border border-white/25 bg-white/20 px-3 py-2 text-xs [--anim-delay:-3s]`}>
         <span className="size-2 rounded-full bg-[#5cf2c8] shadow-[0_0_0_4px_rgba(92,242,200,0.3)]" />
         지금 동료들이 이야기 중
       </div>
