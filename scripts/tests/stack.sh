@@ -182,6 +182,7 @@ t_stack() {
   grep -qF "빌드 확인: 승인 때 확인 (앞 장 #20 이 qa 에 든 뒤" <<< "$OUT" && ok "pr.sh qa — 본문에 「빌드 확인: 승인 때 확인」 줄(앞 장 번호 포함)" || bad "본문에 승인 때 확인 줄이 없음" "$(printf '%s' "$OUT" | tail -8)"
   grep -qF "충돌 사전 확인: 건너뜀 — 승인 때 확인" <<< "$OUT" && ok "pr.sh qa — 앞 장이 빠진 qa 와의 충돌 사전 확인은 건너뜀" || bad "충돌 사전 확인을 건너뛰지 않음" "$(printf '%s' "$OUT" | tail -8)"
   check "pr.sh prod — 선행이 prod 에 없으면 멈춤" 1 "선행 #20" "[--dry-run] PR:" -- bash scripts/pr.sh issue/21-b 21 prod --dry-run
+  check "pr.sh qa+prod — 쌓은 AI 도구 변경은 선행이 prod 에 없으면 시작할 때 멈추고 qa PR 도 만들지 않음(#1205)" 1 "qa · prod PR 을 만들지 않고 멈춤" "qa PR 은 이미 올라감" -- bash scripts/pr.sh issue/21-b 21 qa+prod --dry-run
   PATH="$OLDPATH"; unset FAKE_BODY_DIR NO_FETCH
   cd "$HERE" || true
 }
@@ -207,6 +208,7 @@ case "$1 $2" in
       *) printf 'OPEN\t%s\t%s\t%s\tfalse\n' "$STUB_BASE" "$STUB_HR" "$STUB_SHA" ;;
     esac ;;
   "pr merge") echo "MERGE $3" >> "$STUB_LOG" ;;
+  "pr edit") cp "$5" "$STUB_EDIT" ;;
   "issue comment") exit 0 ;;
   *) exit 1 ;;
 esac
@@ -214,7 +216,7 @@ STUBEOF
   chmod +x "$stub/gh"
   (
     cd "$work" || exit 1
-    export PATH="$stub:$PATH" STUB_LOG="$W/sa/log" FAKE_BODY_DIR="$BD"; : > "$STUB_LOG"
+    export PATH="$stub:$PATH" STUB_LOG="$W/sa/log" STUB_EDIT="$W/sa/edit" FAKE_BODY_DIR="$BD"; : > "$STUB_LOG"
     ap() {   # ap <대상> <head> [옵션…]
       local s; s="$(git rev-parse "origin/$2")"
       STUB_BASE="$1" STUB_HR="$2" STUB_SHA="$s" bash scripts/review.sh approve "$1" pr:43 --head "$s" "${@:3}"
@@ -240,16 +242,26 @@ STUBEOF
     mkref "$oldqa" issue/21-b || exit 1
     check "승인 때 빌드 확인 — 머지 결과가 앞 장이 들기 전 옛 qa 로 계산돼 있으면 머지하지 않고 멈춤" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/21-b --merge
     [ ! -s "$STUB_LOG" ] && ok "옛 qa 로 계산된 머지 결과 — 머지 호출 없음" || bad "옛 qa 로 계산됐는데 머지됨" "$(cat "$STUB_LOG")"
+    grep -qF "실패가 아님 · 잠시 뒤 같은 명령을 다시" <<< "$OUT" && [ ! -e "$STUB_EDIT" ] && ok "옛 qa 로 계산된 머지 결과 — 실패가 아니라 「다시」 안내 · 본문은 그대로" || bad "옛 qa 안내 · 본문 변경 확인" "$OUT"
     mkref origin/qa issue/21-b || exit 1
     cp scripts/check-build.sh "$W/sa/cb.orig"
     printf '#!/usr/bin/env bash\necho "컴파일 실패(시험용)" >&2\nexit 1\n' > scripts/check-build.sh
     check "승인 때 빌드 확인 — 합친 결과의 빌드가 실패하면 머지하지 않음" 1 "승인 때 빌드 확인 실패" "머지 완료" -- ap qa issue/21-b --merge
     [ ! -s "$STUB_LOG" ] && ok "빌드 실패 — 머지 호출 없음" || bad "빌드가 실패했는데 머지됨" "$(cat "$STUB_LOG")"
+    grep -qF "빌드 확인: qa 머지 결과 실패" "$STUB_EDIT" 2>/dev/null && ok "빌드 실패 — 본문 빌드 줄이 「실패」로 바뀜(다음 카드가 🔴)" || bad "빌드 실패인데 본문 줄이 안 바뀜" "$(cat "$STUB_EDIT" 2>/dev/null)"
+    rm -f "$STUB_EDIT"
     local qa0; qa0="$(git rev-parse origin/qa)"
     printf '#!/usr/bin/env bash\nc="$(git commit-tree "$(git rev-parse origin/qa^{tree})" -p origin/qa -m bump)" && git push -q origin "$c:refs/heads/qa" 2>/dev/null\nexit 0\n' > scripts/check-build.sh
     check "승인 때 빌드 확인 — 빌드하는 동안 qa 가 바뀌면 머지하지 않음" 1 "빌드하는 동안 qa 가 바뀜" "머지 완료" -- ap qa issue/21-b --merge
     [ ! -s "$STUB_LOG" ] && ok "빌드 중 qa 가 바뀜 — 머지 호출 없음" || bad "qa 가 바뀌었는데 머지됨" "$(cat "$STUB_LOG")"
+    grep -qF "실패가 아님 · 합친 결과가 달라져" <<< "$OUT" && [ ! -e "$STUB_EDIT" ] && ok "빌드 중 qa 가 바뀜 — 실패가 아니라 「다시」 안내 · 본문은 그대로" || bad "qa 변경 안내 · 본문 변경 확인" "$OUT"
     git push -q -f origin "$qa0:refs/heads/qa" 2>/dev/null; cp "$W/sa/cb.orig" scripts/check-build.sh
+    git push -q origin ":refs/pull/43/merge" 2>/dev/null
+    # 이유와 관계없이 「건너뜀」 이 든 줄을 통과로 보지 않는다 — pr.sh 가 실제로 쓰는 두 모양(통과 · 앱 소스 안 바뀜 — 건너뜀)만 받는다
+    export STUB_BODY="- 빌드 확인: qa 머지 결과 · 건너뜀 (--dry-run 이라 검사하지 않음)"
+    check "승인 때 빌드 확인 — 이유가 다른 「건너뜀」 줄은 통과가 아님 → 돌리고 · 머지 결과가 없으면 멈춤" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/21-b --merge
+    export STUB_BODY="- 빌드 확인: qa 머지 결과 · 앱 소스(backend · frontend) 안 바뀜 — 건너뜀"
+    check "승인 때 빌드 확인 — pr.sh 가 쓰는 「앱 소스 안 바뀜 — 건너뜀」 줄은 통과(다시 돌리지 않음)" 0 "머지 완료 → qa" "승인 때 빌드 확인" -- ap qa issue/21-b --merge
     export STUB_BODY="- 빌드 확인: qa 머지 결과 · 통과 · 바뀐 쪽(be) · 3초"
     git push -q origin ":refs/pull/43/merge" 2>/dev/null
     check "승인 때 빌드 확인 — 본문에 통과한 빌드 줄이 이미 있으면 다시 돌리지 않음(머지 결과가 없어도)" 0 "머지 완료 → qa" "승인 때 빌드 확인" -- ap qa issue/21-b --merge
@@ -261,7 +273,9 @@ STUBEOF
     printf '목적\n' > "$BD/50"; branch "$work" issue/50-p prod docs/a.md "#50 p" || exit 1
     check "쌓지 않은 이슈의 qa 승인 · 머지는 그대로(승인 때 빌드 확인 없음)" 0 "머지 완료 → qa" "승인 때 빌드 확인" -- ap qa issue/50-p --merge
     mkref origin/qa issue/21-b || exit 1
+    rm -f "$STUB_EDIT"
     check "(정상) 선행이 qa 에 들어가면 빌드 확인(승인 때)을 거쳐 승인 · 머지" 0 "승인 때 빌드 확인" "" -- ap qa issue/21-b --merge
+    grep -qF "빌드 확인: qa 머지 결과 · 앱 소스(backend · frontend) 안 바뀜 — 건너뜀" "$STUB_EDIT" 2>/dev/null && ok "(정상) 통과하면 본문 빌드 줄이 그 결과로 바뀜" || bad "통과했는데 본문 빌드 줄이 안 바뀜" "$(cat "$STUB_EDIT" 2>/dev/null)"
     grep -qF "머지 완료 → qa" <<< "$OUT" && ok "(정상) 승인 때 빌드 확인 뒤 머지 완료" || bad "빌드 확인 뒤 머지가 안 됨" "$OUT"
     unset GATE_TRIES GATE_SLEEP
     # 되돌림(지침 3.19) — 이어 쌓은 이슈가 자기 커밋만 되돌리면 선행 끝과 내용이 같다 · 선행의 것까지 되돌리면 아님
@@ -294,6 +308,70 @@ STUBEOF
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/sa/pass"
   ) || { bad "승인 멈춤 시험"; return; }
   PASS="$(cat "$W/sa/pass")"
+}
+
+# ============================================================ 승인 때 빌드 확인 — 판정 입력마다 (#1205)
+t_stackgate() {
+  echo "[stack] 승인 때 빌드 확인 — 앞 장이 prod 에 든 뒤 · 실제 빌드 명령(backend) · 두 번째 눈 1회차 (#1205)"
+  mkrepo sg || { bad "빌드 확인 시험 레포 준비 실패"; return; }
+  local d="$W/sg" work="$W/sg/work" stub="$W/sg/stub" BD="$W/sg/bodies"
+  mkdir -p "$stub" "$BD"
+  cat > "$stub/gh" <<'STUBEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api repos/"*"/pulls/"*"/reviews") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "issue view") f="$FAKE_BODY_DIR/$3"; [ -f "$f" ] && cat "$f" || exit 1 ;;
+  "pr view")
+    case "$*" in
+      *"--json body"*) printf '%s\n' "${STUB_BODY:-}" ;;
+      *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_SHA" ;;
+      *author*) printf 'OPEN\t%s\tauthor\t%s\t%s\tfalse\t제목\n' "$STUB_BASE" "$STUB_HR" "$STUB_SHA" ;;
+      *) printf 'OPEN\t%s\t%s\t%s\tfalse\n' "$STUB_BASE" "$STUB_HR" "$STUB_SHA" ;;
+    esac ;;
+  "pr merge") echo "MERGE $3" >> "$STUB_LOG" ;;
+  "pr edit") cp "$5" "$STUB_EDIT" ;;
+  "issue comment") exit 0 ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+  chmod +x "$stub/gh"
+  (
+    cd "$work" || exit 1
+    export PATH="$stub:$PATH" STUB_LOG="$d/log" STUB_EDIT="$d/edit" FAKE_BODY_DIR="$BD" GATE_TRIES=1 GATE_SLEEP=0 CHECK_DIR="$d/ck"; : > "$STUB_LOG"
+    ap() { local s; s="$(git rev-parse "origin/$2")"; STUB_BASE="$1" STUB_HR="$2" STUB_SHA="$s" bash scripts/review.sh approve "$1" pr:43 --head "$s" "${@:3}"; }
+    mkref() { local c; git fetch -q origin 2>/dev/null; c="$(git commit-tree "$(git merge-tree --write-tree "$1" "origin/$2")" -p "$1" -p "origin/$2" -m sim)" && git push -q -f origin "$c:refs/pull/43/merge" 2>/dev/null; }
+    mk() { git checkout -q -b "$1" "$2" && mkdir -p "$(dirname "$4")" && echo "// $1" >> "$4" && git add -A && git commit -q -m "$3" && git push -q origin "$1" 2>/dev/null; }
+    printf '목적\n' > "$BD/80"; printf '선행: #80\n' > "$BD/81"; printf '목적\n' > "$BD/90"; printf '선행: #90\n' > "$BD/91"
+    # 앞 장(#80)이 qa 에도 prod 에도 들어간 쌓은 이슈(#81) — 이 브랜치에는 이제 #81 커밋만 남아 쌓은 것으로 안 보인다
+    mk issue/80-a prod "#80 앞" docs/a80.md && mk issue/81-b origin/issue/80-a "#81 뒤" docs/b81.md || exit 1
+    git checkout -q qa && git merge -q --no-ff -m "#80 qa" origin/issue/80-a && git push -q origin qa 2>/dev/null || exit 1
+    git checkout -q prod && git merge -q --no-ff -m "#80 prod" origin/issue/80-a && git push -q origin prod 2>/dev/null || exit 1
+    git fetch -q origin
+    export STUB_BODY="- 빌드 확인: 승인 때 확인 (앞 장 #80 이 qa 에 든 뒤)"
+    check "앞 장이 prod 까지 든 뒤(쌓은 것으로 안 보여도) 본문에 「승인 때 확인」 줄이 있으면 돌림 → 머지 결과가 없으면 멈춤" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/81-b --merge
+    [ ! -s "$STUB_LOG" ] && ok "앞 장이 prod 에 든 뒤 · 머지 결과 없음 — 머지 호출 없음" || bad "머지됐음" "$(cat "$STUB_LOG")"
+    mkref origin/qa issue/81-b || exit 1
+    check "앞 장이 prod 까지 든 뒤에도 「승인 때 확인」 줄이 있으면 빌드 확인을 거쳐 머지" 0 "승인 때 빌드 확인" "" -- ap qa issue/81-b --merge
+    grep -qF "머지 완료 → qa" <<< "$OUT" && ok "앞 장이 prod 에 든 뒤 — 빌드 확인 뒤 머지 완료" || bad "머지가 안 됨" "$OUT"
+    git push -q origin ":refs/pull/43/merge" 2>/dev/null; : > "$STUB_LOG"; unset STUB_BODY
+    check "쌓지 않은 것으로 보이고 「승인 때 확인」 줄도 없으면(앞 장이 prod 에 든 뒤) 돌리지 않음 — 지금과 같음" 0 "머지 완료 → qa" "승인 때 빌드 확인" -- ap qa issue/81-b --merge
+    # 실제 빌드 명령(backend 가 바뀐 쌓은 이슈) — CHECK_BE_CMD 가 compileJava 대신 돈다
+    mk issue/90-a prod "#90 앞" backend/src/main/java/B90.java && mk issue/91-b origin/issue/90-a "#91 뒤" backend/src/main/java/C91.java || exit 1
+    git checkout -q qa && git merge -q --no-ff -m "#90 qa" origin/issue/90-a && git push -q origin qa 2>/dev/null || exit 1
+    git fetch -q origin; mkref origin/qa issue/91-b || exit 1
+    : > "$STUB_LOG"; rm -f "$STUB_EDIT"; export STUB_BODY="- 빌드 확인: 승인 때 확인 (앞 장 #90 이 qa 에 든 뒤)"
+    CHECK_BE_CMD='exit 1' check "backend 가 바뀐 쌓은 이슈 — 합친 결과의 컴파일이 실패하면 머지하지 않음" 1 "승인 때 빌드 확인 실패" "머지 완료" -- ap qa issue/91-b --merge
+    [ ! -s "$STUB_LOG" ] && grep -qF "빌드 확인: qa 머지 결과 실패" "$STUB_EDIT" 2>/dev/null && ok "backend 컴파일 실패 — 머지 없음 · 본문 줄이 「실패」" || bad "실패 처리가 다름" "$(cat "$STUB_LOG" "$STUB_EDIT" 2>/dev/null)"
+    rm -f "$STUB_EDIT"
+    CHECK_BE_CMD='echo BE-RAN > "'"$d"'/be.ran"' check "backend 가 바뀐 쌓은 이슈 — 합친 결과의 컴파일이 통과하면 머지됨(빌드 명령이 실제로 돎)" 0 "머지 완료 → qa" "" -- ap qa issue/91-b --merge
+    [ -s "$d/be.ran" ] && ok "backend 빌드 명령이 실제로 실행됨" || bad "backend 빌드 명령이 돌지 않음"
+    grep -qF "빌드 확인: qa 머지 결과 · 통과 · 바뀐 쪽(be)" "$STUB_EDIT" 2>/dev/null && ok "backend 통과 — 본문 빌드 줄이 통과 결과로 바뀜" || bad "본문 빌드 줄이 통과로 안 바뀜" "$(cat "$STUB_EDIT" 2>/dev/null)"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
+  ) || { bad "빌드 확인 시험"; return; }
+  PASS="$(cat "$d/pass")"
 }
 
 # ============================================================ SIGPIPE — 커밋이 많아도 같은 결과 (#469)
@@ -345,7 +423,7 @@ case "\$1 \$2" in
   "api graphql")
     case "\$*" in
       *issueOrPullRequest*) printf '@@@@ISS 21\nititle=뒤\n@@\n목적\n선행: #20\n' ;;
-      *pullRequests*) printf '@@@@PR qa 21\ntitle=#21 제목\nauthor=dev\ndate=12/16\nhead=issue/21-b\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/21\ndemo=false\nmix=혼입 검사: 통과%s\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=backend/src/main/java/api/New.java\n' "$sha" "\$STUB_MIXX" ;;
+      *pullRequests*) printf '@@@@PR qa 21\ntitle=#21 제목\nauthor=dev\ndate=12/16\nhead=issue/21-b\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/21\ndemo=false\nmix=혼입 검사: 통과%s\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 승인 때 확인 (앞 장 #20 이 qa 에 든 뒤)\nhold=\ncommits=변경\nfile=backend/src/main/java/api/New.java\n' "$sha" "\$STUB_MIXX" ;;
     esac ;;
   "pr diff") : ;;
   *) exit 1 ;;
@@ -357,9 +435,9 @@ STUBEOF
     git config url."$d/origin.git".insteadOf https://github.com/test/sample.git
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH" STUB_MIXX=""
-    check "카드 — 선행(#20)만 기다리면 ❌ 아님 · 「앞 장 #20 다음에 들어감」 + 임시 PR 줄(#1205) · 승인 권장은 아님" 0 "ℹ 앞 장 #20 다음에 들어감" "❌ 이어 쌓음" -- bash scripts/review.sh brief qa
+    check "카드 — 선행(#20)만 기다리면 ❌ 아님 · 「앞 장 #20 다음에 들어감」 · 빌드 칸은 「⏳ 빌드 승인 때 확인」(#1205)" 0 "ℹ 앞 장 #20 다음에 들어감" "❌ 이어 쌓음" -- bash scripts/review.sh brief qa
+    grep -qF "⏳ 빌드 승인 때 확인" <<< "$OUT" && ok "카드 — 빌드 칸 「⏳ 빌드 승인 때 확인」" || bad "빌드 칸이 ⏳ 가 아님" "$OUT"
     grep -qF "충돌이 나면 임시 PR 이 같은 승인으로 들어감 — 충돌 없던 파일을 손대면 다시 카드" <<< "$OUT" && ok "카드 — 임시 PR 줄이 함께 보임" || bad "임시 PR 줄이 없음" "$OUT"
-    grep -qF "⏳ 빌드 승인 때" <<< "$OUT" || true
     check "카드 — 선행 대기 카드도 ❌ 가 아니라 고를 수 있는 의견(🔴 보류 아님)" 0 "" "🔴 보류" -- bash scripts/review.sh brief qa
     check "카드 — 새 API 주소는 이 이슈 것(/new/b)만 · 선행의 /old/a 는 없음" 0 "/new/b" "/old/a" -- bash scripts/review.sh brief qa
     check "카드 — 파일은 이 이슈 것 1개 · 선행 파일(Old.java)은 세지 않음" 0 "파일 1개" "Old.java" -- bash scripts/review.sh brief qa
@@ -385,7 +463,12 @@ t_stackwait() {
     git checkout -q -b issue/62-b issue/61-a && echo b >> docs/b62.md && git add -A && git commit -qm "#62 b" && git push -q origin issue/62-b 2>/dev/null
     git checkout -q -b issue/63-c issue/62-b && echo c >> docs/c63.md && git add -A && git commit -qm "#63 c" && git push -q origin issue/63-c 2>/dev/null
     git checkout -q -b issue/70-z prod && echo z >> docs/z70.md && git add -A && git commit -qm "#70 z" && git push -q origin issue/70-z 2>/dev/null
+    # 선행이 둘이고 서로 다른 줄(65 · 66) 위의 #67 — PR 번호도 거꾸로(65 → PR 79 · 66 → PR 77 · 67 → PR 76)
+    git checkout -q -b issue/65-d prod && echo d >> docs/d65.md && git add -A && git commit -qm "#65 d" && git push -q origin issue/65-d 2>/dev/null
+    git checkout -q -b issue/66-e prod && echo e >> docs/e66.md && git add -A && git commit -qm "#66 e" && git push -q origin issue/66-e 2>/dev/null
+    git checkout -q -b issue/67-f issue/65-d && git merge -q --no-ff origin/issue/66-e -m "#67 선행 #66 받음" && echo f >> docs/f67.md && git add -A && git commit -qm "#67 f" && git push -q origin issue/67-f 2>/dev/null
     git checkout -q prod ) || { bad "줄 시험 브랜치 준비 실패"; return; }
+  printf '79|65|issue/65-d|\n77|66|issue/66-e|\n76|67|issue/67-f|65 #66\n' > "$d/prs2"
   cat > "$stub/gh" <<'STUBEOF'
 #!/usr/bin/env bash
 case "$1 $2" in
@@ -401,8 +484,8 @@ case "$1 $2" in
       *pullRequests*)
         while IFS='|' read -r pr is br pv; do [ -n "$pr" ] || continue
           [ -z "${STUB_SKIP:-}" ] || [ "$STUB_SKIP" != "$pr" ] || continue
-          sha="$(git rev-parse "origin/$br")"; v="MG_$pr"; mg="${!v:-MERGEABLE}"; v="MIX_$pr"; mx="${!v:-혼입 검사: 통과}"; v="SEC_$pr"; sc="${!v:-보안 검사: 통과 · 실패 0건 · 확인 0건}"
-          printf '@@@@PR qa %s\ntitle=#%s 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=%s\nsec=%s\nbuild=빌드 확인: 승인 때 확인 (앞 장 이 qa 에 든 뒤)\nhold=\ncommits=변경 %s\nfile=docs/x%s.md\n' "$pr" "$is" "$br" "$sha" "$mg" "$pr" "$mx" "$sc" "$is" "$is"
+          sha="$(git rev-parse "origin/$br")"; v="MG_$pr"; mg="${!v:-MERGEABLE}"; v="MIX_$pr"; mx="${!v:-혼입 검사: 통과}"; v="SEC_$pr"; sc="${!v:-보안 검사: 통과 · 실패 0건 · 확인 0건}"; v="BLD_$pr"; bl="${!v:-빌드 확인: 승인 때 확인 (앞 장 이 qa 에 든 뒤)}"
+          printf '@@@@PR qa %s\ntitle=#%s 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=%s\nsec=%s\nbuild=%s\nhold=\ncommits=변경 %s\nfile=docs/x%s.md\n' "$pr" "$is" "$br" "$sha" "$mg" "$pr" "$mx" "$sc" "$bl" "$is" "$is"
         done < "$STUB_PRS" ;;
     esac ;;
   "pr diff") : ;;
@@ -441,6 +524,17 @@ STUBEOF
     check "쌓지 않은 이슈의 CONFLICTING 은 그대로 ❌ 충돌" 0 "❌ 충돌" "" -- env MG_74=CONFLICTING bash scripts/review.sh brief qa
     # 선행 이슈 PR 이 열려 있지 않으면 ⚠ — 고를 수는 있으나 먼저 올려야 함을 알림
     check "앞 장의 열린 qa PR 이 없으면 ⚠ 로 알림" 0 "⚠ 앞 장 #61 은 qa 에 없고 열린 qa PR 도 없음" "" -- env STUB_SKIP=73 bash scripts/review.sh brief qa
+    # 선행이 둘이고 서로 다른 줄 — 뒤 장(#67)은 두 앞 장(#65 · #66) 뒤 · 앞 장 🔴 도 전해짐 (줄을 합쳐 위상 순서로)
+    out="$(STUB_PRS="$d/prs2" bash scripts/review.sh brief qa 2>/dev/null)"
+    [ "$(pos "$out" '이슈 #65 ')" -lt "$(pos "$out" '이슈 #67 ')" ] && [ "$(pos "$out" '이슈 #66 ')" -lt "$(pos "$out" '이슈 #67 ')" ] \
+      && ok "선행이 둘이고 서로 다른 줄(PR 79 · 77 · 76) — 뒤 장 #67 은 두 앞 장 뒤" || bad "뒤 장이 앞 장보다 먼저 놓임" "$(grep -n '| .*이슈 #' <<< "$out")"
+    out="$(STUB_PRS="$d/prs2" MIX_77='혼입 검사: 실패' bash scripts/review.sh brief qa 2>/dev/null)"
+    grep -qF '⏸ 앞 장 #66 보류 — 함께 멈춤' <<< "$out" && ok "선행이 둘 — 둘째 줄 앞 장(#66)의 🔴 도 뒤 장에 전해짐" || bad "둘째 줄의 앞 장 보류가 전해지지 않음" "$(grep -n '함께 멈춤' <<< "$out")"
+    # 번호를 주어 거른 카드 — 열려 있는 앞 장 PR 을 「없음」이라 하지 않고 「이번 카드에 없음」 · 그 이유만으로 🟡 이 되지 않음
+    out="$(bash scripts/review.sh brief qa 62 2>/dev/null)"
+    grep -qF '앞 장 #61 은 이번 카드에 없음(열린 qa PR #73)' <<< "$out" && ! grep -qF '열린 qa PR 도 없음' <<< "$out" && ok "번호를 주어 앞 장을 거르면 「이번 카드에 없음(열린 qa PR #73)」" || bad "거른 앞 장을 없다고 함" "$(grep -n '앞 장' <<< "$out")"
+    # 승인 때 빌드가 실패해 본문 줄이 「실패」가 되면 다음 카드는 🔴
+    check "본문 빌드 줄이 「실패」면 카드가 ❌ 빌드 · 🔴 보류" 0 "❌ 빌드" "" -- env BLD_72='빌드 확인: qa 머지 결과 실패 (승인 때 확인)' bash scripts/review.sh brief qa
     # 앞 장이 qa 에 들어가면 CONFLICTING 은 지금처럼 ❌ · ℹ 줄 없음
     git checkout -q qa && git merge -q --no-ff -m "#61 qa" origin/issue/61-a && git push -q origin qa 2>/dev/null || exit 1
     check "선행이 이미 qa 에 있으면 CONFLICTING 은 그대로 ❌ 충돌" 0 "❌ 충돌" "충돌 여부는 앞 장" -- env MG_72=CONFLICTING bash scripts/review.sh brief qa
@@ -522,4 +616,4 @@ t_stackconf() {
   PASS="$(cat "$W/scm/pass")"
 }
 
-bundle_stack() { t_stack; before=$FAIL; t_stackconf; before=$FAIL; t_stackmulti; before=$FAIL; t_stackcard; before=$FAIL; t_stackwait; before=$FAIL; t_stackapprove; before=$FAIL; t_stackpipe; }
+bundle_stack() { t_stack; before=$FAIL; t_stackconf; before=$FAIL; t_stackmulti; before=$FAIL; t_stackcard; before=$FAIL; t_stackwait; before=$FAIL; t_stackapprove; before=$FAIL; t_stackgate; before=$FAIL; t_stackpipe; }

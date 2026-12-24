@@ -203,6 +203,16 @@ if [ "$TGT" = qa+prod ]; then
     R_WHY="qa+prod 를 쓸 수 없음 — $TOOL_WHY"
     echo "qa+prod 를 쓸 수 없음 — $TOOL_WHY (일반 이슈는 qa → QAS → prod 순서: 지침 3.4 · 3.7)" >&2; exit 1
   fi
+  # 앞 이슈 위에 쌓은 도구 변경은 선행이 prod 에 없으면 시작할 때 멈추고 어떤 PR 도 만들지 않는다 (#1205 — 쌓은 이슈의 qa PR 은 선행이 qa 에 없어도 올라가게 됐으므로 qa PR 만 남는 일이 없게 · 고치기 전과 같은 결과)
+  subj="$(git log --no-merges --format=%s "origin/$B" "^${BASE:-origin/prod}" 2>/dev/null)" || { R_WHY="커밋 목록을 읽지 못함"; echo "qa+prod: 이슈 브랜치의 커밋을 읽지 못해 쌓은 이슈인지 알 수 없음 — PR 을 만들지 않고 멈춤" >&2; exit 1; }
+  if [ -n "$subj" ] && grep -qvE "^#$N([^0-9]|$)" <<< "$subj"; then
+    pend="$( . "$(prod_script gh-lib.sh)" >/dev/null 2>&1 || exit 2; type stack_pending >/dev/null 2>&1 || exit 2; stack_pending "$B" "$N" prod )"; rc=$?
+    case "$rc" in
+      0|4) ;;
+      1) R_WHY="선행 이슈가 prod 에 아직 없음"; echo "qa+prod: 쌓은 이슈 — 선행 #$(printf '%s' "$pend" | tr '\n' ' ')의 커밋이 origin/prod 에 아직 없음 — qa · prod PR 을 만들지 않고 멈춤(그 이슈를 prod 에 먼저 반영한 뒤 다시 · 지침 3.2-3)" >&2; exit 1 ;;
+      *) R_WHY="이어 쌓기 선행 확인 못 함"; echo "qa+prod: 선행 이슈를 읽지 못해 통과시키지 않음 — PR 을 만들지 않고 멈춤" >&2; exit 1 ;;
+    esac
+  fi
   echo "AI 도구 변경 — qa · prod PR 을 함께 올림 (QAS · PROD 릴리스 없음 · 승인은 카드 한 장 · 지침 3.4-7)"
   R_STAGE="스크립트 시험"; tool_test_lines "$B"; export TOOL_TEST_LINES="$TESTLINES"
   devver_line "$B"; export DEVVER_LINE="$DEVVERLINE"
@@ -238,7 +248,7 @@ SRC="${T:-$B}"
 SHA="$(git rev-parse "origin/$SRC")" || die "origin/$SRC 를 찾을 수 없습니다"
 
 # ---- 1-1. 이어 쌓기 (#1141) — 혼입 검사가 「이어 쌓기 허용」을 보였으면 선행 이슈 커밋이 대상 브랜치에 먼저 있어야 한다 (dev 는 머지할 때 · qa · prod 는 PR 을 올릴 때) ----
-# 선행이 대상에 없거나 읽지 못하면 PR 을 만들지 않고 멈춘다. 이어 쌓지 않은 이슈는 이 단계가 아무것도 하지 않는다.
+# 선행이 대상에 없거나 읽지 못하면 멈춘다 — dev 머지(--merge) · prod PR 은 PR 을 만들지 않고, qa PR 은 예외로 미리 올린다(#1205 · 본문에 「승인 때 확인」 · 승인 · 머지는 review.sh 가 앞 장이 qa 에 든 뒤에만). 읽지 못하면 qa 도 멈춘다. 이어 쌓지 않은 이슈는 이 단계가 아무것도 하지 않는다.
 STACKED=""; STACKTIPS=""; STACKWAIT=""
 case "$MIXLINE" in *"이어 쌓기 허용"*) STACKED=1 ;; esac
 if [ -n "$STACKED" ]; then
