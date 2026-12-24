@@ -13,11 +13,11 @@ import { GLOWS, glowIdFor, lightStyle, trimSlash } from '@/lib/glow';
 
 type Item = { label: string; icon: ReactNode; to?: string; match?: (path: string) => boolean };
 
-// to 가 없는 것은 아직 못 쓰는 자리(홈 등) — 비활성으로 보인다.
-// 글 상세(/posts/…)에서도 「게시판」이 선택돼 보인다.
+// to 가 없는 것은 아직 못 쓰는 자리 — 비활성으로 보인다.
+// 홈은 `/` · 게시판 목록은 `/boards` (#1122). 글 상세(/posts/…)에서도 「게시판」이 선택돼 보인다.
 const MENU: Item[] = [
-  { label: '홈', icon: <Home size={18} /> },
-  { label: '게시판', icon: <FileText size={18} />, to: '/', match: (p) => p === '/' || p.startsWith('/posts/') },
+  { label: '홈', icon: <Home size={18} />, to: '/', match: (p) => p === '/' },
+  { label: '게시판', icon: <FileText size={18} />, to: '/boards', match: (p) => p === '/boards' || p.startsWith('/posts/') },
   { label: '글쓰기', icon: <PenLine size={18} />, to: '/write', match: (p) => p === '/write' },
   { label: '알림', icon: <Bell size={18} />, to: '/alerts', match: (p) => p === '/alerts' },
   { label: '내 정보', icon: <User size={18} />, to: '/profile', match: (p) => p === '/profile' },
@@ -102,7 +102,7 @@ function Frame() {
   // 주소 끝의 `/` 는 뗀다 — 빛 · 메뉴 · 글쓰기 단추가 같은 주소로 견준다
   const pathname = trimSlash(loc.pathname);
   // 게시판을 보고 있을 때는 메뉴의 「글쓰기」도 그 게시판이 골라진 채 열린다
-  const viewing = pathname === '/' ? parseCount(new URLSearchParams(search).get('board')) : null;
+  const viewing = pathname === '/boards' ? parseCount(new URLSearchParams(search).get('board')) : null;
   const writeTo = viewing !== null ? `/write?board=${viewing}` : undefined;
   const { member, logout } = useAuth();
   const glow = GLOWS[glowIdFor(pathname)];

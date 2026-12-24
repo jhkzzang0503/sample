@@ -21,7 +21,7 @@ export default function PostDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
   // 목록에서 열었으면 보던 쪽으로 · 주소로 바로 열었으면 1쪽
-  const back = (location.state as { from?: string } | null)?.from ?? '/';
+  const back = (location.state as { from?: string } | null)?.from ?? '/boards';
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [related, setRelated] = useState<Post[]>([]);
   const [error, setError] = useState('');
@@ -169,7 +169,7 @@ export default function PostDetailPage() {
         </Link>
         <span className="hidden text-sm text-ink-mute xs:inline">
           ›{' '}
-          <Link to={`/?board=${post.boardId}`} className="hover:underline">
+          <Link to={`/boards?board=${post.boardId}`} className="hover:underline">
             {post.boardName} 게시판
           </Link>
         </span>

@@ -69,7 +69,7 @@ export default function PostListPage() {
     if (status) q.set('status', status);
     if (p > 0) q.set('page', String(p + 1));
     const s = q.toString();
-    navigate(s ? `/?${s}` : '/', { replace });
+    navigate(s ? `/boards?${s}` : '/boards', { replace });
   };
   // 거르기를 바꾸면 1쪽부터
   const filterTo = (next: QuestionStatus | undefined) => {
@@ -77,7 +77,7 @@ export default function PostListPage() {
     if (board !== null) q.set('board', String(board));
     if (next) q.set('status', next);
     const s = q.toString();
-    navigate(s ? `/?${s}` : '/');
+    navigate(s ? `/boards?${s}` : '/boards');
   };
 
   // 질문 게시판 위 안내 띠의 숫자 — 못 받으면 띠의 숫자만 감춘다
