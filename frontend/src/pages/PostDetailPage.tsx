@@ -7,6 +7,8 @@ import { parseCount } from '@/lib/author';
 import { boardTone } from '@/lib/board';
 import { readMinutes } from '@/lib/text';
 import { Avatar } from '@/components/Avatar';
+import { LikeButton } from '@/components/LikeButton';
+import { LikeScope } from '@/components/LikeScope';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Notice } from '@/components/Notice';
 
@@ -125,7 +127,7 @@ export default function PostDetailPage() {
   const glass = 'glass-card rounded-[28px]';
   const iconBtn = 'inline-flex size-11 items-center justify-center rounded-[14px] bg-ink/5 hover:bg-ink/10';
   return (
-    <>
+    <LikeScope key={post.id} postId={post.id} liked={post.liked ?? false} count={post.likeCount} onNotice={say}>
       <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-20 h-[3px]">
         <div className="h-[3px] bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] transition-[width] duration-100 ease-linear" style={{ width: `${progress}%` }} />
       </div>
@@ -184,6 +186,10 @@ export default function PostDetailPage() {
             </div>
             {error && <p role="alert" className="break-words text-danger">{error}</p>}
             <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-[#333d4b]">{post.content}</p>
+            {/* 반응 줄 — 시안은 가운데 · 공감만 이 이슈 (반응 3종은 #1121) */}
+            <div className="flex flex-wrap justify-center gap-2.5 pt-1.5">
+              <LikeButton />
+            </div>
           </article>
         </main>
 
@@ -192,7 +198,12 @@ export default function PostDetailPage() {
           <section className={`${glass} flex flex-[1_1_240px] flex-col items-center gap-2 p-[22px] text-center !rounded-3xl lg:flex-none`}>
             <Avatar name={post.author} className="size-16 text-2xl font-black shadow-[0_0_0_4px_#fff,0_0_0_6px_#e5e8ef]" />
             <b className="break-words text-[17px]">{post.author}</b>
-            {post.authorPostCount !== undefined && <span className="text-[13px] text-ink-mute">글 {post.authorPostCount.toLocaleString('ko-KR')}</span>}
+            {post.authorPostCount !== undefined && (
+              <span className="text-[13px] text-ink-mute">
+                글 {post.authorPostCount.toLocaleString('ko-KR')}
+                {post.authorLikeCount !== undefined && ` · 받은 공감 ${post.authorLikeCount.toLocaleString('ko-KR')}`}
+              </span>
+            )}
           </section>
           {related.length > 0 && (
             <section className={`${glass} flex-[1_1_240px] p-5 !rounded-3xl lg:flex-none`}>
@@ -203,7 +214,7 @@ export default function PostDetailPage() {
                     <Link to={`/posts/${p.id}`} state={{ from: back }} className="flex flex-col gap-0.5 py-2.5">
                       <span className="break-words text-[15px] font-bold">{p.title}</span>
                       <span className="text-xs text-ink-mute">
-                        조회 {p.viewCount.toLocaleString('ko-KR')} · {p.author}
+                        공감 {p.likeCount.toLocaleString('ko-KR')} · 조회 {p.viewCount.toLocaleString('ko-KR')} · {p.author}
                       </span>
                     </Link>
                   </li>
@@ -230,6 +241,6 @@ export default function PostDetailPage() {
           <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
         </div>
       )}
-    </>
+    </LikeScope>
   );
 }

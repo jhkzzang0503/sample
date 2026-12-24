@@ -12,7 +12,16 @@ export type Post = {
   mine?: boolean;
   /** 글 한 건을 받았을 때만 — 글쓴이가 쓴 글 수 */
   authorPostCount?: number;
+  /** 공감 수 (#1116) — 목록 · 한 건 모두 */
+  likeCount: number;
+  /** 글 한 건을 받았을 때만 — 지금 회원이 공감했는가 */
+  liked?: boolean;
+  /** 글 한 건을 받았을 때만 — 글쓴이가 받은 공감 수 */
+  authorLikeCount?: number;
 };
+
+/** 공감 켜기 · 취소 응답 (#1116) */
+export type LikeState = { liked: boolean; likeCount: number };
 
 /** 게시판 (#1113). writable — 지금 회원이 글을 쓸 수 있는지(막는 것은 서버). 숨긴 게시판은 오지 않는다. */
 export type Board = { id: number; name: string; writable: boolean; adminOnly: boolean; intro: string };
@@ -95,6 +104,8 @@ export const listPosts = (page = 0, size = PAGE_SIZE, board?: number) =>
 export const getPost = (id: number, count = true) => call<Post>(`/api/posts/${id}${count ? '' : '?count=false'}`);
 export const createPost = (p: NewPost) => call<Post>('/api/posts', { method: 'POST', body: JSON.stringify(p) });
 export const updatePost = (id: number, p: NewPost) => call<Post>(`/api/posts/${id}`, { method: 'PUT', body: JSON.stringify(p) });
+export const likePost = (id: number) => call<LikeState>(`/api/posts/${id}/like`, { method: 'PUT' });
+export const unlikePost = (id: number) => call<LikeState>(`/api/posts/${id}/like`, { method: 'DELETE' });
 export const deletePost = (id: number) => call<void>(`/api/posts/${id}`, { method: 'DELETE' });
 
 export type SignupForm = { loginId: string; nickname: string; password: string };

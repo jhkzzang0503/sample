@@ -9,6 +9,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.time.LocalDateTime;
+import org.hibernate.annotations.Formula;
 
 @Entity
 public class Post {
@@ -42,6 +43,10 @@ public class Post {
     @Column(nullable = false, insertable = false, updatable = false)
     private long viewCount;
 
+    /** 공감 수 (#1116) — 글을 읽는 같은 질의에서 센다(목록에서 글마다 따로 묻지 않게). 읽기 전용. */
+    @Formula("(select count(*) from post_like pl where pl.post_id = id)")
+    private long likeCount;
+
     protected Post() {
     }
 
@@ -63,6 +68,7 @@ public class Post {
     public String getAuthor() { return member.getNickname(); }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public long getViewCount() { return viewCount; }
+    public long getLikeCount() { return likeCount; }
 
     /** 글쓴이인가 — getter 이름이 아니라서 JSON 이 되지 않는다. */
     boolean writtenBy(Long memberId) {
