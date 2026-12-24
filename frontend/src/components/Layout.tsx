@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { Avatar } from '@/components/Avatar';
 import { AlertBell } from '@/components/AlertBell';
+import { HeaderSearchBox, SearchButton } from '@/components/HeaderSearch';
 import { AlertsProvider, useAlerts } from '@/lib/alerts';
 import { Button } from '@/components/ui/button';
 import { GLOWS, glowIdFor, lightStyle, trimSlash } from '@/lib/glow';
@@ -145,19 +146,23 @@ function Frame() {
             </span>
             우리끼리
           </Link>
-          {/* 휴대폰의 머리는 로고뿐 — 알림은 아래 메뉴 · 로그아웃은 내 정보 화면에서. (검색 자리는 #1124) */}
-          <div className="ml-auto flex min-w-0 items-center gap-2 max-xs:hidden">
-            <AlertBell />
-            {member && (
-              <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>
-                <Avatar name={member.nickname} photo={member.photo} className="size-8 text-sm" />
-                <span className="max-w-[140px] truncate">{member.nickname}</span>
-              </span>
-            )}
-            <Button variant="outline" size="sm" onClick={out} disabled={outBusy}>
-              <LogOut size={15} aria-hidden="true" />
-              로그아웃
-            </Button>
+          <HeaderSearchBox />
+          <div className="ml-auto flex min-w-0 items-center gap-2">
+            <SearchButton />
+            {/* 휴대폰의 머리는 로고 + 돋보기뿐 — 알림은 아래 메뉴 · 로그아웃은 내 정보 화면에서 (#1189) */}
+            <div className="contents max-xs:hidden">
+              <AlertBell />
+              {member && (
+                <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>
+                  <Avatar name={member.nickname} photo={member.photo} className="size-8 text-sm" />
+                  <span className="max-w-[140px] truncate">{member.nickname}</span>
+                </span>
+              )}
+              <Button variant="outline" size="sm" onClick={out} disabled={outBusy}>
+                <LogOut size={15} aria-hidden="true" />
+                로그아웃
+              </Button>
+            </div>
           </div>
         </div>
         {outError && (

@@ -9,11 +9,18 @@ import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
-public interface PostRepository extends JpaRepository<Post, Long> {
+public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificationExecutor<Post> {
+
+    /** 검색 한 쪽 (#1124) — 작성자 · 게시판을 한 번에 읽는다(글마다 따로 읽지 않게). 조건은 PostSearch. */
+    @Override
+    @EntityGraph(attributePaths = {"member", "board"})
+    Page<Post> findAll(Specification<Post> spec, Pageable pageable);
 
     /** 숨기지 않은 게시판의 최신 글(id 큰 것)부터 한 페이지 (#134 · #1113). */
     @EntityGraph(attributePaths = {"member", "board"}) // 작성자 · 게시판을 한 번에 읽는다 (글마다 따로 읽지 않게)
@@ -62,6 +69,17 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     @Query("select p.board.id, count(p) from Post p group by p.board.id")
     List<Object[]> countByBoard();
 
-    /** 한 게시판의 글 수 (#1117 · 질문 게시판 해결률). */
     long countByBoard_Id(Long boardId);
+
+    /** 내가 쓴 글의 최신 글부터 한 쪽 (#1125) — 숨긴 게시판의 글은 뺀다. */
+    @EntityGraph(attributePaths = {"member", "board"})
+    Page<Post> findByMember_IdAndBoardHiddenFalseOrderByIdDesc(Long memberId, Pageable pageable);
+
+    /** 내가 반응한(공감 · 도움돼요 · 재밌어요) 글의 최신 글부터 한 쪽 (#1125) — 숨긴 게시판의 글은 뺀다. 글이 지워지면 반응도 같이 지워진다. */
+    @EntityGraph(attributePaths = {"member", "board"})
+    @Query(value = "select p from Post p where p.board.hidden = false and exists "
+            + "(select 1 from PostLike l where l.id.postId = p.id and l.id.memberId = :memberId) order by p.id desc",
+            countQuery = "select count(p) from Post p where p.board.hidden = false and exists "
+                    + "(select 1 from PostLike l where l.id.postId = p.id and l.id.memberId = :memberId)")
+    Page<Post> reactedBy(@Param("memberId") Long memberId, Pageable pageable);
 }

@@ -133,6 +133,12 @@ export const listBoards = () => call<Board[]>('/api/boards');
 export type QuestionStatus = 'waiting' | 'solved';
 export const listPosts = (page = 0, size = PAGE_SIZE, board?: number, status?: QuestionStatus) =>
   call<PostPage>(`/api/posts?page=${page}&size=${size}${board === undefined ? '' : `&board=${board}`}${status ? `&status=${status}` : ''}`);
+/** 글 검색 (#1124) — field: all · title · content · author. board 가 없으면 전체 게시판. signal 로 이어진 요청을 취소한다. */
+export const searchPosts = (a: { q: string; field: string; board?: number; page: number }, signal?: AbortSignal) =>
+  call<PostPage>(
+    `/api/posts/search?q=${encodeURIComponent(a.q)}&field=${a.field}&page=${a.page}&size=${PAGE_SIZE}${a.board === undefined ? '' : `&board=${a.board}`}`,
+    { signal },
+  );
 /** count=false 면 조회 수를 더하지 않는다 — 글 고치기 화면이 글을 불러올 때 (#1115). */
 export const getPost = (id: number, count = true) => call<Post>(`/api/posts/${id}${count ? '' : '?count=false'}`);
 export const createPost = (p: NewPost) => call<Post>('/api/posts', { method: 'POST', body: JSON.stringify(p) });
@@ -192,6 +198,15 @@ export const listAlerts = (background = false) => call<AlertList>('/api/alerts',
 export const alertCount = (background = false) => call<{ unread: number }>('/api/alerts/count', undefined, background);
 export const readAlert = (id: number) => call<void>(`/api/alerts/${id}/read`, { method: 'POST' });
 export const readAllAlerts = () => call<void>('/api/alerts/read-all', { method: 'POST' });
+
+/** 내 활동의 댓글 한 건 (#1125) — 내가 쓴 댓글과 그 글의 제목 · 게시판 */
+export type MyComment = { id: number; postId: number; postTitle: string; boardName: string; content: string; createdAt: string };
+/** 내 활동 목록 한 쪽 (#1125) — 글은 PostPage 와 같은 모양. page 는 0부터. */
+export type MyActivityPage<T> = { content: T[]; totalElements: number; totalPages: number; page: number; size: number };
+/** 내 활동 세 목록 (#1125) — 쓴 글 · 댓글 · 반응(공감 · 도움돼요 · 재밌어요)한 글. 모두 본인 것만. */
+export const listMyPosts = (page = 0, size = PAGE_SIZE) => call<PostPage>(`/api/me/posts?page=${page}&size=${size}`);
+export const listMyComments = (page = 0, size = PAGE_SIZE) => call<MyActivityPage<MyComment>>(`/api/me/comments?page=${page}&size=${size}`);
+export const listMyLikes = (page = 0, size = PAGE_SIZE) => call<PostPage>(`/api/me/likes?page=${page}&size=${size}`);
 
 export type SignupForm = { loginId: string; nickname: string; password: string };
 export const signup = (f: SignupForm) => call<Member>('/api/auth/signup', { method: 'POST', body: JSON.stringify(f) });
