@@ -62,8 +62,8 @@ export type NewPost = Pick<Post, 'title' | 'content' | 'boardId'> & {
   imageIds?: number[];
 };
 
-/** 로그인한 회원 (#1071). */
-export type Member = { loginId: string; nickname: string; bio: string; /** 프로필 사진 주소 (#1118) — 없으면 기본 아이콘 */ photo?: string };
+/** 로그인한 회원 (#1071). admin — 관리자 화면 · 메뉴를 보일지(읽기용 · 막는 것은 서버 · #1114). */
+export type Member = { loginId: string; nickname: string; bio: string; admin?: boolean; /** 프로필 사진 주소 (#1118) — 없으면 기본 아이콘 */ photo?: string };
 
 const OFFLINE = '서버에 연결할 수 없습니다';
 
@@ -199,6 +199,15 @@ export const alertCount = (background = false) => call<{ unread: number }>('/api
 export const readAlert = (id: number) => call<void>(`/api/alerts/${id}/read`, { method: 'POST' });
 export const readAllAlerts = () => call<void>('/api/alerts/read-all', { method: 'POST' });
 
+/** 내 활동의 댓글 한 건 (#1125) — 내가 쓴 댓글과 그 글의 제목 · 게시판 */
+export type MyComment = { id: number; postId: number; postTitle: string; boardName: string; content: string; createdAt: string };
+/** 내 활동 목록 한 쪽 (#1125) — 글은 PostPage 와 같은 모양. page 는 0부터. */
+export type MyActivityPage<T> = { content: T[]; totalElements: number; totalPages: number; page: number; size: number };
+/** 내 활동 세 목록 (#1125) — 쓴 글 · 댓글 · 반응(공감 · 도움돼요 · 재밌어요)한 글. 모두 본인 것만. */
+export const listMyPosts = (page = 0, size = PAGE_SIZE) => call<PostPage>(`/api/me/posts?page=${page}&size=${size}`);
+export const listMyComments = (page = 0, size = PAGE_SIZE) => call<MyActivityPage<MyComment>>(`/api/me/comments?page=${page}&size=${size}`);
+export const listMyLikes = (page = 0, size = PAGE_SIZE) => call<PostPage>(`/api/me/likes?page=${page}&size=${size}`);
+
 export type SignupForm = { loginId: string; nickname: string; password: string };
 export const signup = (f: SignupForm) => call<Member>('/api/auth/signup', { method: 'POST', body: JSON.stringify(f) });
 export const login = (loginId: string, password: string) =>
@@ -226,3 +235,12 @@ export const uploadImage = (file: File, kind: 'post' | 'profile', signal?: Abort
 };
 /** 아직 쓰지 않은 내 임시 사진을 버린다 (#1118). 이미 쓰는 사진이면 서버가 거절한다. */
 export const discardUpload = (id: number) => call<void>(`/api/uploads/${id}`, { method: 'DELETE' });
+
+/** 관리자 게시판 관리 (#1114) — 숨긴 게시판도 오고, postCount 는 숨긴 것도 센다. */
+export type AdminBoard = { id: number; name: string; postCount: number; hidden: boolean; adminOnly: boolean };
+export const adminBoards = () => call<AdminBoard[]>('/api/admin/boards');
+export const addAdminBoard = (name: string) =>
+  call<AdminBoard>('/api/admin/boards', { method: 'POST', body: JSON.stringify({ name }) });
+/** 숨김 여부를 정해서 보낸다(켜고 끄기가 아님) — 빠르게 두 번 눌러도 같은 결과. */
+export const setBoardHidden = (id: number, hidden: boolean) =>
+  call<AdminBoard>(`/api/admin/boards/${id}/hidden`, { method: 'PUT', body: JSON.stringify({ hidden }) });
