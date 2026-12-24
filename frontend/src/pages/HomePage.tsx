@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import { LikeButton } from '@/components/LikeButton';
-import { LikeScope, type Reactions } from '@/components/LikeScope';
+import { LikeScope, whenReactionsSettled } from '@/components/LikeScope';
 
 const GRAD = 'bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)]';
 const SORTS: { key: HomeSort; label: string }[] = [
@@ -52,8 +52,6 @@ function useCountUp(active: boolean): number {
 }
 
 type Feed = { sort: HomeSort; posts: HomeCard[] };
-/** 이 화면에서 누른 공감 — at 이 null 이면 요청이 아직 안 끝났다. 끝났으면 끝난 때(performance.now). */
-type Mine = { r: Reactions; at: number | null };
 
 /**
  * 홈 — 확정 시안의 홈 (#1122). 인사 카드 · 글쓰기 상자 · 정렬(인기 · 최신 · 댓글 많은) · 글 카드 · 게시판 바로가기 · 이번 주 내 활동 · 공지.
@@ -73,8 +71,6 @@ export default function HomePage() {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [feedError, setFeedError] = useState('');
   const [feedTick, setFeedTick] = useState(0);
-  // 공감을 누른 글 — 정렬을 오가며 글 카드가 다시 만들어져도 누른 상태가 옛 응답으로 되돌아가지 않게 한다(아래 글 받기)
-  const mine = useRef(new Map<number, Mine>());
   const [toast, setToast] = useState('');
   const toastTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
@@ -97,26 +93,14 @@ export default function HomePage() {
   }, [homeTick]);
 
   // 글 — 정렬을 빠르게 바꿔도 마지막으로 고른 정렬의 답만 보인다(앞 요청의 늦은 답은 버린다). 정렬이 바뀌면 옛 목록은 비운다.
-  // 공감: 이 화면에서 누른 글은 서버 응답보다 내가 본 상태를 따른다 — 요청이 아직 안 끝났거나, 응답을 요청한 뒤에 끝났으면(서버가 그 공감을 모르는 채 만든 응답일 수 있다).
+  // 방금 누른 공감이 아직 서버로 가는 중이면 그것이 끝난 뒤에 목록을 요청한다(오래 걸리면 3초까지만) — 받은 목록이 곧 서버 상태다. 기다리는 동안은 뼈대.
   useEffect(() => {
     let alive = true;
     setFeedError('');
     setFeed(null);
-    const requestedAt = performance.now();
-    getHomePosts(sort)
-      .then((r) => {
-        if (!alive) return;
-        const posts = r.posts.map((p) => {
-          const m = mine.current.get(p.id);
-          if (!m) return p;
-          if (m.at !== null && m.at < requestedAt) {
-            mine.current.delete(p.id); // 이 응답은 그 공감이 끝난 뒤에 요청했다 — 서버 값이 맞다
-            return p;
-          }
-          return { ...p, myReaction: m.r.my, likeCount: m.r.LIKE };
-        });
-        setFeed({ sort, posts });
-      })
+    whenReactionsSettled()
+      .then(() => (alive ? getHomePosts(sort) : null))
+      .then((r) => alive && r && setFeed({ sort, posts: r.posts }))
       .catch((e) => alive && setFeedError(e.message));
     return () => {
       alive = false;
@@ -310,11 +294,7 @@ export default function HomePage() {
                     key={p.id}
                     postId={p.id}
                     initial={{ my: p.myReaction, LIKE: p.likeCount, HELPFUL: 0, FUNNY: 0 }}
-                    onIntent={(r) => mine.current.set(p.id, { r, at: null })}
-                    onSettled={(r, error) => {
-                      mine.current.set(p.id, { r, at: performance.now() });
-                      if (error) say(error); // 이 카드가 사라진 뒤에 실패해도 알린다
-                    }}
+                    onFailed={say} // 이 카드가 사라진 뒤에 실패해도 알린다
                   >
                     <article
                       style={{ animationDelay: `${i * 70}ms` }}
