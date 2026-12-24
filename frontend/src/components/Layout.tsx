@@ -1,14 +1,15 @@
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigationType } from 'react-router-dom';
 import { parseCount } from '@/lib/author';
-import { Bell, FileText, Home, Lock, LogOut, MessageCircle, PenLine, User } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Bell, FileText, Home, Lock, LogOut, MessageCircle, PenLine, Plus, User } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { Avatar } from '@/components/Avatar';
 import { AlertBell } from '@/components/AlertBell';
 import { HeaderSearchBox, SearchButton } from '@/components/HeaderSearch';
-import { AlertsProvider } from '@/lib/alerts';
+import { AlertsProvider, useAlerts } from '@/lib/alerts';
 import { Button } from '@/components/ui/button';
+import { GLOWS, glowIdFor, lightStyle, trimSlash } from '@/lib/glow';
 
 type Item = { label: string; icon: ReactNode; to?: string; match?: (path: string) => boolean };
 
@@ -25,9 +26,9 @@ const MENU: Item[] = [
 // 관리자에게만 보이는 줄 (#1114) — 시안에 없는 진입 줄. 막는 것은 서버다.
 const ADMIN_ITEM: Item = { label: '관리자', icon: <Lock size={18} />, to: '/admin', match: (p) => p === '/admin' };
 
-const base = 'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-2.5 text-[15px] xs:px-3.5';
-// 휴대폰에서는 글자만 — 360px 에서도 다섯 개가 다 보인다. 아이콘은 560px 부터.
-const icon = 'hidden xs:inline-flex';
+const base = 'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-3.5 text-[15px]';
+// 위 한 줄 메뉴는 560px 부터 보이고(그 아래는 아래 고정 메뉴) 아이콘도 함께 보인다.
+const icon = 'inline-flex';
 
 function MenuItem({ item, path, to, className }: { item: Item; path: string; to?: string; className?: string }) {
   if (!item.to) {
@@ -51,7 +52,41 @@ function MenuItem({ item, path, to, className }: { item: Item; path: string; to?
   );
 }
 
-/** 공통 틀 — 머리 · 왼쪽 메뉴(900px 이상) · 본문. 좁으면 메뉴가 머리 아래 한 줄로 옮겨 간다 (#1070). */
+// 휴대폰(560px 미만)의 아래 메뉴 — 홈 · 게시판 · 알림 · 내 정보 (글쓰기는 떠 있는 단추 · 관리자는 내 정보 화면에서). 휴대폰 시안 (#1189)
+const DOCK: Item[] = [MENU[0], MENU[1], MENU[3], MENU[4]];
+
+function DockItem({ item, path }: { item: Item; path: string }) {
+  const { unread } = useAlerts();
+  const cls = 'relative flex min-h-11 flex-col items-center justify-center gap-1 text-[11px]';
+  const inner = (
+    <>
+      {item.icon}
+      {item.label}
+    </>
+  );
+  if (!item.to) {
+    return (
+      <span aria-disabled="true" title="준비 중" className={cn(cls, 'cursor-not-allowed text-ink-mute/60')}>
+        {inner}
+      </span>
+    );
+  }
+  const active = item.match?.(path) ?? false;
+  const isAlert = item.to === '/alerts';
+  return (
+    <Link
+      to={item.to}
+      aria-current={active ? 'page' : undefined}
+      aria-label={isAlert && unread > 0 ? `알림 ${unread > 99 ? '99개 이상' : `${unread}개`}` : undefined}
+      className={cn(cls, active ? 'font-extrabold text-accent' : 'text-ink-mute')}
+    >
+      {inner}
+      {isAlert && unread > 0 && <span aria-hidden="true" className="absolute left-[54%] top-2 size-2 rounded-full bg-[#f04452]" />}
+    </Link>
+  );
+}
+
+/** 공통 틀 — 머리 · 왼쪽 메뉴(900px 이상) · 본문. 560 ~ 899px 에서는 메뉴가 머리 아래 한 줄로(#1070), 560px 미만에서는 화면 아래 고정 메뉴로 옮겨 간다 (#1189). */
 export function Layout() {
   return (
     <AlertsProvider>
@@ -61,11 +96,23 @@ export function Layout() {
 }
 
 function Frame() {
-  const { pathname, search } = useLocation();
+  const loc = useLocation();
+  const navType = useNavigationType();
+  const { search } = loc;
+  // 주소 끝의 `/` 는 뗀다 — 빛 · 메뉴 · 글쓰기 단추가 같은 주소로 견준다
+  const pathname = trimSlash(loc.pathname);
   // 게시판을 보고 있을 때는 메뉴의 「글쓰기」도 그 게시판이 골라진 채 열린다
   const viewing = pathname === '/boards' ? parseCount(new URLSearchParams(search).get('board')) : null;
   const writeTo = viewing !== null ? `/write?board=${viewing}` : undefined;
   const { member, logout } = useAuth();
+  const glow = GLOWS[glowIdFor(pathname)];
+  // 휴대폰에서 화면(주소의 경로)이 바뀌면 앞 화면의 스크롤 자리가 남지 않게 맨 위에서 시작한다(로그인 직후의 REPLACE 도). 뒤로 · 앞으로 가기(POP)는 건드리지 않는다.
+  useEffect(() => {
+    if (navType !== 'POP' && window.matchMedia('(max-width: 559.98px)').matches) window.scrollTo(0, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+  // 글쓰기 · 고치기 화면에서는 떠 있는 글쓰기 단추를 숨기고, 글 상세에서도 숨긴다(아래 댓글 입력줄을 가린다)
+  const showFab = pathname !== '/write' && !/^\/posts\/[^/]+(\/edit)?$/.test(pathname);
   const menu = member?.admin ? [...MENU, ADMIN_ITEM] : MENU;
   const [outError, setOutError] = useState('');
   const [outBusy, setOutBusy] = useState(false);
@@ -84,10 +131,11 @@ function Frame() {
   };
   return (
     <div className="relative min-h-screen">
-      {/* 은은한 색 번짐 — 장식. 넘친 부분은 이 상자 안에서 잘려 페이지 너비에 영향이 없다. */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="drift absolute -right-32 -top-40 size-[520px] rounded-full bg-[#ffc53d] opacity-30 blur-[130px]" />
-        <div className="drift absolute -left-32 top-[420px] size-[460px] rounded-full bg-accent opacity-20 blur-[130px] [--anim-delay:-6s]" />
+      {/* 은은한 색 번짐 — 장식. 화면(주소)마다 값이 다르다(lib/glow.ts). 넘친 부분은 이 상자 안에서 잘려 페이지 너비에 영향이 없다. */}
+      <div aria-hidden="true" className="glow-box pointer-events-none absolute inset-0 overflow-hidden">
+        {glow.map((l, i) => (
+          <div key={i} className={cn('glow drift', l.phone === false && 'max-xs:hidden')} style={lightStyle(l, i)} />
+        ))}
       </div>
 
       <header className="sticky top-0 z-10 border-b border-line bg-white/70 backdrop-blur">
@@ -101,18 +149,20 @@ function Frame() {
           <HeaderSearchBox />
           <div className="ml-auto flex min-w-0 items-center gap-2">
             <SearchButton />
-            <AlertBell />
-            {member && (
-              <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>
-                <Avatar name={member.nickname} photo={member.photo} className="size-8 text-sm" />
-                <span className="hidden max-w-[140px] truncate xs:inline">{member.nickname}</span>
-              </span>
-            )}
-            {/* 휴대폰(560px 미만)에서는 검색 단추가 늘어난 만큼 글자를 줄여 아이콘만 — 머리가 넘치지 않게 (#1124) */}
-            <Button variant="outline" size="sm" onClick={out} disabled={outBusy} aria-label="로그아웃" className="max-xs:px-2.5">
-              <LogOut size={15} aria-hidden="true" />
-              <span className="hidden xs:inline">로그아웃</span>
-            </Button>
+            {/* 휴대폰의 머리는 로고 + 돋보기뿐 — 알림은 아래 메뉴 · 로그아웃은 내 정보 화면에서 (#1189) */}
+            <div className="contents max-xs:hidden">
+              <AlertBell />
+              {member && (
+                <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>
+                  <Avatar name={member.nickname} photo={member.photo} className="size-8 text-sm" />
+                  <span className="max-w-[140px] truncate">{member.nickname}</span>
+                </span>
+              )}
+              <Button variant="outline" size="sm" onClick={out} disabled={outBusy}>
+                <LogOut size={15} aria-hidden="true" />
+                로그아웃
+              </Button>
+            </div>
           </div>
         </div>
         {outError && (
@@ -122,19 +172,15 @@ function Frame() {
         )}
         <nav
           aria-label="메뉴"
-          data-dense={menu.length > MENU.length}
-          className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] max-xs:data-[dense=true]:gap-0.5 md:hidden [&::-webkit-scrollbar]:hidden"
+          className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] max-xs:hidden md:hidden [&::-webkit-scrollbar]:hidden"
         >
           {menu.map((it) => (
-            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined}
-              // 관리자는 여섯 개 — 560px 미만에서만 좁혀 360px 에 다 보이게 한다(일반 회원 다섯 개는 그대로)
-              className={cn('flex-1', menu.length > MENU.length && 'max-xs:px-1 max-xs:text-sm')}
-            />
+            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className="flex-1" />
           ))}
         </nav>
       </header>
 
-      <div className="relative mx-auto flex max-w-[1180px] gap-6 px-4 py-6 fold:px-6">
+      <div className="relative mx-auto flex max-w-[1180px] gap-6 px-4 py-6 max-xs:pb-[calc(var(--dock)+88px)] fold:px-6">
         <nav aria-label="왼쪽 메뉴" className="hidden w-[200px] shrink-0 flex-col gap-1 md:flex fold2:w-[220px]">
           {menu.map((it) => (
             <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className="justify-start" />
@@ -144,6 +190,24 @@ function Frame() {
           <Outlet />
         </main>
       </div>
+
+      {showFab && (
+        <Link
+          to={writeTo ?? '/write'}
+          aria-label="글쓰기"
+          className="fixed bottom-[calc(var(--dock)+20px)] right-[18px] z-20 inline-flex size-[58px] items-center justify-center rounded-[20px] bg-gradient-to-br from-accent via-[#a35bf7] to-[#ff6fa5] text-white shadow-[0_12px_28px_rgba(91,91,247,0.33)] xs:hidden"
+        >
+          <Plus size={26} strokeWidth={2.6} aria-hidden="true" />
+        </Link>
+      )}
+      <nav
+        aria-label="하단 메뉴"
+        className="fixed inset-x-0 bottom-0 z-20 grid h-[var(--dock)] grid-cols-4 items-stretch border-t border-ink/5 bg-white/85 pb-[calc(8px+env(safe-area-inset-bottom,0px))] backdrop-blur-lg xs:hidden"
+      >
+        {DOCK.map((it) => (
+          <DockItem key={it.label} item={it} path={pathname} />
+        ))}
+      </nav>
     </div>
   );
 }
