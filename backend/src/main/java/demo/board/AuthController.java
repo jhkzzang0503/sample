@@ -13,7 +13,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -44,23 +44,25 @@ public class AuthController {
     private final CsrfTokenRepository csrfRepo;
     private final ImageRepository images;
     private final ImageStorage storage;
+    private final AdminProperties admins;
     /** 없는 아이디도 같은 해시 비교를 하게 해 응답 시간 차이로 아이디를 알아내지 못하게 한다. */
     private final String dummyHash;
 
     public AuthController(MemberRepository members, PasswordEncoder encoder, LoginAttemptLimiter limiter,
-                          CsrfTokenRepository csrfRepo, ImageRepository images, ImageStorage storage) {
+                          CsrfTokenRepository csrfRepo, AdminProperties admins, ImageRepository images, ImageStorage storage) {
         this.images = images;
         this.storage = storage;
         this.members = members;
         this.encoder = encoder;
         this.limiter = limiter;
         this.csrfRepo = csrfRepo;
+        this.admins = admins;
         this.dummyHash = encoder.encode("dummy-not-a-real-password-1");
     }
 
     @PostMapping("/signup")
     @ResponseStatus(HttpStatus.CREATED)
-    public Map<String, String> signup(@Valid @RequestBody SignupRequest req) {
+    public Map<String, Object> signup(@Valid @RequestBody SignupRequest req) {
         if (members.existsByLoginId(req.loginId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 아이디입니다");
         }
@@ -69,7 +71,7 @@ public class AuthController {
         }
         try {
             Member m = members.saveAndFlush(new Member(req.loginId(), req.nickname(), encoder.encode(req.password())));
-            return profile(m);
+            return profile(m, admins.isAdmin(m.getLoginId()));
         } catch (DataIntegrityViolationException e) {
             // 동시에 같은 아이디 · 닉네임이 들어와 UNIQUE 에 걸린 경우 — 500 이 아니라 409
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 아이디 또는 닉네임입니다");
@@ -77,7 +79,7 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public Map<String, String> login(@Valid @RequestBody LoginRequest req, HttpServletRequest request,
+    public Map<String, Object> login(@Valid @RequestBody LoginRequest req, HttpServletRequest request,
                                      HttpServletResponse response) {
         String loginId = req.loginId();
         Member m = members.findByLoginId(loginId).orElse(null);
@@ -102,14 +104,14 @@ public class AuthController {
         }
         MemberPrincipal principal = new MemberPrincipal(m.getId(), m.getLoginId(), m.getNickname());
         UsernamePasswordAuthenticationToken auth = UsernamePasswordAuthenticationToken.authenticated(
-                principal, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
+                principal, null, admins.authoritiesFor(m.getLoginId()));
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(auth);
         SecurityContextHolder.setContext(context);
         new HttpSessionSecurityContextRepository().saveContext(context, request, response);
         // 로그인 뒤 CSRF 토큰을 새로 발급한다 (쿠키가 바뀐다)
         csrfRepo.saveToken(csrfRepo.generateToken(request), request, response);
-        return profile(m);
+        return profile(m, admins.isAdmin(m.getLoginId()));
     }
 
     @PostMapping("/logout")
@@ -126,9 +128,10 @@ public class AuthController {
 
     /** 로그인한 회원의 지금 정보 — 세션에 담긴 옛 값이 아니라 DB 에서 읽는다(내 정보를 고친 뒤에도 맞게). */
     @GetMapping("/me")
-    public Map<String, String> me(@AuthenticationPrincipal MemberPrincipal me) {
+    public Map<String, Object> me(@AuthenticationPrincipal MemberPrincipal me, Authentication auth) {
         return profile(members.findById(me.id())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다")));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다")),
+                PostController.isAdmin(auth));
     }
 
     /**
@@ -137,7 +140,8 @@ public class AuthController {
      */
     @PutMapping("/me")
     @Transactional
-    public Map<String, String> updateMe(@Valid @RequestBody ProfileRequest req, @AuthenticationPrincipal MemberPrincipal me) {
+    public Map<String, Object> updateMe(@Valid @RequestBody ProfileRequest req, @AuthenticationPrincipal MemberPrincipal me,
+                                        Authentication auth) {
         // 같은 회원의 저장이 겹치면 줄을 세운다 — 옛 사진을 둘이 지우거나 새 사진이 어긋나지 않게 (#1118)
         Member m = members.findByIdForUpdate(me.id())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다"));
@@ -153,7 +157,7 @@ public class AuthController {
             // 동시에 같은 닉네임을 잡아 UNIQUE 에 걸린 경우 — 500 이 아니라 409
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다");
         }
-        return profile(m);
+        return profile(m, PostController.isAdmin(auth));
     }
 
     /**
@@ -189,11 +193,13 @@ public class AuthController {
         return gone;
     }
 
-    private static Map<String, String> profile(Member m) {
-        Map<String, String> p = new LinkedHashMap<>();
+    /** admin — 관리자 화면 · 메뉴를 보일지(읽기용 표시). 막는 것은 서버다. */
+    private static Map<String, Object> profile(Member m, boolean admin) {
+        Map<String, Object> p = new LinkedHashMap<>();
         p.put("loginId", m.getLoginId());
         p.put("nickname", m.getNickname());
         p.put("bio", m.getBio());
+        p.put("admin", admin);
         if (m.getPhotoName() != null) {
             p.put("photo", Image.urlOf(m.getPhotoName())); // 없으면 키가 없다 = 기본 아이콘
         }
