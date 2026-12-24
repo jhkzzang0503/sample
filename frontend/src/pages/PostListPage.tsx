@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus } from 'lucide-react';
-import { ApiError, Board, listBoards, listPosts, Post } from '@/api';
+import { AnswerStats, answerStats, ApiError, Board, listBoards, listPosts, Post, QuestionStatus } from '@/api';
 import { formatDate } from '@/formatDate';
 import { parseCount } from '@/lib/author';
+import { QUESTION_BOARD, questionStatus } from '@/lib/board';
 import { pageItems } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
@@ -12,7 +13,7 @@ import { Hero } from '@/components/Hero';
 import { BoardTabs } from '@/components/BoardTabs';
 import { Notice } from '@/components/Notice';
 
-type Data = { board: number | null; page: number; posts: Post[]; totalPages: number; totalElements: number };
+type Data = { board: number | null; status: QuestionStatus | undefined; page: number; posts: Post[]; totalPages: number; totalElements: number };
 // 쪽 번호가 너무 크면 서버 · 계산이 못 다루니 여기서 자른다 — 넘으면 마지막 쪽으로 돌아가게 된다.
 const PAGE_CAP = 1_000_000;
 // 쪽 단추 — 시안: 44px 칸 · 둥근 모서리 12
@@ -28,6 +29,17 @@ export default function PostListPage() {
   const boardParam = params.get('board');
   const board = parseCount(boardParam);
   const [boards, setBoards] = useState<Board[] | null>(null);
+  // 질문 게시판의 거르기 (#1117) — 「답 기다림」은 해결 안 된 글 전부. 질문 게시판이 아니면 쓰지 않는다.
+  const current = boards?.find((b) => b.id === board);
+  const isQuestion = current?.name === QUESTION_BOARD;
+  const statusParam = params.get('status');
+  const wanted: QuestionStatus | undefined = statusParam === 'waiting' || statusParam === 'solved' ? statusParam : undefined;
+  const status = isQuestion ? wanted : undefined;
+  // 거르는 주소인데 게시판 목록이 아직 없으면 질문 게시판인지 몰라 글을 받지 않고 기다린다
+  const waitBoards = wanted !== undefined && board !== null && boards === null;
+  // 어느 게시판의 숫자인지 함께 둔다 — 다른 게시판 · 앞 쪽의 숫자가 이 목록 옆에 남지 않게
+  const [statsData, setStats] = useState<{ board: number; stats: AnswerStats } | null>(null);
+  const stats = statsData !== null && statsData.board === board ? statsData.stats : null;
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState(''); // 글 목록 오류
   const [boardsError, setBoardsError] = useState(''); // 게시판 목록 오류 — 글 목록 오류와 따로 둔다
@@ -37,7 +49,6 @@ export default function PostListPage() {
   const [notice, setNotice] = useState<Post | null>(null); // 목록 상자 맨 위의 공지 한 줄
 
   // 공지 게시판 = 「관리자만 쓰는」 게시판 (이름으로 알아보지 않는다). 최신 글 1건만 가져온다.
-  const current = boards?.find((b) => b.id === board);
   const noticeBoard = boards?.find((b) => b.adminOnly)?.id ?? null;
   useEffect(() => {
     let alive = true;
@@ -55,10 +66,32 @@ export default function PostListPage() {
   const go = (p: number, replace = false) => {
     const q = new URLSearchParams();
     if (board !== null) q.set('board', String(board));
+    if (status) q.set('status', status);
     if (p > 0) q.set('page', String(p + 1));
     const s = q.toString();
     navigate(s ? `/?${s}` : '/', { replace });
   };
+  // 거르기를 바꾸면 1쪽부터
+  const filterTo = (next: QuestionStatus | undefined) => {
+    const q = new URLSearchParams();
+    if (board !== null) q.set('board', String(board));
+    if (next) q.set('status', next);
+    const s = q.toString();
+    navigate(s ? `/?${s}` : '/');
+  };
+
+  // 질문 게시판 위 안내 띠의 숫자 — 못 받으면 띠의 숫자만 감춘다
+  // 글 목록을 다시 받을 때(쪽 · 거르기 · 다시 시도 · 이 화면에 다시 들어올 때)마다 숫자도 다시 받는다 — 숫자가 목록과 어긋나지 않게
+  useEffect(() => {
+    let alive = true;
+    if (!isQuestion || board === null) return;
+    answerStats(board)
+      .then((r) => alive && setStats({ board, stats: r }))
+      .catch(() => alive && setStats(null));
+    return () => {
+      alive = false;
+    };
+  }, [isQuestion, board, tick, page, status]);
 
   useEffect(() => {
     let alive = true;
@@ -80,12 +113,13 @@ export default function PostListPage() {
       return;
     }
     setMissing(false);
-    listPosts(page, undefined, board ?? undefined)
+    if (waitBoards) return;
+    listPosts(page, undefined, board ?? undefined, status)
       .then((r) => {
         if (!alive) return;
         // 마지막 쪽을 넘으면(글을 지워 쪽이 줄었을 때) 마지막 쪽으로 돌아간다
         if (r.content.length === 0 && r.totalPages > 0 && page >= r.totalPages) return go(r.totalPages - 1, true);
-        setData({ board, page, posts: r.content, totalPages: r.totalPages, totalElements: r.totalElements });
+        setData({ board, status, page, posts: r.content, totalPages: r.totalPages, totalElements: r.totalElements });
       })
       .catch((e) => {
         if (!alive) return;
@@ -98,11 +132,11 @@ export default function PostListPage() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, board, boardParam, tick]);
+  }, [page, board, boardParam, tick, status, waitBoards]);
 
   // 쪽을 넘기는 동안은 앞 쪽의 목록을 흐리게 두어 빈 화면이 번쩍이지 않게 한다 (오류가 나면 data 가 비워져 보이지 않는다)
   // 다른 게시판의 자료는 새 게시판 것처럼 보이지 않게 아예 가린다 — 같은 게시판에서 쪽만 넘길 때만 흐리게 둔다
-  const shown = data !== null && data.board === board ? data : null;
+  const shown = data !== null && data.board === board && data.status === status ? data : null;
   const loading = shown !== null && shown.page !== page;
   const from = location.pathname + location.search;
   // 공지 게시판을 보고 있으면 겹치므로 감춘다
@@ -115,7 +149,12 @@ export default function PostListPage() {
       {board === null || missing ? (
         <Hero title="오늘은 어떤 이야기가 있을까요?" sub="이야기를 나누고 글을 남겨 보세요." />
       ) : (
-        <Hero eyebrow={current?.name} title={current?.intro || undefined} />
+        <Hero
+          eyebrow={current?.name}
+          title={current?.intro || undefined}
+          sub={isQuestion ? '도움이 된 답에는 「해결」을 눌러 주세요.' : undefined}
+          aside={isQuestion && stats ? <QuestionStats stats={stats} /> : undefined}
+        />
       )}
 
       {boards && <BoardTabs boards={boards} current={missing ? -1 : board} />}
@@ -124,6 +163,21 @@ export default function PostListPage() {
 
       {!missing && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          {isQuestion && (
+            <div role="group" aria-label="상태" className="inline-flex gap-0.5 rounded-[14px] bg-white/70 p-1">
+              {([['전체', undefined, stats?.total], ['답 기다림', 'waiting', stats ? stats.total - stats.solved : undefined], ['해결', 'solved', stats?.solved]] as const).map(([label, value, n]) => (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={status === value}
+                  onClick={() => filterTo(value)}
+                  className={cn('h-[38px] rounded-[10px] px-3.5 text-sm', status === value ? 'bg-white font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'text-ink-sub')}
+                >
+                  {label} {n !== undefined && <span className="text-xs opacity-80">{n.toLocaleString('ko-KR')}</span>}
+                </button>
+              ))}
+            </div>
+          )}
           <p className="text-sm text-ink-mute">{shown ? `${board === null ? '전체' : (boards?.find((b) => b.id === board)?.name ?? '')} ${shown.totalElements}건` : ''}</p>
           {/* 게시판에서 글쓰기를 누르면 그 게시판이 골라져 있다 — 시안의 그림자 있는 그라데이션 단추 */}
           <Link
@@ -131,7 +185,7 @@ export default function PostListPage() {
             className="ml-auto inline-flex h-[46px] items-center gap-2 rounded-[14px] bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-5 text-[15px] font-extrabold text-white shadow-[0_10px_24px_#5b5bf755]"
           >
             <Plus size={17} strokeWidth={2.6} aria-hidden="true" />
-            글쓰기
+            {isQuestion ? '질문하기' : '글쓰기'}
           </Link>
         </div>
       )}
@@ -172,8 +226,8 @@ export default function PostListPage() {
                 <circle cx="28" cy="28" r="18" fill="none" stroke="#c9ced8" strokeWidth="6" />
                 <path d="M42 42l12 12" stroke="#c9ced8" strokeWidth="6" strokeLinecap="round" />
               </svg>
-              <span className="text-base font-extrabold">아직 글이 없어요</span>
-              <span className="text-sm text-ink-mute">처음으로 글을 남기면 동료들이 읽어 줄 거예요</span>
+              <span className="text-base font-extrabold">{status ? '맞는 질문이 아직 없어요' : '아직 글이 없어요'}</span>
+              <span className="text-sm text-ink-mute">{status ? '다른 상태를 골라 보세요' : '처음으로 글을 남기면 동료들이 읽어 줄 거예요'}</span>
             </div>
           )}
           {shown && shown.posts.length > 0 && (
@@ -187,6 +241,7 @@ export default function PostListPage() {
                     style={{ animationDelay: `${i * 50}ms` }}
                     className="row rise flex items-center gap-4 px-4 py-3.5 xs:px-[22px] xs:py-4"
                   >
+                    {isQuestion && <QuestionBadge post={p} />}
                     <span className="flex min-w-0 flex-1 flex-col gap-1.5">
                       <span className="truncate text-base font-bold tracking-[-0.01em]">{p.title}</span>
                       <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] text-ink-mute" title={formatDate(p.createdAt).full}>
@@ -230,6 +285,40 @@ export default function PostListPage() {
           </button>
         </nav>
       )}
+    </>
+  );
+}
+
+/** 질문 게시판 줄 앞의 상태 칸 — 답변 수와 「답 기다림 · 답변 · 해결」 (시안). */
+function QuestionBadge({ post }: { post: Post }) {
+  const st = questionStatus(post);
+  return (
+    <span
+      className="flex h-[54px] w-[66px] shrink-0 flex-col items-center justify-center rounded-[14px] font-extrabold"
+      style={{ backgroundColor: st.bg, color: st.fg }}
+      title={`답변 ${post.answerCount}개`}
+    >
+      <span className="text-lg leading-[1.1]">{post.answerCount.toLocaleString('ko-KR')}</span>
+      <span className="text-[11px]">{st.label}</span>
+    </span>
+  );
+}
+
+const minutesText = (m: number) => (m < 60 ? `${m}분` : m < 60 * 24 ? `${Math.round(m / 60)}시간` : `${Math.round(m / (60 * 24))}일`);
+
+/** 질문 게시판 위 안내 띠의 숫자 — 해결률과 첫 답까지 걸린 시간 (시안) */
+function QuestionStats({ stats }: { stats: AnswerStats }) {
+  const box = 'min-w-[84px] rounded-[18px] bg-white/80 px-[18px] py-3.5 text-center';
+  return (
+    <>
+      <div className={box}>
+        <div className="text-2xl font-black">{stats.total === 0 ? '-' : `${stats.solvedPercent}%`}</div>
+        <div className="text-xs text-[#6b4a00]">해결률</div>
+      </div>
+      <div className={box}>
+        <div className="text-2xl font-black">{stats.firstAnswerMinutes === null ? '-' : minutesText(stats.firstAnswerMinutes)}</div>
+        <div className="text-xs text-[#6b4a00]">첫 답까지</div>
+      </div>
     </>
   );
 }

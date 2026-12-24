@@ -8,6 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.hibernate.annotations.Formula;
 import java.time.LocalDateTime;
 import org.hibernate.annotations.Formula;
 
@@ -43,6 +44,17 @@ public class Post {
     @Column(nullable = false, insertable = false, updatable = false)
     private long viewCount;
 
+    /** 질문 게시판의 「해결」 표시 (#1117) — 바꾸는 것은 PostRepository.markSolved 하나뿐이다. */
+    @Column(nullable = false, insertable = false, updatable = false)
+    private boolean solved;
+
+    /** 지우지 않은 댓글 수(대댓글 포함) (#1117) — 글을 읽는 같은 질의에서 센다(목록에서 글마다 따로 세지 않는다). */
+    @Formula("(select count(*) from post_comment c where c.post_id = id and c.deleted = false)")
+    private long commentCount;
+
+    /** 답변 수 (#1117) — 글쓴이가 아닌 사람이 단, 지우지 않은 최상위 댓글. */
+    @Formula("(select count(*) from post_comment c where c.post_id = id and c.parent_id is null and c.deleted = false and c.member_id <> member_id)")
+    private long answerCount;
     /** 공감 수 (#1116) — 글을 읽는 같은 질의에서 센다(목록에서 글마다 따로 묻지 않게). 읽기 전용. */
     @Formula("(select count(*) from post_like pl where pl.post_id = id)")
     private long likeCount;
@@ -68,6 +80,9 @@ public class Post {
     public String getAuthor() { return member.getNickname(); }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public long getViewCount() { return viewCount; }
+    public boolean isSolved() { return solved; }
+    public long getCommentCount() { return commentCount; }
+    public long getAnswerCount() { return answerCount; }
     public long getLikeCount() { return likeCount; }
 
     /** 글쓴이인가 — getter 이름이 아니라서 JSON 이 되지 않는다. */
