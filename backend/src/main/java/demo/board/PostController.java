@@ -50,7 +50,7 @@ public class PostController {
 
     static final String NO_BOARD = "게시판이 없습니다";
 
-    /** 관리자(ROLE_ADMIN) 인가. 그 역할을 누구에게 주는지는 이 이슈 밖이다. */
+    /** 관리자(ROLE_ADMIN) 인가. 역할은 로그인 때 AdminProperties 가 준다 (#1114). */
     static boolean isAdmin(Authentication auth) {
         return auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
     }

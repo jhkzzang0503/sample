@@ -178,8 +178,8 @@ export default function PostDetailPage() {
         </button>
       </div>
 
-      <div className="flex flex-wrap items-start gap-6">
-        <main className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+        <main className="flex min-w-0 flex-col gap-4 lg:flex-[999_1_560px]">
           <article className={`${glass} flex flex-col gap-[18px] p-5 xs:px-9 xs:py-8`}>
             <div className="flex flex-wrap gap-2">
               <span className="rounded-[10px] px-2.5 py-[5px] text-xs font-extrabold" style={boardTone(post.boardName)}>
@@ -243,9 +243,9 @@ export default function PostDetailPage() {
           <Comments key={post.id} postId={post.id} say={say} onChanged={refreshMeta} />
         </main>
 
-        <aside className="sticky top-20 hidden flex-[1_1_280px] flex-row flex-wrap gap-4 fold:flex min-[1160px]:max-w-[320px] min-[1160px]:flex-col min-[1160px]:flex-nowrap">
+        <aside className="sticky top-20 hidden w-full flex-row flex-wrap gap-4 fold:flex lg:w-auto lg:max-w-[320px] lg:flex-[1_1_280px] lg:flex-col lg:flex-nowrap">
           {/* 아래로 내려온 폭에서는 두 카드가 나란히 폭을 채우고, 옆에 놓이는 폭에서는 위아래로 쌓는다 */}
-          <section className={`${glass} flex flex-[1_1_240px] flex-col items-center gap-2 p-[22px] text-center !rounded-3xl min-[1160px]:flex-none`}>
+          <section className={`${glass} flex flex-[1_1_240px] flex-col items-center gap-2 p-[22px] text-center !rounded-3xl lg:flex-none`}>
             <Avatar name={post.author} className="size-16 text-2xl font-black shadow-[0_0_0_4px_#fff,0_0_0_6px_#e5e8ef]" />
             <b className="break-words text-[17px]">{post.author}</b>
             {post.authorPostCount !== undefined && (
@@ -256,7 +256,7 @@ export default function PostDetailPage() {
             )}
           </section>
           {related.length > 0 && (
-            <section className={`${glass} flex-[1_1_240px] p-5 !rounded-3xl min-[1160px]:flex-none`}>
+            <section className={`${glass} flex-[1_1_240px] p-5 !rounded-3xl lg:flex-none`}>
               <h2 className="mb-2 text-base font-black">이런 글은 어때요</h2>
               <ul>
                 {related.map((p) => (
