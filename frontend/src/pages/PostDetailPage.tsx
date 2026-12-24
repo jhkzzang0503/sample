@@ -10,12 +10,13 @@ import { Avatar } from '@/components/Avatar';
 import { Comments } from '@/components/Comments';
 import { LikeButton } from '@/components/LikeButton';
 import { LikeScope } from '@/components/LikeScope';
+import { SaveButton } from '@/components/SaveButton';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Notice } from '@/components/Notice';
 
 type State = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing' } | { kind: 'error'; message: string };
 
-/** 글 상세 — 확정 시안의 글 상세 (#1115) · 댓글 · 질문 글의 해결 표시 (#1117). 반응 · 저장 · 신고 등은 뒤 이슈. */
+/** 글 상세 — 확정 시안의 글 상세 (#1115) · 댓글 · 질문 글의 해결 표시 (#1117). 저장 (#1126). 신고 등은 뒤 이슈. */
 export default function PostDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -173,9 +174,13 @@ export default function PostDetailPage() {
             {post.boardName} 게시판
           </Link>
         </span>
-        <button type="button" onClick={copyLink} aria-label="링크 복사" className={`${iconBtn} ml-auto`}>
-          <Link2 size={20} strokeWidth={2.2} aria-hidden="true" />
-        </button>
+        {/* 시안: 머리 오른쪽에 저장 · (신고) · 링크 복사 — 저장은 #1126 */}
+        <div className="ml-auto flex gap-2">
+          <SaveButton key={post.id} postId={post.id} initial={post.saved ?? false} onNotice={say} />
+          <button type="button" onClick={copyLink} aria-label="링크 복사" className={iconBtn}>
+            <Link2 size={20} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
