@@ -13,6 +13,10 @@
 #                                                                             만든 이슈 본문 맨 위에 「에픽: #n」(없으면 「에픽: 없음」)을 넣고(파일에 이미 있으면 그대로), 에픽 번호면 epic.sh link 로 에픽 표 · 서비스 연결까지 맞춘다.
 #                                                                             연결이 실패하면 이슈 · 브랜치는 남고 「다시 할 명령」을 알린다(종료 2)
 #   --on <선행 번호[,번호…]>  앞 이슈 위에 이어 쌓기 (#1141 · 지침 3.2-3) — 이슈 본문 「선행:」 줄에 적힌 이슈의 브랜치에서 시작한다(둘 이상이면 첫째 위에서 시작해 나머지를 「#<번호> 선행 #n 받음」 머지로 받음). 켠 것만 · 기본은 origin/prod. 번호로 시작할 때만(new · 여러 건 · --no-worktree 에는 쓰지 않음)
+#   --parallel      나란히 가기 (#1201) — 시작점이 품지 않은 진행 중 앱 이슈(아직 prod 에 없고 backend · frontend 등 앱 파일을 바꾸는 것)가 있으면 start.sh 는
+#                   이슈 · 브랜치 · 작업 폴더를 만들기 전에 번호 · 제목을 보이고 종료 4 로 멈춘다(파일 겹침으로 판정하지 않음). 지나가는 길은 둘 — 앞 이슈 위에 쌓기(--on)
+#                   또는 이 옵션(이유는 받지 않음). 옵션으로 지나가면 「작업 시작」 댓글에 「나란히: #a · #b」 를 남긴다. 앱 이슈 둘 이상을 같이 열 때(여러 건 · epic.sh start 여러 줄)도 같은 기준.
+#                   AI 도구 변경만 하는 이슈 · 오래 멈춘 이슈(issues.sh STALE_DAYS) · 앱인지 판정 못 하거나 조회 실패는 막지 않음(한 줄 알림). 시작할 때만(next · open · ack 에는 쓰지 않음)
 #   bash scripts/start.sh <번호> <요약> <번호> <요약> […] [--from <ID>]        있는 이슈 여러 건을 동시에 시작 (건마다 결과 · 첫 지시 파일 · 하나가 실패해도 나머지 진행 · 종료 1)
 #   첫 지시 · next 메시지는 파일이 정본(<작업 폴더 상위>/first-<번호>.txt · prompt-<번호>.txt) — 출력의 짧은 지시(「이 파일을 읽고 그대로 따를 것」)만 세션에 보낸다 (#382)
 #   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
@@ -55,9 +59,9 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; }
 
-ON="" STACKNOTE="" START_REF=origin/prod
+ON="" STACKNOTE="" START_REF=origin/prod PAR=0 STACKBR=()
 N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY="" MSGONLY=0 NOTEFILE="" LONGNOTE="" EPIC="" EPICROW="" FROMISSUE="" ADDROW=0 NOLINK=0
 ARGS=() PASS_ARGS=()
 # 여러 줄 시작(epic.sh start)의 형제 알림(#977) — 인자 · 본문 검사에서 일찍 죽어도 <순번>.end 가 남아 뒤 형제가 헛기다리지 않게 맨 앞에서 정한다
@@ -69,6 +73,7 @@ while [ $# -gt 0 ]; do
     -h|--help) usage; exit 0 ;;
     --no-worktree) WT=0; shift ;;
     --on) [ $# -ge 2 ] || die "--on 뒤에 선행 이슈 번호(쉼표로 여럿)를 적으세요"; ON="$(printf '%s' "$2" | tr ',#' '  ')"; shift 2 ;;
+    --parallel) PAR=1; shift ;;
     --new) NEWS=1; shift ;;
     --from) [ $# -ge 2 ] || die "--from 뒤에 원래 세션 ID 를 적으세요"; FROM="$2"; shift 2 ;;
     --no-open|--auto) die "$1 은 없앤 옵션입니다 — 스크립트는 창 · AI 도구를 열지 않고 첫 지시만 출력합니다 (지침 3.16)" ;;
@@ -182,6 +187,8 @@ case "${SLUG##*-}" in close|closes|closed|fix|fixes|fixed|resolve|resolves|resol
     [ -z "$TITLE$BODY$ASSIGNEE$EPIC$EPICROW$FROMISSUE" ] || die "--title · --body-file · --assignee · --epic · --epic-row · --from-issue 는 new 에만 씁니다 (담당자 변경은 scripts/issues.sh assign)"
   fi
 fi
+
+[ "$PAR" = 0 ] || case "$MODE" in start|batch) ;; *) die "--parallel 은 이슈를 시작할 때만 씁니다 (next · open · ack · prep 에는 쓰지 않음)" ;; esac
 
 git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -338,7 +345,7 @@ build_handoff() {
     grep "^#$n " <<< "$(git log --no-merges --format=%s "origin/$b" 2>/dev/null)" >/dev/null && stg="$b 반영"
   done
   if [ -f "$HERE/issues.sh" ]; then
-    ov="$(START_OVERLAP="$GH_OK" bash "$HERE/issues.sh" overlap "$n" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
+    ov="$(START_OVERLAP="$GH_OK" OVERLAP_SKIP_STACKED=1 OVERLAP_SKIP_NUMS="$ON" bash "$HERE/issues.sh" overlap "$n" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
   else ov="확인하지 못함 (scripts/issues.sh 가 이 브랜치에 없음 — 담당자 · 겹침 조회는 #204 가 prod 에 들어간 뒤)"; fi
   echo "## 인계 블록 (자동 생성 · 사람이 쓰지 않음)"
   purpose_line "$n" "$ti" "$purpose"
@@ -677,6 +684,38 @@ if [ "$MODE" = prep ]; then
   exit 0
 fi
 
+# ---- 앱 이슈를 모르고 나란히 열지 않게 (#1201) — 이슈 · 브랜치 · 작업 폴더를 만들기 전에 한 번 멈춘다 ----
+#   판정은 issues.sh parallel (읽기만) — 시작점(START_REF)이 품지 않은 진행 중 앱 이슈가 있으면 번호 · 제목을 보이고 종료 4.
+#   지나가는 길: --on(시작점이 앞 이슈를 품음) · --parallel(「나란히: #a · #b」 를 댓글에 남김). 검사가 안 되면 막지 않고 한 줄로 알린다.
+PNOTE="${START_PARALLEL_NOTE:-}"   # 「작업 시작」 댓글의 「나란히:」 — 여러 건 · epic.sh start 여러 줄은 부모가 한 번 검사하고 이 값으로 넘긴다
+PBL="" PNAPP=0 PCLS=()             # 마지막 검사의 진행 중 앞 이슈(「#a · #b」) · 같이 여는 앱 이슈 수 · 항목별 판정(app · tool · unknown)
+parallel_gate() {   # parallel_gate <열린 이슈 목록 파일(없으면 빈 값)> <START_OVERLAP 값> <항목: 이슈 번호 또는 body:<파일>…>
+  local lf="$1" so="$2" out rc line i args=(parallel --start-ref "$START_REF")
+  shift 2
+  for ((i=1;i<${#STACKBR[@]};i++)); do args+=(--start-ref "origin/${STACKBR[i]}"); done   # --on 에 선행이 여럿이면 모두 시작점
+  [ -z "$ON" ] || args+=(--covered "$ON")
+  [ "$PAR" = 0 ] || args+=(--parallel)
+  PBL="" PNAPP=0 PCLS=()
+  [ -f "$HERE/issues.sh" ] || { echo "주의: scripts/issues.sh 가 없어 나란히 검사를 하지 못함 — 막지 않음"; return 0; }
+  out="$(env START_OVERLAP="$so" NO_FETCH=1 ${lf:+OVERLAP_ISSUES="$lf"} bash "$HERE/issues.sh" "${args[@]}" "$@" 2>&1)"; rc=$?
+  case "$rc" in
+    0) PBL="$(printf '%s\n' "$out" | sed -n 's/^나란히: //p' | head -1)"
+       PNAPP="$(printf '%s\n' "$out" | sed -n 's/^앱 이슈: //p' | head -1)"; PNAPP="${PNAPP:-0}"
+       while read -r line; do PCLS+=("${line##* }"); done < <(printf '%s\n' "$out" | grep '^항목: ')
+       printf '%s\n' "$out" | grep -v -e '^나란히: ' -e '^항목: ' -e '^앱 이슈: ' || true ;;
+    4) printf '%s\n' "$out"; exit 4 ;;
+    *) echo "주의: 나란히 검사를 하지 못함 — 막지 않음 ($(printf '%s' "$out" | head -1 | cut -c1-200))" ;;
+  esac
+  return 0
+}
+note_for() {   # note_for <항목 순번(0부터)> <이슈 번호 목록…(같이 여는 항목 전부)> — 이 항목이 앱일 때만: 진행 중 앞 이슈 + 같이 여는 다른 앱 이슈. AI 도구 이슈 · 판정 못 한 이슈에는 남기지 않음
+  local k="$1" j o=() its; shift; its=("$@")
+  [ "${PCLS[k]:-}" = app ] || return 0
+  [ -z "$PBL" ] || o+=("$PBL")
+  for ((j=0;j<${#its[@]};j++)); do [ "$j" = "$k" ] || [ "${PCLS[j]:-}" != app ] || o+=("#${its[j]}"); done
+  (IFS='|'; printf '%s' "${o[*]:-}" | sed 's/|/ · /g')
+}
+
 # ---- 여러 건 동시 시작 (#382) — fetch · prod 맞춤은 여기서 한 번, 건마다는 이 스크립트를 다시 실행 ----
 if [ "$MODE" = batch ]; then
   git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
@@ -690,8 +729,10 @@ if [ "$MODE" = batch ]; then
     export OVERLAP_ISSUES="$TMPB/open.tsv"
     OVERLAP_LIST_ONLY=1 START_OVERLAP="$GHB" NO_FETCH=1 bash "$HERE/issues.sh" overlap 0 >/dev/null 2>&1 || :
   fi
+  BITEMS=(); for ((i=0;i<${#ARGS[@]};i+=2)); do BITEMS+=("${ARGS[i]}"); done
+  parallel_gate "${OVERLAP_ISSUES:-}" "$GHB" "${BITEMS[@]}"   # 앱 이슈 둘 이상 · 진행 중 앱 이슈가 있으면 여기서 멈춤(건마다는 다시 검사하지 않음)
   for ((i=0;i<${#ARGS[@]};i+=2)); do
-    START_BATCH=1 START_GH_OK="$GHB" NO_FETCH=1 bash "$0" "${ARGS[i]}" "${ARGS[i+1]}" "${PASS_ARGS[@]+"${PASS_ARGS[@]}"}" > "$TMPB/$((i/2)).out" 2>&1 &
+    START_BATCH=1 START_GH_OK="$GHB" NO_FETCH=1 START_PARALLEL_CHECKED=1 START_PARALLEL_NOTE="$(note_for $((i/2)) "${BITEMS[@]}")" bash "$0" "${ARGS[i]}" "${ARGS[i+1]}" "${PASS_ARGS[@]+"${PASS_ARGS[@]}"}" > "$TMPB/$((i/2)).out" 2>&1 &
     PIDS+=($!)
   done
   SUM=() FAILED=0
@@ -747,7 +788,11 @@ if [ -n "$ON" ]; then
   STACKNOTE="이어 쌓기: 선행 $(printf '#%s ' $ON)브랜치 위에서 시작"
 fi
 
+PITEM="$N"; [ "$N" != new ] || PITEM="body:$BODY"
 if [ "$DRY" = 1 ]; then
+  [ "${START_PARALLEL_CHECKED:-0}" = 1 ] || parallel_gate "" 0 "$PITEM"
+  [ "${PCLS[0]:-}" != app ] || PNOTE="$PBL"
+  [ -z "$PNOTE" ] || echo "[--dry-run] 나란히: $PNOTE (「작업 시작」 댓글에 남김)"
   NN="$([ "$N" = new ] && echo '<번호>' || echo "$N")"
   echo "[--dry-run] 이슈: $([ "$N" = new ] && echo "새로 만듦 「$TITLE」 · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE") · 에픽 $([ "$EPIC" = none ] && echo 없음 || echo "#$EPIC${EPICROW:+ ${EPICROW}번 줄}")" || echo "#$N")"
   echo "브랜치: issue/$NN-$SLUG ← $START_REF$([ "$START_REF" = origin/prod ] && echo " @ $BASE_SHA")${STACKNOTE:+ ($STACKNOTE)}"
@@ -798,6 +843,11 @@ if [ "${START_BATCH:-0}" != 1 ] || [ "${START_GH_OK:-0}" != 1 ]; then
 fi
 GH_OK=1
 EPIC_FAIL=""
+if [ "${START_PARALLEL_CHECKED:-0}" != 1 ]; then   # 이슈를 만들기 전에 — 열린 이슈 목록은 위에서 받기 시작한 것을 기다려 쓴다(한 번 조회)
+  [ -z "$OVPID" ] || { wait "$OVPID" 2>/dev/null; OVPID=""; }
+  parallel_gate "${OVERLAP_ISSUES:-$OVF}" 1 "$PITEM"
+  [ "${PCLS[0]:-}" != app ] || PNOTE="$PBL"   # 한 건: 진행 중 앞 이슈만(자기 번호 · AI 도구 이슈는 넣지 않음)
+fi
 
 # ---- 1. 이슈 ----
 if [ "$N" = new ]; then
@@ -869,7 +919,7 @@ echo "브랜치 $B ← $START_REF$([ "$START_REF" = origin/prod ] && echo " @ $B
 
 # ---- 3. 이슈 댓글 · 보드 ---- 서로 기다릴 필요 없는 GitHub 호출 셋을 동시에 하고, 결과 출력은 원래 순서대로 (#977)
 BG="$(mktemp -d)" || die "임시 폴더를 만들 수 없습니다"
-( gh_ issue comment "$N" --body "작업 시작 — 브랜치 \`$B\` (origin/prod @ $BASE_SHA${STACKNOTE:+ · $STACKNOTE})" >/dev/null || echo "주의: 이슈 댓글 실패" >&2 ) > "$BG/c.out" 2> "$BG/c.err" &
+( gh_ issue comment "$N" --body "작업 시작 — 브랜치 \`$B\` (origin/prod @ $BASE_SHA${STACKNOTE:+ · $STACKNOTE})${PNOTE:+ · 나란히: $PNOTE}" >/dev/null || echo "주의: 이슈 댓글 실패" >&2 ) > "$BG/c.out" 2> "$BG/c.err" &
 # 보드 Status 칸 → In Progress (#642 · 막지 않음 — 권한 없음 · 보드에 없음이면 한 줄 건너뜀)
 ( [ "$DRY" = 1 ] || gh_board_move "$N" "In Progress" || true ) > "$BG/m.out" 2> "$BG/m.err" &
 ( [ "$DRY" = 1 ] || gh_board_date "$N" "시작일" || true ) > "$BG/d.out" 2> "$BG/d.err" &   # 보드 시작일 → 오늘 (#809 · 값이 있으면 그대로)
