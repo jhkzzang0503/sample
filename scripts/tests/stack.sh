@@ -258,7 +258,7 @@ STUBEOF
     git push -q -f origin "$qa0:refs/heads/qa" 2>/dev/null; cp "$W/sa/cb.orig" scripts/check-build.sh
     git push -q origin ":refs/pull/43/merge" 2>/dev/null
     # 이유와 관계없이 「건너뜀」 이 든 줄을 통과로 보지 않는다 — pr.sh 가 실제로 쓰는 두 모양(통과 · 앱 소스 안 바뀜 — 건너뜀)만 받는다
-    export STUB_BODY="- 빌드 확인: qa 머지 결과 · 건너뜀 (--dry-run 이라 검사하지 않음)"
+    export STUB_BODY="- 빌드 확인: qa 머지 결과 · 건너뜀 (임시로 줄여 씀)"
     check "승인 때 빌드 확인 — 이유가 다른 「건너뜀」 줄은 통과가 아님 → 돌리고 · 머지 결과가 없으면 멈춤" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/21-b --merge
     export STUB_BODY="- 빌드 확인: qa 머지 결과 · 앱 소스(backend · frontend) 안 바뀜 — 건너뜀"
     check "승인 때 빌드 확인 — pr.sh 가 쓰는 「앱 소스 안 바뀜 — 건너뜀」 줄은 통과(다시 돌리지 않음)" 0 "머지 완료 → qa" "승인 때 빌드 확인" -- ap qa issue/21-b --merge
@@ -463,12 +463,12 @@ t_stackwait() {
     git checkout -q -b issue/62-b issue/61-a && echo b >> docs/b62.md && git add -A && git commit -qm "#62 b" && git push -q origin issue/62-b 2>/dev/null
     git checkout -q -b issue/63-c issue/62-b && echo c >> docs/c63.md && git add -A && git commit -qm "#63 c" && git push -q origin issue/63-c 2>/dev/null
     git checkout -q -b issue/70-z prod && echo z >> docs/z70.md && git add -A && git commit -qm "#70 z" && git push -q origin issue/70-z 2>/dev/null
-    # 선행이 둘이고 서로 다른 줄(65 · 66) 위의 #67 — PR 번호도 거꾸로(65 → PR 79 · 66 → PR 77 · 67 → PR 76)
+    # 선행이 둘이고 서로 다른 줄(65 · 66) 위의 #67 — PR 번호도 거꾸로(65 → PR 77 · 66 → PR 79 · 67 → PR 76 — 첫 선행의 PR 번호가 둘째보다 작게)
     git checkout -q -b issue/65-d prod && echo d >> docs/d65.md && git add -A && git commit -qm "#65 d" && git push -q origin issue/65-d 2>/dev/null
     git checkout -q -b issue/66-e prod && echo e >> docs/e66.md && git add -A && git commit -qm "#66 e" && git push -q origin issue/66-e 2>/dev/null
     git checkout -q -b issue/67-f issue/65-d && git merge -q --no-ff origin/issue/66-e -m "#67 선행 #66 받음" && echo f >> docs/f67.md && git add -A && git commit -qm "#67 f" && git push -q origin issue/67-f 2>/dev/null
     git checkout -q prod ) || { bad "줄 시험 브랜치 준비 실패"; return; }
-  printf '79|65|issue/65-d|\n77|66|issue/66-e|\n76|67|issue/67-f|65 #66\n' > "$d/prs2"
+  printf '77|65|issue/65-d|\n79|66|issue/66-e|\n76|67|issue/67-f|65 #66\n' > "$d/prs2"
   cat > "$stub/gh" <<'STUBEOF'
 #!/usr/bin/env bash
 case "$1 $2" in
@@ -527,8 +527,8 @@ STUBEOF
     # 선행이 둘이고 서로 다른 줄 — 뒤 장(#67)은 두 앞 장(#65 · #66) 뒤 · 앞 장 🔴 도 전해짐 (줄을 합쳐 위상 순서로)
     out="$(STUB_PRS="$d/prs2" bash scripts/review.sh brief qa 2>/dev/null)"
     [ "$(pos "$out" '이슈 #65 ')" -lt "$(pos "$out" '이슈 #67 ')" ] && [ "$(pos "$out" '이슈 #66 ')" -lt "$(pos "$out" '이슈 #67 ')" ] \
-      && ok "선행이 둘이고 서로 다른 줄(PR 79 · 77 · 76) — 뒤 장 #67 은 두 앞 장 뒤" || bad "뒤 장이 앞 장보다 먼저 놓임" "$(grep -n '| .*이슈 #' <<< "$out")"
-    out="$(STUB_PRS="$d/prs2" MIX_77='혼입 검사: 실패' bash scripts/review.sh brief qa 2>/dev/null)"
+      && ok "선행이 둘이고 서로 다른 줄(PR 77 · 79 · 76) — 뒤 장 #67 은 두 앞 장 뒤" || bad "뒤 장이 앞 장보다 먼저 놓임" "$(grep -n '| .*이슈 #' <<< "$out")"
+    out="$(STUB_PRS="$d/prs2" MIX_79='혼입 검사: 실패' bash scripts/review.sh brief qa 2>/dev/null)"
     grep -qF '⏸ 앞 장 #66 보류 — 함께 멈춤' <<< "$out" && ok "선행이 둘 — 둘째 줄 앞 장(#66)의 🔴 도 뒤 장에 전해짐" || bad "둘째 줄의 앞 장 보류가 전해지지 않음" "$(grep -n '함께 멈춤' <<< "$out")"
     # 번호를 주어 거른 카드 — 열려 있는 앞 장 PR 을 「없음」이라 하지 않고 「이번 카드에 없음」 · 그 이유만으로 🟡 이 되지 않음
     out="$(bash scripts/review.sh brief qa 62 2>/dev/null)"
