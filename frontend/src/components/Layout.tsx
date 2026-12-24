@@ -105,9 +105,9 @@ function Frame() {
   const writeTo = viewing !== null ? `/write?board=${viewing}` : undefined;
   const { member, logout } = useAuth();
   const glow = GLOWS[glowIdFor(pathname)];
-  // 휴대폰에서 새 화면을 열면 앞 화면의 스크롤 자리가 남지 않게 맨 위에서 시작한다. 뒤로 · 앞으로 가기(POP)와 주소를 바꿔 쓰는 이동(REPLACE)은 건드리지 않는다.
+  // 휴대폰에서 화면(주소의 경로)이 바뀌면 앞 화면의 스크롤 자리가 남지 않게 맨 위에서 시작한다(로그인 직후의 REPLACE 도). 뒤로 · 앞으로 가기(POP)는 건드리지 않는다.
   useEffect(() => {
-    if (navType === 'PUSH' && window.matchMedia('(max-width: 559.98px)').matches) window.scrollTo(0, 0);
+    if (navType !== 'POP' && window.matchMedia('(max-width: 559.98px)').matches) window.scrollTo(0, 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
   // 글쓰기 · 고치기 화면에서는 떠 있는 글쓰기 단추를 숨기고, 글 상세에서도 숨긴다(아래 댓글 입력줄을 가린다)
