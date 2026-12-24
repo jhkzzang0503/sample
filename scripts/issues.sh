@@ -29,9 +29,10 @@
 #        태그 하나면 같은 종류(PROD- · QAS-)의 바로 앞 태그와 비교(QAS 는 앞 QAS 이후 qa 에 들어간 신규(그 시점 prod 태그에 있던 것은 뺌)). 안내 대상 = 영향 범위에 FE 이거나 라벨 기능 · 결함 · AI 도구 변경 · 문서만은 아님 · 그 밖은 판단 필요. 본문을 못 읽거나 완료 조건이 미체크여도 멈추지 않고 표시 · 초안은 원래 세션이 쓴다(지침 3.5 · 3.7)
 #   bash scripts/issues.sh members [<검색어>]              담당자로 고를 수 있는 멤버
 #   bash scripts/issues.sh overlap <번호> [파일…]          같은 파일을 고치는 다른 이슈 (커밋한 파일 + 본문 「영향 범위」 · 머지 순서 안내 · 막지 않음 · #474)
-#   bash scripts/issues.sh parallel [--start-ref <ref>] [--covered "번호…"] [--parallel] <번호|body:<파일>>…   (#1201) 앱 이슈를 모르고 나란히 여는 일 — 시작하기 전에 한 번 멈춤 (읽기만)
+#   bash scripts/issues.sh parallel [--start-ref <ref>]… [--covered "번호…"] [--parallel] <번호|body:<파일>>…   (#1201) 앱 이슈를 모르고 나란히 여는 일 — 시작하기 전에 한 번 멈춤 (읽기만)
 #        아직 prod 에 없고 시작점이 품지 않은 진행 중 앱 이슈(backend · frontend · 그 밖의 앱 파일을 바꾸는 것)를 번호 · 제목으로 보이고 종료 4. 파일 겹침으로 판정하지 않음.
 #        --parallel 이면 멈추지 않고 「나란히: #a · #b」 한 줄을 냄 · AI 도구 변경만 하는 이슈 · 앱인지 판정 못 하는 이슈 · 조회 실패는 막지 않음(한 줄 알림)
+#        --start-ref 는 시작점마다 한 번씩(--on 에 선행이 여럿이면 모두) · hotfix 브랜치는 보지 않음(운영 태그에서 갈라지는 급한 일 — 여는 것을 멈추지 않음)
 #        오래 멈춘 이슈(STALE_DAYS)는 뺌 — 뺀 앱 이슈는 「오래 멈춰 뺀 것: #a · #b」 한 줄로 보임(멈추지는 않음)
 #   bash scripts/issues.sh milestone create <날짜> [--weekday <요일>] [--yes]    배포 마일스톤 만들기 (릴리스 담당만)
 #        <날짜>: YYYY-MM-DD · MM/DD · next-week · this-week(요일 필요 — --weekday 월~일). 이름 배포-YYYYMMDD · 마감 = 배포 예정일
@@ -65,11 +66,11 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 deny() { printf '%s\n' "$1" >&2; exit 3; }
-usage() { sed -n '2,58p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,59p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; scope|list|show|assign|members|can-work|overlap|parallel|status|now|comments|milestone|tool-done|finish|check|cleanup|notice) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
-PSTART="" PCOV="" PPAR=0
+PSTARTS=() PCOV="" PPAR=0
 SUB="" ARGS=() DONE=0 PERIOD="" YES=0 WITHTEST=0 TAG="" WEEKDAY="" BODYF="" REASON="" EVID="" UNCH=() FULL=0 STAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -79,7 +80,7 @@ while [ $# -gt 0 ]; do
     --with-test) WITHTEST=1; shift ;;
     --full) FULL=1; shift ;;
     --stage) STAGE=1; shift ;;
-    --start-ref) [ $# -ge 2 ] || die "--start-ref 뒤에 시작점(ref)을 적으세요"; PSTART="$2"; shift 2 ;;
+    --start-ref) [ $# -ge 2 ] || die "--start-ref 뒤에 시작점(ref)을 적으세요"; PSTARTS+=("$2"); shift 2 ;;
     --covered) [ $# -ge 2 ] || die "--covered 뒤에 번호를 적으세요"; PCOV="$2"; shift 2 ;;
     --parallel) PPAR=1; shift ;;
     --body-file) [ $# -ge 2 ] || die "--body-file 뒤에 파일을 적으세요"; BODYF="$2"; shift 2 ;;
@@ -103,7 +104,7 @@ if [ "$YES" = 1 ] && [ "$CMD" != assign ] && [ "$CMD" != milestone ] && [ "$CMD"
 if [ "$CMD" != check ] && [ -n "$EVID${UNCH[*]:-}" ]; then die "--evidence · --unchecked 는 check 에만 씁니다"; fi
 if [ "$CMD" != scope ] && [ -n "$BODYF$REASON" ]; then die "--body-file · --reason 은 scope 에만 씁니다"; fi
 if [ "$FULL" = 1 ] && [ "$CMD" != scope ]; then die "--full 은 scope 에만 씁니다"; fi
-if [ "$CMD" != parallel ] && [ -n "$PSTART$PCOV" -o "$PPAR" = 1 ]; then die "--start-ref · --covered · --parallel 은 parallel 에만 씁니다"; fi
+if [ "$CMD" != parallel ] && [ -n "${PSTARTS[*]:-}$PCOV" -o "$PPAR" = 1 ]; then die "--start-ref · --covered · --parallel 은 parallel 에만 씁니다"; fi
 if [ "$STAGE" = 1 ] && [ "$CMD" != status ]; then die "--stage 는 status 에만 씁니다"; fi
 if [ -n "$TAG" ] && [ "$SUB" != close ]; then die "--tag 는 milestone close 에만 씁니다"; fi
 if [ -n "$WEEKDAY" ] && [ "$SUB" != create ] && [ "$SUB" != add ]; then die "--weekday 는 milestone create · add 에만 씁니다"; fi
@@ -1075,74 +1076,90 @@ overlap|parallel)
   if [ "$CMD" = parallel ]; then
     # ---- 나란히 여는 앱 이슈 검사 (#1201 · 읽기만) ----
     # 판정 셋: ① 막 연 이슈(브랜치에 자기 「#N 」 커밋이 아직 없음)도 진행 중으로 본다 — 브랜치 끝이 prod 의 조상이어도 prod 에 들어간 것이 아님.
-    #          ② 시작점이 「품었다」 = 그 이슈의 자기 커밋이 하나라도 시작점에 있음(브랜치 끝이 아님 — 쌓은 뒤 앞 이슈에 커밋이 붙어도 품은 것).
+    #          ② 시작점이 「품었다」 = 그 이슈의 자기 커밋이 하나라도 시작점에 있음(브랜치 끝이 아님 · 시작점이 둘 이상이면 모두 시작점으로 봄 — --on 에 선행이 여럿일 때).
     #          ③ 오래 멈춤 = STALE_DAYS 이상 · 자기 커밋이 있으면 마지막 자기 커밋 날짜 · 없으면 이슈 갱신일 · 조용히 빼지 않고 한 줄로 보임.
+    # 빠르게: 시작하는 쪽이 앱이 아니면 바로 끝낸다 · 자기 커밋(번호 · 날짜 · 파일)은 git log 한 번으로 읽어 awk 로 나눈다 · 본문 판정은 자기 커밋이 없는 이슈만.
+    # hotfix 브랜치는 보지 않는다 — 운영 태그에서 갈라지는 급한 일이라 여는 것을 멈추지 않는 편이 맞다.
     if [ "$(head -1 "$LIST" 2>/dev/null)" = FAILED ]; then echo "주의: 열린 이슈 목록을 읽지 못해 나란히 검사를 하지 못함 — 막지 않음"; exit 0; fi
-    SREF="${PSTART:-origin/prod}"
-    git rev-parse --verify --quiet "$SREF" >/dev/null || { echo "주의: 시작점 $SREF 를 읽지 못해 나란히 검사를 하지 못함 — 막지 않음"; exit 0; }
+    [ "${#PSTARTS[@]}" -gt 0 ] || PSTARTS=(origin/prod)
+    for r in "${PSTARTS[@]}"; do git rev-parse --verify --quiet "$r" >/dev/null || { echo "주의: 시작점 $r 를 읽지 못해 나란히 검사를 하지 못함 — 막지 않음"; exit 0; }; done
     git rev-parse --verify --quiet origin/prod >/dev/null || { echo "주의: origin/prod 를 읽지 못해 나란히 검사를 하지 못함 — 막지 않음"; exit 0; }
-    stages
+    [ "${NO_FETCH:-0}" = 1 ] || git fetch --quiet --prune origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 브랜치 기준" >&2
     NOWS="${PARALLEL_NOW:-$(date +%s)}"; STALE_S=$((STALE_DAYS * 86400))
-    declare -A SELF=() COVER=() BODYOF=() TITLEOF=() UPOF=() INPROD=()
-    while IFS= read -r n; do INPROD[$n]=1; done < "$TMP/in-prod"
+    declare -A SELF=() COVER=() BODYOF=() TITLEOF=() UPOF=() INPROD=() HASBR=() OWNCT=() OWNNF=() OWNNA=()
     while IFS=$'\001' read -r n b t u; do [[ "$n" =~ ^[0-9]+$ ]] || continue; BODYOF[$n]="$b"; TITLEOF[$n]="$t"; UPOF[$n]="$u"; done < <(tr '\t' '\001' < "$LIST")
-    for q in $PCOV; do COVER[${q#\#}]=1; done
-    p_class() {   # 표준 입력의 이슈 본문 → app · tool · unknown (본문 「영향 범위」 절의 글 · 경로로)
-      local sec toks t tools=0 other=0
-      sec="$(awk '/^## / { on = ($0 ~ /^## 영향 범위/); next } on' | tr -d '\r')"
-      [ -n "${sec//[[:space:]]/}" ] || { echo unknown; return 0; }
-      if grep -qiE 'backend|frontend|백엔드|프론트|마이그레이션|migration|[.](java|tsx?|vue|sql|gradle)([^A-Za-z]|$)' <<< "$sec"; then echo app; return 0; fi
-      toks="$(grep -oE '[A-Za-z0-9_./-]+[.][A-Za-z0-9]+' <<< "$sec" | sort -u)"
-      while IFS= read -r t; do
-        [ -n "$t" ] || continue; t="${t#./}"
+    p_class() {   # 결과는 PC 에(하위 셸을 띄우지 않음) · p_class <본문(줄바꿈 \037 또는 줄바꿈)> → app · tool · unknown (본문 「영향 범위」 절의 글 · 경로로) — 적힌 경로가 모두 AI 도구 파일이면 도구가 먼저(낱말 backend · frontend 만으로 앱으로 읽지 않음)
+      # 프로세스를 띄우지 않고 bash 로만 읽는다(이슈마다 awk · grep 을 띄우면 느림)
+      local body="${1//$'\037'/$'\n'}" line sec="" on=0 rest t tools=0 other=0 low
+      while IFS= read -r line; do
+        line="${line%$'\r'}"
+        if [[ "$line" == "## "* ]]; then if [[ "$line" == "## 영향 범위"* ]]; then on=1; else on=0; fi; continue; fi
+        [ "$on" = 1 ] && sec+="$line"$'\n'
+      done <<< "$body"
+      [[ "$sec" =~ [^[:space:]] ]] || { PC=unknown; return 0; }
+      rest="$sec"
+      while [[ "$rest" =~ ([A-Za-z0-9_./-]+[.][A-Za-z0-9]+) ]]; do
+        t="${BASH_REMATCH[1]}"; rest="${rest#*"$t"}"; t="${t#./}"
         case "$t" in
           scripts/build.sh) other=$((other+1)) ;;
           AGENTS.md|README.md|docs/*|scripts/*|.github/ISSUE_TEMPLATE/*|.github/pull_request_template.md) tools=$((tools+1)) ;;
-          */*) other=$((other+1)) ;;
+          */*|*.java|*.ts|*.tsx|*.vue|*.sql|*.gradle|*.css|*.html|*.xml|*.yml|*.yaml|*.properties|*.json) other=$((other+1)) ;;
           *.sh|*.md) tools=$((tools+1)) ;;
         esac
-      done <<< "$toks"
-      if [ "$other" -gt 0 ]; then echo app; elif [ "$tools" -gt 0 ] || grep -q 'AI 도구' <<< "$sec"; then echo tool; else echo unknown; fi
+      done
+      if [ "$other" -gt 0 ]; then PC=app; return 0; fi
+      if [ "$tools" -gt 0 ] || [[ "$sec" == *"AI 도구"* ]]; then PC=tool; return 0; fi
+      low="${sec,,}"
+      if [[ "$low" == *backend* || "$low" == *frontend* || "$sec" == *백엔드* || "$sec" == *프론트* || "$low" == *마이그레이션* || "$low" == *migration* ]] || [[ "$sec" =~ (^|[^A-Za-z])(BE|FE)([^A-Za-z]|$) ]]; then PC=app; return 0; fi
+      PC=unknown
     }
-    SAPP=() SNUM=() SUNK=()
+    SAPP=() SNUM=() SUNK=() ICLS=()
     for a in "${ARGS[@]}"; do
       case "$a" in
-        body:*) if [ -r "${a#body:}" ]; then c="$(p_class < "${a#body:}")"; else c=unknown; fi; lab="새 이슈" ;;
-        *) n="${a#\#}"; SELF[$n]=1; c="$(printf '%s' "${BODYOF[$n]:-}" | tr '\037' '\n' | p_class)"; lab="#$n" ;;
+        body:*) if [ -r "${a#body:}" ]; then { p_class "$(< "${a#body:}")"; c="$PC"; }; else c=unknown; fi; lab="새 이슈" ;;
+        *) n="${a#\#}"; SELF[$n]=1; p_class "${BODYOF[$n]:-}"; c="$PC"; lab="#$n" ;;
       esac
+      ICLS+=("$c")
       case "$c" in app) SAPP+=("$lab"); [ "$lab" = "새 이슈" ] || SNUM+=("$lab") ;; unknown) SUNK+=("$lab") ;; esac
     done
-    BLOCK=() BNUM=() STALEL=() UNK=()
-    while IFS= read -r n; do
-      [ -n "$n" ] && [ -z "${SELF[$n]:-}" ] && [ -z "${COVER[$n]:-}" ] && [ -z "${INPROD[$n]:-}" ] || continue
-      br="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$n-*" | head -1)"; [ -n "$br" ] || continue   # 브랜치가 없으면 아직 시작 전
-      own="$(git log --no-merges -E --grep="^#$n( |\$)" --format=%ct "$br" "^origin/prod" 2>/dev/null)"
-      if [ -n "$own" ] && [ -n "$(git log --no-merges -E --grep="^#$n( |\$)" -n1 --format=%h "$SREF" "^origin/prod" 2>/dev/null)" ]; then continue; fi   # ② 시작점이 품음
-      c1=unknown
-      if [ -n "$own" ]; then
-        files="$(git log --no-merges -E --grep="^#$n( |\$)" --name-only --format= "$br" "^origin/prod" 2>/dev/null | sed '/^$/d')"
-        if [ -n "$files" ]; then if tool_only_files <<< "$files"; then c1=tool; else c1=app; fi; fi
-      fi
-      c2="$(printf '%s' "${BODYOF[$n]:-}" | tr '\037' '\n' | p_class)"
-      if [ "$c1" = app ] || [ "$c2" = app ]; then c=app; elif [ "$c1" = tool ] || [ "$c2" = tool ]; then c=tool; else c=unknown; fi
-      [ "$c" != tool ] || continue
-      if [ "$c" = unknown ]; then UNK+=("#$n"); continue; fi
-      if [ -n "$own" ]; then ts="$(sort -nr <<< "$own" | head -1)"; else ts="$(date -d "${UPOF[$n]:-}" +%s 2>/dev/null)"; fi   # ③
-      if [[ "$ts" =~ ^[0-9]+$ ]] && [ $((NOWS - ts)) -ge "$STALE_S" ]; then STALEL+=("#$n"); continue; fi
-      BLOCK+=("#$n ${TITLEOF[$n]:-}"); BNUM+=("#$n")
-    done < <(printf '%s\n' "${!BODYOF[@]}" | sort -n)
     joinp() { local IFS='|'; printf '%s' "$*" | sed 's/|/ · /g'; }
-    if [ "${#SAPP[@]}" = 0 ]; then   # 시작하는 쪽이 앱이 아니면(AI 도구 변경) 막지 않음 · 판정 못 한 것만 한 줄
+    if [ "${#SAPP[@]}" = 0 ]; then   # 시작하는 쪽이 앱이 아니면(AI 도구 변경) 진행 중 이슈를 훑지 않고 바로 끝냄 · 판정 못 한 것만 한 줄
       [ "${#SUNK[@]}" = 0 ] || echo "주의: $(joinp "${SUNK[@]}") 가 앱 이슈인지 판정하지 못해(본문 「영향 범위」 없음 · 알 수 없음) 나란히 검사를 하지 않음 — 막지 않음"
       exit 0
     fi
+    for q in $PCOV; do COVER[${q#\#}]=1; done
+    while IFS= read -r n; do [ -z "$n" ] || INPROD[$n]=1; done < <(git log --no-merges --format=%s origin/prod 2>/dev/null | grep -oE '^#[0-9]+( |$)' | tr -dc '0-9\n' | sort -u)
+    while IFS= read -r n; do [ -z "$n" ] || COVER[$n]=1; done < <(git log --no-merges --format=%s "${PSTARTS[@]}" "^origin/prod" 2>/dev/null | grep -oE '^#[0-9]+( |$)' | tr -dc '0-9\n' | sort -u)   # ② 시작점이 품은 이슈(자기 커밋 기준)
+    while IFS= read -r n; do [ -z "$n" ] || HASBR[$n]=1; done < <(git for-each-ref --format='%(refname:short)' refs/remotes/origin/issue/ | sed -nE 's#^origin/issue/([0-9]+)-.*#\1#p')
+    # 이슈마다 자기 커밋 — 마지막 날짜 · 바뀐 파일 수 · 그중 AI 도구 파일이 아닌 수. (AI 도구 파일 기준은 gh-lib.sh 의 tool_only_files 와 같다 — 같이 고칠 것)
+    while IFS=$'\t' read -r n ct nf na; do [ -z "$n" ] || { OWNCT[$n]="$ct"; OWNNF[$n]="$nf"; OWNNA[$n]="$na"; }; done < <(git log --no-merges --no-renames --name-only --format='@@%ct%x09%s' --remotes='origin/issue/*' "^origin/prod" 2>/dev/null | awk '
+      function tool(f) { return (f != "scripts/build.sh" && (f == "AGENTS.md" || f == "README.md" || f ~ /^docs\// || f ~ /^scripts\// || f ~ /^\.github\/ISSUE_TEMPLATE\// || f == ".github/pull_request_template.md")) }
+      /^@@/ { s = substr($0, 3); i = index(s, "\t"); ct = substr(s, 1, i - 1) + 0; s = substr(s, i + 1); cur = ""
+              if (s ~ /^#[0-9]+( |$)/) { match(s, /^#[0-9]+/); cur = substr(s, 2, RLENGTH - 1) + 0; seen[cur] = 1; if (ct > mx[cur]) mx[cur] = ct }
+              next }
+      NF && cur != "" { nf[cur]++; if (!tool($0)) na[cur]++ }
+      END { for (n in seen) printf "%s\t%s\t%s\t%s\n", n, mx[n], nf[n] + 0, na[n] + 0 }')
+    BLOCK=() BNUM=() STALEL=() UNK=()
+    while IFS= read -r n; do
+      [ -n "$n" ] && [ -z "${SELF[$n]:-}" ] && [ -z "${COVER[$n]:-}" ] && [ -z "${INPROD[$n]:-}" ] && [ -n "${HASBR[$n]:-}" ] || continue   # 브랜치가 없으면 아직 시작 전
+      c=""
+      if [ "${OWNNF[$n]:-0}" -gt 0 ]; then   # 자기 커밋이 있으면 커밋한 파일로만 정함(본문은 보지 않음)
+        if [ "${OWNNA[$n]:-0}" -gt 0 ]; then c=app; else c=tool; fi
+      else p_class "${BODYOF[$n]:-}"; c="$PC"; fi
+      [ "$c" != tool ] || continue
+      if [ "$c" = unknown ]; then UNK+=("#$n"); continue; fi
+      if [ -n "${OWNCT[$n]:-}" ]; then ts="${OWNCT[$n]}"; else ts="$(date -d "${UPOF[$n]:-}" +%s 2>/dev/null)"; fi   # ③
+      if [[ "$ts" =~ ^[0-9]+$ ]] && [ $((NOWS - ts)) -ge "$STALE_S" ]; then STALEL+=("#$n"); continue; fi
+      BLOCK+=("#$n ${TITLEOF[$n]:-}"); BNUM+=("#$n")
+    done < <(printf '%s\n' "${!BODYOF[@]}" | sort -n)
     [ "${#STALEL[@]}" = 0 ] || echo "오래 멈춰 뺀 것: $(joinp "${STALEL[@]}") (${STALE_DAYS}일 이상 그대로 · 멈추지 않음)"
     [ "${#UNK[@]}" = 0 ] || echo "주의: $(joinp "${UNK[@]}") 는 앱 이슈인지 판정하지 못해 뺌"
     [ "${#SUNK[@]}" = 0 ] || echo "주의: $(joinp "${SUNK[@]}") 는 앱 이슈인지 판정하지 못해 같이 여는 앱 이슈로 세지 않음"
     if [ "${#BLOCK[@]}" = 0 ] && [ "${#SAPP[@]}" -lt 2 ]; then exit 0; fi
-    ALLN=("${BNUM[@]+"${BNUM[@]}"}" "${SNUM[@]+"${SNUM[@]}"}")
-    if [ "$PPAR" = 1 ]; then
-      [ "${#ALLN[@]}" = 0 ] || echo "나란히: $(joinp "${ALLN[@]}")"
+    if [ "$PPAR" = 1 ]; then   # 지나감 — 부르는 쪽이 읽는 줄: 나란히(진행 중 앞 이슈) · 항목(순서대로 app · tool · unknown) · 앱 이슈(수). 「나란히:」 는 앞 이슈만 — 자기 번호 · AI 도구 이슈는 넣지 않음
+      echo "나란히: $(joinp "${BNUM[@]+"${BNUM[@]}"}")"
+      for ((i=0;i<${#ICLS[@]};i++)); do echo "항목: $((i+1)) ${ICLS[i]}"; done
+      echo "앱 이슈: ${#SAPP[@]}"
       exit 0
     fi
     echo "[멈춤] 앱 이슈를 나란히 열려 합니다 — 이슈 · 브랜치 · 작업 폴더를 만들지 않음 (#1201 · 지침 3.16-1)"

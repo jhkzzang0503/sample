@@ -666,21 +666,28 @@ do_start_many() {
     OVERLAP_LIST_ONLY=1 START_OVERLAP=1 NO_FETCH=1 OVERLAP_ISSUES="$TMP/open.tsv" bash "$HERE/issues.sh" overlap 0 >/dev/null 2>&1 || :
   fi
   # 앱 이슈를 모르고 나란히 열지 않게 (#1201) — 이슈를 만들기 전에 한 번 · 줄마다는 다시 검사하지 않음(START_PARALLEL_CHECKED)
-  local pout prc pnote="" pit=() pargs=(parallel --start-ref origin/prod)
+  local pout prc pbl="" pnapp=0 pit=() pcls=() pargs=(parallel --start-ref origin/prod) pl
   if [ -f "$HERE/issues.sh" ]; then
     for k in "${okidx[@]}"; do pit+=("body:${bodies[k]}"); done
     [ "$PAR" = 0 ] || pargs+=(--parallel)
     pout="$(env START_OVERLAP=1 NO_FETCH=1 OVERLAP_ISSUES="$TMP/open.tsv" bash "$HERE/issues.sh" "${pargs[@]}" "${pit[@]}" 2>&1)"; prc=$?
     case "$prc" in
-      0) pnote="$(printf '%s\n' "$pout" | sed -n 's/^나란히: //p' | head -1)"; printf '%s\n' "$pout" | grep -v '^나란히: ' || true ;;
+      0) pbl="$(printf '%s\n' "$pout" | sed -n 's/^나란히: //p' | head -1)"
+         pnapp="$(printf '%s\n' "$pout" | sed -n 's/^앱 이슈: //p' | head -1)"; pnapp="${pnapp:-0}"
+         while read -r pl; do pcls+=("${pl##* }"); done < <(printf '%s\n' "$pout" | grep '^항목: ')
+         printf '%s\n' "$pout" | grep -v -e '^나란히: ' -e '^항목: ' -e '^앱 이슈: ' || true ;;
       4) printf '%s\n' "$pout"; exit 4 ;;
       *) echo "주의: 나란히 검사를 하지 못함 — 막지 않음 ($(printf '%s' "$pout" | head -1 | cut -c1-200))" ;;
     esac
   fi
   SECONDS=0; local sj=0; mkdir -p "$TMP/sib" || conn "형제 알림 폴더를 만들 수 없습니다"
+  local ci=0 cnote
   for k in "${okidx[@]}"; do
     n="${ns[k]}"; what="$(sed -n 1p "$TMP/row.$n")"
-    EPIC_VERIFIED=1 START_BATCH=1 START_GH_OK=1 NO_FETCH=1 START_PARALLEL_CHECKED=1 START_PARALLEL_NOTE="$pnote" OVERLAP_ISSUES="$TMP/open.tsv" START_SIB_DIR="$TMP/sib" START_SIB_IDX="$sj" \
+    cnote=""   # 「나란히:」 는 앱 이슈에만 — 진행 중 앞 이슈 + (앱 줄이 둘 이상이면) 「같이 연 앱 이슈 n건」 (줄 번호는 만든 뒤에야 알 수 있어 건수로 적음)
+    if [ "${pcls[ci]:-}" = app ]; then cnote="$pbl"; [ "${pnapp:-0}" -lt 2 ] || cnote="${cnote:+$cnote · }같이 연 앱 이슈 ${pnapp}건"; fi
+    ci=$((ci+1))
+    EPIC_VERIFIED=1 START_BATCH=1 START_GH_OK=1 NO_FETCH=1 START_PARALLEL_CHECKED=1 START_PARALLEL_NOTE="$cnote" OVERLAP_ISSUES="$TMP/open.tsv" START_SIB_DIR="$TMP/sib" START_SIB_IDX="$sj" \
       bash "$HERE/start.sh" new "${slugs[k]}" --title "$what" --body-file "${bodies[k]}" --assignee "$ASSIGNEE" --epic "$e" --epic-row "$n" --no-epic-link ${SESSION:+--from "$SESSION"} > "$TMP/out.$n" 2>&1 &
     pids+=($!); sj=$((sj+1))
   done

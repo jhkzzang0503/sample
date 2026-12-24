@@ -61,7 +61,7 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 usage() { sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; }
 
-ON="" STACKNOTE="" START_REF=origin/prod PAR=0
+ON="" STACKNOTE="" START_REF=origin/prod PAR=0 STACKBR=()
 N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY="" MSGONLY=0 NOTEFILE="" LONGNOTE="" EPIC="" EPICROW="" FROMISSUE="" ADDROW=0 NOLINK=0
 ARGS=() PASS_ARGS=()
 # 여러 줄 시작(epic.sh start)의 형제 알림(#977) — 인자 · 본문 검사에서 일찍 죽어도 <순번>.end 가 남아 뒤 형제가 헛기다리지 않게 맨 앞에서 정한다
@@ -687,24 +687,32 @@ fi
 # ---- 앱 이슈를 모르고 나란히 열지 않게 (#1201) — 이슈 · 브랜치 · 작업 폴더를 만들기 전에 한 번 멈춘다 ----
 #   판정은 issues.sh parallel (읽기만) — 시작점(START_REF)이 품지 않은 진행 중 앱 이슈가 있으면 번호 · 제목을 보이고 종료 4.
 #   지나가는 길: --on(시작점이 앞 이슈를 품음) · --parallel(「나란히: #a · #b」 를 댓글에 남김). 검사가 안 되면 막지 않고 한 줄로 알린다.
-PNOTE="${START_PARALLEL_NOTE:-}"   # 여러 건 · epic.sh start 여러 줄은 부모가 한 번 검사하고 이 값으로 넘긴다
+PNOTE="${START_PARALLEL_NOTE:-}"   # 「작업 시작」 댓글의 「나란히:」 — 여러 건 · epic.sh start 여러 줄은 부모가 한 번 검사하고 이 값으로 넘긴다
+PBL="" PNAPP=0 PCLS=()             # 마지막 검사의 진행 중 앞 이슈(「#a · #b」) · 같이 여는 앱 이슈 수 · 항목별 판정(app · tool · unknown)
 parallel_gate() {   # parallel_gate <열린 이슈 목록 파일(없으면 빈 값)> <START_OVERLAP 값> <항목: 이슈 번호 또는 body:<파일>…>
-  local lf="$1" so="$2" out rc args=(parallel --start-ref "$START_REF")
+  local lf="$1" so="$2" out rc line i args=(parallel --start-ref "$START_REF")
   shift 2
+  for ((i=1;i<${#STACKBR[@]};i++)); do args+=(--start-ref "origin/${STACKBR[i]}"); done   # --on 에 선행이 여럿이면 모두 시작점
   [ -z "$ON" ] || args+=(--covered "$ON")
   [ "$PAR" = 0 ] || args+=(--parallel)
+  PBL="" PNAPP=0 PCLS=()
   [ -f "$HERE/issues.sh" ] || { echo "주의: scripts/issues.sh 가 없어 나란히 검사를 하지 못함 — 막지 않음"; return 0; }
   out="$(env START_OVERLAP="$so" NO_FETCH=1 ${lf:+OVERLAP_ISSUES="$lf"} bash "$HERE/issues.sh" "${args[@]}" "$@" 2>&1)"; rc=$?
   case "$rc" in
-    0) PNOTE="$(printf '%s\n' "$out" | sed -n 's/^나란히: //p' | head -1)"; printf '%s\n' "$out" | grep -v '^나란히: ' || true ;;
+    0) PBL="$(printf '%s\n' "$out" | sed -n 's/^나란히: //p' | head -1)"
+       PNAPP="$(printf '%s\n' "$out" | sed -n 's/^앱 이슈: //p' | head -1)"; PNAPP="${PNAPP:-0}"
+       while read -r line; do PCLS+=("${line##* }"); done < <(printf '%s\n' "$out" | grep '^항목: ')
+       printf '%s\n' "$out" | grep -v -e '^나란히: ' -e '^항목: ' -e '^앱 이슈: ' || true ;;
     4) printf '%s\n' "$out"; exit 4 ;;
     *) echo "주의: 나란히 검사를 하지 못함 — 막지 않음 ($(printf '%s' "$out" | head -1 | cut -c1-200))" ;;
   esac
   return 0
 }
-note_without() {   # note_without <번호> — 「#a · #b」 에서 그 번호를 뺌
-  local x o=()
-  for x in ${PNOTE//·/ }; do [ "$x" = "#$1" ] || o+=("$x"); done
+note_for() {   # note_for <항목 순번(0부터)> <이슈 번호 목록…(같이 여는 항목 전부)> — 이 항목이 앱일 때만: 진행 중 앞 이슈 + 같이 여는 다른 앱 이슈. AI 도구 이슈 · 판정 못 한 이슈에는 남기지 않음
+  local k="$1" j o=() its; shift; its=("$@")
+  [ "${PCLS[k]:-}" = app ] || return 0
+  [ -z "$PBL" ] || o+=("$PBL")
+  for ((j=0;j<${#its[@]};j++)); do [ "$j" = "$k" ] || [ "${PCLS[j]:-}" != app ] || o+=("#${its[j]}"); done
   (IFS='|'; printf '%s' "${o[*]:-}" | sed 's/|/ · /g')
 }
 
@@ -724,7 +732,7 @@ if [ "$MODE" = batch ]; then
   BITEMS=(); for ((i=0;i<${#ARGS[@]};i+=2)); do BITEMS+=("${ARGS[i]}"); done
   parallel_gate "${OVERLAP_ISSUES:-}" "$GHB" "${BITEMS[@]}"   # 앱 이슈 둘 이상 · 진행 중 앱 이슈가 있으면 여기서 멈춤(건마다는 다시 검사하지 않음)
   for ((i=0;i<${#ARGS[@]};i+=2)); do
-    START_BATCH=1 START_GH_OK="$GHB" NO_FETCH=1 START_PARALLEL_CHECKED=1 START_PARALLEL_NOTE="$(note_without "${ARGS[i]}")" bash "$0" "${ARGS[i]}" "${ARGS[i+1]}" "${PASS_ARGS[@]+"${PASS_ARGS[@]}"}" > "$TMPB/$((i/2)).out" 2>&1 &
+    START_BATCH=1 START_GH_OK="$GHB" NO_FETCH=1 START_PARALLEL_CHECKED=1 START_PARALLEL_NOTE="$(note_for $((i/2)) "${BITEMS[@]}")" bash "$0" "${ARGS[i]}" "${ARGS[i+1]}" "${PASS_ARGS[@]+"${PASS_ARGS[@]}"}" > "$TMPB/$((i/2)).out" 2>&1 &
     PIDS+=($!)
   done
   SUM=() FAILED=0
@@ -783,6 +791,7 @@ fi
 PITEM="$N"; [ "$N" != new ] || PITEM="body:$BODY"
 if [ "$DRY" = 1 ]; then
   [ "${START_PARALLEL_CHECKED:-0}" = 1 ] || parallel_gate "" 0 "$PITEM"
+  [ "${PCLS[0]:-}" != app ] || PNOTE="$PBL"
   [ -z "$PNOTE" ] || echo "[--dry-run] 나란히: $PNOTE (「작업 시작」 댓글에 남김)"
   NN="$([ "$N" = new ] && echo '<번호>' || echo "$N")"
   echo "[--dry-run] 이슈: $([ "$N" = new ] && echo "새로 만듦 「$TITLE」 · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE") · 에픽 $([ "$EPIC" = none ] && echo 없음 || echo "#$EPIC${EPICROW:+ ${EPICROW}번 줄}")" || echo "#$N")"
@@ -837,6 +846,7 @@ EPIC_FAIL=""
 if [ "${START_PARALLEL_CHECKED:-0}" != 1 ]; then   # 이슈를 만들기 전에 — 열린 이슈 목록은 위에서 받기 시작한 것을 기다려 쓴다(한 번 조회)
   [ -z "$OVPID" ] || { wait "$OVPID" 2>/dev/null; OVPID=""; }
   parallel_gate "${OVERLAP_ISSUES:-$OVF}" 1 "$PITEM"
+  [ "${PCLS[0]:-}" != app ] || PNOTE="$PBL"   # 한 건: 진행 중 앞 이슈만(자기 번호 · AI 도구 이슈는 넣지 않음)
 fi
 
 # ---- 1. 이슈 ----
