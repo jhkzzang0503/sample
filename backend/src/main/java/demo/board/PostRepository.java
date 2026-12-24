@@ -1,6 +1,8 @@
 package demo.board;
 
 import jakarta.persistence.LockModeType;
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -70,6 +72,37 @@ public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificat
     List<Object[]> countByBoard();
 
     long countByBoard_Id(Long boardId);
+
+    /**
+     * 홈의 글 목록 (#1122) — 숨긴 게시판 · 관리자만 쓰는 게시판(공지)의 글은 빼고, 작성 시각이 since 이후인 것 중 공감(LIKE) + 댓글 수가 많은 순.
+     * 동점은 최신 글 먼저. 수는 글을 읽는 같은 질의 안에서 센다(글마다 따로 묻지 않는다).
+     */
+    @EntityGraph(attributePaths = {"member", "board"})
+    @Query("select p from Post p where p.board.hidden = false and p.board.adminOnly = false and p.createdAt >= :since "
+            + "order by (p.likeCount + p.commentCount) desc, p.id desc")
+    List<Post> homePopular(@Param("since") LocalDateTime since, Pageable pageable);
+
+    /** 홈의 「댓글 많은」 (#1122) — since 이후 글 중 댓글이 많은 순, 동점은 최신 글 먼저. */
+    @EntityGraph(attributePaths = {"member", "board"})
+    @Query("select p from Post p where p.board.hidden = false and p.board.adminOnly = false and p.createdAt >= :since "
+            + "order by p.commentCount desc, p.id desc")
+    List<Post> homeMostCommented(@Param("since") LocalDateTime since, Pageable pageable);
+
+    /** 홈의 「최신」 (#1122) — 숨긴 · 공지 게시판을 뺀 최신 글. */
+    @EntityGraph(attributePaths = {"member", "board"})
+    @Query("select p from Post p where p.board.hidden = false and p.board.adminOnly = false order by p.id desc")
+    List<Post> homeLatest(Pageable pageable);
+
+    /** 홈의 공지 (#1122) — 관리자만 쓰는 게시판(숨기지 않은 것)의 최신 글. 이름이 아니라 표시로 알아본다. */
+    @EntityGraph(attributePaths = {"member", "board"})
+    @Query("select p from Post p where p.board.hidden = false and p.board.adminOnly = true order by p.id desc")
+    List<Post> homeNotice(Pageable pageable);
+
+    /** since 이후에 올라온 글 수 — 숨긴 게시판은 세지 않는다 (#1122 · 홈 인사 카드). */
+    long countByBoardHiddenFalseAndCreatedAtGreaterThanEqual(LocalDateTime since);
+
+    /** 한 회원이 since 이후에 쓴 글 수 — 숨긴 게시판은 세지 않는다 (#1122 · 이번 주 내 활동). */
+    long countByMember_IdAndBoardHiddenFalseAndCreatedAtGreaterThanEqual(Long memberId, LocalDateTime since);
 
     /** 내가 쓴 글의 최신 글부터 한 쪽 (#1125) — 숨긴 게시판의 글은 뺀다. */
     @EntityGraph(attributePaths = {"member", "board"})
