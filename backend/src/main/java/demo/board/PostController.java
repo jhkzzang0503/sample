@@ -36,10 +36,13 @@ public class PostController {
     private final PostLikeRepository likes;
     private final PostLikeService likeService;
     private final PostImages postImages;
+    private final PostSaveService saveService;
+    private final PostSaveRepository saves;
 
     public PostController(PostRepository posts, MemberRepository members, BoardRepository boards, PostLikeRepository likes,
                           PostLikeService likeService,
-                          CommentRepository comments, PostImages postImages) {
+                          CommentRepository comments, PostImages postImages,
+                          PostSaveService saveService, PostSaveRepository saves) {
         this.posts = posts;
         this.members = members;
         this.boards = boards;
@@ -47,6 +50,8 @@ public class PostController {
         this.likeService = likeService;
         this.comments = comments;
         this.postImages = postImages;
+        this.saveService = saveService;
+        this.saves = saves;
     }
 
     /** 「해결」 · 「답 기다림」을 쓰는 게시판 이름 (#1117) — 게시판 표에 따로 표시 칸을 두지 않고 이름으로 알아본다(화면 시안도 이름으로 색을 정한다). */
@@ -191,7 +196,8 @@ public class PostController {
         LikeResponse r = reactions(p.getId(), me.id());
         return PostResponse.of(p, me.id(), posts.countByMember_IdAndBoardHiddenFalse(p.memberId()),
                 r.likeCount(), r.helpfulCount(), r.funnyCount(), r.myReaction(),
-                likes.countReceivedBy(p.memberId()), postImages.of(p.getId()));
+                likes.countReceivedBy(p.memberId()), postImages.of(p.getId()),
+                saves.existsById(new PostSave.Key(p.getId(), me.id())));
     }
 
     /**
@@ -306,5 +312,33 @@ public class PostController {
     public LikeResponse unreact(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
         likeService.clear(id, me.id()); // 글 행을 잠그고 지운다 — 바꾸기와 겹쳐도 차례로 일어난다. 글이 없으면 404
         return reactions(id, me.id());
+    }
+
+    /**
+     * 글 저장 (#1126) — 내 「저장한 글」에 담는다. 같은 글을 또 보내도 결과가 같고 처음 저장한 시각이 그대로다(한 사람 한 글 한 건).
+     * 글 행을 잠그고 넣으므로 글 삭제와 겹쳐도 차례로 일어난다 — 없는 글 · 숨긴 게시판의 글은 404. 조회 수는 오르지 않는다.
+     */
+    @PutMapping("/{id}/save")
+    public PostSaveResponse save(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        try {
+            saveService.save(id, me.id());
+        } catch (DataIntegrityViolationException e) {
+            // 기본 키가 겹쳤다면 같은 사람이 동시에 보낸 것 — 트랜잭션 밖에서 다시 한 번 한다. 그래도 안 되면 예상 밖이라 그대로 던진다
+            try {
+                saveService.save(id, me.id());
+            } catch (DataIntegrityViolationException again) {
+                if (!saves.existsById(new PostSave.Key(id, me.id()))) {
+                    throw again;
+                }
+            }
+        }
+        return new PostSaveResponse(true);
+    }
+
+    /** 저장 취소 (#1126) — 저장하지 않은 글 · 이미 지운 글 · 숨긴 게시판의 글이어도 오류가 아니다. */
+    @DeleteMapping("/{id}/save")
+    public PostSaveResponse unsave(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
+        saves.remove(id, me.id());
+        return new PostSaveResponse(false);
     }
 }

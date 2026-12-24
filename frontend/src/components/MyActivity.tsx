@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { listMyComments, listMyLikes, listMyPosts } from '@/api';
+import { listMyComments, listMyLikes, listMyPosts, listMySaves } from '@/api';
 import { formatAgo, formatDate, formatLong } from '@/formatDate';
 import { boardTone } from '@/lib/board';
 import { useAuth } from '@/lib/auth';
@@ -10,11 +10,12 @@ import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 
-/** 내 활동의 세 목록 (#1125). 「저장한 글」은 #1126 이 네 번째로 더한다. */
+/** 내 활동의 네 목록 — 쓴 글 · 댓글 · 공감한 글 (#1125) · 저장한 글 (#1126). */
 const TABS = [
   { key: 'posts', label: '쓴 글', empty: '아직 쓴 글이 없어요' },
   { key: 'comments', label: '댓글', empty: '아직 쓴 댓글이 없어요' },
   { key: 'likes', label: '공감한 글', empty: '아직 공감한 글이 없어요' },
+  { key: 'saves', label: '저장한 글', empty: '아직 저장한 글이 없어요' },
 ] as const;
 type Tab = (typeof TABS)[number]['key'];
 
@@ -35,6 +36,12 @@ function when(iso: string): string {
   if (ago === '방금' || ago.endsWith('전')) return ago;
   if (formatDate(iso).short.startsWith('어제')) return '어제';
   return formatLong(iso).replace(/ \d{1,2}:\d{2}$/, '');
+}
+
+/** 저장한 글의 시각 — 시안: 「12월 17일에 저장」. 방금 · n분 전 · 어제는 조사 없이 「3시간 전 저장」. */
+function savedWhen(iso: string): string {
+  const w = when(iso);
+  return /^(방금|어제)$|전$/.test(w) ? `${w} 저장` : `${w}에 저장`;
 }
 
 /**
@@ -88,6 +95,15 @@ export function MyActivity() {
           ),
         )
         .catch(failed);
+    } else if (tab === 'saves') {
+      listMySaves(page)
+        .then((r) =>
+          done(
+            r.content.map((s) => ({ key: `s${s.postId}`, postId: s.postId, board: s.boardName, title: s.title, sub: `${s.author} · ${savedWhen(s.savedAt)}` })),
+            r.totalPages,
+          ),
+        )
+        .catch(failed);
     } else {
       (tab === 'posts' ? listMyPosts : listMyLikes)(page)
         .then((r) =>
@@ -121,7 +137,7 @@ export function MyActivity() {
         <h2 id="my-activity-title" className="m-0 text-xl font-black">
           내 활동
         </h2>
-        <div role="group" aria-label="내 활동 종류" className="inline-flex flex-wrap gap-0.5 rounded-[14px] bg-ink/5 p-1">
+        <div role="group" aria-label="내 활동 종류" className="inline-flex flex-wrap gap-0.5 rounded-[14px] bg-ink/5 p-1 max-xs:w-full max-xs:flex-nowrap">
           {TABS.map((t) => (
             <button
               key={t.key}
@@ -129,7 +145,7 @@ export function MyActivity() {
               aria-pressed={t.key === tab}
               onClick={() => t.key !== tab && go(t.key, 0)}
               className={cn(
-                'h-11 rounded-[11px] px-4 text-sm',
+                'h-11 rounded-[11px] px-4 text-sm max-xs:flex-1 max-xs:whitespace-nowrap max-xs:px-1',
                 t.key === tab ? 'bg-white font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,.08)]' : 'font-medium text-ink-sub',
               )}
             >
