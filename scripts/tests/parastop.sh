@@ -54,6 +54,8 @@ STUB
   git checkout -q prod && git checkout -q -b issue/33-nocommit && git push -q origin issue/33-nocommit 2>/dev/null   # 커밋 없는 AI 도구 이슈
   mk issue/34-appcommit prod "#34 앱" backend/src/main/java/G.java   # 본문은 AI 도구처럼 적었지만 커밋이 앱
   git checkout -q prod && git checkout -q -b issue/35-fe && git push -q origin issue/35-fe 2>/dev/null   # 「BE · FE」만 적은 막 연 이슈
+  mk issue/37-docfirst prod "#37 문서 먼저" docs/x.md                    # 첫 커밋이 문서뿐인 앱 이슈(본문은 backend 경로)
+  mk issue/38-kr prod "#38 한글 문서" "docs/한글 문서.md"                 # 한글 이름 파일 — 따옴표로 감싸이면 앱으로 잘못 읽힘
   git checkout -q prod && git fetch -q origin 2>/dev/null
   local P="bash scripts/issues.sh parallel"
   pl() { START_OVERLAP=1 NO_FETCH=1 OVERLAP_ISSUES="$1" bash scripts/issues.sh parallel "${@:2}"; }
@@ -108,6 +110,19 @@ STUB
   check "(경계) 시작점을 읽지 못하면 막지 않고 한 줄로 알림" 0 "시작점 origin/nope 를 읽지 못해" "[멈춤]" -- pl "$L/s-a10" --start-ref origin/nope 20
   check "(경계) 시작 번호가 숫자가 아니면 거절" 1 "이슈 번호 또는 body:" "" -- pl "$L/a10" abc
   check "(경계) parallel 밖에서 --parallel 은 거절" 1 "parallel 에만" "" -- bash scripts/issues.sh list --parallel
+  # 2회차 — 폴더로만 적은 앱 경로 · 첫 커밋이 문서뿐인 앱 이슈 · git 실패 · 한글 이름 파일
+  local BEDIR="## 목적${US}x${US}## 영향 범위${US}BE · FE — \`backend/src/main/java/demo/board/\` · \`frontend/src/\` · 문서 \`docs/a.md\`"
+  local MIXED="## 목적${US}x${US}## 영향 범위${US}백엔드 검증 문구 · README.md"
+  { ln 20 "$BEAPP" "시작 앱 20"; ln 37 "$BEAPP" "문서 먼저 앱 이슈"; } > "$L/s-a37"
+  { ln 20 "$BEAPP" "시작 앱 20"; ln 38 "$NOSEC" "한글 문서 이슈"; } > "$L/s-a38"
+  { ln 41 "$BEDIR" "폴더만 적은 시작 앱 41"; cat "$L/a10"; } > "$L/s41"
+  { ln 42 "$MIXED" "섞여 가르지 못하는 시작 42"; cat "$L/a10"; } > "$L/s42"
+  check "(2회차) 폴더로만 적은 앱 경로(backend/ · frontend/)는 문서 파일이 섞여도 앱 — 진행 중 #10 때문에 멈춤" 4 "#10" "" -- pl "$L/s41" 41
+  check "(2회차) 도구 경로와 앱 낱말이 섞여 가르지 못하면 도구가 아니라 판정 못 함 — 막지 않고 한 줄 알림" 0 "#42 가 앱 이슈인지 판정하지 못해" "[멈춤]" -- pl "$L/s42" 42
+  check "(2회차) 첫 커밋이 문서뿐이어도 본문이 앱이면 앱 — #37 이 진행 중 앱으로 멈춤" 4 "#37 문서 먼저 앱 이슈" "" -- pl "$L/s-a37" 20
+  mkdir -p "$W/ps/shim"; printf '#!/usr/bin/env bash\ncase "$*" in *--name-only*) exit 128 ;; esac\nexec %s "$@"\n' "$(command -v git)" > "$W/ps/shim/git"; chmod +x "$W/ps/shim/git"
+  check "(2회차) git 이 실패하면 「없음」으로 읽지 않고 한 줄로 알림 — 막지 않음(조용한 통과 · 잘못된 멈춤 없음)" 0 "확인하지 못해 막지 않음" "[멈춤]" -- env PATH="$W/ps/shim:$PATH" START_OVERLAP=1 NO_FETCH=1 OVERLAP_ISSUES="$L/s-a10" bash scripts/issues.sh parallel 20
+  check "(2회차) 한글 이름 파일(docs/한글 문서.md)이 따옴표로 감싸여 앱으로 읽히지 않음 — AI 도구 이슈로 멈추지 않음" 0 "" "[멈춤]" -- pl "$L/s-a38" 20
   # 앱인지 보는 법 — 자기 커밋이 있으면 커밋한 파일로만 · 본문은 커밋이 없을 때만 · 적힌 경로가 모두 AI 도구 파일이면 도구가 먼저
   { ln 20 "$BEAPP" "시작 앱 20"; cat "$L/a32"; } > "$L/s-a32"; { ln 20 "$BEAPP" "시작 앱 20"; cat "$L/a33"; } > "$L/s-a33"
   { ln 20 "$BEAPP" "시작 앱 20"; cat "$L/a34"; } > "$L/s-a34"; { ln 20 "$BEAPP" "시작 앱 20"; cat "$L/a35"; } > "$L/s-a35"

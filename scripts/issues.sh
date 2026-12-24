@@ -1097,6 +1097,7 @@ overlap|parallel)
         [ "$on" = 1 ] && sec+="$line"$'\n'
       done <<< "$body"
       [[ "$sec" =~ [^[:space:]] ]] || { PC=unknown; return 0; }
+      [[ "$sec" =~ (^|[^A-Za-z0-9_./-])(backend|frontend)/ ]] && other=$((other+1))   # 폴더로만 적은 앱 경로(backend/ · frontend/ 로 시작)도 앱 경로
       rest="$sec"
       while [[ "$rest" =~ ([A-Za-z0-9_./-]+[.][A-Za-z0-9]+) ]]; do
         t="${BASH_REMATCH[1]}"; rest="${rest#*"$t"}"; t="${t#./}"
@@ -1108,9 +1109,17 @@ overlap|parallel)
         esac
       done
       if [ "$other" -gt 0 ]; then PC=app; return 0; fi
-      if [ "$tools" -gt 0 ] || [[ "$sec" == *"AI 도구"* ]]; then PC=tool; return 0; fi
-      low="${sec,,}"
-      if [[ "$low" == *backend* || "$low" == *frontend* || "$sec" == *백엔드* || "$sec" == *프론트* || "$low" == *마이그레이션* || "$low" == *migration* ]] || [[ "$sec" =~ (^|[^A-Za-z])(BE|FE)([^A-Za-z]|$) ]]; then PC=app; return 0; fi
+      # 앱 낱말(backend · frontend · 백엔드 · 프론트 · migration · BE · FE)이 「않음 · 없음 · 아님」 없이 적힌 줄이 있으면 앱 쪽 단서
+      local appw=0 l
+      while IFS= read -r l; do
+        [[ "$l" == *않* || "$l" == *없* || "$l" == *아님* ]] && continue
+        low="${l,,}"
+        if [[ "$low" == *backend* || "$low" == *frontend* || "$l" == *백엔드* || "$l" == *프론트* || "$low" == *마이그레이션* || "$low" == *migration* ]] || [[ "$l" =~ (^|[^A-Za-z])(BE|FE)([^A-Za-z]|$) ]]; then appw=1; break; fi
+      done <<< "$sec"
+      if [ "$tools" -gt 0 ] || [[ "$sec" == *"AI 도구"* ]]; then   # 도구 경로와 앱 낱말이 섞여 가르지 못하면 도구가 아니라 「판정 못 함」(알림 한 줄)
+        if [ "$appw" = 1 ]; then PC=unknown; else PC=tool; fi; return 0
+      fi
+      if [ "$appw" = 1 ]; then PC=app; return 0; fi
       PC=unknown
     }
     SAPP=() SNUM=() SUNK=() ICLS=()
@@ -1128,23 +1137,28 @@ overlap|parallel)
       exit 0
     fi
     for q in $PCOV; do COVER[${q#\#}]=1; done
-    while IFS= read -r n; do [ -z "$n" ] || INPROD[$n]=1; done < <(git log --no-merges --format=%s origin/prod 2>/dev/null | grep -oE '^#[0-9]+( |$)' | tr -dc '0-9\n' | sort -u)
-    while IFS= read -r n; do [ -z "$n" ] || COVER[$n]=1; done < <(git log --no-merges --format=%s "${PSTARTS[@]}" "^origin/prod" 2>/dev/null | grep -oE '^#[0-9]+( |$)' | tr -dc '0-9\n' | sort -u)   # ② 시작점이 품은 이슈(자기 커밋 기준)
-    while IFS= read -r n; do [ -z "$n" ] || HASBR[$n]=1; done < <(git for-each-ref --format='%(refname:short)' refs/remotes/origin/issue/ | sed -nE 's#^origin/issue/([0-9]+)-.*#\1#p')
-    # 이슈마다 자기 커밋 — 마지막 날짜 · 바뀐 파일 수 · 그중 AI 도구 파일이 아닌 수. (AI 도구 파일 기준은 gh-lib.sh 의 tool_only_files 와 같다 — 같이 고칠 것)
-    while IFS=$'\t' read -r n ct nf na; do [ -z "$n" ] || { OWNCT[$n]="$ct"; OWNNF[$n]="$nf"; OWNNA[$n]="$na"; }; done < <(git log --no-merges --no-renames --name-only --format='@@%ct%x09%s' --remotes='origin/issue/*' "^origin/prod" 2>/dev/null | awk '
+    gitfail() { echo "주의: 진행 중 이슈를 읽는 git 명령($1)이 실패해 확인하지 못해 막지 않음"; exit 0; }   # 실패를 「없음」으로 읽지 않는다
+    L1="$(git log --no-merges --format=%s origin/prod 2>/dev/null)" || gitfail "prod 로그"
+    while IFS= read -r n; do [ -z "$n" ] || INPROD[$n]=1; done < <(grep -oE '^#[0-9]+( |$)' <<< "$L1" | tr -dc '0-9\n' | sort -u)
+    L2="$(git log --no-merges --format=%s "${PSTARTS[@]}" "^origin/prod" 2>/dev/null)" || gitfail "시작점 로그"
+    while IFS= read -r n; do [ -z "$n" ] || COVER[$n]=1; done < <(grep -oE '^#[0-9]+( |$)' <<< "$L2" | tr -dc '0-9\n' | sort -u)   # ② 시작점이 품은 이슈(자기 커밋 기준)
+    L3="$(git for-each-ref --format='%(refname:short)' refs/remotes/origin/issue/ 2>/dev/null)" || gitfail "브랜치 목록"
+    while IFS= read -r n; do [ -z "$n" ] || HASBR[$n]=1; done < <(sed -nE 's#^origin/issue/([0-9]+)-.*#\1#p' <<< "$L3")
+    # 이슈마다 자기 커밋 — 마지막 날짜 · 바뀐 파일 수 · 그중 AI 도구 파일이 아닌 수. (AI 도구 파일 기준은 gh-lib.sh 의 tool_only_files 와 같다 — 같이 고칠 것) · 한글 이름 파일이 따옴표로 감싸이지 않게 quotepath 를 끔
+    L4="$(git -c core.quotepath=false log --no-merges --no-renames --name-only --format='@@%ct%x09%s' --remotes='origin/issue/*' "^origin/prod" 2>/dev/null)" || gitfail "자기 커밋 로그"
+    while IFS=$'\t' read -r n ct nf na; do [ -z "$n" ] || { OWNCT[$n]="$ct"; OWNNF[$n]="$nf"; OWNNA[$n]="$na"; }; done < <(awk '
       function tool(f) { return (f != "scripts/build.sh" && (f == "AGENTS.md" || f == "README.md" || f ~ /^docs\// || f ~ /^scripts\// || f ~ /^\.github\/ISSUE_TEMPLATE\// || f == ".github/pull_request_template.md")) }
       /^@@/ { s = substr($0, 3); i = index(s, "\t"); ct = substr(s, 1, i - 1) + 0; s = substr(s, i + 1); cur = ""
               if (s ~ /^#[0-9]+( |$)/) { match(s, /^#[0-9]+/); cur = substr(s, 2, RLENGTH - 1) + 0; seen[cur] = 1; if (ct > mx[cur]) mx[cur] = ct }
               next }
       NF && cur != "" { nf[cur]++; if (!tool($0)) na[cur]++ }
-      END { for (n in seen) printf "%s\t%s\t%s\t%s\n", n, mx[n], nf[n] + 0, na[n] + 0 }')
+      END { for (n in seen) printf "%s\t%s\t%s\t%s\n", n, mx[n], nf[n] + 0, na[n] + 0 }' <<< "$L4")
     BLOCK=() BNUM=() STALEL=() UNK=()
     while IFS= read -r n; do
       [ -n "$n" ] && [ -z "${SELF[$n]:-}" ] && [ -z "${COVER[$n]:-}" ] && [ -z "${INPROD[$n]:-}" ] && [ -n "${HASBR[$n]:-}" ] || continue   # 브랜치가 없으면 아직 시작 전
       c=""
-      if [ "${OWNNF[$n]:-0}" -gt 0 ]; then   # 자기 커밋이 있으면 커밋한 파일로만 정함(본문은 보지 않음)
-        if [ "${OWNNA[$n]:-0}" -gt 0 ]; then c=app; else c=tool; fi
+      if [ "${OWNNF[$n]:-0}" -gt 0 ]; then   # 자기 커밋이 있으면 커밋한 파일로 정함 — 커밋이 모두 AI 도구 파일이어도 본문 판정이 앱이면 앱(첫 커밋이 문서뿐인 앱 이슈)
+        if [ "${OWNNA[$n]:-0}" -gt 0 ]; then c=app; else p_class "${BODYOF[$n]:-}"; if [ "$PC" = app ]; then c=app; else c=tool; fi; fi
       else p_class "${BODYOF[$n]:-}"; c="$PC"; fi
       [ "$c" != tool ] || continue
       if [ "$c" = unknown ]; then UNK+=("#$n"); continue; fi
