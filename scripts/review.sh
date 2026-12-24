@@ -239,27 +239,37 @@ merge_retry() {
   done
 }
 # 쌓은 이슈 qa PR 의 빌드 확인 (#1205) — 앞 장이 qa 에 들기 전에 올린 PR 은 pr.sh 가 빌드 확인을 건너뛰었다(앞 장이 빠진 qa 로는 헛결과). 머지 직전에 그때의 qa 와 합친 결과로 돌린다.
-# 돌리는 때: 쌓은 이슈(이 브랜치의 커밋 가운데 다른 이슈 번호가 있음)이거나 본문에 「빌드 확인: 승인 때 확인」 줄이 있을 때(앞 장이 prod 까지 들어가 쌓은 것으로 안 보여도 줄이 있으면 돌림). 쌓았는데 본문에 pr.sh 가 쓰는 통과 줄이 있으면 돌릴 필요 없음 —
-#   「- 빌드 확인: qa 머지 결과 · 통과 …」 · 「- 빌드 확인: qa 머지 결과 · 앱 소스(backend · frontend) 안 바뀜 — 건너뜀」 두 모양만 · 줄이 지워졌거나 손으로 바뀌었으면 돌린다. 쌓지 않았고 줄도 없으면 아무것도 하지 않는다. 판정하지 못하면(git · 본문 읽기 실패) 통과가 아니라 멈춤.
-# 0 통과(돌릴 필요 없음 포함) · 1 머지하지 않고 멈춤 — GATE_KIND: fail(빌드 실패 · 본문 줄을 「실패」로) · retry(머지 결과가 옛 qa 로 계산됨 · 빌드 중 qa 가 바뀜 — 실패가 아니라 같은 명령을 다시 · 본문은 그대로) · stop(판정 못 함).
+# 돌리는 때(qa · issue/ 브랜치): git 으로 봐서 쌓은 이슈(이 브랜치의 커밋 가운데 다른 이슈 번호가 있음)면 본문과 관계없이 늘 돌린다 — 본문의 「통과」 글을 읽어 건너뛰지 않는다.
+#   쌓은 것으로 안 보여도(앞 장이 prod 까지 들어감) 본문 빌드 줄이 「빌드 확인: 승인 때 확인」 이거나 「빌드 확인: qa 머지 결과 실패」면 돌린다. 그 밖(쌓지 않은 이슈)은 돌리지 않는다. git · 본문을 읽지 못하면 통과가 아니라 멈춤.
+# 0 통과(돌릴 필요 없음 포함 · 돌렸으면 GATE_PASSLINE 에 본문에 쓸 통과 줄 — 머지가 끝난 뒤에만 쓴다) · 1 머지하지 않고 멈춤 — GATE_KIND: fail(check-build.sh 가 「검사 결과: 실패」 — 본문 줄을 「실패」로) · retry(머지 결과가 옛 qa 로 계산됨 · 빌드 중 qa 가 바뀜 — 같은 명령을 다시) · stop(판정 못 함 — 종료 코드 2 · 네트워크 · 검사 폴더 오류 · git · 본문 읽기 실패 · 본문은 그대로).
 # 머지 결과(refs/pull/N/merge)는 앞 장이 방금 머지된 직후엔 옛 qa 로 계산돼 있을 수 있어 첫째 부모 = 지금 origin/qa · 둘째 부모 = 승인한 HEAD 일 때만 쓴다(아니면 GATE_TRIES 번 기다려 다시 읽고 끝내 안 맞으면 retry).
-GATE_WHY="" GATE_KIND=""
-gate_body_line() {   # gate_body_line <PR> <새 빌드 줄(「- 」 없이)> — 본문의 「- 빌드 확인:」 줄을 바꿔 씀(없으면 끝에 더함) · 실패하면 1
+GATE_WHY="" GATE_KIND="" GATE_PASSLINE=""
+gate_body_line() {   # gate_body_line <PR> <새 빌드 줄(「- 」 없이)> — 본문의 「- 빌드 확인:」 줄을 바꿔 씀 · 줄이 없으면 「## 검사 결과」 절 맨 끝에 넣음 · 절도 없으면 쓰지 않고 2 · 읽기 · 쓰기 실패는 1
   local old
   old="$(gh_ pr view "$1" --json body --jq '.body // ""' 2>/dev/null)" || return 1
-  printf '%s\n' "$old" | awk -v nl="- $2" '{ l = $0; sub(/\r$/, "", l); if (!d && index(l, "- 빌드 확인:") == 1) { print nl; d = 1; next } print $0 } END { if (!d) print nl }' > "$TMP/gate-body.md" || return 1
+  printf '%s\n' "$old" | awk -v nl="- $2" '
+    { l = $0; sub(/\r$/, "", l); line[++n] = $0 }
+    END {
+      for (i = 1; i <= n; i++) { l = line[i]; sub(/\r$/, "", l); if (index(l, "- 빌드 확인:") == 1) { hit = i; break } }
+      if (!hit) {
+        for (i = 1; i <= n; i++) { l = line[i]; sub(/\r$/, "", l); if (l == "## 검사 결과") { sec = i; break } }
+        if (!sec) exit 2
+        hit = sec; for (i = sec + 1; i <= n; i++) { l = line[i]; sub(/\r$/, "", l); if (index(l, "## ") == 1) break; if (l ~ /^- /) hit = i }
+        ins = 1
+      }
+      for (i = 1; i <= n; i++) { if (i == hit && !ins) print nl; else print line[i]; if (i == hit && ins) print nl }
+    }' > "$TMP/gate-body.md"; local rc=$?
+  [ "$rc" = 0 ] || return "$rc"
   gh_ pr edit "$1" --body-file "$TMP/gate-body.md" >/dev/null 2>&1
 }
 stack_build_gate() {   # stack_build_gate <PR> <머리 브랜치> <승인한 HEAD> <이슈>
-  local n="$1" hr="$2" sha="$3" iss="$4" body subj foreign=0 mc="" p1 p2 qa i out rc line ok_re
-  GATE_WHY="" GATE_KIND=""
+  local n="$1" hr="$2" sha="$3" iss="$4" body subj foreign=0 mc="" p1 p2 qa i out rc line
+  GATE_WHY="" GATE_KIND="" GATE_PASSLINE=""
   [[ "$hr" == issue/* ]] && [ -n "$iss" ] || return 0
   subj="$(git log --no-merges --format=%s "origin/$hr" "^origin/prod" 2>/dev/null)" || { GATE_WHY="이슈 브랜치의 커밋을 읽지 못해 쌓은 이슈인지 알 수 없음"; GATE_KIND=stop; return 1; }
   if [ -n "$subj" ] && grep -qvE "^#$iss([^0-9]|\$)" <<< "$subj"; then foreign=1; fi
   body="$(gh_ pr view "$n" --json body --jq "$JQ_REP"'nr' 2>/dev/null)" || { GATE_WHY="PR 본문을 읽지 못해 빌드 확인 여부를 알 수 없음"; GATE_KIND=stop; return 1; }
-  if [ "$foreign" = 0 ] && ! grep -qF -- '- 빌드 확인: 승인 때 확인' <<< "$body"; then return 0; fi
-  ok_re='^- 빌드 확인: qa 머지 결과 · (통과|앱 소스\(backend · frontend\) 안 바뀜 — 건너뜀)'
-  if grep -qE -- "$ok_re" <<< "$body" && ! grep -qF -- '- 빌드 확인: 승인 때 확인' <<< "$body"; then return 0; fi
+  if [ "$foreign" = 0 ] && ! grep -qE -- '^- 빌드 확인: (승인 때 확인|qa 머지 결과 실패)' <<< "$body"; then return 0; fi
   for i in $(seq 1 "${GATE_TRIES:-10}"); do
     git update-ref -d refs/review-gate/merge 2>/dev/null || true   # 앞 번 · 앞 장에서 가져온 것이 남아 있으면 안 된다 — 이번에 가져온 것만 쓴다
     git fetch --quiet origin qa "+refs/pull/$n/merge:refs/review-gate/merge" 2>/dev/null || true
@@ -276,14 +286,16 @@ stack_build_gate() {   # stack_build_gate <PR> <머리 브랜치> <승인한 HEA
   out="$(bash "$HERE/check-build.sh" "$mc" origin/qa 2>&1)"; rc=$?
   if [ "$rc" != 0 ]; then
     printf '%s\n' "$out" | tail -30 >&2
-    GATE_KIND=fail; GATE_WHY="승인 때 빌드 확인 실패(종료 코드 $rc) — 앞 장이 든 qa 와 합친 결과가 깨짐"
-    gate_body_line "$n" "빌드 확인: qa 머지 결과 실패 (승인 때 확인 · 앞 장이 든 qa 와 합친 결과 · 종료 코드 $rc — 고친 뒤 pr.sh 를 다시 실행하면 풀림)" || echo "주의: PR #$n 본문의 빌드 줄을 「실패」로 바꾸지 못함" >&2
+    if [ "$rc" = 1 ] && grep -qF '검사 결과: 실패' <<< "$out"; then   # 정말 깨졌을 때만 「실패」 — 본문 줄을 바꿔 다음 카드가 🔴
+      GATE_KIND=fail; GATE_WHY="승인 때 빌드 확인 실패 — 앞 장이 든 qa 와 합친 결과가 깨짐"
+      gate_body_line "$n" "빌드 확인: qa 머지 결과 실패 (승인 때 확인 · 앞 장이 든 qa 와 합친 결과 — 고친 뒤 pr.sh 를 다시 실행하면 풀림)"; [ "$?" = 0 ] || echo "주의: PR #$n 본문의 빌드 줄을 「실패」로 바꾸지 못함" >&2
+    else GATE_KIND=stop; GATE_WHY="빌드 확인을 판정하지 못함(종료 코드 $rc · 검사 폴더 · 네트워크 · 인자 오류일 수 있음 — 깨졌다는 뜻이 아님)"; fi
     return 1
   fi
   line="$(printf '%s\n' "$out" | tail -1)"; printf '%s\n' "$line"
   git fetch --quiet origin qa 2>/dev/null || { GATE_KIND=stop; GATE_WHY="빌드 뒤 origin/qa 를 다시 읽지 못함"; return 1; }
   [ "$(git rev-parse --verify --quiet origin/qa)" = "$qa" ] || { GATE_KIND=retry; GATE_WHY="빌드하는 동안 qa 가 바뀜 — 실패가 아님 · 합친 결과가 달라져 머지하지 않음 · 잠시 뒤 같은 명령을 다시"; return 1; }
-  gate_body_line "$n" "빌드 확인: qa 머지 결과 · ${line#검사 결과: } (승인 때 합쳐 돌림 · qa ${qa:0:7})" || echo "주의: PR #$n 본문의 빌드 줄을 통과로 바꾸지 못함(머지는 계속)" >&2
+  GATE_PASSLINE="빌드 확인: qa 머지 결과 · ${line#검사 결과: } (승인 때 합쳐 돌림 · qa ${qa:0:7})"   # 본문에는 머지가 끝난 뒤에만 쓴다
   return 0
 }
 recheck() {
@@ -1368,6 +1380,10 @@ for ((k = 0; k < ${#PRS[@]}; k++)); do
         echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤${MERGE_WHY:+ ($MERGE_WHY)}" >&2; MERGE_NOTE[$n]="$MERGE_WHY"
       fi
       fail=1; continue
+    fi
+    if [ "$base" = qa ] && [ -n "$GATE_PASSLINE" ]; then   # 승인 때 돌린 빌드 확인의 통과 줄은 머지가 끝난 뒤에만 본문에 쓴다(머지가 안 됐으면 「승인 때 확인」 줄 그대로) · 쓰지 못해도 머지는 끝났으므로 알림만
+      gate_body_line "$n" "$GATE_PASSLINE"; grc=$?
+      case "$grc" in 0) ;; 2) echo "알림: PR #$n 본문에 「## 검사 결과」 절이 없어 통과 줄을 쓰지 않음" >&2 ;; *) echo "알림: PR #$n 본문의 빌드 줄을 통과로 바꾸지 못함(머지는 끝남)" >&2 ;; esac
     fi
     [ -z "$iss" ] || gh_ issue comment "$iss" --body "#$iss → $base 머지 (PR #$n · $hr) — 릴리스 담당 승인 ($ME · $NOW)$WHY$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
       || echo "주의: #$iss 댓글 실패" >&2

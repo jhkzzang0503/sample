@@ -549,7 +549,7 @@ if [ "$TGT" = qa ] && [ -n "$STACKWAIT" ]; then
   R_STAGE="빌드 확인"
   gh_ pr ready "$PRN" >/dev/null 2>&1 || true   # 이미 초안으로 올라간 PR 이면 풀어 둠(이미 열려 있으면 변화 없음)
   R_STATE="열림 · 머지 전 · 앞 장 #${STACKWAIT// / #} 이 qa 에 든 뒤에만 승인 · 머지"
-  echo "빌드 확인: 건너뜀 — 앞 장이 빠진 qa 로는 헛결과라 승인 때 돌림 (review.sh approve · 지침 3.2-3)"
+  echo "빌드 확인: 건너뜀 — 앞 장이 빠진 qa 로는 헛결과라 승인 때 확인 (review.sh approve · 지침 3.2-3)"
 elif [ "$TGT" = qa ]; then
   R_STAGE="빌드 확인"
   mg=""

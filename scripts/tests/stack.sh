@@ -202,13 +202,13 @@ case "$1 $2" in
   "issue view") f="$FAKE_BODY_DIR/$3"; [ -f "$f" ] && cat "$f" || exit 1 ;;
   "pr view")
     case "$*" in
-      *"--json body"*) printf '%s\n' "${STUB_BODY:-}" ;;
+      *"--json body"*) if [ -f "$STUB_BODYF" ]; then cat "$STUB_BODYF"; else printf '%s\n' "${STUB_BODY:-}"; fi ;;
       *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_SHA" ;;
       *author*) printf 'OPEN\t%s\tauthor\t%s\t%s\tfalse\t제목\n' "$STUB_BASE" "$STUB_HR" "$STUB_SHA" ;;
       *) printf 'OPEN\t%s\t%s\t%s\tfalse\n' "$STUB_BASE" "$STUB_HR" "$STUB_SHA" ;;
     esac ;;
-  "pr merge") echo "MERGE $3" >> "$STUB_LOG" ;;
-  "pr edit") cp "$5" "$STUB_EDIT" ;;
+  "pr merge") if [ -f "$STUB_MERGEFAIL" ]; then rm -f "$STUB_MERGEFAIL"; echo "merge 실패(시험용)" >&2; exit 1; fi; echo "MERGE $3" >> "$STUB_LOG" ;;
+  "pr edit") cp "$5" "$STUB_EDIT"; cp "$5" "$STUB_BODYF" ;;
   "issue comment") exit 0 ;;
   *) exit 1 ;;
 esac
@@ -216,7 +216,9 @@ STUBEOF
   chmod +x "$stub/gh"
   (
     cd "$work" || exit 1
-    export PATH="$stub:$PATH" STUB_LOG="$W/sa/log" STUB_EDIT="$W/sa/edit" FAKE_BODY_DIR="$BD"; : > "$STUB_LOG"
+    export PATH="$stub:$PATH" STUB_LOG="$W/sa/log" STUB_EDIT="$W/sa/edit" STUB_BODYF="$W/sa/bodyf" STUB_MERGEFAIL="$W/sa/mergefail" FAKE_BODY_DIR="$BD"; : > "$STUB_LOG"
+    setbody() { rm -f "$STUB_BODYF" "$STUB_EDIT"; export STUB_BODY="$1"; }   # 본문 바꿔 놓기(앞 번에 고친 본문도 지움)
+    WAITB=$'## 검사 결과\n- 충돌 확인: 없음\n- 빌드 확인: 승인 때 확인 (앞 장 #20 이 qa 에 든 뒤)\n\n## 기타\n- 메모'
     ap() {   # ap <대상> <head> [옵션…]
       local s; s="$(git rev-parse "origin/$2")"
       STUB_BASE="$1" STUB_HR="$2" STUB_SHA="$s" bash scripts/review.sh approve "$1" pr:43 --head "$s" "${@:3}"
@@ -238,6 +240,7 @@ STUBEOF
     # 쌓은 이슈 qa PR 의 승인 때 빌드 확인 (#1205) — 머지 결과 refs/pull/43/merge 는 PR 이 GitHub 에서 계산한 것(여기서는 같은 모양으로 만들어 origin 에 둠)
     mkref() { local c; git fetch -q origin 2>/dev/null; c="$(git commit-tree "$(git merge-tree --write-tree "$1" "origin/$2")" -p "$1" -p "origin/$2" -m sim)" && git push -q -f origin "$c:refs/pull/43/merge" 2>/dev/null; }
     export GATE_TRIES=1 GATE_SLEEP=0
+    setbody "$WAITB"
     : > "$STUB_LOG"
     mkref "$oldqa" issue/21-b || exit 1
     check "승인 때 빌드 확인 — 머지 결과가 앞 장이 들기 전 옛 qa 로 계산돼 있으면 머지하지 않고 멈춤" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/21-b --merge
@@ -245,11 +248,23 @@ STUBEOF
     grep -qF "실패가 아님 · 잠시 뒤 같은 명령을 다시" <<< "$OUT" && [ ! -e "$STUB_EDIT" ] && ok "옛 qa 로 계산된 머지 결과 — 실패가 아니라 「다시」 안내 · 본문은 그대로" || bad "옛 qa 안내 · 본문 변경 확인" "$OUT"
     mkref origin/qa issue/21-b || exit 1
     cp scripts/check-build.sh "$W/sa/cb.orig"
-    printf '#!/usr/bin/env bash\necho "컴파일 실패(시험용)" >&2\nexit 1\n' > scripts/check-build.sh
+    printf '#!/usr/bin/env bash\necho "컴파일 실패(시험용)" >&2\necho "검사 결과: 실패 (시험용)"\nexit 1\n' > scripts/check-build.sh
     check "승인 때 빌드 확인 — 합친 결과의 빌드가 실패하면 머지하지 않음" 1 "승인 때 빌드 확인 실패" "머지 완료" -- ap qa issue/21-b --merge
     [ ! -s "$STUB_LOG" ] && ok "빌드 실패 — 머지 호출 없음" || bad "빌드가 실패했는데 머지됨" "$(cat "$STUB_LOG")"
     grep -qF "빌드 확인: qa 머지 결과 실패" "$STUB_EDIT" 2>/dev/null && ok "빌드 실패 — 본문 빌드 줄이 「실패」로 바뀜(다음 카드가 🔴)" || bad "빌드 실패인데 본문 줄이 안 바뀜" "$(cat "$STUB_EDIT" 2>/dev/null)"
-    rm -f "$STUB_EDIT"
+    grep -qF "## 기타" "$STUB_EDIT" 2>/dev/null && grep -qF -- "- 충돌 확인: 없음" "$STUB_EDIT" && ok "본문의 다른 줄 · 절은 그대로 두고 빌드 줄만 바뀜" || bad "본문의 다른 부분이 바뀜" "$(cat "$STUB_EDIT" 2>/dev/null)"
+    : > "$STUB_LOG"
+    check "「실패」로 바뀐 뒤 같은 명령을 다시 돌려도 머지하지 않음(다시 빌드해 실패)" 1 "승인 때 빌드 확인 실패" "머지 완료" -- ap qa issue/21-b --merge
+    [ ! -s "$STUB_LOG" ] && ok "같은 명령을 다시 — 머지 호출 없음" || bad "다시 돌렸더니 머지됨" "$(cat "$STUB_LOG")"
+    # 판정하지 못한 경우(종료 코드 2 · 「검사 결과: 실패」 없는 1)는 「실패」로 쓰지 않고 본문도 그대로
+    setbody "$WAITB"
+    printf '#!/usr/bin/env bash\necho "git 오류(시험용)" >&2\nexit 2\n' > scripts/check-build.sh
+    check "승인 때 빌드 확인 — 종료 코드 2 는 판정 못 함 → 머지하지 않음" 1 "판정하지 못함" "머지 완료" -- ap qa issue/21-b --merge
+    [ ! -s "$STUB_LOG" ] && [ ! -e "$STUB_EDIT" ] && ok "종료 코드 2 — 머지 없음 · 본문은 그대로(실패로 쓰지 않음)" || bad "종료 코드 2 처리가 다름" "$(cat "$STUB_LOG" "$STUB_EDIT" 2>/dev/null)"
+    printf '#!/usr/bin/env bash\necho "검사 폴더 오류(시험용)" >&2\nexit 1\n' > scripts/check-build.sh
+    check "승인 때 빌드 확인 — 「검사 결과: 실패」 없는 종료 코드 1 도 판정 못 함 → 머지하지 않음" 1 "판정하지 못함" "머지 완료" -- ap qa issue/21-b --merge
+    [ ! -s "$STUB_LOG" ] && [ ! -e "$STUB_EDIT" ] && ok "「실패」 글이 없는 1 — 머지 없음 · 본문은 그대로" || bad "처리가 다름" "$(cat "$STUB_LOG" "$STUB_EDIT" 2>/dev/null)"
+    setbody "$WAITB"
     local qa0; qa0="$(git rev-parse origin/qa)"
     printf '#!/usr/bin/env bash\nc="$(git commit-tree "$(git rev-parse origin/qa^{tree})" -p origin/qa -m bump)" && git push -q origin "$c:refs/heads/qa" 2>/dev/null\nexit 0\n' > scripts/check-build.sh
     check "승인 때 빌드 확인 — 빌드하는 동안 qa 가 바뀌면 머지하지 않음" 1 "빌드하는 동안 qa 가 바뀜" "머지 완료" -- ap qa issue/21-b --merge
@@ -257,26 +272,35 @@ STUBEOF
     grep -qF "실패가 아님 · 합친 결과가 달라져" <<< "$OUT" && [ ! -e "$STUB_EDIT" ] && ok "빌드 중 qa 가 바뀜 — 실패가 아니라 「다시」 안내 · 본문은 그대로" || bad "qa 변경 안내 · 본문 변경 확인" "$OUT"
     git push -q -f origin "$qa0:refs/heads/qa" 2>/dev/null; cp "$W/sa/cb.orig" scripts/check-build.sh
     git push -q origin ":refs/pull/43/merge" 2>/dev/null
-    # 이유와 관계없이 「건너뜀」 이 든 줄을 통과로 보지 않는다 — pr.sh 가 실제로 쓰는 두 모양(통과 · 앱 소스 안 바뀜 — 건너뜀)만 받는다
-    export STUB_BODY="- 빌드 확인: qa 머지 결과 · 건너뜀 (임시로 줄여 씀)"
-    check "승인 때 빌드 확인 — 이유가 다른 「건너뜀」 줄은 통과가 아님 → 돌리고 · 머지 결과가 없으면 멈춤" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/21-b --merge
-    export STUB_BODY="- 빌드 확인: qa 머지 결과 · 앱 소스(backend · frontend) 안 바뀜 — 건너뜀"
-    check "승인 때 빌드 확인 — pr.sh 가 쓰는 「앱 소스 안 바뀜 — 건너뜀」 줄은 통과(다시 돌리지 않음)" 0 "머지 완료 → qa" "승인 때 빌드 확인" -- ap qa issue/21-b --merge
-    export STUB_BODY="- 빌드 확인: qa 머지 결과 · 통과 · 바뀐 쪽(be) · 3초"
-    git push -q origin ":refs/pull/43/merge" 2>/dev/null
-    check "승인 때 빌드 확인 — 본문에 통과한 빌드 줄이 이미 있으면 다시 돌리지 않음(머지 결과가 없어도)" 0 "머지 완료 → qa" "승인 때 빌드 확인" -- ap qa issue/21-b --merge
-    export STUB_BODY="- 빌드 확인: 승인 때 확인 (앞 장 #20 이 qa 에 든 뒤)"
+    # 쌓은 이슈(git 으로 앞 장 커밋이 보임)는 본문의 글과 상관없이 항상 돌린다 — 본문의 「통과」 · 「건너뜀」 글을 믿고 건너뛰지 않는다
+    setbody $'## 검사 결과\n- 빌드 확인: qa 머지 결과 · 건너뜀 (임시로 줄여 씀)'
+    check "쌓은 이슈 — 「건너뜀」 줄이 있어도 돌림 → 머지 결과가 없으면 멈춤" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/21-b --merge
+    setbody $'## 검사 결과\n- 빌드 확인: qa 머지 결과 · 앱 소스(backend · frontend) 안 바뀜 — 건너뜀'
+    check "쌓은 이슈 — 「앱 소스 안 바뀜 — 건너뜀」 통과 줄이 있어도 돌림 → 머지 결과가 없으면 멈춤" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/21-b --merge
+    setbody $'## 검사 결과\n- 빌드 확인: qa 머지 결과 · 통과 · 바뀐 쪽(be) · 3초'
+    : > "$STUB_LOG"
+    check "쌓은 이슈 — 본문에 통과한 빌드 줄이 이미 있어도 돌림(머지 결과가 없으면 멈춤)" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/21-b --merge
+    [ ! -s "$STUB_LOG" ] && ok "통과 줄만 믿고 머지하지 않음 — 머지 호출 없음" || bad "통과 줄을 믿고 머지됨" "$(cat "$STUB_LOG")"
+    setbody "$WAITB"
     : > "$STUB_LOG"
     check "승인 때 빌드 확인 — 「승인 때 확인」 줄이면 돌리고 · 머지 결과가 없으면 멈춤" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/21-b --merge
-    unset STUB_BODY
+    setbody ""
     check "승인 때 빌드 확인 — 본문에 빌드 줄이 아예 없어도(손으로 지움) 돌림 · 머지 결과가 없으면 멈춤" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/21-b --merge
     printf '목적\n' > "$BD/50"; branch "$work" issue/50-p prod docs/a.md "#50 p" || exit 1
     check "쌓지 않은 이슈의 qa 승인 · 머지는 그대로(승인 때 빌드 확인 없음)" 0 "머지 완료 → qa" "승인 때 빌드 확인" -- ap qa issue/50-p --merge
     mkref origin/qa issue/21-b || exit 1
-    rm -f "$STUB_EDIT"
+    setbody "$WAITB"
     check "(정상) 선행이 qa 에 들어가면 빌드 확인(승인 때)을 거쳐 승인 · 머지" 0 "승인 때 빌드 확인" "" -- ap qa issue/21-b --merge
     grep -qF "빌드 확인: qa 머지 결과 · 앱 소스(backend · frontend) 안 바뀜 — 건너뜀" "$STUB_EDIT" 2>/dev/null && ok "(정상) 통과하면 본문 빌드 줄이 그 결과로 바뀜" || bad "통과했는데 본문 빌드 줄이 안 바뀜" "$(cat "$STUB_EDIT" 2>/dev/null)"
     grep -qF "머지 완료 → qa" <<< "$OUT" && ok "(정상) 승인 때 빌드 확인 뒤 머지 완료" || bad "빌드 확인 뒤 머지가 안 됨" "$OUT"
+    grep -qF "## 기타" "$STUB_EDIT" 2>/dev/null && ok "(정상) 본문의 다른 절은 그대로" || bad "본문의 다른 절이 사라짐" "$(cat "$STUB_EDIT" 2>/dev/null)"
+    # 빌드 줄이 없는 본문 — 「## 검사 결과」 절 안(그 절 마지막 목록 줄 뒤)에 넣는다 · 절이 없으면 쓰지 않고 알리기만(머지는 됨)
+    setbody $'## 검사 결과\n- 충돌 확인: 없음\n\n## 기타\n- 메모'
+    check "(정상) 본문에 빌드 줄이 없으면 「## 검사 결과」 절 안에 넣음" 0 "머지 완료 → qa" "" -- ap qa issue/21-b --merge
+    sed -n 3p "$STUB_EDIT" 2>/dev/null | grep -qF -- "- 빌드 확인: qa 머지 결과 · " && grep -qF "## 기타" "$STUB_EDIT" && ok "빌드 줄이 검사 결과 절의 마지막 목록 줄 뒤에 들어감" || bad "빌드 줄 위치가 다름" "$(cat "$STUB_EDIT" 2>/dev/null)"
+    setbody $'목적\n절 없는 본문'
+    check "(정상) 「## 검사 결과」 절이 없는 본문 — 머지는 되고 본문은 쓰지 않고 알리기만" 0 "머지 완료 → qa" "" -- ap qa issue/21-b --merge
+    [ ! -e "$STUB_EDIT" ] && grep -qF "절이 없어" <<< "$OUT" && ok "절 없음 — 본문을 쓰지 않고 알림만" || bad "절이 없는 본문 처리가 다름" "$OUT"
     unset GATE_TRIES GATE_SLEEP
     # 되돌림(지침 3.19) — 이어 쌓은 이슈가 자기 커밋만 되돌리면 선행 끝과 내용이 같다 · 선행의 것까지 되돌리면 아님
     printf '선행: #20\n' > "$BD/26"; printf '선행: #20\n' > "$BD/27"
@@ -326,13 +350,13 @@ case "$1 $2" in
   "issue view") f="$FAKE_BODY_DIR/$3"; [ -f "$f" ] && cat "$f" || exit 1 ;;
   "pr view")
     case "$*" in
-      *"--json body"*) printf '%s\n' "${STUB_BODY:-}" ;;
+      *"--json body"*) if [ -f "$STUB_BODYF" ]; then cat "$STUB_BODYF"; else printf '%s\n' "${STUB_BODY:-}"; fi ;;
       *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$STUB_SHA" ;;
       *author*) printf 'OPEN\t%s\tauthor\t%s\t%s\tfalse\t제목\n' "$STUB_BASE" "$STUB_HR" "$STUB_SHA" ;;
       *) printf 'OPEN\t%s\t%s\t%s\tfalse\n' "$STUB_BASE" "$STUB_HR" "$STUB_SHA" ;;
     esac ;;
-  "pr merge") echo "MERGE $3" >> "$STUB_LOG" ;;
-  "pr edit") cp "$5" "$STUB_EDIT" ;;
+  "pr merge") if [ -f "$STUB_MERGEFAIL" ]; then rm -f "$STUB_MERGEFAIL"; echo "merge 실패(시험용)" >&2; exit 1; fi; echo "MERGE $3" >> "$STUB_LOG" ;;
+  "pr edit") cp "$5" "$STUB_EDIT"; cp "$5" "$STUB_BODYF" ;;
   "issue comment") exit 0 ;;
   *) exit 1 ;;
 esac
@@ -340,9 +364,11 @@ STUBEOF
   chmod +x "$stub/gh"
   (
     cd "$work" || exit 1
-    export PATH="$stub:$PATH" STUB_LOG="$d/log" STUB_EDIT="$d/edit" FAKE_BODY_DIR="$BD" GATE_TRIES=1 GATE_SLEEP=0 CHECK_DIR="$d/ck"; : > "$STUB_LOG"
+    export PATH="$stub:$PATH" STUB_LOG="$d/log" STUB_EDIT="$d/edit" STUB_BODYF="$d/bodyf" STUB_MERGEFAIL="$d/mergefail" FAKE_BODY_DIR="$BD" GATE_TRIES=1 GATE_SLEEP=0 CHECK_DIR="$d/ck"; : > "$STUB_LOG"
     ap() { local s; s="$(git rev-parse "origin/$2")"; STUB_BASE="$1" STUB_HR="$2" STUB_SHA="$s" bash scripts/review.sh approve "$1" pr:43 --head "$s" "${@:3}"; }
     mkref() { local c; git fetch -q origin 2>/dev/null; c="$(git commit-tree "$(git merge-tree --write-tree "$1" "origin/$2")" -p "$1" -p "origin/$2" -m sim)" && git push -q -f origin "$c:refs/pull/43/merge" 2>/dev/null; }
+    setbody() { rm -f "$STUB_BODYF" "$STUB_EDIT"; export STUB_BODY="$1"; }
+    sb() { printf '## 검사 결과\n- 충돌 확인: 없음\n- 빌드 확인: 승인 때 확인 (앞 장 #%s 이 qa 에 든 뒤)\n\n## 기타\n- 메모' "$1"; }   # PR 본문(검사 결과 절 포함)
     mk() { git checkout -q -b "$1" "$2" && mkdir -p "$(dirname "$4")" && echo "// $1" >> "$4" && git add -A && git commit -q -m "$3" && git push -q origin "$1" 2>/dev/null; }
     printf '목적\n' > "$BD/80"; printf '선행: #80\n' > "$BD/81"; printf '목적\n' > "$BD/90"; printf '선행: #90\n' > "$BD/91"
     # 앞 장(#80)이 qa 에도 prod 에도 들어간 쌓은 이슈(#81) — 이 브랜치에는 이제 #81 커밋만 남아 쌓은 것으로 안 보인다
@@ -350,25 +376,57 @@ STUBEOF
     git checkout -q qa && git merge -q --no-ff -m "#80 qa" origin/issue/80-a && git push -q origin qa 2>/dev/null || exit 1
     git checkout -q prod && git merge -q --no-ff -m "#80 prod" origin/issue/80-a && git push -q origin prod 2>/dev/null || exit 1
     git fetch -q origin
-    export STUB_BODY="- 빌드 확인: 승인 때 확인 (앞 장 #80 이 qa 에 든 뒤)"
+    setbody "$(sb 80)"
     check "앞 장이 prod 까지 든 뒤(쌓은 것으로 안 보여도) 본문에 「승인 때 확인」 줄이 있으면 돌림 → 머지 결과가 없으면 멈춤" 1 "지금의 qa 와 승인한 HEAD" "머지 완료" -- ap qa issue/81-b --merge
     [ ! -s "$STUB_LOG" ] && ok "앞 장이 prod 에 든 뒤 · 머지 결과 없음 — 머지 호출 없음" || bad "머지됐음" "$(cat "$STUB_LOG")"
     mkref origin/qa issue/81-b || exit 1
     check "앞 장이 prod 까지 든 뒤에도 「승인 때 확인」 줄이 있으면 빌드 확인을 거쳐 머지" 0 "승인 때 빌드 확인" "" -- ap qa issue/81-b --merge
     grep -qF "머지 완료 → qa" <<< "$OUT" && ok "앞 장이 prod 에 든 뒤 — 빌드 확인 뒤 머지 완료" || bad "머지가 안 됨" "$OUT"
-    git push -q origin ":refs/pull/43/merge" 2>/dev/null; : > "$STUB_LOG"; unset STUB_BODY
+    git push -q origin ":refs/pull/43/merge" 2>/dev/null; : > "$STUB_LOG"; setbody $'## 검사 결과\n- 충돌 확인: 없음\n- 빌드 확인: qa 머지 결과 · 통과 · 바뀐 쪽(be)'
+    
     check "쌓지 않은 것으로 보이고 「승인 때 확인」 줄도 없으면(앞 장이 prod 에 든 뒤) 돌리지 않음 — 지금과 같음" 0 "머지 완료 → qa" "승인 때 빌드 확인" -- ap qa issue/81-b --merge
     # 실제 빌드 명령(backend 가 바뀐 쌓은 이슈) — CHECK_BE_CMD 가 compileJava 대신 돈다
     mk issue/90-a prod "#90 앞" backend/src/main/java/B90.java && mk issue/91-b origin/issue/90-a "#91 뒤" backend/src/main/java/C91.java || exit 1
     git checkout -q qa && git merge -q --no-ff -m "#90 qa" origin/issue/90-a && git push -q origin qa 2>/dev/null || exit 1
     git fetch -q origin; mkref origin/qa issue/91-b || exit 1
-    : > "$STUB_LOG"; rm -f "$STUB_EDIT"; export STUB_BODY="- 빌드 확인: 승인 때 확인 (앞 장 #90 이 qa 에 든 뒤)"
+    : > "$STUB_LOG"; setbody "$(sb 90)"
     CHECK_BE_CMD='exit 1' check "backend 가 바뀐 쌓은 이슈 — 합친 결과의 컴파일이 실패하면 머지하지 않음" 1 "승인 때 빌드 확인 실패" "머지 완료" -- ap qa issue/91-b --merge
     [ ! -s "$STUB_LOG" ] && grep -qF "빌드 확인: qa 머지 결과 실패" "$STUB_EDIT" 2>/dev/null && ok "backend 컴파일 실패 — 머지 없음 · 본문 줄이 「실패」" || bad "실패 처리가 다름" "$(cat "$STUB_LOG" "$STUB_EDIT" 2>/dev/null)"
-    rm -f "$STUB_EDIT"
+    setbody "$(sb 90)"
     CHECK_BE_CMD='echo BE-RAN > "'"$d"'/be.ran"' check "backend 가 바뀐 쌓은 이슈 — 합친 결과의 컴파일이 통과하면 머지됨(빌드 명령이 실제로 돎)" 0 "머지 완료 → qa" "" -- ap qa issue/91-b --merge
     [ -s "$d/be.ran" ] && ok "backend 빌드 명령이 실제로 실행됨" || bad "backend 빌드 명령이 돌지 않음"
     grep -qF "빌드 확인: qa 머지 결과 · 통과 · 바뀐 쪽(be)" "$STUB_EDIT" 2>/dev/null && ok "backend 통과 — 본문 빌드 줄이 통과 결과로 바뀜" || bad "본문 빌드 줄이 통과로 안 바뀜" "$(cat "$STUB_EDIT" 2>/dev/null)"
+    # 앞 장(#92)이 qa · prod 에 모두 든 뒤 — 쌓은 것으로 안 보이므로 본문 줄이 판정 근거다
+    printf '목적\n' > "$BD/92"; printf '선행: #92\n' > "$BD/93"
+    mk issue/92-a prod "#92 앞" backend/src/main/java/B92.java && mk issue/93-b origin/issue/92-a "#93 뒤" backend/src/main/java/C93.java || exit 1
+    git checkout -q qa && git merge -q --no-ff -m "#92 qa" origin/issue/92-a && git push -q origin qa 2>/dev/null || exit 1
+    git checkout -q prod && git merge -q --no-ff -m "#92 prod" origin/issue/92-a && git push -q origin prod 2>/dev/null || exit 1
+    git fetch -q origin; mkref origin/qa issue/93-b || exit 1
+    # A — 실패한 뒤 같은 명령을 다시 돌려도 머지되지 않는다(「실패」 줄도 다시 돌릴 근거)
+    setbody "$(sb 92)"; : > "$STUB_LOG"
+    CHECK_BE_CMD='exit 1' check "A: 앞 장이 prod 에 든 쌓은 이슈 — 빌드가 실패하면 머지하지 않음" 1 "승인 때 빌드 확인 실패" "머지 완료" -- ap qa issue/93-b --merge
+    grep -qF -- "- 빌드 확인: qa 머지 결과 실패" "$STUB_EDIT" 2>/dev/null && ok "A: 본문 빌드 줄이 「실패」로 바뀜" || bad "A: 본문이 안 바뀜" "$(cat "$STUB_EDIT" 2>/dev/null)"
+    CHECK_BE_CMD='exit 1' check "A: 같은 명령을 다시 돌려도 다시 빌드해 실패 → 머지하지 않음" 1 "승인 때 빌드 확인 실패" "머지 완료" -- ap qa issue/93-b --merge
+    [ ! -s "$STUB_LOG" ] && ok "A: 두 번 모두 머지 호출 없음" || bad "A: 다시 돌렸더니 머지됨" "$(cat "$STUB_LOG")"
+    # B — 통과했어도 머지가 안 됐으면 본문은 「승인 때 확인」 그대로 · qa 가 바뀐 뒤 다시 승인하면 다시 빌드한다
+    setbody "$(sb 92)"; rm -f "$d/be.ran"; : > "$STUB_LOG"; : > "$STUB_MERGEFAIL"
+    CHECK_BE_CMD='echo BE-RAN > "'"$d"'/be.ran"' check "B: 빌드는 통과했는데 머지가 실패하면 멈춤" 1 "머지 실패" "머지 완료" -- ap qa issue/93-b --merge
+    [ -s "$d/be.ran" ] && [ ! -e "$STUB_EDIT" ] && ok "B: 빌드는 돌았고 본문은 그대로(통과 줄을 쓰지 않음)" || bad "B: 머지가 안 됐는데 본문이 바뀜" "$(cat "$STUB_EDIT" 2>/dev/null)"
+    local qb; qb="$(git commit-tree "$(git rev-parse 'origin/qa^{tree}')" -p origin/qa -m bump)" && git push -q origin "$qb:refs/heads/qa" 2>/dev/null; git fetch -q origin; mkref origin/qa issue/93-b || exit 1
+    rm -f "$d/be.ran"
+    CHECK_BE_CMD='echo BE-RAN > "'"$d"'/be.ran"' check "B: qa 가 바뀐 뒤 같은 명령을 다시 → 다시 빌드하고 머지됨" 0 "머지 완료 → qa" "" -- ap qa issue/93-b --merge
+    [ -s "$d/be.ran" ] && ok "B: 다시 빌드함(통과 글을 믿고 건너뛰지 않음)" || bad "B: 다시 빌드하지 않음"
+    grep -qF -- "- 빌드 확인: qa 머지 결과 · 통과 · 바뀐 쪽(be)" "$STUB_EDIT" 2>/dev/null && ok "B: 머지가 끝난 뒤에야 본문이 통과로 바뀜" || bad "B: 통과 줄이 안 써짐" "$(cat "$STUB_EDIT" 2>/dev/null)"
+    # git 으로 쌓은 이슈인지 읽지 못하면 통과가 아니라 멈춤 — 승인 명령 안에서 그 git log 만 실패하게 한 git 감싸개로 시험
+    mkdir -p "$d/gitw"; REALGIT="$(command -v git)"
+    printf '#!/usr/bin/env bash\nif [ "$1" = log ] && [ "$2" = --no-merges ] && [ "$3" = --format=%%s ] && [ "$5" = ^origin/prod ] && [ -n "$GITCNT" ]; then\n  n=$(( $(cat "$GITCNT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$GITCNT"\n  [ "$n" = "${GITFAIL_AT:-0}" ] && exit 128\nfi\nexec "%s" "$@"\n' "$REALGIT" > "$d/gitw/git"; chmod +x "$d/gitw/git"
+    setbody "$(sb 92)"; rm -f "$d/cnt"; : > "$STUB_LOG"
+    PATH="$d/gitw:$PATH" GITCNT="$d/cnt" CHECK_BE_CMD=true check "(준비) git log 호출 수 세기 — 정상 승인" 0 "머지 완료 → qa" "" -- ap qa issue/93-b --merge
+    local gm; gm="$(cat "$d/cnt" 2>/dev/null)"
+    [ -n "$gm" ] && ok "(준비) 승인 한 번의 대상 git log 호출 $gm 번" || bad "호출 수를 못 셈"
+    setbody "$(sb 92)"; rm -f "$d/cnt"; : > "$STUB_LOG"
+    PATH="$d/gitw:$PATH" GITCNT="$d/cnt" GITFAIL_AT="$gm" CHECK_BE_CMD=true check "git 으로 쌓은 이슈인지 읽지 못하면 머지하지 않고 멈춤" 1 "쌓은 이슈인지 알 수 없음" "머지 완료" -- ap qa issue/93-b --merge
+    [ ! -s "$STUB_LOG" ] && [ ! -e "$STUB_EDIT" ] && ok "git 읽기 실패 — 머지 없음 · 본문은 그대로" || bad "git 읽기 실패 처리가 다름" "$(cat "$STUB_LOG" "$STUB_EDIT" 2>/dev/null)"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "빌드 확인 시험"; return; }
   PASS="$(cat "$d/pass")"
