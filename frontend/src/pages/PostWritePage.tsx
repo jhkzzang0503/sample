@@ -390,9 +390,9 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       </section>
 
       {!done && (
-        <aside className="flex w-full flex-col gap-4 lg:w-auto lg:max-w-[330px] lg:flex-[1_1_280px]">
+        <aside className="flex w-full min-w-0 flex-col gap-4 lg:w-auto lg:max-w-[330px] lg:flex-[1_1_280px]">
           <h2 className="mx-1 mt-1 text-[15px] font-extrabold">목록에서는 이렇게 보여요</h2>
-          <div className="glass-card flex flex-col gap-2.5 p-5">
+          <div className="glass-card flex min-w-0 flex-col gap-2.5 p-5">
             <div className="flex items-center gap-2 text-[13px]">
               <Avatar name={member?.nickname ?? '?'} photo={member?.photo} className="size-8 text-sm" />
               <b className="min-w-0 truncate">{member?.nickname}</b>
