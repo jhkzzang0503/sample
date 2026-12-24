@@ -3,6 +3,8 @@ package demo.board;
 import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -44,4 +46,12 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
     @Query("select p.createdAt, min(c.createdAt) from Comment c, Post p where c.postId = p.id and p.board.id = :boardId "
             + "and c.parentId is null and c.deleted = false and c.member.id <> p.member.id group by p.id, p.createdAt")
     List<Object[]> firstAnswers(@Param("boardId") Long boardId);
+
+    /** 내가 쓴 댓글(지운 것 · 숨긴 게시판의 글에 단 것 제외) 최신부터 한 쪽 (#1125) — 글 제목 · 게시판 이름을 한 질의에서 함께 읽는다. */
+    @Query(value = "select new demo.board.MyComment(c.id, p.id, p.title, p.board.name, c.content, c.createdAt) "
+            + "from Comment c, Post p where c.postId = p.id and c.member.id = :memberId and c.deleted = false and p.board.hidden = false "
+            + "order by c.id desc",
+            countQuery = "select count(c) from Comment c, Post p where c.postId = p.id and c.member.id = :memberId "
+                    + "and c.deleted = false and p.board.hidden = false")
+    Page<MyComment> mine(@Param("memberId") Long memberId, Pageable pageable);
 }

@@ -8,7 +8,7 @@ import jakarta.persistence.Id;
 
 /**
  * 게시판 (#1113). 기본 넷(자유 · 질문 · 정보 · 공지)은 V1 이 심는다.
- * hidden 이면 목록 · 글 · 쓰기에서 없는 게시판처럼 다룬다(켜고 끄는 화면은 F5b).
+ * hidden 이면 목록 · 글 · 쓰기에서 없는 게시판처럼 다룬다(켜고 끄는 화면은 관리자 화면 · #1114).
  * adminOnly 이면 관리자(ROLE_ADMIN)만 쓸 수 있다 — 이름이 아니라 이 표시로 알아본다.
  */
 @Entity
@@ -45,4 +45,7 @@ public class Board {
     public boolean isHidden() { return hidden; }
     public boolean isAdminOnly() { return adminOnly; }
     public String getIntro() { return intro; }
+
+    /** 숨김 · 되살림 (#1114) — 글은 그대로 두고 이 표시만 바꾼다. */
+    public void setHidden(boolean hidden) { this.hidden = hidden; }
 }
