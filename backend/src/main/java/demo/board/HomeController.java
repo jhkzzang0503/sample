@@ -30,7 +30,7 @@ public class HomeController {
     static final int SIZE = 5;
     /** 「인기」 · 「댓글 많은」이 보는 기간 — 글을 쓴 시각이 이 일수 안인 것 (질문 4). */
     static final int RECENT_DAYS = 7;
-    /** 「오늘」 · 「이번 주」의 날짜 기준 시간대. */
+    /** 「오늘」 · 「이번 주」의 날짜 기준 시간대. 글 · 댓글의 저장 시각은 서버 시간대의 시각이라(저장 방식은 그대로) 서울 기준 시작 시각을 서버 시각으로 바꿔 견준다. */
     static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     /** 카드의 미리 보기 길이(코드포인트) — 화면이 두 줄로 자른다. */
     static final int PREVIEW = 120;
@@ -72,30 +72,37 @@ public class HomeController {
     public record Summary(List<BoardCount> boards, Notice notice, Week week, Today today) {
     }
 
-    static LocalDateTime now() {
-        return LocalDateTime.now(SEOUL);
+    /** 서버 시각 — 저장된 글 · 댓글의 시각과 같은 시계다(7일은 여기서 그대로 뺀다). */
+    static LocalDateTime serverNow() {
+        return LocalDateTime.now();
     }
 
-    /** 이번 주 월요일 0시 (서울). */
-    static LocalDateTime weekStart(LocalDateTime now) {
-        return now.toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).atStartOfDay();
+    /** 이번 주 월요일 0시 — 서울 시각을 받아 서울 시각으로 돌려준다. */
+    static LocalDateTime weekStart(LocalDateTime seoulNow) {
+        return seoulNow.toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).atStartOfDay();
     }
 
-    static LocalDateTime dayStart(LocalDateTime now) {
-        LocalDate d = now.toLocalDate();
+    /** 오늘 0시 — 서울 시각을 받아 서울 시각으로. */
+    static LocalDateTime dayStart(LocalDateTime seoulNow) {
+        LocalDate d = seoulNow.toLocalDate();
         return d.atStartOfDay();
+    }
+
+    /** 서울 시각을 같은 순간의 서버 시간대 시각으로 바꾼다 (저장 시각과 견주려고). */
+    static LocalDateTime toServerTime(LocalDateTime seoulTime) {
+        return seoulTime.atZone(SEOUL).withZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime();
     }
 
     /** 홈 위쪽 — 게시판 바로가기 · 공지 · 오늘 · 이번 주 숫자. */
     @GetMapping
     public Summary summary(@AuthenticationPrincipal MemberPrincipal me) {
-        LocalDateTime now = now();
+        LocalDateTime seoulNow = LocalDateTime.now(SEOUL);
         List<BoardCount> counts = boards.countsOfVisible().stream()
                 .map(r -> new BoardCount((Long) r[0], (String) r[1], (Long) r[2])).toList();
         Notice notice = posts.homeNotice(PageRequest.of(0, 1)).stream()
                 .map(p -> new Notice(p.getId(), p.getTitle(), p.getAuthor(), p.getCreatedAt())).findFirst().orElse(null);
-        LocalDateTime week = weekStart(now);
-        LocalDateTime day = dayStart(now);
+        LocalDateTime week = toServerTime(weekStart(seoulNow));
+        LocalDateTime day = toServerTime(dayStart(seoulNow));
         return new Summary(counts, notice,
                 new Week(posts.countByMember_IdAndBoardHiddenFalseAndCreatedAtGreaterThanEqual(me.id(), week),
                         comments.countByMemberSince(me.id(), week),
@@ -109,7 +116,7 @@ public class HomeController {
      */
     @GetMapping("/posts")
     public PostsView posts(@RequestParam(defaultValue = "popular") String sort, @AuthenticationPrincipal MemberPrincipal me) {
-        LocalDateTime since = now().minusDays(RECENT_DAYS);
+        LocalDateTime since = serverNow().minusDays(RECENT_DAYS);
         PageRequest top = PageRequest.of(0, SIZE);
         List<Post> found = switch (sort) {
             case "popular" -> posts.homePopular(since, top);

@@ -140,7 +140,7 @@ class HomeControllerTest {
     @Test
     void 인기는_7일_경계를_지키고_최신은_기간을_보지_않는다() throws Exception {
         Member w = 회원();
-        LocalDateTime now = HomeController.now();
+        LocalDateTime now = HomeController.serverNow();
         Post inside = 글(자유, w, "6일 23시간 전", now.minusDays(7).plusHours(1));
         Post outside = 글(자유, w, "7일 1시간 전", now.minusDays(7).minusHours(1));
         공감(outside, 9);
@@ -198,7 +198,7 @@ class HomeControllerTest {
         글(자유, other, "남의 글");
         Post mine = 글(자유, me, "내 글");
         글(질문, me, "내 질문");
-        글(자유, me, "지난주 글", HomeController.weekStart(HomeController.now()).minusSeconds(1));
+        글(자유, me, "지난주 글", HomeController.toServerTime(HomeController.weekStart(LocalDateTime.now(HomeController.SEOUL))).minusSeconds(1));
         likes.save(new PostLike(mine.getId(), other.getId(), ReactionKind.LIKE));
         likes.save(new PostLike(mine.getId(), 회원().getId(), ReactionKind.HELPFUL)); // 공감(LIKE)만 센다
         comments.save(new Comment(mine.getId(), null, me, "내 댓글"));
@@ -237,6 +237,36 @@ class HomeControllerTest {
     @Test
     void 모르는_정렬은_400이다() throws Exception {
         mvc.perform(get("/api/home/posts").param("sort", "views")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 지운_댓글은_오늘_댓글과_인기_댓글_많은_순서에서_빠진다() throws Exception {
+        Member w = 회원();
+        Post many = 글(자유, w, "지운 것 포함 3");
+        Post live = 글(자유, w, "살아 있는 2");
+        for (int i = 0; i < 3; i++) {
+            Comment c = comments.save(new Comment(many.getId(), null, w, "댓글"));
+            if (i > 0) comments.markDeleted(c.getId()); // 3 개 중 2 개를 지운다 → 1
+        }
+        댓글(live, 2);
+        for (String sort : new String[] {"popular", "comments"}) {
+            mvc.perform(get("/api/home/posts").param("sort", sort)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.posts[0].title").value("살아 있는 2"))
+                    .andExpect(jsonPath("$.posts[0].commentCount").value(2))
+                    .andExpect(jsonPath("$.posts[1].commentCount").value(1));
+        }
+        mvc.perform(get("/api/home")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.today.comments").value(3)); // 지운 2 개는 빠진다
+    }
+
+    @Test
+    void 오늘은_서울_기준_0시부터이고_저장_시각의_시간대와_상관없다() throws Exception {
+        Member w = 회원();
+        LocalDateTime start = HomeController.toServerTime(HomeController.dayStart(LocalDateTime.now(HomeController.SEOUL)));
+        글(자유, w, "어제 23시 59분", start.minusMinutes(1));
+        글(자유, w, "오늘 0시 1분", start.plusMinutes(1));
+        mvc.perform(get("/api/home")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.today.posts").value(1));
     }
 
     @Test
