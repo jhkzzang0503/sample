@@ -3,6 +3,7 @@ package demo.board;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.context.WebApplicationContext;
 
@@ -351,5 +353,231 @@ class PostControllerTest {
         mvc.perform(delete("/api/posts/" + 숨긴_글.getId())).andExpect(status().isNotFound());
         assertThat(posts.existsById(숨긴_글.getId())).isTrue(); // 지워지지 않았다
         mvc.perform(get("/api/posts/" + 보이는_글.getId())).andExpect(status().isOk());
+    }
+
+    // ───── 고치기 · 지우기 · 조회 수 (#1115) ─────
+
+    private Member 다른_회원() {
+        return members.save(new Member("other001", "남의글", "해시"));
+    }
+
+    private MockMvc 로그인(Member m) {
+        return TestAuth.loggedIn(context, new MemberPrincipal(m.getId(), m.getLoginId(), m.getNickname()));
+    }
+
+    private Post 내_글(String title) {
+        return posts.save(new Post(boards.findById(자유).orElseThrow(), title, "내용", members.findByLoginId("writer1").orElseThrow()));
+    }
+
+    private String 고침(Long boardId, String title, String content) {
+        return "{\"boardId\":" + boardId + ",\"title\":\"" + title + "\",\"content\":\"" + content + "\"}";
+    }
+
+    @Test
+    void 본인_글을_고치면_제목_내용_게시판이_바뀌고_작성자_시각_조회_수는_그대로() throws Exception {
+        Post p = 내_글("처음");
+        Long 질문 = boards.findAll().stream().filter(b -> b.getName().equals("질문")).findFirst().orElseThrow().getId();
+        posts.addView(p.getId());
+        var 전 = posts.findById(p.getId()).orElseThrow();
+        mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(질문, "  고친 제목  ", "고친 내용")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("고친 제목"))
+                .andExpect(jsonPath("$.content").value("고친 내용"))
+                .andExpect(jsonPath("$.boardName").value("질문"))
+                .andExpect(jsonPath("$.author").value("글쓴이"))
+                .andExpect(jsonPath("$.viewCount").value(1))
+                .andExpect(jsonPath("$.mine").value(true));
+        Post 후 = posts.findById(p.getId()).orElseThrow();
+        assertThat(후.getCreatedAt()).isEqualTo(전.getCreatedAt());
+        assertThat(후.getViewCount()).isEqualTo(1);
+        assertThat(후.getAuthor()).isEqualTo("글쓴이");
+    }
+
+    @Test
+    void 남의_글_고치기는_403_이고_글은_그대로() throws Exception {
+        Post p = 내_글("내 글");
+        MockMvc 남 = 로그인(다른_회원());
+        남.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(자유, "빼앗음", "바꿈")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("본인이 쓴 글만 고치거나 지울 수 있습니다"));
+        assertThat(posts.findById(p.getId()).orElseThrow().getTitle()).isEqualTo("내 글");
+    }
+
+    @Test
+    void 남의_글_지우기는_403_이고_글이_남는다() throws Exception {
+        Post p = 내_글("내 글");
+        로그인(다른_회원()).perform(delete("/api/posts/" + p.getId())).andExpect(status().isForbidden());
+        assertThat(posts.existsById(p.getId())).isTrue();
+    }
+
+    @Test
+    void 본인_글을_지운다() throws Exception {
+        Post p = 내_글("지울 글");
+        mvc.perform(delete("/api/posts/" + p.getId())).andExpect(status().isNoContent());
+        assertThat(posts.existsById(p.getId())).isFalse();
+        mvc.perform(get("/api/posts/" + p.getId())).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void 고치기에서도_빈_제목_공백_제목_빈_내용은_400_이고_글은_그대로() throws Exception {
+        Post p = 내_글("원래");
+        for (String body : new String[] {고침(자유, "", "내용"), 고침(자유, "   ", "내용"), 고침(자유, "제목", ""), "{\"title\":\"제목\",\"content\":\"내용\"}"}) {
+            mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
+        assertThat(posts.findById(p.getId()).orElseThrow().getTitle()).isEqualTo("원래");
+    }
+
+    @Test
+    void 고치기에서도_제목_100자_내용_4000자_한도를_서버가_다시_검증한다() throws Exception {
+        Post p = 내_글("원래");
+        mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(자유, "가".repeat(101), "내용")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("제목은 100자 이하로 입력하세요"));
+        mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(자유, "제목", "나".repeat(4001))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("내용은 4000자 이하로 입력하세요"));
+        mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(자유, "가".repeat(100), "나".repeat(4000))))
+                .andExpect(status().isOk());
+        assertThat(posts.findById(p.getId()).orElseThrow().getContent()).hasSize(4000);
+    }
+
+    @Test
+    void 고칠_때_숨긴_게시판_없는_게시판은_404_공지는_일반_회원_403_이고_글은_그대로() throws Exception {
+        Post p = 내_글("원래");
+        Board 숨김 = boards.save(new Board("숨김", true, false));
+        mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(숨김.getId(), "제목", "내용")))
+                .andExpect(status().isNotFound());
+        mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(9_999_999L, "제목", "내용")))
+                .andExpect(status().isNotFound());
+        mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(공지, "제목", "내용")))
+                .andExpect(status().isForbidden());
+        Post 후 = posts.findById(p.getId()).orElseThrow();
+        assertThat(후.getTitle()).isEqualTo("원래");
+        assertThat(후.getBoardId()).isEqualTo(자유);
+    }
+
+    @Test
+    void 없는_글_숨긴_게시판_글_고치기는_404() throws Exception {
+        mvc.perform(put("/api/posts/9999999").contentType(MediaType.APPLICATION_JSON).content(고침(자유, "제목", "내용")))
+                .andExpect(status().isNotFound());
+        Board 숨김 = boards.save(new Board("숨김", true, false));
+        Post 숨긴 = posts.save(new Post(숨김, "숨긴 글", "내용", members.findByLoginId("writer1").orElseThrow()));
+        mvc.perform(put("/api/posts/" + 숨긴.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(자유, "제목", "내용")))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void 글_상세는_내_글이면_mine_true_남의_글이면_false_글쓴이의_글_수도_준다() throws Exception {
+        Post p = 내_글("글 1");
+        내_글("글 2");
+        mvc.perform(get("/api/posts/" + p.getId()))
+                .andExpect(jsonPath("$.mine").value(true)).andExpect(jsonPath("$.authorPostCount").value(2));
+        로그인(다른_회원()).perform(get("/api/posts/" + p.getId()))
+                .andExpect(jsonPath("$.mine").value(false)).andExpect(jsonPath("$.authorPostCount").value(2));
+    }
+
+    @Test
+    void 글을_열면_조회_수가_늘고_새_글은_0에서_시작한다() throws Exception {
+        Post p = 내_글("글");
+        assertThat(posts.findById(p.getId()).orElseThrow().getViewCount()).isZero();
+        mvc.perform(get("/api/posts/" + p.getId()).session(new MockHttpSession()))
+                .andExpect(jsonPath("$.viewCount").value(1));
+        mvc.perform(get("/api/posts/" + p.getId()).session(new MockHttpSession()))
+                .andExpect(jsonPath("$.viewCount").value(2)); // 다른 세션은 따로 센다
+        assertThat(posts.findById(p.getId()).orElseThrow().getViewCount()).isEqualTo(2);
+    }
+
+    @Test
+    void 같은_세션이_연달아_새로고침해도_한_번만_센다_글_고치기_불러오기와_목록은_세지_않는다() throws Exception {
+        Post p = 내_글("글");
+        MockHttpSession s = new MockHttpSession();
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(get("/api/posts/" + p.getId()).session(s)).andExpect(jsonPath("$.viewCount").value(1));
+        }
+        mvc.perform(get("/api/posts/" + p.getId()).param("count", "false").session(new MockHttpSession()))
+                .andExpect(jsonPath("$.viewCount").value(1));
+        mvc.perform(get("/api/posts")).andExpect(jsonPath("$.content[0].viewCount").value(1));
+        assertThat(posts.findById(p.getId()).orElseThrow().getViewCount()).isEqualTo(1);
+    }
+
+    @Test
+    void 다른_글은_따로_세고_30분이_지나면_다시_센다() {
+        MockHttpSession s = new MockHttpSession();
+        long t = 1_000_000L;
+        assertThat(ViewDedupe.shouldCount(s, 1L, t)).isTrue();
+        assertThat(ViewDedupe.shouldCount(s, 2L, t + 1)).isTrue();
+        assertThat(ViewDedupe.shouldCount(s, 1L, t + 29 * 60_000L)).isFalse();
+        assertThat(ViewDedupe.shouldCount(s, 1L, t + 30 * 60_000L)).isTrue();
+    }
+
+    @Test
+    void 세션에_둔_기록은_개수_한도를_넘지_않는다() {
+        MockHttpSession s = new MockHttpSession();
+        for (long id = 1; id <= ViewDedupe.MAX + 50; id++) {
+            assertThat(ViewDedupe.shouldCount(s, id, 1_000L + id)).isTrue();
+        }
+        assertThat(((java.util.Map<?, ?>) s.getAttribute(ViewDedupe.ATTR))).hasSize(ViewDedupe.MAX);
+        // 가장 오래된 것은 밀려나 다시 센다 · 가장 최근 것은 아직 기억한다
+        assertThat(ViewDedupe.shouldCount(s, ViewDedupe.MAX + 50L, 5_000L)).isFalse();
+        assertThat(ViewDedupe.shouldCount(s, 1L, 5_001L)).isTrue();
+    }
+
+    @Test
+    void 조회_수를_더해도_다른_칸은_바뀌지_않는다() {
+        Post p = 내_글("글");
+        Post 전 = posts.findById(p.getId()).orElseThrow();
+        posts.addView(p.getId());
+        posts.addView(p.getId());
+        Post 후 = posts.findById(p.getId()).orElseThrow();
+        assertThat(후.getViewCount()).isEqualTo(2);
+        assertThat(후.getTitle()).isEqualTo(전.getTitle());
+        assertThat(후.getContent()).isEqualTo(전.getContent());
+        assertThat(후.getCreatedAt()).isEqualTo(전.getCreatedAt());
+        assertThat(후.getBoardId()).isEqualTo(전.getBoardId());
+    }
+
+    @Test
+    void 조회_수가_동시에_더해져도_덜_세지_않는다() throws Exception {
+        Post p = 내_글("글");
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            var tasks = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+            for (int i = 0; i < 40; i++) {
+                tasks.add(pool.submit(() -> posts.addView(p.getId())));
+            }
+            for (var f : tasks) {
+                f.get();
+            }
+        } finally {
+            pool.shutdown();
+        }
+        assertThat(posts.findById(p.getId()).orElseThrow().getViewCount()).isEqualTo(40);
+    }
+
+    @Test
+    void 기록이_없는_세션의_첫_요청들이_겹쳐도_한_번만_센다() throws Exception {
+        // 세션마다 16개 요청이 동시에 처음 들어온다 — 기록 칸을 읽고 만드는 사이에 끼어들면 둘 이상이 센다
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(16);
+        try {
+            for (int round = 0; round < 200; round++) {
+                MockHttpSession s = new MockHttpSession();
+                var gate = new java.util.concurrent.CyclicBarrier(16);
+                var tasks = new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+                for (int i = 0; i < 16; i++) {
+                    tasks.add(pool.submit(() -> {
+                        gate.await();
+                        return ViewDedupe.shouldCount(s, 7L, 1_000L);
+                    }));
+                }
+                int counted = 0;
+                for (var f : tasks) {
+                    if (f.get()) {
+                        counted++;
+                    }
+                }
+                assertThat(counted).as("라운드 " + round).isEqualTo(1);
+            }
+        } finally {
+            pool.shutdown();
+        }
     }
 }
