@@ -84,7 +84,7 @@ export default function SearchPage() {
   // locked: 지금 기록이 Enter · 고르기 · 쪽 이동으로 남긴 것이면 true — 다음 자동 반영은 새 기록으로 쌓고, 그 뒤는 바꿔 쓴다
   const [text, setText] = useState(() => clampQuery(qParam));
   const textRef = useRef(text); // 입력 칸의 지금 글 — 타이머 · 고르기가 읽는다
-  const pushed = useRef(qParam);
+  const pushed = useRef(qParam.trim());
   const locked = useRef(qParam.trim() !== '');
   const timer = useRef<number | undefined>(undefined);
   const composing = useRef(false);
@@ -112,11 +112,12 @@ export default function SearchPage() {
   const commit = (value: string, auto: boolean) => {
     window.clearTimeout(timer.current);
     const v = clampQuery(value).trim();
-    if (v === (paramsRef.current.get('q') ?? '')) {
+    if (v === (paramsRef.current.get('q') ?? '').trim()) {
       if (!auto) locked.current = true;
       return;
     }
-    const replace = auto && !locked.current;
+    // 말이 바뀔 때 지금 기록이 자동 반영으로 생긴 임시 기록이면 바꿔 쓴다(치다 만 말이 기록에 남지 않게) — Enter 도 같다
+    const replace = !locked.current;
     locked.current = !auto;
     pushed.current = v;
     setParams(urlFor({ q: v, page: 0 }), { replace });
@@ -129,20 +130,22 @@ export default function SearchPage() {
   const go = (next: Parameters<typeof urlFor>[0], replace = false) => {
     window.clearTimeout(timer.current);
     const v = clampQuery(textRef.current).trim();
-    const changed = next.q === undefined && v !== (paramsRef.current.get('q') ?? '');
+    const changed = next.q === undefined && v !== (paramsRef.current.get('q') ?? '').trim();
     const to = changed ? { ...next, q: v, page: 0 } : next;
     const p = urlFor(to);
-    pushed.current = p.get('q') ?? '';
+    pushed.current = (p.get('q') ?? '').trim();
+    // 말이 바뀐 채 고르면 임시 기록은 바꿔 쓰고, 이미 반영된 말에서 고르는 것은 쌓는다
+    const temp = changed && !locked.current;
     locked.current = pushed.current !== '';
-    navigate(`/search?${p.toString()}`, { replace });
+    navigate(`/search?${p.toString()}`, { replace: replace || temp });
   };
   // 화면을 떠나면 기다리던 것을 버린다
   useEffect(() => () => window.clearTimeout(timer.current), []);
   // 뒤로 가기(q 가 같아도) · 링크로 q 가 바뀌었으면 타이머를 끄고 입력 칸도 주소에 맞춘다. 우리가 쓴 주소 변경에는 건드리지 않는다.
   useEffect(() => {
-    if (navType !== 'POP' && qParam === pushed.current) return;
+    if (navType !== 'POP' && qParam.trim() === pushed.current) return;
     window.clearTimeout(timer.current);
-    pushed.current = qParam;
+    pushed.current = qParam.trim();
     locked.current = qParam.trim() !== '';
     setTyped(clampQuery(qParam));
     // eslint-disable-next-line react-hooks/exhaustive-deps
