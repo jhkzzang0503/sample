@@ -66,6 +66,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const [boards, setBoards] = useState<Board[] | null>(null);
   const [boardError, setBoardError] = useState('');
   const [tick, setTick] = useState(0);
+  const [reload, setReload] = useState(0); // 고칠 글 불러오기 「다시 시도」
   const [loaded, setLoaded] = useState<Loaded>(editing ? { kind: 'loading' } : { kind: 'missing' });
   const [tried, setTried] = useState(false);
   const [error, setError] = useState('');
@@ -94,7 +95,8 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     onFinished(done !== null);
   }, [done, onFinished]);
   useEffect(() => {
-    clearDraft(); // 한 번 되살렸으면 더는 들고 있지 않는다
+    // 새 글은 한 번 되살렸으면 더는 들고 있지 않는다. 고치던 글은 글을 불러온 뒤에 지운다 — 불러오기가 실패해도 다시 시도하면 되살린다
+    if (!editing) clearDraft();
     mounted.current = true;
     return () => {
       mounted.current = false;
@@ -119,6 +121,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           setForm({ title: post.title, content: post.content });
           setPicked(post.boardId);
         }
+        clearDraft(); // 되살린 내용은 이제 화면이 들고 있다
         if (!restored) photos.load(post.images ?? []); // 글에 붙어 있던 사진 (#1118) — 되살린 글이면 그때 담아 둔 사진이 먼저다
         setLoaded({ kind: 'ok', post });
       })
@@ -128,7 +131,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     return () => {
       alive = false;
     };
-  }, [editing, editId]);
+  }, [editing, editId, reload]);
 
   useEffect(() => {
     let alive = true;
@@ -226,13 +229,22 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   if (editing && loaded.kind === 'loading') return <p className="py-10 text-center text-ink-mute">불러오는 중…</p>;
   if (editing && loaded.kind === 'missing') return <Notice title="글이 없습니다" detail="지워졌거나 주소가 잘못되었습니다." />;
   if (editing && loaded.kind === 'forbidden') return <Notice title="고칠 수 없는 글입니다" detail="본인이 쓴 글만 고칠 수 있습니다." />;
-  if (editing && loaded.kind === 'error') return <Notice title="글을 불러오지 못했습니다" detail={loaded.message} />;
+  if (editing && loaded.kind === 'error') {
+    return (
+      <div className="flex flex-col items-center gap-3">
+        <Notice title="글을 불러오지 못했습니다" detail={loaded.message} />
+        <Button type="button" onClick={() => setReload((n) => n + 1)}>
+          다시 시도
+        </Button>
+      </div>
+    );
+  }
 
-  const cardCls = 'glass-card flex-[999_1_560px] min-w-0 p-5 xs:p-9';
-  const backTo = editing && editId !== null ? `/posts/${editId}` : boardId !== null ? `/?board=${boardId}` : '/';
+  const cardCls = 'glass-card min-w-0 p-5 xs:p-9 lg:flex-[999_1_560px]';
+  const backTo = editing && editId !== null ? `/posts/${editId}` : boardId !== null ? `/boards?board=${boardId}` : '/boards';
 
   return (
-    <div className="flex flex-wrap items-start gap-6">
+    <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
       <section className={cn(cardCls, 'flex flex-col gap-[22px]')}>
         {done ? (
           <div className="pop flex flex-col items-center gap-3.5 py-16 text-center">
@@ -246,7 +258,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               {done.kind === 'gone' ? '지운 글은 목록에서 사라졌어요. 댓글과 사진도 함께 정리했어요.' : `${done.boardName} 게시판에서 동료들이 볼 수 있어요.`}
             </p>
             <Link
-              to={done.kind === 'gone' ? '/' : `/posts/${done.postId}`}
+              to={done.kind === 'gone' ? '/boards' : `/posts/${done.postId}`}
               state={done.kind === 'gone' ? undefined : detailState}
               className="mt-2 inline-flex h-[50px] items-center rounded-2xl bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-6 font-extrabold text-white shadow-[0_10px_24px_#5b5bf755]"
             >
@@ -378,9 +390,9 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       </section>
 
       {!done && (
-        <aside className="flex flex-[1_1_280px] max-w-none flex-col gap-4 min-[1160px]:max-w-[330px]">
+        <aside className="flex w-full min-w-0 flex-col gap-4 lg:w-auto lg:max-w-[330px] lg:flex-[1_1_280px]">
           <h2 className="mx-1 mt-1 text-[15px] font-extrabold">목록에서는 이렇게 보여요</h2>
-          <div className="glass-card flex flex-col gap-2.5 p-5">
+          <div className="glass-card flex min-w-0 flex-col gap-2.5 p-5">
             <div className="flex items-center gap-2 text-[13px]">
               <Avatar name={member?.nickname ?? '?'} photo={member?.photo} className="size-8 text-sm" />
               <b className="min-w-0 truncate">{member?.nickname}</b>

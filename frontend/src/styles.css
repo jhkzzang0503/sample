@@ -85,3 +85,12 @@
 /* 알림 줄 — 시안(알림)의 움직임: 마우스를 올리면 배경만 옅게 바뀐다 (#1120) */
 .alert-row { transition: background 0.15s; }
 .alert-row:hover { background: rgba(91, 91, 247, 0.06); }
+
+/* 홈 시안(#1122)의 움직임 — 글 카드가 마우스를 올리면 뜨고, 인사 카드의 그림이 둥둥 떠 있고, 불러오는 동안 뼈대가 반짝인다 */
+.lift { transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.22s; }
+.lift:hover { transform: translateY(-3px); box-shadow: 0 18px 40px rgba(60, 60, 140, 0.14); }
+.float { animation: float 5s ease-in-out infinite alternate; }
+@keyframes float { to { transform: translateY(-10px); } }
+.shim { background: linear-gradient(90deg, rgba(128, 128, 160, 0.1) 25%, rgba(128, 128, 160, 0.22) 50%, rgba(128, 128, 160, 0.1) 75%); background-size: 300% 100%; animation: shim 1.2s linear infinite; }
+@keyframes shim { to { background-position: -150% 0; } }
+@media (prefers-reduced-motion: reduce) { .lift:hover { transform: none; } }

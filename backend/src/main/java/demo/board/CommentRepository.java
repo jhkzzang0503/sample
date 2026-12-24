@@ -3,6 +3,8 @@ package demo.board;
 import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -31,8 +33,25 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
     @Query("update Comment c set c.deleted = true, c.content = '' where c.id = :id and c.deleted = false")
     int markDeleted(@Param("id") Long id);
 
+    /** since 이후에 달린, 지우지 않은 댓글 수(대댓글 포함) — 숨긴 게시판의 글에 단 것은 세지 않는다 (#1122 · 홈 인사 카드). */
+    @Query("select count(c) from Comment c, Post p where c.postId = p.id and p.board.hidden = false and c.deleted = false and c.createdAt >= :since")
+    long countVisibleSince(@Param("since") java.time.LocalDateTime since);
+
+    /** 한 회원이 since 이후에 쓴, 지우지 않은 댓글 수 — 숨긴 게시판은 세지 않는다 (#1122 · 이번 주 내 활동). */
+    @Query("select count(c) from Comment c, Post p where c.postId = p.id and p.board.hidden = false and c.deleted = false "
+            + "and c.member.id = :memberId and c.createdAt >= :since")
+    long countByMemberSince(@Param("memberId") Long memberId, @Param("since") java.time.LocalDateTime since);
+
     /** 글의 해결률 · 첫 답 시각 계산용 — 지우지 않은 최상위 댓글 중 글쓴이가 아닌 사람의 것, 글마다 가장 이른 시각. */
     @Query("select p.createdAt, min(c.createdAt) from Comment c, Post p where c.postId = p.id and p.board.id = :boardId "
             + "and c.parentId is null and c.deleted = false and c.member.id <> p.member.id group by p.id, p.createdAt")
     List<Object[]> firstAnswers(@Param("boardId") Long boardId);
+
+    /** 내가 쓴 댓글(지운 것 · 숨긴 게시판의 글에 단 것 제외) 최신부터 한 쪽 (#1125) — 글 제목 · 게시판 이름을 한 질의에서 함께 읽는다. */
+    @Query(value = "select new demo.board.MyComment(c.id, p.id, p.title, p.board.name, c.content, c.createdAt) "
+            + "from Comment c, Post p where c.postId = p.id and c.member.id = :memberId and c.deleted = false and p.board.hidden = false "
+            + "order by c.id desc",
+            countQuery = "select count(c) from Comment c, Post p where c.postId = p.id and c.member.id = :memberId "
+                    + "and c.deleted = false and p.board.hidden = false")
+    Page<MyComment> mine(@Param("memberId") Long memberId, Pageable pageable);
 }

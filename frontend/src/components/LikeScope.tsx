@@ -19,8 +19,28 @@ type Props = {
   initial: Reactions;
   /** 안내 한 줄 (실패했을 때) */
   onNotice?: (text: string) => void;
+  /** 반응 요청이 실패했을 때(이 범위가 이미 사라진 뒤여도 부른다) — 홈이 카드가 사라진 뒤의 실패도 안내하려고 쓴다 (#1122). */
+  onFailed?: (message: string) => void;
   children: ReactNode;
 };
+
+/** 지금 서버로 가는 중인 반응 요청들 (#1122) — 화면을 떠나도 끝까지 가므로 다른 화면의 글 받기가 이것을 기다릴 수 있다. */
+const inflight = new Set<Promise<void>>();
+
+/**
+ * 진행 중인 반응 요청이 모두 끝나기를 기다린다 — 없으면 바로, 오래 걸리면(기본 3초) 더 기다리지 않는다.
+ * 홈이 글 목록을 요청하기 전에 불러서, 받은 목록이 방금 누른 반응을 이미 담게 한다.
+ */
+export function whenReactionsSettled(timeoutMs = 3000): Promise<void> {
+  if (inflight.size === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(resolve, timeoutMs);
+    void Promise.allSettled([...inflight]).then(() => {
+      window.clearTimeout(timer);
+      resolve();
+    });
+  });
+}
 
 const fromServer = (r: ReactionState): Reactions => ({ my: r.myReaction, LIKE: r.likeCount, HELPFUL: r.helpfulCount, FUNNY: r.funnyCount });
 
@@ -32,7 +52,7 @@ const fromServer = (r: ReactionState): Reactions => ({ my: r.myReaction, LIKE: r
  * 끝난 뒤 맞춘다. 화면을 떠나도 그 마지막 요청은 끝까지 보낸다(떠난 뒤에는 화면 갱신 · 안내만 막는다).
  * 실패하면 서버가 마지막으로 알려 준 상태로 되돌린다.
  */
-export function LikeScope({ postId, initial, onNotice, children }: Props) {
+export function LikeScope({ postId, initial, onNotice, onFailed, children }: Props) {
   const [view, setView] = useState<Reactions>(initial);
   const [burst, setBurst] = useState<ReactionKind | null>(null);
   const server = useRef<Reactions>(initial); // 서버가 마지막으로 알려 준 상태
@@ -42,6 +62,8 @@ export function LikeScope({ postId, initial, onNotice, children }: Props) {
   const burstTimer = useRef<number | undefined>(undefined);
   const notice = useRef(onNotice);
   notice.current = onNotice;
+  const failed = useRef(onFailed);
+  failed.current = onFailed;
 
   useEffect(() => {
     mounted.current = true;
@@ -51,8 +73,7 @@ export function LikeScope({ postId, initial, onNotice, children }: Props) {
     };
   }, []);
 
-  const flush = async () => {
-    if (sending.current) return;
+  const run = async () => {
     sending.current = true;
     try {
       // 서버 상태가 바라는 것과 다르면 맞춘다 — 요청 중에 더 눌렀으면 끝난 뒤 한 번 더. 화면을 떠났어도 계속한다.
@@ -64,13 +85,21 @@ export function LikeScope({ postId, initial, onNotice, children }: Props) {
       }
     } catch (e) {
       want.current = server.current.my;
+      const message = (e as Error).message || '반응하지 못했어요';
       if (mounted.current) {
         setView(server.current);
-        notice.current?.((e as Error).message || '반응하지 못했어요');
+        notice.current?.(message);
       }
+      failed.current?.(message);
     } finally {
       sending.current = false;
     }
+  };
+  const flush = () => {
+    if (sending.current) return;
+    const p = run(); // 스스로 오류를 삼키므로 거절되지 않는다
+    inflight.add(p);
+    void p.finally(() => inflight.delete(p));
   };
 
   const toggle = (kind: ReactionKind) => {
@@ -88,7 +117,7 @@ export function LikeScope({ postId, initial, onNotice, children }: Props) {
       window.clearTimeout(burstTimer.current);
       burstTimer.current = window.setTimeout(() => setBurst(null), 600);
     }
-    void flush();
+    flush();
   };
 
   const { my, ...counts } = view;
