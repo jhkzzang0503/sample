@@ -16,28 +16,30 @@ public class PostLikeService {
 
     private final PostRepository posts;
     private final PostLikeRepository likes;
+    private final NotificationService alerts;
 
-    public PostLikeService(PostRepository posts, PostLikeRepository likes) {
+    public PostLikeService(PostRepository posts, PostLikeRepository likes, NotificationService alerts) {
         this.posts = posts;
         this.likes = likes;
+        this.alerts = alerts;
     }
 
     /** 반응을 고른다 — 없으면 넣고, 다른 종류가 있으면 바꾸고(행은 두고 종류만 고침), 같으면 그대로 둔다(한 사람 한 글 하나). 무엇이 일어났는지 돌려준다. */
     @Transactional
     public ReactionChange set(Long postId, Long memberId, ReactionKind kind) {
-        lockVisiblePost(postId);
+        Post post = lockVisiblePost(postId);
         PostLike.Key key = new PostLike.Key(postId, memberId);
         PostLike have = likes.findById(key).orElse(null);
         if (have == null) {
             likes.saveAndFlush(new PostLike(postId, memberId, kind));
-            return new ReactionChange(null, kind);
+            return alert(post, memberId, new ReactionChange(null, kind));
         }
         ReactionKind before = have.getKind();
         if (before != kind) {
             have.setKind(kind);
             likes.flush();
         }
-        return new ReactionChange(before, kind);
+        return alert(post, memberId, new ReactionChange(before, kind));
     }
 
     /**
@@ -46,17 +48,33 @@ public class PostLikeService {
      */
     @Transactional
     public ReactionChange clear(Long postId, Long memberId) {
-        lockVisiblePost(postId);
+        Post post = lockVisiblePost(postId);
         PostLike.Key key = new PostLike.Key(postId, memberId);
         ReactionKind before = likes.findById(key).map(PostLike::getKind).orElse(null);
         if (before != null) {
             likes.remove(postId, memberId);
         }
-        return new ReactionChange(before, null);
+        return alert(post, memberId, new ReactionChange(before, null));
     }
 
-    private void lockVisiblePost(Long postId) {
-        posts.findForUpdate(postId).filter(p -> !p.inHiddenBoard())
+    /**
+     * 알림은 「공감」만 (#1120) — 같은 트랜잭션 · 같은 글 잠금 안에서 반응이 바뀐 결과로 정한다.
+     * 공감이 아니던 것이 공감이 되면 알리고(처음 · 도움돼요 → 공감), 공감이던 것이 공감이 아니게 되면(취소 · 도움돼요로 바꿈)
+     * 아직 안 읽은 그 알림만 거둔다. 도움돼요 · 재밌어요는 알리지 않는다.
+     */
+    private ReactionChange alert(Post post, Long memberId, ReactionChange c) {
+        boolean wasLike = c.before() == ReactionKind.LIKE;
+        boolean isLike = c.after() == ReactionKind.LIKE;
+        if (isLike && !wasLike) {
+            alerts.liked(post.getId(), post.memberId(), memberId);
+        } else if (wasLike && !isLike) {
+            alerts.unliked(post.getId(), memberId);
+        }
+        return c;
+    }
+
+    private Post lockVisiblePost(Long postId) {
+        return posts.findForUpdate(postId).filter(p -> !p.inHiddenBoard())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "글이 없습니다"));
     }
 }

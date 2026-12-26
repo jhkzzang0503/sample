@@ -34,16 +34,18 @@ public class CommentController {
     private final CommentRepository comments;
     private final PostRepository posts;
     private final MemberRepository members;
+    private final NotificationService alerts;
     private final CommentLikeRepository likes;
     private final CommentLikeService likeService;
 
     public CommentController(CommentRepository comments, PostRepository posts, MemberRepository members,
-                             CommentLikeRepository likes, CommentLikeService likeService) {
+                             NotificationService alerts, CommentLikeRepository likes, CommentLikeService likeService) {
         this.likes = likes;
         this.likeService = likeService;
         this.comments = comments;
         this.posts = posts;
         this.members = members;
+        this.alerts = alerts;
     }
 
     private Post visiblePost(Long id) {
@@ -104,6 +106,7 @@ public class CommentController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, NO_POST));
         Member member = members.findById(me.id())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다"));
+        Long parentMemberId = null;
         if (req.parentId() != null) {
             // 부모를 잠근다 — 같은 순간 부모를 지우는 요청은 이것이 끝나기를 기다리므로, 답글이 달린 뒤에 지우거나 지운 뒤라서 거부되거나 둘 중 하나다
             Comment parent = comments.lockById(req.parentId())
@@ -115,9 +118,11 @@ public class CommentController {
             if (parent.isDeleted()) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "삭제된 댓글에는 답글을 달 수 없습니다");
             }
+            parentMemberId = parent.getMember().getId();
         }
         try {
             Comment saved = comments.saveAndFlush(new Comment(postId, req.parentId(), member, req.content().strip()));
+            alerts.commentAdded(saved, post.memberId(), parentMemberId); // 글 잠금 안에서 같은 트랜잭션으로 (#1120)
             return CommentView.of(saved, post.memberId(), me.id());
         } catch (DataIntegrityViolationException e) {
             // 쓰는 사이 글이 지워졌다 (글을 지우면 댓글이 같이 지워지는 외래 키)
@@ -128,7 +133,7 @@ public class CommentController {
     /** 본인 댓글 지우기 — 이미 지웠거나 없으면 404, 남의 것이면 403. */
     @DeleteMapping("/api/comments/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Transactional
+    @Transactional // 지운 표시 · 공감 지우기 · 알림 거두기가 한 번에 (#1119 · #1120)
     public void delete(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
         Comment c = comments.findById(id).filter(x -> !x.isDeleted())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "댓글이 없습니다"));
@@ -141,6 +146,7 @@ public class CommentController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "댓글이 없습니다");
         }
         likes.removeAll(id); // 지운 댓글에는 공감이 남지 않는다 (#1119)
+        alerts.commentRemoved(id); // 지운 댓글의 알림도 거둔다 — 댓글 공감 알림까지 (#1120)
     }
 
     /**
