@@ -8,8 +8,8 @@ import NotFoundPage from '@/pages/NotFoundPage';
 import LoginPage from '@/pages/LoginPage';
 import SignupPage from '@/pages/SignupPage';
 import ProfilePage from '@/pages/ProfilePage';
-import AlertsPage from '@/pages/AlertsPage';
 import AdminPage from '@/pages/AdminPage';
+import AlertsPage from '@/pages/AlertsPage';
 import SearchPage from '@/pages/SearchPage';
 import { RequireAuth } from '@/components/RequireAuth';
 
