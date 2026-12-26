@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -53,7 +54,7 @@ public class PostController {
 
     static final String NO_BOARD = "게시판이 없습니다";
 
-    /** 관리자(ROLE_ADMIN) 인가. 그 역할을 누구에게 주는지는 이 이슈 밖이다. */
+    /** 관리자(ROLE_ADMIN) 인가. 역할은 로그인 때 AdminProperties 가 준다 (#1114). */
     static boolean isAdmin(Authentication auth) {
         return auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
     }
@@ -95,6 +96,39 @@ public class PostController {
             return PostPage.of(posts.findByBoardHiddenFalseOrderByIdDesc(pr));
         }
         return PostPage.of(posts.findByBoard_IdOrderByIdDesc(visibleBoard(board).getId(), pr));
+    }
+
+    /**
+     * 검색 (#1124) — q 를 제목 · 내용 · 작성자(닉네임)에서 찾는다. field 는 all(기본) · title · content · author.
+     * q 는 앞뒤 공백을 뗀 뒤 1~50자(코드포인트) — 비었거나 길면 400. board 를 주면 그 게시판 안에서만, 숨긴 · 없는 게시판은 404.
+     * 숨긴 게시판의 글은 나오지 않는다. 최신 글부터, page 는 0부터, size 는 1~50(기본 10).
+     */
+    @GetMapping("/search")
+    public PostPage search(@RequestParam(required = false) String q,
+                           @RequestParam(required = false) String field,
+                           @RequestParam(required = false) Long board,
+                           @RequestParam(defaultValue = "0") int page,
+                           @RequestParam(defaultValue = "10") int size) {
+        String word = q == null ? "" : q.strip();
+        if (word.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "검색어를 한 글자 이상 적어 주세요");
+        }
+        if (word.codePointCount(0, word.length()) > PostSearch.Q_MAX) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "검색어는 " + PostSearch.Q_MAX + "자 이하로 적어 주세요");
+        }
+        PostSearch.Field f = PostSearch.Field.of(field);
+        if (f == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "field 는 all · title · content · author 중 하나여야 합니다");
+        }
+        if (page < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 는 0 이상이어야 합니다");
+        }
+        if (size < 1 || size > MAX_SIZE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 는 1~" + MAX_SIZE + " 이어야 합니다");
+        }
+        Long boardId = board == null ? null : visibleBoard(board).getId();
+        return PostPage.of(posts.findAll(PostSearch.of(PostSearch.pattern(word), f, boardId),
+                PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "id"))));
     }
 
     /** 질문 게시판만 받는다 — board 가 없거나 다른 게시판이면 400, 없는 · 숨긴 게시판은 404. */
