@@ -111,8 +111,8 @@ function Frame() {
     if (navType !== 'POP' && window.matchMedia('(max-width: 559.98px)').matches) window.scrollTo(0, 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
-  // 글쓰기 · 고치기 화면에서는 떠 있는 글쓰기 단추를 숨기고, 글 상세에서도 숨긴다(아래 댓글 입력줄을 가린다)
-  const showFab = pathname !== '/write' && !/^\/posts\/[^/]+(\/edit)?$/.test(pathname);
+  // 글쓰기 · 고치기 화면에서는 떠 있는 글쓰기 단추를 숨기고, 글 상세에서도 숨긴다(아래 댓글 입력줄을 가린다). 관리자 화면에서도 숨긴다(표의 처리 단추를 가린다 · #1128)
+  const showFab = pathname !== '/write' && pathname !== '/admin' && !/^\/posts\/[^/]+(\/edit)?$/.test(pathname);
   const menu = member?.admin ? [...MENU, ADMIN_ITEM] : MENU;
   const [outError, setOutError] = useState('');
   const [outBusy, setOutBusy] = useState(false);

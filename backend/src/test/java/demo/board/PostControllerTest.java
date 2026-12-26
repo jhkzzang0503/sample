@@ -259,7 +259,7 @@ class PostControllerTest {
                 .andExpect(jsonPath("$.content.length()").value(10))
                 .andExpect(jsonPath("$.content[0].author").value("작성9"));
         // 글 쪽지 한 번 + 전체 개수 한 번 — 작성자를 글마다 따로 읽으면 10 이상이 된다
-        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(2);
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(3); // 글 목록 질의 · 개수 질의 + 요청마다 정지 확인 한 번(#1128)
         stats.setStatisticsEnabled(false);
     }
 

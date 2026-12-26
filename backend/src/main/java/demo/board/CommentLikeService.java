@@ -32,7 +32,7 @@ public class CommentLikeService {
 
     /** 댓글 행을 잠그고 읽는다 — 없거나 지웠거나 숨긴 게시판의 글에 달렸으면 404. 트랜잭션 안에서만 쓴다. */
     private Comment lockVisible(Long commentId) {
-        Comment c = comments.lockById(commentId).filter(x -> !x.isDeleted())
+        Comment c = comments.lockById(commentId).filter(x -> !x.isGone())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, CommentController.NO_COMMENT));
         posts.findById(c.getPostId()).filter(p -> !p.inHiddenBoard())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, CommentController.NO_COMMENT));

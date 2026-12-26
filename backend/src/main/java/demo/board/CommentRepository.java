@@ -33,25 +33,38 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
     @Query("update Comment c set c.deleted = true, c.content = '' where c.id = :id and c.deleted = false")
     int markDeleted(@Param("id") Long id);
 
+    /** 숨김 (#1128) — 지우지 않았고 아직 안 숨긴 댓글만 숨기고 바뀐 행 수를 돌려준다. 숨김 표시는 따로 둔 표(comment_hidden)에 한 줄이다. */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = "insert into comment_hidden (comment_id) select c.id from post_comment c where c.id = :id and c.deleted = false "
+            + "and not exists (select 1 from comment_hidden h where h.comment_id = c.id)", nativeQuery = true)
+    int hide(@Param("id") Long id);
+
+    /** 숨김 풀기 (#1128) — 바뀐 행 수를 돌려준다. */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = "delete from comment_hidden where comment_id = :id", nativeQuery = true)
+    int show(@Param("id") Long id);
+
     /** since 이후에 달린, 지우지 않은 댓글 수(대댓글 포함) — 숨긴 게시판의 글에 단 것은 세지 않는다 (#1122 · 홈 인사 카드). */
-    @Query("select count(c) from Comment c, Post p where c.postId = p.id and p.board.hidden = false and c.deleted = false and c.createdAt >= :since")
+    @Query("select count(c) from Comment c, Post p where c.postId = p.id and p.board.hidden = false and c.deleted = false and c.hidden = false and c.createdAt >= :since")
     long countVisibleSince(@Param("since") java.time.LocalDateTime since);
 
     /** 한 회원이 since 이후에 쓴, 지우지 않은 댓글 수 — 숨긴 게시판은 세지 않는다 (#1122 · 이번 주 내 활동). */
-    @Query("select count(c) from Comment c, Post p where c.postId = p.id and p.board.hidden = false and c.deleted = false "
+    @Query("select count(c) from Comment c, Post p where c.postId = p.id and p.board.hidden = false and c.deleted = false and c.hidden = false "
             + "and c.member.id = :memberId and c.createdAt >= :since")
     long countByMemberSince(@Param("memberId") Long memberId, @Param("since") java.time.LocalDateTime since);
 
     /** 글의 해결률 · 첫 답 시각 계산용 — 지우지 않은 최상위 댓글 중 글쓴이가 아닌 사람의 것, 글마다 가장 이른 시각. */
     @Query("select p.createdAt, min(c.createdAt) from Comment c, Post p where c.postId = p.id and p.board.id = :boardId "
-            + "and c.parentId is null and c.deleted = false and c.member.id <> p.member.id group by p.id, p.createdAt")
+            + "and c.parentId is null and c.deleted = false and c.hidden = false and c.member.id <> p.member.id group by p.id, p.createdAt")
     List<Object[]> firstAnswers(@Param("boardId") Long boardId);
 
     /** 내가 쓴 댓글(지운 것 · 숨긴 게시판의 글에 단 것 제외) 최신부터 한 쪽 (#1125) — 글 제목 · 게시판 이름을 한 질의에서 함께 읽는다. */
     @Query(value = "select new demo.board.MyComment(c.id, p.id, p.title, p.board.name, c.content, c.createdAt) "
-            + "from Comment c, Post p where c.postId = p.id and c.member.id = :memberId and c.deleted = false and p.board.hidden = false "
+            + "from Comment c, Post p where c.postId = p.id and c.member.id = :memberId and c.deleted = false and c.hidden = false and p.board.hidden = false "
             + "order by c.id desc",
             countQuery = "select count(c) from Comment c, Post p where c.postId = p.id and c.member.id = :memberId "
-                    + "and c.deleted = false and p.board.hidden = false")
+                    + "and c.deleted = false and c.hidden = false and p.board.hidden = false")
     Page<MyComment> mine(@Param("memberId") Long memberId, Pageable pageable);
 }
