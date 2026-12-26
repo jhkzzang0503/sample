@@ -1,8 +1,9 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useLocation, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 import { Check, Lock } from 'lucide-react';
 import { ApiError, Board, Post, TimeoutError, createPost, deletePost, getPost, listBoards, updatePost } from '@/api';
 import { isGone, markGone } from '@/lib/gone';
+import { setFlash } from '@/lib/flash';
 import { clearDraft, peekDraft, saveDraft } from '@/lib/draft';
 import { parseCount } from '@/lib/author';
 import { boardDot, boardTone } from '@/lib/board';
@@ -50,6 +51,7 @@ export default function PostWritePage() {
 function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) {
   const location = useLocation();
   const navType = useNavigationType();
+  const navigate = useNavigate();
   const { id } = useParams();
   const [params] = useSearchParams();
   const { member } = useAuth();
@@ -75,12 +77,16 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const [asking, setAsking] = useState(false);
   const [askError, setAskError] = useState('');
   const [done, setDone] = useState<Done | null>(null);
+  // 시간 초과로 서버가 받았는지 모르는 글인가 — 다시 맡길 때마다 이어 준다(401 이 나도 「먼저 확인」 안내가 남게) (#1243)
+  const unsureRef = useRef(restored?.unsure ?? false);
+  // 떠나는 순간의 최신 글 · 사진 — 시간 초과 뒤에 더 고친 것을 다시 맡기려고
+  const leaving = useRef<{ boardId: number | null; ok: boolean; done: boolean }>({ boardId: null, ok: false, done: false });
   // 「사진 넣기」 · 「빼기」 에서 세션이 끝났음을 알게 되면 저장할 때와 똑같이 쓰던 글을 맡긴다 (#1118)
   const photos = usePhotos((lostUpload) => {
     const { form: f, picked: p, loadedOk } = latest.current;
     if (!member || (editing && !(loadedOk && editId !== null))) return;
     const snap = photos.snapshot(lostUpload);
-    saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f, photos: snap.photos, photosLost: snap.lost });
+    saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f, photos: snap.photos, photosLost: snap.lost, unsure: unsureRef.current });
     photos.keep();
   });
   // 되살린 글이면 그때 올려 둔 사진을 번호째 되살린다 (#1118)
@@ -88,6 +94,8 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     if (restored?.photos?.length) photos.restore(restored.photos);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
   const mounted = useRef(true);
   const inflight = useRef(false); // 등록 · 저장 · 지우기를 연달아 눌러도 한 번만 보낸다
   // 게시판 불러오기가 401 로 끝났을 때 그 순간의 쓰던 글을 맡기려고 최신 값을 들고 있는다
@@ -101,6 +109,14 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     mounted.current = true;
     return () => {
       mounted.current = false;
+      // 시간 초과가 있었던 글은 그 뒤에 더 고친 글 · 사진을 떠날 때 다시 맡긴다 — 옛 값이 되살아나지 않게 (#1243)
+      const l = leaving.current;
+      const f = latest.current.form;
+      if (unsureRef.current && member && !l.done && (!editing || (l.ok && editId !== null))) {
+        const snap = photosRef.current.snapshot();
+        saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: l.boardId, ...f, photos: snap.photos, photosLost: snap.lost, unsure: true });
+        photosRef.current.keep();
+      }
     };
   }, []);
 
@@ -144,7 +160,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         // 아무것도 안 썼으면 맡기지 않는다 — 안 그러면 「쓰던 글을 되살렸습니다」가 빈 글로 나온다. 고치던 글은 글을 불러온 뒤의 것만.
         if (e instanceof ApiError && e.status === 401 && member && (!editing || (loadedOk && editId !== null)) && (f.title.trim() !== '' || f.content.trim() !== '' || photos.items.length > 0)) {
           const snap = photos.snapshot();
-          saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f, photos: snap.photos, photosLost: snap.lost });
+          saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f, photos: snap.photos, photosLost: snap.lost, unsure: unsureRef.current });
           photos.keep(); // 되살릴 사진이니 버리지 않는다
         }
         if (alive) setBoardError(e.message);
@@ -162,6 +178,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   // 쓸 수 없는 게시판(공지 등)의 주소로 바로 들어왔으면 다른 게시판을 저절로 고르지 않는다 — 이유를 알리고 직접 고르게 한다 (#1243)
   const blocked = !editing && pickedBoard !== undefined && !pickedBoard.writable ? pickedBoard : null;
   const boardId = editing ? (pickedBoard?.writable ? pickedBoard.id : null) : blocked ? null : (writable.find((b) => b.id === picked)?.id ?? writable[0]?.id ?? null);
+  leaving.current = { boardId, ok: loaded.kind === 'ok', done: done !== null };
   const postBoardName = loaded.kind === 'ok' ? loaded.post.boardName : '';
   const boardName = boards?.find((b) => b.id === boardId)?.name ?? (editing ? postBoardName : '');
   const mustPick = editing && boards !== null && !boardError && boardId === null;
@@ -188,6 +205,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     try {
       const post = editing && editId !== null ? await updatePost(editId, { ...form, boardId, imageIds: photos.ids }) : await createPost({ ...form, boardId, imageIds: photos.ids });
       clearDraft();
+      unsureRef.current = false;
       photos.endSave(true);
       // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
       if (mounted.current) setDone({ kind: editing ? 'edited' : 'posted', postId: post.id, boardName: post.boardName });
@@ -195,11 +213,12 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       // 세션이 끝났으면 로그인 화면으로 가게 되니 쓰던 새 글을 메모리에 맡겨 둔다
       if (err instanceof ApiError && err.status === 401 && member) {
         const snap = photos.snapshot();
-        saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form, photos: snap.photos, photosLost: snap.lost });
+        saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form, photos: snap.photos, photosLost: snap.lost, unsure: unsureRef.current });
         photos.keep();
       }
       // 시간 안에 응답이 없었다 — 서버가 받았는지 모른다. 쓰던 글 · 사진을 맡겨 두고(사진은 버리지 않는다) 다시 들어오면 되살리며 먼저 확인하게 한다 (#1243)
       if (err instanceof TimeoutError && member) {
+        unsureRef.current = true;
         const snap = photos.snapshot();
         saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form, photos: snap.photos, photosLost: snap.lost, unsure: true });
         photos.keep();
@@ -234,8 +253,8 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       if (err instanceof ApiError && err.status === 404) {
         // 찾을 수 없다 — 지운 것이라고 단정하지 않는다(숨긴 게시판의 글일 수 있다) · 지운 글로 기억하지 않는다 (#1243)
         if (mounted.current) {
-          setAsking(false);
-          setLoaded({ kind: 'missing' });
+          setFlash('글이 없어요. 이미 지워졌을 수 있어요');
+          navigate(from ?? '/boards', { replace: true });
         }
       } else if (mounted.current) {
         if (err instanceof TimeoutError) setAskError(err.message); // 창 안에 안내하고 닫을 수 있다

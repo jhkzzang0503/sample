@@ -7,6 +7,7 @@ import { parseCount } from '@/lib/author';
 import { safeBack, useAuth } from '@/lib/auth';
 import { peekNote, dropNote, saveNote } from '@/lib/draft';
 import { isGone, markGone } from '@/lib/gone';
+import { setFlash } from '@/lib/flash';
 import { boardTone, QUESTION_BOARD, questionStatus } from '@/lib/board';
 import { readMinutes } from '@/lib/text';
 import { Avatar } from '@/components/Avatar';
@@ -170,10 +171,10 @@ export default function PostDetailPage() {
       if (mounted.current && currentId.current === id) navigate(back, { replace: true }); // 지운 글 화면이 기록에 남지 않게 바꿔 쓴다
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
-        // 찾을 수 없다 — 지운 것이라고 단정하지 않는다(숨긴 게시판의 글일 수 있다) · 지운 글로 기억하지 않는다 (#1243)
+        // 찾을 수 없다 — 지운 것이라고 단정하지 않는다(숨긴 게시판의 글일 수 있다) · 지운 글로 기억하지 않는다. 온 곳으로 옮기며 알린다 (#1243)
         if (mounted.current && currentId.current === id) {
-          setAsking(false);
-          setState({ kind: 'missing' });
+          setFlash('글이 없어요. 이미 지워졌을 수 있어요');
+          navigate(back, { replace: true });
         }
       } else if (mounted.current && currentId.current === id) {
         if (e instanceof TimeoutError) setAskError(e.message); // 창 안에 안내하고 닫을 수 있다 — 지워졌는지는 목록에서 확인
