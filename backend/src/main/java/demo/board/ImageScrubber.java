@@ -389,7 +389,10 @@ final class ImageScrubber {
             int padded = (int) len + (int) (len & 1);
             int total = 8 + padded;
             if (WEBP_KEEP.contains(t)) {
-                if (pos + total > end) { // 마지막 조각의 맞춤 바이트가 빠진 파일
+                if (t.equals("ANMF")) {
+                    byte[] frame = anmf(b, pos + 8, (int) len);
+                    body.write(frame, 0, frame.length);
+                } else if (pos + total > end) { // 마지막 조각의 맞춤 바이트가 빠진 파일
                     byte[] one = new byte[total];
                     System.arraycopy(b, pos, one, 0, 8 + (int) len);
                     body.write(one, 0, total);
@@ -430,6 +433,47 @@ final class ImageScrubber {
             out.write(ascii("EXIF"), 0, 4);
             le32(out, tiff.length);
             out.write(tiff, 0, tiff.length);
+        }
+        return out.toByteArray();
+    }
+
+    /** 움직이는 사진의 프레임(ANMF) — 머리 16바이트 뒤를 다시 훑어 그림 조각(ALPH · VP8 · VP8L)만 남기고 길이를 다시 맞춘다. */
+    private static byte[] anmf(byte[] b, int start, int len) {
+        if (len < 16) {
+            throw bad();
+        }
+        ByteArrayOutputStream inner = new ByteArrayOutputStream(len);
+        inner.write(b, start, 16);
+        int pos = start + 16;
+        int end = start + len;
+        boolean image = false;
+        while (pos + 8 <= end) {
+            long sub = u32(b, pos + 4, true);
+            if (pos + 8 + sub > end) {
+                throw bad(); // 안쪽 길이가 거짓
+            }
+            String t = new String(b, pos, 4, StandardCharsets.ISO_8859_1);
+            if (t.equals("ALPH") || t.equals("VP8 ") || t.equals("VP8L")) {
+                int total = 8 + (int) sub + (int) (sub & 1);
+                int have = Math.min(total, end - pos); // 맞춤 바이트가 프레임 끝에 빠진 경우
+                inner.write(b, pos, have);
+                for (int i = have; i < total; i++) {
+                    inner.write(0);
+                }
+                image |= !t.equals("ALPH");
+            }
+            pos += 8 + (int) sub + (int) (sub & 1);
+        }
+        if (!image) {
+            throw bad();
+        }
+        byte[] payload = inner.toByteArray();
+        ByteArrayOutputStream out = new ByteArrayOutputStream(payload.length + 9);
+        out.write(ascii("ANMF"), 0, 4);
+        le32(out, payload.length);
+        out.write(payload, 0, payload.length);
+        if ((payload.length & 1) == 1) {
+            out.write(0);
         }
         return out.toByteArray();
     }

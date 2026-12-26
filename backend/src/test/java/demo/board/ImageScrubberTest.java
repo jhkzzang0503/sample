@@ -240,6 +240,38 @@ class ImageScrubberTest {
         }
     }
 
+    @Test
+    void webp_움직이는_사진의_프레임_안쪽_EXIF와_XMP도_사라진다() {
+        byte[] out = ImageScrubber.scrub(WEBP, TestImages.animatedWebp(2, true));
+        위치_흔적이_없다(out);
+        assertThat(text(out)).doesNotContain("EXIF").doesNotContain("XMP ");
+        assertThat(riffSizeOk(out)).isTrue();
+        assertThat(out).isEqualTo(TestImages.animatedWebp(2, false)); // 프레임 머리 · 알파 · 그림 조각은 그대로, 길이는 맞춰짐
+    }
+
+    @Test
+    void webp_정상_움직이는_사진은_프레임_수와_그림_바이트가_그대로다() {
+        byte[] src = TestImages.animatedWebp(3, false);
+        byte[] out = ImageScrubber.scrub(WEBP, src);
+        assertThat(out).isEqualTo(src);
+        assertThat(text(out).split("ANMF", -1)).hasSize(4);
+        for (int i = 0; i < 3; i++) {
+            assertThat(indexOf(out, cat(ascii("VP8 "), hex(5, 0, 0, 0, 1, 2, 3, 4, 5 + i, 0)))).isPositive();
+        }
+    }
+
+    @Test
+    void webp_프레임_안쪽_길이가_거짓이면_거부한다() {
+        byte[] head = hex(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0);
+        byte[] lie = cat(head, ascii("VP8 "), hex(0xFF, 0xFF, 0, 0, 1, 2, 3, 4));
+        byte[] shortFrame = TestImages.wchunk("ANMF", hex(1, 2, 3));
+        byte[] noPicture = TestImages.wchunk("ANMF", cat(head, TestImages.wchunk("EXIF", ascii(GPS))));
+        for (byte[] frame : new byte[][] {TestImages.wchunk("ANMF", lie), shortFrame, noPicture}) {
+            byte[] b = TestImages.riff(cat(TestImages.wchunk("VP8X", hex(0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0)), frame));
+            assertThatThrownBy(() -> ImageScrubber.scrub(WEBP, b)).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
     private static boolean riffSizeOk(byte[] b) {
         long size = (b[4] & 0xFFL) | ((b[5] & 0xFFL) << 8) | ((b[6] & 0xFFL) << 16) | ((b[7] & 0xFFL) << 24);
         return size + 8 == b.length;

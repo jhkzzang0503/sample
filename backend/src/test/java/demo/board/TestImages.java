@@ -186,4 +186,18 @@ final class TestImages {
         byte[] xmp = wchunk("XMP ", ascii("<x>" + GPS + "</x>"));
         return riff(cat(x, wchunk("VP8 ", hex(1, 2, 3, 4)), exif, xmp));
     }
+
+    /** 움직이는 webp — 프레임(ANMF) 안쪽에 EXIF · XMP 가 든 것. frames 개의 프레임, 프레임마다 머리 16바이트 + (ALPH) + VP8. */
+    static byte[] animatedWebp(int frames, boolean gpsInFrame) {
+        ByteArrayOutputStream chunks = new ByteArrayOutputStream();
+        chunks.writeBytes(wchunk("VP8X", hex(0x02 | 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0)));
+        chunks.writeBytes(wchunk("ANIM", hex(0, 0, 0, 0, 0, 0)));
+        for (int i = 0; i < frames; i++) {
+            byte[] head = hex(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0);
+            byte[] inner = cat(head, wchunk("ALPH", hex(0, 9, 9)), wchunk("VP8 ", hex(1, 2, 3, 4, 5 + i)),
+                    gpsInFrame ? cat(wchunk("EXIF", cat(ascii("Exif\0\0"), tiff(6, true))), wchunk("XMP ", ascii("<x>" + GPS + "</x>"))) : new byte[0]);
+            chunks.writeBytes(wchunk("ANMF", inner));
+        }
+        return riff(chunks.toByteArray());
+    }
 }
