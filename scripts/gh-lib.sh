@@ -738,10 +738,14 @@ stack_pre_of() {   # stack_pre_of <번호> → 본문 「선행:」 의 번호(�
   body="$(gh_ issue view "$1" --json body --jq '.body // ""')" || return 1
   printf '%s\n' "$body" | pre_numbers | { grep -vx "$1" || true; }
 }
-stack_branches_of() { git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$1-*" 2>/dev/null; }   # 그 이슈의 원격 브랜치(한 줄에 하나 · origin/ 붙음)
-stack_foreign() {   # stack_foreign <ref> <기준> <번호> — 기준 뒤 커밋 가운데 다른 이슈 번호 커밋이 있으면 0
+stack_branches_of() {   # 그 이슈의 원격 브랜치(한 줄에 하나 · origin/ 붙음) · git 이 실패하면 1(브랜치 없음 0 · 빈 출력과 섞지 않음 · #1236)
+  local o
+  o="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$1-*" 2>/dev/null)" || return 1
+  [ -z "$o" ] || printf '%s\n' "$o"
+}
+stack_foreign() {   # stack_foreign <ref> <기준> <번호> — 기준 뒤 커밋 가운데 다른 이슈 번호 커밋이 있으면 0 · 없으면 1 · 커밋 목록을 읽지 못하면 2(없음과 섞지 않음 · 부르는 곳은 2 를 「확인 못 함」으로 받는다 · #1236)
   local subj
-  subj="$(git log --no-merges --format=%s "$1" "^$2" 2>/dev/null)" || return 1
+  subj="$(git log --no-merges --format=%s "$1" "^$2" 2>/dev/null)" || return 2
   [ -n "$subj" ] || return 1
   grep -qvE "^#$3([^0-9]|$)" <<< "$subj"
 }
@@ -784,7 +788,7 @@ stack_each() {   # stack_each <선행 번호들> <이 브랜치 ref> <기준> <�
   local q brs acc="" b tk tn trc t
   STACK_ALL=""
   for q in $1; do
-    brs="$(stack_branches_of "$q")"
+    brs="$(stack_branches_of "$q")" || { STACK_ERR="선행 #$q 의 브랜치 목록을 읽지 못함(git 실패)"; return 1; }
     [ -n "$brs" ] || continue   # 시작 전 · 이미 prod 에 들어가 지워진 선행 — 허용할 것이 없음
     # 이 브랜치가 받은 선행만 본다 — 받지 않은 선행은 브랜치가 여럿이어도 막지 않고, 받았는데 브랜치가 여럿이면 어느 것인지 고를 수 없어 실패
     tk=""; tn=0
@@ -805,7 +809,7 @@ stack_verify() {   # stack_verify <선행 번호> <기준> <지나온 번호들>
   local p="$1" base="$2" path="$3" br tip pre all ex=() t c p1 p2 rest F lines mlist rl cnt
   case " $path " in *" $p "*) STACK_ERR="선행이 서로를 가리킴(고리): $path → #$p"; return 1 ;; esac
   [ -z "${STACK_SEEN[$p]+x}" ] || return 0
-  br="${4:-$(stack_branches_of "$p")}"
+  if [ -n "${4:-}" ]; then br="$4"; else br="$(stack_branches_of "$p")" || { STACK_ERR="선행 #$p 의 브랜치 목록을 읽지 못함(git 실패)"; return 1; }; fi
   [ -n "$br" ] || { STACK_ERR="선행 #$p 의 브랜치(origin/issue/$p-…)가 없음"; return 1; }
   case "$br" in *$'\n'*) STACK_ERR="선행 #$p 의 브랜치가 여럿이라 고를 수 없음: $(printf '%s' "$br" | tr '\n' ' ')"; return 1 ;; esac
   tip="$(git rev-parse "$br")" || { STACK_ERR="선행 #$p 브랜치를 읽지 못함"; return 1; }

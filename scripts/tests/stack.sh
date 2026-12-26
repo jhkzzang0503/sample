@@ -228,6 +228,12 @@ STUBEOF
     git checkout -q -b issue/21-b origin/issue/20-a && echo "// b" >> docs/a.md && git commit -qam "#21 뒤" && git push -q origin issue/21-b 2>/dev/null || exit 1
     check "선행(#20)이 qa 에 없으면 qa 승인 · 머지 → 멈춤" 1 "20" "머지 완료" -- ap qa issue/21-b --merge
     [ ! -s "$STUB_LOG" ] && ok "멈춤 — 머지 호출 없음" || bad "멈춰야 하는데 머지됨" "$(cat "$STUB_LOG")"
+    # 커밋 목록을 읽는 git 이 실패하면(#1236) 「쌓지 않은 이슈」로 읽고 지나가지 않고 확인 못 함으로 멈춘다 — 가짜 git 은 이 명령에만(PATH)
+    mkdir -p "$W/sa/gitbin"
+    printf '#!/usr/bin/env bash\nif [ -n "${FAKE_GIT_FAIL:-}" ] && [[ "$*" == *"$FAKE_GIT_FAIL"* ]]; then echo "fatal: fake git failure" >&2; exit 128; fi\nexec "$REAL_GIT" "$@"\n' > "$W/sa/gitbin/git"; chmod +x "$W/sa/gitbin/git"
+    : > "$STUB_LOG"
+    check "승인 직전 재확인 — 이슈 브랜치의 커밋 목록을 읽는 git 이 실패 → 이어 쌓기 확인 못 함으로 멈춤" 1 "이어 쌓기 확인 못 함" "머지 완료" -- env REAL_GIT="$(command -v git)" PATH="$W/sa/gitbin:$PATH" FAKE_GIT_FAIL="--format=%s origin/issue/21-b" bash -c 's="$(git rev-parse origin/issue/21-b)"; STUB_BASE=qa STUB_HR=issue/21-b STUB_SHA="$s" bash scripts/review.sh approve qa pr:43 --head "$s" --merge'
+    [ ! -s "$STUB_LOG" ] && ok "커밋 목록 읽기 실패 — 머지 호출 없음" || bad "읽지 못했는데 머지됨" "$(cat "$STUB_LOG")"
     check "--dry-run 은 알리기만 함(앞 장이 머지 전일 수 있음) · 머지 호출 없음" 0 "사전 확인이라 알리기만 함" "머지 완료" -- ap qa issue/21-b --merge --dry-run
     git push -q origin issue/21-b:refs/heads/conflict/21-qa 2>/dev/null
     check "conflict/ 머리의 PR 도 선행이 qa 에 없으면 멈춤" 1 "20" "머지 완료" -- ap qa conflict/21-qa --merge
@@ -756,6 +762,16 @@ GITEOF
     check "stack_pending 정상 — 선행 #20 이 qa 에 없으면 1 (번호를 보임)" 0 "rc=1" "" -- bash -c "$fn" _ stack_pending issue/21-b 21 qa
     check "stack_pending — 선행 끝의 커밋 목록을 읽는 git 실패 → 2 (고치기 전에는 0 또는 1 로 읽힘)" 0 "rc=2" "" -- env PATH="$GP" FAKE_GIT_FAIL="rev-list $t20" bash -c "$fn" _ stack_pending issue/21-b 21 qa
     check "stack_pending — 받았는지 보는 git 실패 → 2 (쌓지 않음 4 로 읽지 않음)" 0 "rc=2" "" -- env PATH="$GP" FAKE_GIT_FAIL="--grep=^#20" bash -c "$fn" _ stack_pending issue/21-b 21 qa
+    # ---- 예외: 브랜치 목록 · 커밋 목록을 읽는 git 실패 — 「시작 전 · 지워진 선행」 · 「다른 이슈 커밋 없음」으로 읽지 않음 (두 번째 눈 1회차)
+    check "stack_branches_of 정상 — 브랜치를 보임 · 종료 0" 0 "origin/issue/20-a" "" -- bash -c '. scripts/gh-lib.sh; stack_branches_of 20; echo "rc=$?"'
+    check "stack_branches_of — 브랜치 없는 이슈는 빈 출력 · 종료 0 (실패와 구분)" 0 "rc=0" "origin/" -- bash -c '. scripts/gh-lib.sh; stack_branches_of 9999; echo "rc=$?"'
+    check "stack_branches_of — git 실패 → 1" 0 "rc=1" "rc=128" -- env PATH="$GP" FAKE_GIT_FAIL="for-each-ref" bash -c "$fn" _ stack_branches_of 20
+    check "stack_pending — 정상은 1(선행 #20 이 qa 에 없음)" 0 "rc=1" "" -- bash -c "$fn" _ stack_pending issue/21-b 21 qa
+    check "stack_pending — 선행 브랜치 목록을 읽는 git 실패 → 2 (고치기 전에는 4=쌓지 않음 → 통과로 읽힘)" 0 "rc=2" "" -- env PATH="$GP" FAKE_GIT_FAIL="for-each-ref" bash -c "$fn" _ stack_pending issue/21-b 21 qa
+    check "check-mix — 선행 브랜치 목록을 읽는 git 실패 → 이어 쌓기 확인 실패(종료 1)" 1 "이어 쌓기 확인 실패" "혼입 검사: 통과" -- env PATH="$GP" FAKE_GIT_FAIL="for-each-ref" bash scripts/check-mix.sh issue/21-b 21
+    check "stack_foreign 정상 — 선행 #20 커밋이 든 #21 은 0" 0 "rc=0" "" -- bash -c "$fn" _ stack_foreign origin/issue/21-b origin/prod 21
+    check "stack_foreign 정상 — 선행 없는 #80 은 1" 0 "rc=1" "" -- bash -c "$fn" _ stack_foreign origin/issue/80-solo origin/prod 80
+    check "stack_foreign — 커밋 목록을 읽는 git 실패 → 2 (고치기 전에는 1=다른 이슈 커밋 없음)" 0 "rc=2" "" -- env PATH="$GP" FAKE_GIT_FAIL="--format=%s origin/issue/21-b" bash -c "$fn" _ stack_foreign origin/issue/21-b origin/prod 21
     echo "$PASS $FAIL" > "$W/sg/pass"
   ) || { bad "확인하지 못하면 멈춤 시험"; return; }
   read -r PASS FAIL < "$W/sg/pass"
