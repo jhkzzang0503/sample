@@ -158,7 +158,7 @@ export default function PostDetailPage() {
   const glass = 'glass-card rounded-[28px]';
   const iconBtn = 'inline-flex size-11 items-center justify-center rounded-[14px] bg-ink/5 hover:bg-ink/10';
   return (
-    <LikeScope key={post.id} postId={post.id} liked={post.liked ?? false} count={post.likeCount} onNotice={say}>
+    <LikeScope key={post.id} postId={post.id} initial={{ my: post.myReaction ?? null, LIKE: post.likeCount, HELPFUL: post.helpfulCount ?? 0, FUNNY: post.funnyCount ?? 0 }} onNotice={say}>
       <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-20 h-[3px]">
         <div className="h-[3px] bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] transition-[width] duration-100 ease-linear" style={{ width: `${progress}%` }} />
       </div>
@@ -249,9 +249,11 @@ export default function PostDetailPage() {
                 ))}
               </div>
             )}
-            {/* 반응 줄 — 시안은 가운데 · 공감만 이 이슈 (반응 3종은 #1121) */}
-            <div className="flex flex-wrap justify-center gap-2.5 pt-1.5">
-              <LikeButton />
+            {/* 반응 줄 — 시안대로 가운데 · 공감 · 도움돼요 · 재밌어요 (#1121) */}
+            <div className="flex flex-wrap justify-center gap-2.5 pt-1.5" role="group" aria-label="반응">
+              <LikeButton kind="LIKE" />
+              <LikeButton kind="HELPFUL" />
+              <LikeButton kind="FUNNY" />
             </div>
           </article>
 
