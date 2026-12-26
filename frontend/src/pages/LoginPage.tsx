@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Loader2, CircleAlert, Lock, User } from 'lucide-react';
 import { ApiError } from '@/api';
-import { safeNext, useAuth } from '@/lib/auth';
+import { safeBack, safeNext, useAuth } from '@/lib/auth';
 import { AuthShell, AuthSwitch, LoginCards, LoginPhoneCards } from '@/components/AuthShell';
 import { PasswordMeter } from '@/components/PasswordMeter';
 import { Field } from '@/components/Field';
@@ -14,6 +14,9 @@ export default function LoginPage() {
   const location = useLocation();
   const from = (location.state as { from?: unknown } | null)?.from;
   const next = safeNext(from);
+  // 열려던 글의 「목록」이 돌아갈 곳 — 로그인을 다녀와도 잊지 않게 되돌아갈 때 함께 싣는다 (#1243)
+  const back = safeBack((location.state as { back?: unknown } | null)?.back);
+  const nextState = back ? { from: back } : undefined;
   const [form, setForm] = useState({ loginId: '', password: '' });
   const [show, setShow] = useState(false);
   const [error, setError] = useState('');
@@ -31,7 +34,7 @@ export default function LoginPage() {
   }, []);
 
   // 이미 로그인해 있으면(또는 방금 로그인했으면) 원래 가려던 곳으로
-  if (ready && member) return <Navigate to={next} replace />;
+  if (ready && member) return <Navigate to={next} replace state={nextState} />;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -48,7 +51,7 @@ export default function LoginPage() {
     setBusy(true);
     try {
       await login(form.loginId.trim(), form.password);
-      if (mounted.current) navigate(next, { replace: true });
+      if (mounted.current) navigate(next, { replace: true, state: nextState });
     } catch (err) {
       if (!mounted.current) return;
       // 틀린 비밀번호(401) · 시도 횟수 초과(429)는 서버 문구를 그대로 보인다
@@ -126,7 +129,7 @@ export default function LoginPage() {
           {busy ? '확인하는 중…' : '로그인'}
         </Button>
       </form>
-      <AuthSwitch lead="처음 오셨나요?" to="/signup" label="회원가입" state={{ from }} />
+      <AuthSwitch lead="처음 오셨나요?" to="/signup" label="회원가입" state={{ from, back }} />
     </AuthShell>
   );
 }

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { CircleAlert, Loader2, Lock } from 'lucide-react';
 import { ApiError, currentAuthGen, discardUpload, updateProfile, uploadImage } from '@/api';
 import { useAuth } from '@/lib/auth';
+import { addRescue, dropNote, peekNote, saveNote } from '@/lib/draft';
 import { BIO_MAX, countChars } from '@/lib/text';
 import { PHOTO_ACCEPT, checkPhotoFile } from '@/lib/photo';
 import { cn } from '@/lib/utils';
@@ -22,6 +23,7 @@ const checkBio = (b: string) =>
 // 시안의 카드 — 반투명 흰 바탕 · 흐림 · 둥근 24px. 시안의 내 아이콘 색(고정 그라데이션).
 const CARD =
   '!rounded-3xl border-white/95 bg-white/80 p-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-8 xs:py-[30px]';
+const PROFILE_NOTE = 'profile';
 const MY_AVATAR = 'bg-[linear-gradient(135deg,#ffd9a0,#ffb4c6)] text-[#7a3d00]';
 
 /** 저장 전에 고른 사진 (#1118) — 「저장」을 눌러야 계정에 반영된다. new: 올려 둔 새 사진(id 는 올리기가 끝나면 생김) · remove: 기본 아이콘으로. */
@@ -30,9 +32,12 @@ type Pending = { kind: 'new'; url: string; id?: number } | { kind: 'remove' } | 
 /** 내 정보 (#1112) — 보기 상태와 고치기 상태. 프로필 사진 전에는 기본 아이콘(닉네임 첫 글자)이 보인다. 아래에 내 활동(#1125). */
 export default function ProfilePage() {
   const { member, setProfile, logout } = useAuth();
-  const [editing, setEditing] = useState(false);
-  const [nick, setNick] = useState('');
-  const [bio, setBio] = useState('');
+  // 고치다가 로그인이 끊겨(401) 맡겨 둔 닉네임 · 소개가 있으면(같은 회원일 때만) 고치기 상태로 되살린다 (#1243) — 메모리에만 있는 것
+  const [kept] = useState(() => (member ? peekNote<{ nick: string; bio: string; photoLost: boolean }>(member.loginId, PROFILE_NOTE) : null));
+  const [editing, setEditing] = useState(kept !== null);
+  const [keptShown, setKeptShown] = useState(kept !== null); // 되살렸다는 안내 — 새로 고치기를 시작하면 내린다
+  const [nick, setNick] = useState(kept?.nick ?? '');
+  const [bio, setBio] = useState(kept?.bio ?? '');
   const [tried, setTried] = useState(false);
   const [nickServer, setNickServer] = useState('');
   const [general, setGeneral] = useState('');
@@ -51,8 +56,20 @@ export default function ProfilePage() {
   const pickCtrl = useRef<AbortController | null>(null);
   const saving = useRef(false); // 저장 요청이 나가 있다 — 그 사이에는 화면을 떠나도 올려 둔 사진을 버리지 않는다
   pendRef.current = pend;
+  // 로그인이 풀리면(저장 · 사진 고르기 · 내 활동 탭 · 어떤 요청의 401 이든) 고치던 닉네임 · 소개를 맡긴다 — 한 곳에서 (#1243). 사진은 되살리지 않는다(다시 골라야 한다).
+  const live = useRef({ editing, nick, bio, loginId: member?.loginId });
+  live.current = { editing, nick, bio, loginId: member?.loginId };
+  useEffect(
+    () =>
+      addRescue(() => {
+        const l = live.current;
+        if (l.editing && l.loginId) saveNote(l.loginId, PROFILE_NOTE, { nick: l.nick, bio: l.bio, photoLost: pendRef.current !== null });
+      }),
+    [],
+  );
   useEffect(() => {
     mounted.current = true;
+    dropNote(PROFILE_NOTE); // 한 번 되살렸으면 더는 들고 있지 않는다
     return () => {
       mounted.current = false;
       window.clearTimeout(timer.current);
@@ -133,6 +150,7 @@ export default function ProfilePage() {
   if (!member) return null; // RequireAuth 안이라 오지 않는다
 
   const start = () => {
+    setKeptShown(false);
     setNick(member.nickname);
     setBio(member.bio);
     setTried(false);
@@ -253,6 +271,11 @@ export default function ProfilePage() {
           </div>
         ) : (
           <form onSubmit={submit} noValidate className="flex flex-wrap gap-7">
+            {kept && keptShown && (
+              <p role="status" className="basis-full text-sm font-semibold text-amber-800">
+                로그인이 끝나기 전에 고치던 내용을 되살렸습니다{kept.photoLost ? ' · 사진은 다시 골라 주세요' : ''}
+              </p>
+            )}
             <div className="flex flex-col items-center gap-3">
               <Avatar
                 name={nick.trim() || member.nickname}

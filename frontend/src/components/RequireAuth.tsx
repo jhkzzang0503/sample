@@ -21,6 +21,6 @@ export function RequireAuth() {
       </div>
     );
   }
-  if (!member) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+  if (!member) return <Navigate to="/login" replace state={{ from: location.pathname + location.search, back: (location.state as { from?: unknown } | null)?.from }} />;
   return <Outlet />;
 }
