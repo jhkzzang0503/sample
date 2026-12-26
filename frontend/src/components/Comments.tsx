@@ -3,7 +3,7 @@ import { Send } from 'lucide-react';
 import { ApiError, COMMENT_MAX, Comment, CommentLikeState, createComment, deleteComment, listComments, reportComment, TimeoutError, type ReportReason } from '@/api';
 import { formatAgo, formatDate } from '@/formatDate';
 import { useAuth } from '@/lib/auth';
-import { dropNote, peekNote, saveNote } from '@/lib/draft';
+import { addRescue, dropNote, peekNote, saveNote } from '@/lib/draft';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -86,6 +86,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const [reporting, setReporting] = useState<Comment | null>(null);
   const [reported, setReported] = useState<number[]>([]); // 이 화면에서 신고했거나 이미 신고한 것으로 확인된 댓글 — 다시 누르면 창 없이 안내만
   const [deleting, setDeleting] = useState(false);
+  const [askError, setAskError] = useState(''); // 삭제 창 안의 안내 — 시간 초과 때
   const [fresh, setFresh] = useState<number | null>(null);
   const [sort, setSort] = useState<Sort>('인기');
   const [layout, setLayout] = useState<Layout | null>(null);
@@ -102,6 +103,18 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   // 응답이 올 때의 칸 상태를 보기 위한 최신 값 — 보내는 사이 새로 쓴 글 · 다른 답글 칸을 지우지 않는다
   const latest = useRef({ draft: '', replyTo: null as number | null, replyDraft: '' });
   latest.current = { draft, replyTo, replyDraft };
+  // 로그인이 풀리면(보내기 · 공감 · 정렬 · 삭제 · 신고 · 어떤 요청의 401 이든) 쓰던 댓글 · 답글을 맡긴다 — 한 곳에서 (#1243)
+  const loginId = member?.loginId;
+  useEffect(
+    () =>
+      addRescue(() => {
+        if (!loginId) return;
+        const l = latest.current;
+        if (l.draft.trim()) saveNote(loginId, topKey, l.draft);
+        if (l.replyTo !== null && l.replyDraft.trim()) saveNote(loginId, replyKey, { parentId: l.replyTo, text: l.replyDraft });
+      }),
+    [loginId, topKey, replyKey],
+  );
   const layoutRef = useRef<Layout | null>(null);
   layoutRef.current = layout;
   const sortRef = useRef<Sort>(sort);
@@ -198,15 +211,6 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       load(parentId === undefined ? '최신' : undefined);
       onChanged();
     } catch (e) {
-      // 세션이 끝났다 — 로그인 화면으로 가니 쓰던 댓글 · 답글을 맡겨 둔다(보내려던 것이 아닌 칸의 글도 함께) (#1243)
-      if (e instanceof ApiError && e.status === 401 && member) {
-        const l = latest.current;
-        const top = parentId === undefined ? content : l.draft;
-        if (top.trim()) saveNote(member.loginId, topKey, top);
-        const rt = parentId ?? l.replyTo;
-        const rx = parentId !== undefined ? content : l.replyDraft;
-        if (rt !== null && rx.trim()) saveNote(member.loginId, replyKey, { parentId: rt, text: rx });
-      }
       if (!alive.current) return;
       // 시간 안에 응답이 없었다 — 올라갔을 수 있다. 자동으로 다시 보내지 않고 목록을 새로 받아 확인하게 한다 (#1243)
       const message = e instanceof TimeoutError ? `서버 응답이 늦어요. ${parentId === undefined ? '댓글' : '답글'}이 올라갔을 수 있으니 목록을 확인한 뒤 다시 등록해 주세요` : (e as Error).message;
@@ -228,6 +232,8 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     const id = asking.id;
     deletingRef.current = true;
     setDeleting(true);
+    setAskError('');
+    let keepOpen = false;
     try {
       await deleteComment(id);
       if (!alive.current) return;
@@ -236,8 +242,14 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       onChanged();
     } catch (e) {
       if (!alive.current) return;
-      // 이미 지워졌으면(다른 탭) 목록을 새로 맞춘다
       if (e instanceof ApiError && e.status === 404) {
+        // 이미 지워졌으면(다른 탭) 목록을 새로 맞춘다
+        load();
+        onChanged();
+      } else if (e instanceof TimeoutError) {
+        // 지워졌는지 모른다 — 창 안에 안내하고(닫을 수 있다) 목록을 다시 받아 보이는 것을 맞춘다 (#1243)
+        keepOpen = true;
+        setAskError(e.message);
         load();
         onChanged();
       } else {
@@ -248,7 +260,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       deletingRef.current = false;
       if (alive.current) {
         setDeleting(false);
-        setAsking(null);
+        if (!keepOpen) setAsking(null);
       }
     }
   };
@@ -375,7 +387,10 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                         </button>
                       )}
                       {c.mine ? (
-                        <button type="button" className={cn(textBtn, 'hover:text-[#b4232f]')} onClick={() => setAsking(c)}>
+                        <button type="button" className={cn(textBtn, 'hover:text-[#b4232f]')} onClick={() => {
+                            setAskError('');
+                            setAsking(c);
+                          }}>
                           삭제
                         </button>
                       ) : (
@@ -484,7 +499,11 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
           cancelLabel="그대로 두기"
           okLabel="지우기"
           busy={deleting}
-          onCancel={() => setAsking(null)}
+          error={askError}
+          onCancel={() => {
+            setAsking(null);
+            setAskError('');
+          }}
           onOk={remove}
         />
       )}

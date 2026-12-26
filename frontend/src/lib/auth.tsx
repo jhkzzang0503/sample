@@ -9,7 +9,7 @@ import {
   setUnauthorizedHandler,
   type Member,
 } from '@/api';
-import { dropDraftExcept, dropNotesExcept } from '@/lib/draft';
+import { dropDraftExcept, dropNotesExcept, runRescues } from '@/lib/draft';
 
 type Auth = {
   /** 로그인한 회원 — 없으면 null. ready 가 false 인 동안은 아직 모른다. */
@@ -48,7 +48,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 요청을 보낸 뒤 로그인 · 로그아웃이 있었으면(번호가 바뀌었으면) 그 응답은 상태에 쓰지 않는다
     setUnauthorizedHandler((gen) => {
       if (!alive || gen !== currentAuthGen()) return;
-      if (memberRef.current) setSessionEnded(true);
+      if (memberRef.current) {
+        runRescues(); // 화면이 내려가기 전에 쓰던 것을 맡긴다 (#1243)
+        setSessionEnded(true);
+      }
       setMember(null);
     });
     return () => {

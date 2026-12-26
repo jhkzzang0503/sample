@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, REPORT_DETAIL_MAX, REPORT_REASONS, ReportReason } from '@/api';
 import { cn } from '@/lib/utils';
 import { cutChars } from '@/lib/text';
+import { addRescue } from '@/lib/draft';
 
 /**
  * 신고 창 (#1127) — 확정 시안의 「신고하기」. 사유 넷 중 하나를 고르기 전에는 「신고」가 잠겨 있고, 자세한 내용은 선택(200자).
@@ -33,16 +34,22 @@ export function ReportDialog(props: {
   const firstRef = useRef<HTMLButtonElement>(null);
   const sending = useRef(false);
   const alive = useRef(true);
-  const latest = useRef({ onClose, onDone, onLost });
-  latest.current = { onClose, onDone, onLost };
+  const latest = useRef({ onClose, onDone, onLost, why, text });
+  latest.current = { onClose, onDone, onLost, why, text };
 
   useEffect(() => {
     alive.current = true;
+    // 로그인이 풀리면(어떤 요청의 401 이든) 쓰던 사유 · 내용을 맡긴다 (#1243)
+    const unrescue = addRescue(() => {
+      const l = latest.current;
+      if (l.why) l.onLost?.(l.why, l.text);
+    });
     const before = document.activeElement as HTMLElement | null;
     firstRef.current?.focus();
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden'; // 뒤 화면이 같이 움직이지 않게
     return () => {
+      unrescue();
       alive.current = false;
       document.body.style.overflow = overflow;
       before?.focus?.();
@@ -63,9 +70,6 @@ export function ReportDialog(props: {
         latest.current.onDone('duplicate');
       } else if (e instanceof ApiError && e.status === 404) {
         latest.current.onDone('missing', e.message);
-      } else if (e instanceof ApiError && e.status === 401) {
-        latest.current.onLost?.(why, text); // 세션이 끝났다 — 로그인 화면으로 가니 쓰던 내용을 맡겨 둔다
-        if (alive.current) setError(e.message);
       } else if (alive.current) {
         setError(e instanceof Error ? e.message : '신고하지 못했어요. 잠시 뒤 다시 해 주세요');
       }

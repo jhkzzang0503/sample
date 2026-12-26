@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { CircleAlert, Loader2, Lock } from 'lucide-react';
 import { ApiError, currentAuthGen, discardUpload, updateProfile, uploadImage } from '@/api';
 import { useAuth } from '@/lib/auth';
-import { dropNote, peekNote, saveNote } from '@/lib/draft';
+import { addRescue, dropNote, peekNote, saveNote } from '@/lib/draft';
 import { BIO_MAX, countChars } from '@/lib/text';
 import { PHOTO_ACCEPT, checkPhotoFile } from '@/lib/photo';
 import { cn } from '@/lib/utils';
@@ -56,6 +56,17 @@ export default function ProfilePage() {
   const pickCtrl = useRef<AbortController | null>(null);
   const saving = useRef(false); // 저장 요청이 나가 있다 — 그 사이에는 화면을 떠나도 올려 둔 사진을 버리지 않는다
   pendRef.current = pend;
+  // 로그인이 풀리면(저장 · 사진 고르기 · 내 활동 탭 · 어떤 요청의 401 이든) 고치던 닉네임 · 소개를 맡긴다 — 한 곳에서 (#1243). 사진은 되살리지 않는다(다시 골라야 한다).
+  const live = useRef({ editing, nick, bio, loginId: member?.loginId });
+  live.current = { editing, nick, bio, loginId: member?.loginId };
+  useEffect(
+    () =>
+      addRescue(() => {
+        const l = live.current;
+        if (l.editing && l.loginId) saveNote(l.loginId, PROFILE_NOTE, { nick: l.nick, bio: l.bio, photoLost: pendRef.current !== null });
+      }),
+    [],
+  );
   useEffect(() => {
     mounted.current = true;
     dropNote(PROFILE_NOTE); // 한 번 되살렸으면 더는 들고 있지 않는다
@@ -194,8 +205,6 @@ export default function ProfilePage() {
     } catch (err) {
       // 저장하지 못해도 적던 내용은 그대로 둔다. 세션이 끝난 401 은 api 가 로그인 화면으로 보낸다.
       saving.current = false;
-      // 세션이 끝났다 — 로그인 화면으로 가니 적던 닉네임 · 소개를 맡겨 둔다. 사진은 되살리지 않는다(다시 골라야 한다).
-      if (err instanceof ApiError && err.status === 401 && member) saveNote(member.loginId, PROFILE_NOTE, { nick, bio, photoLost: pend !== null });
       // 저장이 실패로 확인됐다 — 이미 화면을 떠났다면 이제 올려 둔 사진을 버린다
       if (!mounted.current) {
         dropPending(pend);

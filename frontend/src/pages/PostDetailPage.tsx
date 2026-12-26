@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom';
 import { ChevronLeft, Flag, Link2 } from 'lucide-react';
 import { ApiError, deletePost, getPost, listPosts, Post, reportPost, setSolved, TimeoutError } from '@/api';
 import { formatLong } from '@/formatDate';
@@ -26,6 +26,7 @@ export default function PostDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const navType = useNavigationType();
   // 목록에서 열었으면 보던 쪽으로 · 주소로 바로 열었으면 1쪽
   // 앱 안 주소만 받는다 (#1243)
   const back = safeBack((location.state as { from?: unknown } | null)?.from) ?? '/boards';
@@ -110,7 +111,8 @@ export default function PostDetailPage() {
   }, [state.kind, id]);
 
   // 이 화면에서 지운 글이면 뒤로 가기로 와도 지운 글 화면을 보이지 않고 온 곳으로 보낸다 (#1243)
-  if (isGone(parseCount(id))) return <Navigate to={back} replace />;
+  // (뒤로 가기로 들어올 때만 — 다시 누르거나 주소로 열면 서버에 묻는다)
+  if (navType === 'POP' && isGone(parseCount(id))) return <Navigate to={back} replace />;
   if (state.kind === 'loading') return <p className="py-10 text-center text-ink-mute">불러오는 중…</p>;
   if (state.kind === 'missing') return <Notice title="글이 없습니다" detail="지워졌거나 주소가 잘못되었습니다." />;
   if (state.kind === 'error') return <Notice title="글을 불러오지 못했습니다" detail={state.message} />;
@@ -161,17 +163,18 @@ export default function PostDetailPage() {
     setError('');
     setAskError('');
     setBusy(true);
-    const gone = () => {
+    try {
+      await deletePost(post.id);
       // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
       markGone(post.id);
       if (mounted.current && currentId.current === id) navigate(back, { replace: true }); // 지운 글 화면이 기록에 남지 않게 바꿔 쓴다
-    };
-    try {
-      await deletePost(post.id);
-      gone();
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
-        gone(); // 다른 탭에서 이미 지웠다 — 지운 것으로 본다
+        // 찾을 수 없다 — 지운 것이라고 단정하지 않는다(숨긴 게시판의 글일 수 있다) · 지운 글로 기억하지 않는다 (#1243)
+        if (mounted.current && currentId.current === id) {
+          setAsking(false);
+          setState({ kind: 'missing' });
+        }
       } else if (mounted.current && currentId.current === id) {
         if (e instanceof TimeoutError) setAskError(e.message); // 창 안에 안내하고 닫을 수 있다 — 지워졌는지는 목록에서 확인
         else {

@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 import { Check, Lock } from 'lucide-react';
 import { ApiError, Board, Post, TimeoutError, createPost, deletePost, getPost, listBoards, updatePost } from '@/api';
 import { isGone, markGone } from '@/lib/gone';
@@ -49,6 +49,7 @@ export default function PostWritePage() {
 
 function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) {
   const location = useLocation();
+  const navType = useNavigationType();
   const { id } = useParams();
   const [params] = useSearchParams();
   const { member } = useAuth();
@@ -197,6 +198,12 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form, photos: snap.photos, photosLost: snap.lost });
         photos.keep();
       }
+      // 시간 안에 응답이 없었다 — 서버가 받았는지 모른다. 쓰던 글 · 사진을 맡겨 두고(사진은 버리지 않는다) 다시 들어오면 되살리며 먼저 확인하게 한다 (#1243)
+      if (err instanceof TimeoutError && member) {
+        const snap = photos.snapshot();
+        saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form, photos: snap.photos, photosLost: snap.lost, unsure: true });
+        photos.keep();
+      }
       photos.endSave(false); // 실패가 확인됐다 — 이미 떠난 화면이면 이제 올린 사진을 버린다(되살릴 것이면 keep 으로 남김)
       if (mounted.current) {
         // 시간 안에 응답이 없었다 — 서버가 이미 받았을 수 있다. 자동으로 다시 보내지 않고 확인하게 한다 (#1243)
@@ -216,19 +223,20 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     setError('');
     setAskError('');
     setBusy(true);
-    const gone = () => {
+    try {
+      await deletePost(editId);
       markGone(editId); // 뒤로 가기로 지운 글 화면이 다시 나오지 않게 (#1243)
       if (mounted.current) {
         setAsking(false);
         setDone({ kind: 'gone' });
       }
-    };
-    try {
-      await deletePost(editId);
-      gone();
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
-        gone(); // 다른 탭에서 이미 지웠다 — 지운 것으로 본다
+        // 찾을 수 없다 — 지운 것이라고 단정하지 않는다(숨긴 게시판의 글일 수 있다) · 지운 글로 기억하지 않는다 (#1243)
+        if (mounted.current) {
+          setAsking(false);
+          setLoaded({ kind: 'missing' });
+        }
       } else if (mounted.current) {
         if (err instanceof TimeoutError) setAskError(err.message); // 창 안에 안내하고 닫을 수 있다
         else {
@@ -242,7 +250,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     }
   };
 
-  if (editing && isGone(editId) && !done) return <Navigate to={from ?? '/boards'} replace />;
+  if (editing && navType === 'POP' && isGone(editId) && !done) return <Navigate to={from ?? '/boards'} replace />;
   if (editing && loaded.kind === 'loading') return <p className="py-10 text-center text-ink-mute">불러오는 중…</p>;
   if (editing && loaded.kind === 'missing') return <Notice title="글이 없습니다" detail="지워졌거나 주소가 잘못되었습니다." />;
   if (editing && loaded.kind === 'forbidden') return <Notice title="고칠 수 없는 글입니다" detail="본인이 쓴 글만 고칠 수 있습니다." />;
@@ -278,7 +286,14 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           </div>
         ) : (
           <form onSubmit={submit} noValidate className="flex flex-col gap-[22px]">
-            {restored && <p role="status" className="text-sm font-semibold text-amber-800">로그인이 끝나기 전에 {editing ? '고치던' : '쓰던'} 글을 되살렸습니다{restored.photosLost ? ' · 사진은 다시 넣어 주세요' : ''}</p>}
+            {restored && (
+              <p role="status" className="text-sm font-semibold text-amber-800">
+                {restored.unsure
+                  ? `서버 응답이 늦었던 ${editing ? '고치던' : '쓰던'} 글을 되살렸습니다 · ${editing ? '저장됐을 수 있으니 글을 열어' : '올라갔을 수 있으니 내 정보의 「내 활동」에서'} 먼저 확인한 뒤 ${editing ? '저장' : '올려'} 주세요`
+                  : `로그인이 끝나기 전에 ${editing ? '고치던' : '쓰던'} 글을 되살렸습니다`}
+                {restored.photosLost ? ' · 사진은 다시 넣어 주세요' : ''}
+              </p>
+            )}
             <h1 className="text-[28px] font-black tracking-[-0.03em]">{editing ? '글 고치기' : '새 글 쓰기'}</h1>
 
             <div className="flex flex-col gap-2">

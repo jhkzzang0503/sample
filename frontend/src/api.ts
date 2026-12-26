@@ -100,9 +100,12 @@ function xsrfToken(): string | null {
   return m ? decodeURIComponent(m[1]) : null;
 }
 
-/** 요청마다 기다리는 시간 (#1243) — 서버가 응답하지 않아도 화면이 끝없이 기다리지 않게 한다. 사진 올리기는 느린 망을 생각해 길게. */
+/**
+ * 요청마다 기다리는 시간 (#1243) — 서버가 응답하지 않아도 화면이 끝없이 기다리지 않게 한다.
+ * 사진 올리기는 느린 망을 생각해 300초(5MB 를 초당 약 17KB 로도 올린다). 한계: 「멈춘 시간」이 아니라 「전체 시간」을 재므로 그보다 느린 망에서는 정상 진행 중이어도 끊긴다.
+ */
 export const REQUEST_TIMEOUT_MS = 15_000;
-export const UPLOAD_TIMEOUT_MS = 120_000;
+export const UPLOAD_TIMEOUT_MS = 300_000;
 
 /**
  * 정한 시간 안에 응답이 오지 않았다 (#1243). write — 서버에 쓰는 요청(POST · PUT · DELETE)이면 서버가 이미 처리했는지 알 수 없다 —
