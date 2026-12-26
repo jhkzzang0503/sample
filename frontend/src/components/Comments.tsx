@@ -129,6 +129,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     return () => {
       alive.current = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 열 때 한 번만 되살린다 — 키(topKey · replyKey · reportKey)가 바뀌었다고 다시 지우면 안 된다
   }, []);
 
   const load = (nextSort?: Sort, byButton = false) => {
@@ -173,7 +174,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     touched.current.set(id, ++clock.current);
     if (res) confirmed.current.set(id, res);
   };
-  useEffect(load, [postId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [postId]);
   useEffect(() => {
     const r = restoredReport.current;
     if (!r || !list) return;

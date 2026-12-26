@@ -61,7 +61,7 @@ export default function PostDetailPage() {
       mounted.current = false;
       window.clearTimeout(toastTimer.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 화면을 열 때와 떠날 때 한 번씩만 돈다 — 안에서 읽는 값이 바뀌었다고 다시 돌리면 안 된다
   }, []);
 
   useEffect(() => {

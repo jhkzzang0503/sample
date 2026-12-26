@@ -113,7 +113,7 @@ function Frame() {
   const pageParam = new URLSearchParams(search).get('page') ?? '';
   useEffect(() => {
     if (navType !== 'POP') window.scrollTo(0, 0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 경로 · ?page= 가 바뀔 때만 맨 위로 간다 — 안에서 읽는 navType 이 바뀌었다고 다시 올리면 안 된다
   }, [pathname, pageParam]);
   // 글쓰기 · 고치기 화면에서는 떠 있는 글쓰기 단추를 숨기고, 글 상세에서도 숨긴다(아래 댓글 입력줄을 가린다). 관리자 화면에서도 숨긴다(표의 처리 단추를 가린다 · #1128)
   const showFab = pathname !== '/write' && pathname !== '/admin' && !/^\/posts\/[^/]+(\/edit)?$/.test(pathname);

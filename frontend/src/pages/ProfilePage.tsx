@@ -74,6 +74,7 @@ export default function ProfilePage() {
       mounted.current = false;
       window.clearTimeout(timer.current);
       pickCtrl.current?.abort();
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- pickSeq 는 화면 요소가 아니라 차례 번호다 — 떠날 때의 최신 값을 올려야 하므로 effect 안에서 복사하면 안 된다
       pickSeq.current++;
       const p = pendRef.current;
       // 저장하지 않고 떠났다 — 올려 둔 임시 사진은 버린다. 저장 요청이 나가 있으면 결과를 본 뒤에 정한다(submit)

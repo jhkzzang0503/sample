@@ -93,7 +93,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   // 되살린 글이면 그때 올려 둔 사진을 번호째 되살린다 (#1118)
   useEffect(() => {
     if (restored?.photos?.length) photos.restore(restored.photos);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 열 때 한 번만 되살린다 — restored · photos 가 바뀌었다고 다시 되살리면 사진이 겹친다
   }, []);
   const photosRef = useRef(photos);
   photosRef.current = photos;
@@ -120,6 +120,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         photosRef.current.keep();
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 열 때와 떠날 때 한 번씩만 돈다 — 떠날 때 필요한 최신 값은 latest · ref 로 읽는다
   }, []);
 
   // 고치기 — 고칠 글을 불러온다(조회 수는 올리지 않는다). 본인 글이 아니면 폼을 열지 않는다.
@@ -150,6 +151,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     return () => {
       alive = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 글 번호 · 다시 시도가 바뀔 때만 불러온다 — restored 는 열 때 값이면 되고 photos 는 매번 새 객체라 넣으면 불러오기가 되풀이된다
   }, [editing, editId, reload]);
 
   useEffect(() => {
@@ -171,7 +173,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick(다시 시도)이 바뀔 때만 게시판을 다시 불러온다 — 안에서 읽는 다른 값 때문에 되풀이하지 않는다
   }, [tick]);
 
   // 쓸 수 있는 게시판 중에서만 고른 것으로 친다 — 그렇지 않으면 첫 번째

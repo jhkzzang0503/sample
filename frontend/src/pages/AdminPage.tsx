@@ -144,7 +144,7 @@ function useList<T>(load: () => Promise<T>, deps: unknown[]) {
     load()
       .then((r) => mounted.current && my === seq.current && setData(r))
       .catch((e) => mounted.current && my === seq.current && setError(e.message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick · deps 가 바뀔 때만 불러온다 — load 는 부르는 쪽이 매번 새로 만든 함수라 넣으면 요청이 되풀이된다
   }, [tick, ...deps]);
   return { data, error, reload: () => setTick((t) => t + 1) };
 }

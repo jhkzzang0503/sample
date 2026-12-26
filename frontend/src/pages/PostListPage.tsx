@@ -132,7 +132,7 @@ export default function PostListPage() {
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 요청을 다시 보내는 때는 이 목록뿐이다 — 안에서 읽는 다른 값이 바뀌었다고 다시 부르면 요청이 되풀이된다
   }, [page, board, boardParam, tick, status, waitBoards]);
 
   // 쪽을 넘기는 동안은 앞 쪽의 목록을 흐리게 두어 빈 화면이 번쩍이지 않게 한다 (오류가 나면 data 가 비워져 보이지 않는다)
