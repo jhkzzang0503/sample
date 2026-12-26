@@ -31,6 +31,8 @@ export type Post = {
   myReaction?: ReactionKind | null;
   /** 글 한 건을 받았을 때만 — 글쓴이가 받은 공감(LIKE) 수 */
   authorLikeCount?: number;
+  /** 글 한 건을 받았을 때만 — 지금 회원이 저장한 글인가 (#1126) */
+  saved?: boolean;
 };
 
 /** 올려 둔 사진 한 장 (#1118) — 번호는 글 · 내 정보를 저장할 때 다시 보낸다. */
@@ -146,6 +148,9 @@ export const updatePost = (id: number, p: NewPost) => call<Post>(`/api/posts/${i
 export const reactPost = (id: number, kind: ReactionKind) =>
   call<ReactionState>(`/api/posts/${id}/reaction`, { method: 'PUT', body: JSON.stringify({ kind }) });
 export const unreactPost = (id: number) => call<ReactionState>(`/api/posts/${id}/reaction`, { method: 'DELETE' });
+/** 글 저장 · 저장 취소 (#1126) — 같은 글을 또 보내도 결과가 같다 */
+export const savePost = (id: number) => call<{ saved: boolean }>(`/api/posts/${id}/save`, { method: 'PUT' });
+export const unsavePost = (id: number) => call<{ saved: boolean }>(`/api/posts/${id}/save`, { method: 'DELETE' });
 export const deletePost = (id: number) => call<void>(`/api/posts/${id}`, { method: 'DELETE' });
 /** 해결 표시 · 풀기 (#1117) — 글쓴이만 */
 export const setSolved = (id: number, solved: boolean) =>
@@ -206,6 +211,9 @@ export type MyActivityPage<T> = { content: T[]; totalElements: number; totalPage
 /** 내 활동 세 목록 (#1125) — 쓴 글 · 댓글 · 반응(공감 · 도움돼요 · 재밌어요)한 글. 모두 본인 것만. */
 export const listMyPosts = (page = 0, size = PAGE_SIZE) => call<PostPage>(`/api/me/posts?page=${page}&size=${size}`);
 export const listMyComments = (page = 0, size = PAGE_SIZE) => call<MyActivityPage<MyComment>>(`/api/me/comments?page=${page}&size=${size}`);
+/** 내 활동의 저장한 글 한 건 (#1126) — 글의 게시판 · 제목 · 작성자와 저장한 시각 */
+export type MySave = { postId: number; boardName: string; title: string; author: string; savedAt: string };
+export const listMySaves = (page = 0, size = PAGE_SIZE) => call<MyActivityPage<MySave>>(`/api/me/saves?page=${page}&size=${size}`);
 export const listMyLikes = (page = 0, size = PAGE_SIZE) => call<PostPage>(`/api/me/likes?page=${page}&size=${size}`);
 
 export type SignupForm = { loginId: string; nickname: string; password: string };
