@@ -882,6 +882,13 @@ GITEOF
       && git checkout -q -b issue/362-k prod && git merge -q --no-ff origin/issue/361-k -m "#362 선행 #361 받음" && echo c > docs/k362.md && git add -A && git commit -q -m "#362 c" && git push -q origin issue/362-k 2>/dev/null || exit 1
     git checkout -q prod
     check "앞 이슈의 첫 커밋이 둘째 커밋보다 늦은 시각이어도 이어 쌓기 허용(부모 관계로 첫 커밋을 구함)" 0 "rc=0 #361(커밋 2)" "rc=1" -- env PATH="$GP" bash -c '. scripts/gh-lib.sh; stack_allow 362 origin/prod origin/issue/362-k; echo "rc=$? $STACK_INFO $STACK_ERR"'
+    # 같은 어긋남에서 앞 이슈의 첫 커밋(A)에서 갈라 쌓은 이슈 — 목록 순서로 첫 커밋을 고르면 시작점이 허용 밖으로 읽혀 실패(옛 판)
+    printf '선행: #361\n' > "$BD/363"
+    git checkout -q -b issue/363-k "$(git rev-parse origin/issue/361-k~1)" && echo d > docs/k363.md && git add -A && git commit -q -m "#363 d" && git push -q origin issue/363-k 2>/dev/null || exit 1
+    git checkout -q prod
+    check "앞 이슈의 첫 커밋에서 갈라 쌓은 이슈도 허용(시각이 어긋나도 부모 관계로 시작점을 앎)" 0 "rc=0 #361(커밋 2)" "rc=1" -- env PATH="$GP" bash -c '. scripts/gh-lib.sh; stack_allow 363 origin/prod origin/issue/363-k; echo "rc=$? $STACK_INFO $STACK_ERR"'
+    # 시험 공통 파일은 나눠 쓰기 저장 폴더를 물려받지 않음(pr.sh 가 정해 export 한 값이 시험 묶음으로 넘어가면 서로 다른 가짜 레포가 저장을 함께 씀 · #1246)
+    check "STACK_MEMO_DIR 를 준 채 시험 공통 파일을 불러도 물려받지 않음" 0 "[unset]" "[/" -- env STACK_MEMO_DIR=/nonexistent/memo bash -c 'HERE=scripts FULL=0; . scripts/tests/common.sh; echo "[${STACK_MEMO_DIR-unset}]"'
 
     # 예외: 실패는 나눠 쓰지 않는다 — 본문을 못 읽은 뒤 다시 하면 다시 읽어 통과 · git 이 실패한 뒤 다시 하면 다시 읽어 통과
     local md2="$W/sc/memo2" bk; mkdir -p "$md2"; bk="$(cat "$BD/303")"; rm -f "$BD/303"

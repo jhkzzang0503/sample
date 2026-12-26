@@ -149,7 +149,7 @@ tool_test_lines() {   # tool_test_lines <이슈 브랜치>
   TESTLINES="${TOOL_TEST_LINES:-}"; [ -z "$TESTLINES" ] || return 0
   prod_judge is_tool_only "$1" "${BASE:-origin/prod}" && prod_judge tool_scripts_changed "$1" "${BASE:-origin/prod}" || return 0
   if [ "$DRY" = 1 ]; then TESTLINES="(--dry-run 이라 스크립트 시험을 돌리지 않음 — 실제 실행에서는 tool-tests.sh 가 「스크립트 시험:」 줄을 만듦)"; return 0; fi
-  TESTLINES="$(TEST_CALLER=pr.sh bash "$(prod_script tool-tests.sh)" "$1" ${BASE:+--base "$BASE"})" || { [ $? != 1 ] || glog "시험 새 실패" "$TGT PR · 새 실패 묶음이 또 새 실패"; die "스크립트 시험을 돌리지 못했습니다 — PR 을 만들지 않음 (위 출력 참고)"; }
+  TESTLINES="$(TEST_CALLER=pr.sh env -u STACK_MEMO_DIR bash "$(prod_script tool-tests.sh)" "$1" ${BASE:+--base "$BASE"})" || { [ $? != 1 ] || glog "시험 새 실패" "$TGT PR · 새 실패 묶음이 또 새 실패"; die "스크립트 시험을 돌리지 못했습니다 — PR 을 만들지 않음 (위 출력 참고)"; }
   [ -n "$TESTLINES" ] || die "스크립트 시험 결과가 비었습니다 — PR 을 만들지 않음"
   printf '%s\n' "$TESTLINES" | sed 's/^/  /'
 }
@@ -162,7 +162,7 @@ devver_line() {   # devver_line <이슈 브랜치>
   prod_judge is_tool_only "$1" "${BASE:-origin/prod}" && prod_judge tool_scripts_changed "$1" "${BASE:-origin/prod}" || return 0
   if [ "$DRY" = 1 ]; then DEVVERLINE="(--dry-run 이라 dev 판 시험을 돌리지 않음 — 실제 실행에서는 tool-tests.sh --dev-version 이 「dev 판 시험(dev …):」 줄을 만듦)"; return 0; fi
   [ "${NO_FETCH:-}" = 1 ] || git fetch --quiet origin dev 2>/dev/null || true
-  DEVVERLINE="$(TEST_CALLER=pr.sh bash "$(prod_script tool-tests.sh)" "$1" ${BASE:+--base "$BASE"} --dev-version | head -1)" || DEVVERLINE=""
+  DEVVERLINE="$(TEST_CALLER=pr.sh env -u STACK_MEMO_DIR bash "$(prod_script tool-tests.sh)" "$1" ${BASE:+--base "$BASE"} --dev-version | head -1)" || DEVVERLINE=""
   case "$DEVVERLINE" in "dev 판 시험(dev "*|"dev 판 시험 확인 못 함 ("*) ;; *) DEVVERLINE="dev 판 시험 확인 못 함 (시험 도구가 dev 판 시험 줄을 만들지 못함)" ;; esac
   printf '  %s\n' "$DEVVERLINE"
 }
