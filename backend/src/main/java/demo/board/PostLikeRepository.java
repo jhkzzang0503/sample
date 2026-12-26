@@ -16,6 +16,15 @@ public interface PostLikeRepository extends JpaRepository<PostLike, PostLike.Key
     @Query("select count(l) from PostLike l, Post p where l.id.postId = p.id and p.member.id = :memberId and p.board.hidden = false and l.kind = demo.board.ReactionKind.LIKE")
     long countReceivedBy(@Param("memberId") Long memberId);
 
+    /** 이 회원이 고른 반응 — 글 번호 여럿을 한 번에 (#1122 · 홈 카드의 내 반응). [글 번호, 종류]. */
+    @Query("select l.id.postId, l.kind from PostLike l where l.id.memberId = :memberId and l.id.postId in :postIds")
+    java.util.List<Object[]> mineOf(@Param("memberId") Long memberId, @Param("postIds") java.util.Collection<Long> postIds);
+
+    /** 이 회원이 since 이후에 쓴 글이 받은 공감(LIKE) 수 — 숨긴 게시판은 세지 않는다 (#1122 · 이번 주 내 활동). */
+    @Query("select count(l) from PostLike l, Post p where l.id.postId = p.id and p.member.id = :memberId and p.createdAt >= :since "
+            + "and p.board.hidden = false and l.kind = demo.board.ReactionKind.LIKE")
+    long countReceivedOnPostsSince(@Param("memberId") Long memberId, @Param("since") java.time.LocalDateTime since);
+
     /** 반응 취소 — 없어도 오류가 아니다(여러 번 보내도 결과가 같다). 지운 건수를 돌려준다. */
     @Transactional
     @Modifying(clearAutomatically = true)

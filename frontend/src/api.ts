@@ -236,6 +236,35 @@ export const uploadImage = (file: File, kind: 'post' | 'profile', signal?: Abort
 /** 아직 쓰지 않은 내 임시 사진을 버린다 (#1118). 이미 쓰는 사진이면 서버가 거절한다. */
 export const discardUpload = (id: number) => call<void>(`/api/uploads/${id}`, { method: 'DELETE' });
 
+// ---- 홈 (#1122) ----
+/** 홈 글 카드 — 본문은 앞부분(preview)만 온다. myReaction 은 지금 회원이 고른 반응. */
+export type HomeCard = {
+  id: number;
+  title: string;
+  preview: string;
+  boardId: number;
+  boardName: string;
+  author: string;
+  authorPhoto: string | null;
+  createdAt: string;
+  viewCount: number;
+  likeCount: number;
+  commentCount: number;
+  myReaction: ReactionKind | null;
+};
+/** 정렬 — 인기(최근 7일 공감 + 댓글 · 처음) · 최신 · 댓글 많은(최근 7일) */
+export type HomeSort = 'popular' | 'latest' | 'comments';
+export type Home = {
+  boards: { id: number; name: string; count: number }[];
+  notice: { id: number; title: string; author: string; createdAt: string } | null;
+  /** 이번 주(월요일 0시부터) 내가 쓴 글 · 댓글, 그 글들이 받은 공감 */
+  week: { posts: number; comments: number; likes: number };
+  /** 오늘 올라온 글 · 댓글 */
+  today: { posts: number; comments: number };
+};
+export const getHome = () => call<Home>('/api/home');
+export const getHomePosts = (sort: HomeSort) => call<{ sort: HomeSort; posts: HomeCard[] }>(`/api/home/posts?sort=${sort}`);
+
 /** 관리자 게시판 관리 (#1114) — 숨긴 게시판도 오고, postCount 는 숨긴 것도 센다. */
 export type AdminBoard = { id: number; name: string; postCount: number; hidden: boolean; adminOnly: boolean };
 export const adminBoards = () => call<AdminBoard[]>('/api/admin/boards');

@@ -3,8 +3,8 @@ import { useLike } from '@/components/LikeScope';
 
 type Props = {
   kind: ReactionKind;
-  /** 크게(글 아래 반응 줄) · 작게(모바일 하단 바 — 시안: 테두리 없이 하트와 숫자, 공감 전용) */
-  size?: 'lg' | 'md';
+  /** 크게(글 아래 반응 줄) · 작게(모바일 하단 바 — 시안: 테두리 없이 하트와 숫자, 공감 전용) · card(홈 글 카드 — 시안: 안 눌렸을 땐 바탕 없이 하트와 숫자, #1122) */
+  size?: 'lg' | 'md' | 'card';
 };
 
 /**
@@ -33,6 +33,7 @@ export function LikeButton({ kind, size = 'lg' }: Props) {
   const on = my === kind;
   const count = counts[kind];
   const big = size === 'lg';
+  const card = size === 'card';
   return (
     <button
       type="button"
@@ -45,13 +46,15 @@ export function LikeButton({ kind, size = 'lg' }: Props) {
           ? `inline-flex h-[52px] items-center gap-2 rounded-[18px] border-[1.5px] px-5 text-[15px] font-extrabold transition-all duration-200 ${
               on ? '' : 'border-ink/10 bg-white text-[#333d4b]'
             }`
-          : `inline-flex h-12 items-center gap-1.5 rounded-[14px] border-0 px-3.5 font-extrabold ${on ? '' : 'bg-ink/5 text-[#333d4b]'}`
+          : card
+            ? `inline-flex h-11 items-center gap-1.5 rounded-xl border-0 px-3 text-sm font-extrabold transition-colors duration-200 ${on ? '' : 'bg-transparent text-ink-sub'}`
+            : `inline-flex h-12 items-center gap-1.5 rounded-[14px] border-0 px-3.5 font-extrabold ${on ? '' : 'bg-ink/5 text-[#333d4b]'}`
       }
     >
       <svg
         aria-hidden="true"
-        width={big ? 22 : 20}
-        height={big ? 22 : 20}
+        width={big ? 22 : card ? 19 : 20}
+        height={big ? 22 : card ? 19 : 20}
         viewBox="0 0 24 24"
         fill={on && k.fillOn ? k.color : 'none'}
         stroke={k.color}

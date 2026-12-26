@@ -9,7 +9,7 @@ export function Notice({ title, detail }: { title: string; detail?: string }) {
       <p className="text-lg font-extrabold">{title}</p>
       {detail && <p className="text-sm text-ink-mute">{detail}</p>}
       <Button asChild variant="outline">
-        <Link to="/">목록으로</Link>
+        <Link to="/boards">목록으로</Link>
       </Button>
     </Card>
   );
