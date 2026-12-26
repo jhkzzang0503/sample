@@ -76,8 +76,11 @@ export function ReportDialog(props: {
       e.stopPropagation();
       if (!sending.current) latest.current.onClose();
     } else if (e.key === 'Tab') {
-      const items = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), textarea') ?? []);
-      if (items.length === 0) return;
+      const items = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not([disabled]), textarea:not([disabled])') ?? []);
+      if (items.length === 0) {
+        e.preventDefault(); // 보내는 중에는 갈 곳이 없다 — 초점은 창에 그대로 둔다
+        return;
+      }
       const first = items[0];
       const last = items[items.length - 1];
       if (e.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
