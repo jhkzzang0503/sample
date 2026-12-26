@@ -9,7 +9,7 @@ import {
   setUnauthorizedHandler,
   type Member,
 } from '@/api';
-import { dropDraftExcept } from '@/lib/draft';
+import { dropDraftExcept, dropNotesExcept, runRescues } from '@/lib/draft';
 
 type Auth = {
   /** 로그인한 회원 — 없으면 null. ready 가 false 인 동안은 아직 모른다. */
@@ -48,7 +48,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 요청을 보낸 뒤 로그인 · 로그아웃이 있었으면(번호가 바뀌었으면) 그 응답은 상태에 쓰지 않는다
     setUnauthorizedHandler((gen) => {
       if (!alive || gen !== currentAuthGen()) return;
-      if (memberRef.current) setSessionEnded(true);
+      if (memberRef.current) {
+        runRescues(); // 화면이 내려가기 전에 쓰던 것을 맡긴다 (#1243)
+        setSessionEnded(true);
+      }
       setMember(null);
     });
     return () => {
@@ -84,6 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const m = await apiLogin(loginId, password);
       bumpAuthGen();
       dropDraftExcept(m.loginId);
+      dropNotesExcept(m.loginId);
       setSessionEnded(false);
       setReady(true); // 첫 /me 가 아직 오지 않았어도 로그인했으니 「불러오는 중」을 끝낸다
       setLoadError('');
@@ -131,4 +135,13 @@ export function safeNext(from: unknown): string {
   if (typeof from !== 'string' || !/^\/(?![/\\])[^\s]*$/.test(from)) return '/';
   if (/^\/(login|signup)(?:[/?#]|$)/.test(from)) return '/';
   return from;
+}
+
+/**
+ * 「목록」이 돌아갈 곳(글을 연 곳) — 앱 안 주소만 받는다(바깥 주소 · 로그인 화면은 받지 않는다). 없거나 틀리면 undefined (#1243).
+ * 로그인을 다녀와도 잊지 않게 로그인 화면으로 갈 때 함께 실어 보낸다.
+ */
+export function safeBack(from: unknown): string | undefined {
+  const s = safeNext(from);
+  return s === '/' && from !== '/' ? undefined : s;
 }

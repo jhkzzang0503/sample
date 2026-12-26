@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
-import { reactPost, unreactPost, ReactionKind, ReactionState } from '@/api';
+import { getPost, reactPost, unreactPost, ReactionKind, ReactionState, TimeoutError } from '@/api';
 
 /** 한 글의 반응 — 내 반응(없으면 null)과 종류별 개수 */
 export type Reactions = { my: ReactionKind | null } & Record<ReactionKind, number>;
@@ -84,6 +84,15 @@ export function LikeScope({ postId, initial, onNotice, onFailed, children }: Pro
         if (mounted.current && res.my === want.current) setView(res); // 아니면 더 눌렀다 — 보이는 값은 두고 이어서 맞춘다
       }
     } catch (e) {
+      // 시간 안에 응답이 없었다 — 반영됐는지 모른다. 서버의 지금 상태를 다시 읽어 맞춘다 (#1243)
+      if (e instanceof TimeoutError) {
+        try {
+          const p = await getPost(postId, false);
+          server.current = { my: p.myReaction ?? null, LIKE: p.likeCount, HELPFUL: p.helpfulCount ?? 0, FUNNY: p.funnyCount ?? 0 };
+        } catch {
+          // 다시 읽지도 못했다 — 아는 마지막 상태로 되돌린다
+        }
+      }
       want.current = server.current.my;
       const message = (e as Error).message || '반응하지 못했어요';
       if (mounted.current) {

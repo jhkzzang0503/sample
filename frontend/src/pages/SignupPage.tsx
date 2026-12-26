@@ -39,7 +39,9 @@ const fieldOf = (message: string): Key | null => {
 
 export default function SignupPage() {
   const { member, ready } = useAuth();
-  const from = (useLocation().state as { from?: unknown } | null)?.from;
+  const nav = useLocation().state as { from?: unknown; back?: unknown } | null;
+  const from = nav?.from;
+  const back = nav?.back; // 열려던 글의 「목록」이 돌아갈 곳 — 로그인까지 이어 준다 (#1243)
   const [form, setForm] = useState<Record<Key, string>>({ loginId: '', nickname: '', password: '', password2: '' });
   const [tried, setTried] = useState(false);
   const [server, setServer] = useState<Errors>({});
@@ -95,7 +97,7 @@ export default function SignupPage() {
           <h1 className="break-words text-[26px] font-black tracking-tight">{done}님, 환영해요</h1>
           <p className="text-[15px] text-ink-sub">로그인하면 바로 시작할 수 있어요</p>
           <Button asChild className="mt-1 h-[52px] rounded-2xl px-7 text-base font-extrabold">
-            <Link to="/login" state={{ from }}>로그인하러 가기</Link>
+            <Link to="/login" state={{ from, back }}>로그인하러 가기</Link>
           </Button>
         </div>
       </AuthShell>
@@ -171,7 +173,7 @@ export default function SignupPage() {
           가입하기
         </Button>
       </form>
-      <AuthSwitch lead="이미 회원이세요?" to="/login" label="로그인" state={{ from }} />
+      <AuthSwitch lead="이미 회원이세요?" to="/login" label="로그인" state={{ from, back }} />
     </AuthShell>
   );
 }
