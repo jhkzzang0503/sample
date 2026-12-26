@@ -90,6 +90,8 @@ card_gate() {   # card_gate <이슈> <확인할 점 글> — 카드의 ❌ → �
   rlog "카드 $lbl" "$1" "$r" "$t"
 }
 TMP="$(mktemp -d)"
+# 이어 쌓기 확인 결과를 하위 셸(stack_call)끼리 나눠 쓰는 폴더 — 이 명령의 임시 폴더라 명령이 끝나면 지워진다(커밋 해시가 키 · 실패는 저장하지 않음 · #1246)
+export STACK_MEMO_DIR="$TMP/stack-memo"; mkdir -p "$STACK_MEMO_DIR" 2>/dev/null || unset STACK_MEMO_DIR
 # 임시 폴더 정리 (#102) — 남은 백그라운드 작업을 기다리고, 다른 프로세스가 폴더를 잠깐 잡고 있으면(Windows: Device or resource busy)
 # 0.5초 간격으로 다시 지운다. 끝내 못 지우면 주의 한 줄만 낸다. 종료 코드는 바꾸지 않는다.
 rm_tmp() { local i; wait 2>/dev/null; for i in 1 2 3 4 5 6; do rm -rf "$TMP" 2>/dev/null; [ -e "$TMP" ] || return 0; sleep 0.5; done; echo "주의: 임시 폴더를 지우지 못함 $TMP" >&2; }
@@ -195,6 +197,7 @@ fetch_all() {   # origin 의 모든 브랜치 · 정리(prune) — 이미 이번
   [ "$FETCH_DONE" = 1 ] && return 0
   git fetch --quiet --prune origin 2>/dev/null || return 1
   FETCH_DONE=1
+  stack_data_reset 2>/dev/null || true   # 브랜치 · 기준이 바뀌었을 수 있어 이어 쌓기 확인의 원자료를 다시 받는다(#1246)
   if [ "$DRY" = 1 ] && cache_owner_ok; then : > "$REVIEW_CHECK_CACHE/fetch-ok" 2>/dev/null || true; fi
   return 0
 }
@@ -228,7 +231,7 @@ merge_retry() {
     fi
     if [ -z "$st" ] || [ -z "$hd" ]; then   # API 로 못 읽음 — git 으로 한 번 더 (승인 전에 대상에 없었던 SHA 만)
       unk=1
-      if [ "${PRE_IN_BASE:-0}" = 1 ] && git fetch --quiet origin "$base" 2>/dev/null; then
+      if [ "${PRE_IN_BASE:-0}" = 1 ] && git fetch --quiet origin "$base" 2>/dev/null && { stack_data_reset 2>/dev/null || true; }; then
         if git merge-base --is-ancestor "$want" "origin/$base" 2>/dev/null; then merge_ok_after "$want"; return 0; fi
         unk=0; MERGE_WHY="PR 상태는 읽지 못했고 git 으로는 고른 SHA 가 $base 에 없음"
       fi
@@ -1174,6 +1177,7 @@ if [ "$CMD" = brief ]; then
   if [ "$DIALOG" = 1 ]; then
     echo "[선택 창 — 아래 출력을 고치지 않고 그대로 질문 창에 넣는다 · 말로 묻지 않고 카드를 줄이거나 다듬지 않는다 (AGENTS 11 · 지침 3.10)]" >&2
     case "$DFMT" in schema) cat "$TMP/dlg-schema" 2>/dev/null ;; *) cat "$TMP/dlg" ;; esac
+    echo "⏱ 브리핑에 걸린 시간 ${SECONDS}초" >&2   # 선택 창 출력에는 넣지 않는다(#1246)
     exit 0
   fi
   echo "## 📋 PR 브리핑 · $(date '+%Y-%m-%d %H:%M')"
@@ -1185,6 +1189,8 @@ if [ "$CMD" = brief ]; then
   esac
   echo
   cat "$TMP/md"
+  echo
+  echo "⏱ 브리핑에 걸린 시간 ${SECONDS}초"   # 카드 안이 아니라 끝에 한 줄(#1246)
   exit 0
 fi
 
