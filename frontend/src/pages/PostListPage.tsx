@@ -181,12 +181,12 @@ export default function PostListPage() {
             </div>
           )}
           <p className="text-sm text-ink-mute">{shown ? `${board === null ? '전체' : (boards?.find((b) => b.id === board)?.name ?? '')} ${shown.totalElements}건` : ''}</p>
-          {/* 게시판에서 글쓰기를 누르면 그 게시판이 골라져 있다 — 시안의 그림자 있는 그라데이션 단추 */}
+          {/* 게시판에서 글쓰기를 누르면 그 게시판이 골라져 있다 — 시안의 그림자 있는 그라데이션 단추. 휴대폰(xs 미만)은 떠 있는 글쓰기 단추가 대신한다 — 두 번 나오지 않게(#1128) */}
           {/* 쓸 수 없는 게시판(공지 등)에서는 글쓰기 단추를 보이지 않는다 (#1243) */}
           {!(current && !current.writable) && (
           <Link
             to={board !== null ? `/write?board=${board}` : '/write'}
-            className="ml-auto inline-flex h-[46px] items-center gap-2 rounded-[14px] bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-5 text-[15px] font-extrabold text-white shadow-[0_10px_24px_#5b5bf755]"
+            className="ml-auto inline-flex h-[46px] items-center gap-2 rounded-[14px] max-xs:hidden bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-5 text-[15px] font-extrabold text-white shadow-[0_10px_24px_#5b5bf755]"
           >
             <Plus size={17} strokeWidth={2.6} aria-hidden="true" />
             {isQuestion ? '질문하기' : '글쓰기'}

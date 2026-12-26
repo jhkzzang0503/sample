@@ -40,9 +40,10 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 class ImageUploadTest {
 
     static final String PW = "passw0rd1";
-    static final byte[] JPG = bytes(0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4);
-    static final byte[] PNG = bytes(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3);
-    static final byte[] WEBP = "RIFF\u0001\u0002\u0003\u0004WEBPVP8 ".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+    // 올릴 때 위치 정보를 지우며 사진 구조를 읽으므로(#1220) 시험 사진도 아주 작은 올바른 구조로 만든다 — 지울 것이 없어 올린 그대로 내려온다
+    static final byte[] JPG = TestImages.jpeg();
+    static final byte[] PNG = TestImages.png();
+    static final byte[] WEBP = TestImages.webp();
 
     @Autowired MockMvc mvc;
     @Autowired PostRepository posts;
@@ -253,13 +254,76 @@ class ImageUploadTest {
     @Test
     void 한_장_5MB를_넘으면_거부하고_5MB는_받는다() throws Exception {
         MockHttpSession s = 가입_로그인("writer01", "글쓴이");
-        byte[] over = new byte[(int) ImageRules.MAX_BYTES + 1];
-        System.arraycopy(PNG, 0, over, 0, PNG.length);
+        byte[] over = TestImages.pngOfSize((int) ImageRules.MAX_BYTES + 1);
         올리기(s, "post", "big.png", "image/png", over).andExpect(status().isPayloadTooLarge())
                 .andExpect(jsonPath("$.message").value(ImageRules.TOO_BIG));
-        byte[] exact = new byte[(int) ImageRules.MAX_BYTES];
-        System.arraycopy(PNG, 0, exact, 0, PNG.length);
+        byte[] exact = TestImages.pngOfSize((int) ImageRules.MAX_BYTES);
         올리기(s, "post", "ok.png", "image/png", exact).andExpect(status().isCreated());
+    }
+
+    // ── 위치 정보 지우기 (#1220) ──
+
+    private byte[] 저장된_파일(JsonNode up) throws Exception {
+        return Files.readAllBytes(파일(up.get("url").asText()));
+    }
+
+    private static String 글자(byte[] b) {
+        return new String(b, java.nio.charset.StandardCharsets.ISO_8859_1);
+    }
+
+    @Test
+    void 위치가_든_jpg_png_webp를_올리면_저장된_파일과_내려받은_파일에_위치가_없다_글_사진도_프로필_사진도() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        Object[][] cases = {
+                {TestImages.jpegWithGps(0), "a.jpg", "image/jpeg"}, {TestImages.pngWithGps(0, true), "a.png", "image/png"},
+                {TestImages.webpWithGps(0), "a.webp", "image/webp"}};
+        for (String kind : new String[] {"post", "profile"}) {
+            for (Object[] c : cases) {
+                JsonNode up = 올려서(s, kind, (byte[]) c[0], (String) c[1], (String) c[2]);
+                assertThat(글자(저장된_파일(up))).doesNotContain("GPS").doesNotContain("PhoneModelX");
+                byte[] down = mvc.perform(get(up.get("url").asText()).session(s)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+                assertThat(글자(down)).doesNotContain("GPS").doesNotContain("PhoneModelX");
+                assertThat(down).isEqualTo(저장된_파일(up));
+                assertThat(jdbc.queryForObject("select byte_size from image where id = ?", Long.class, up.get("id").asLong())).isEqualTo(down.length); // 크기는 저장한 파일 기준
+            }
+        }
+    }
+
+    @Test
+    void 세로_사진의_회전_값은_저장된_파일에_남는다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        byte[] jpg = 저장된_파일(올려서(s, "post", TestImages.jpegWithGps(6), "a.jpg", "image/jpeg"));
+        assertThat(ImageScrubber.orientation(jpg, 글자(jpg).indexOf("Exif\0\0") + 6, jpg.length)).isEqualTo(6);
+        byte[] png = 저장된_파일(올려서(s, "post", TestImages.pngWithGps(8, false), "a.png", "image/png"));
+        assertThat(ImageScrubber.orientation(png, 글자(png).indexOf("eXIf") + 4, png.length)).isEqualTo(8);
+        byte[] webp = 저장된_파일(올려서(s, "post", TestImages.webpWithGps(3), "a.webp", "image/webp"));
+        assertThat(ImageScrubber.orientation(webp, 글자(webp).indexOf("EXIF") + 8, webp.length)).isEqualTo(3);
+    }
+
+    @Test
+    void 위치가_없는_사진은_올린_그대로_올라가고_보인다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        for (byte[] b : new byte[][] {JPG, PNG, WEBP}) {
+            String ext = b == JPG ? "jpg" : b == PNG ? "png" : "webp";
+            JsonNode up = 올려서(s, "post", b, "a." + ext, "image/" + (ext.equals("jpg") ? "jpeg" : ext));
+            assertThat(저장된_파일(up)).isEqualTo(b);
+        }
+    }
+
+    @Test
+    void 사진_안의_구조가_깨져_있으면_500이_아니라_400이고_아무것도_저장되지_않는다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        byte[] cutJpg = java.util.Arrays.copyOf(TestImages.jpegWithGps(6), 40); // Exif 중간에서 잘림
+        byte[] cutPng = java.util.Arrays.copyOf(TestImages.pngWithGps(6, true), 60);
+        byte[] cutWebp = java.util.Arrays.copyOf(TestImages.webpWithGps(6), 30);
+        올리기(s, "post", "a.jpg", "image/jpeg", cutJpg).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value(ImageScrubber.UNREADABLE));
+        올리기(s, "profile", "a.png", "image/png", cutPng).andExpect(status().isBadRequest());
+        올리기(s, "post", "a.webp", "image/webp", cutWebp).andExpect(status().isBadRequest());
+        올리기(s, "post", "a.jpg", "image/jpeg", TestImages.hex(0xFF, 0xD8, 0xFF, 0xE1, 0, 0, 0xFF, 0xD9)).andExpect(status().isBadRequest()); // 길이 0
+        assertThat(images.count()).isZero();
+        try (var files = Files.list(Path.of(uploadDir).toAbsolutePath())) {
+            assertThat(files.toList()).isEmpty();
+        }
     }
 
     @Test

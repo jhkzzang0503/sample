@@ -95,6 +95,10 @@ public class AuthController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, BAD_LOGIN);
         }
         limiter.reset(loginId);
+        // 비밀번호가 맞은 뒤에만 정지를 알린다 — 틀린 비밀번호로는 정지된 계정인지 알 수 없다 (#1128)
+        if (m.isSuspended()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "이용이 정지된 계정입니다");
+        }
 
         // 세션 고정 방어: 로그인 성공 때 세션 ID 를 바꾼다
         if (request.getSession(false) != null) {

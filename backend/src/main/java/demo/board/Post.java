@@ -9,10 +9,16 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.hibernate.annotations.Formula;
+import org.hibernate.annotations.SQLRestriction;
 import java.time.LocalDateTime;
 import org.hibernate.annotations.Formula;
 
+/**
+ * 글. hidden(관리자가 숨김 · #1128)인 글은 이 엔티티를 읽는 모든 질의에서 빠진다 — 목록 · 검색 · 홈 · 저장 · 내 활동 · 알림 · 사진이
+ * 한꺼번에 없는 글과 같아진다. 숨기고 되살리는 것은 PostRepository.setHidden(원래 SQL)뿐이다.
+ */
 @Entity
+@SQLRestriction("hidden = false")
 public class Post {
 
     @Id
@@ -52,11 +58,11 @@ public class Post {
     private boolean solved;
 
     /** 지우지 않은 댓글 수(대댓글 포함) (#1117) — 글을 읽는 같은 질의에서 센다(목록에서 글마다 따로 세지 않는다). */
-    @Formula("(select count(*) from post_comment c where c.post_id = id and c.deleted = false)")
+    @Formula("(select count(*) from post_comment c where c.post_id = id and c.deleted = false and not exists (select 1 from comment_hidden ch where ch.comment_id = c.id))")
     private long commentCount;
 
     /** 답변 수 (#1117) — 글쓴이가 아닌 사람이 단, 지우지 않은 최상위 댓글. */
-    @Formula("(select count(*) from post_comment c where c.post_id = id and c.parent_id is null and c.deleted = false and c.member_id <> member_id)")
+    @Formula("(select count(*) from post_comment c where c.post_id = id and c.parent_id is null and c.deleted = false and not exists (select 1 from comment_hidden ch where ch.comment_id = c.id) and c.member_id <> member_id)")
     private long answerCount;
     /** 공감(LIKE) 수 (#1116 · #1121 — 도움돼요 · 재밌어요는 세지 않음) — 글을 읽는 같은 질의에서 센다(목록에서 글마다 따로 묻지 않게). 읽기 전용. */
     @Formula("(select count(*) from post_like pl where pl.post_id = id and pl.kind = 'LIKE')")

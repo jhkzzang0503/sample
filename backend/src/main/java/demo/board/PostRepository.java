@@ -67,11 +67,27 @@ public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificat
     @Query("select p from Post p where p.id = :id")
     Optional<Post> findForUpdate(@Param("id") Long id);
 
+    /**
+     * 숨김 · 되살림 (#1128) — 숨긴 글은 엔티티 질의에서 빠지므로 원래 SQL 로 바꾼다. 바뀐 행 수를 돌려준다(0 이면 그사이 지워진 글).
+     * 사진 파일은 그대로 두고, 사진을 내려주는 쪽이 글이 보이는지로 막는다 — 되살리면 바로 다시 열린다.
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = "update post set hidden = :hidden where id = :id", nativeQuery = true)
+    int setHidden(@Param("id") Long id, @Param("hidden") boolean hidden);
+
+    /** 숨긴 글까지 포함해 글 행을 쓰기 잠금으로 읽고 지금 숨김 여부를 돌려준다 (#1128). 없으면 빈 값. 트랜잭션 안에서만 쓴다. */
+    @Query(value = "select hidden from post where id = :id for update", nativeQuery = true)
+    Optional<Boolean> lockHiddenOf(@Param("id") Long id);
+
+    /** 이 중 지금 누구나 볼 수 있는 글의 번호 (#1128) — 숨긴 글(@SQLRestriction)과 숨긴 게시판의 글은 빠진다. 한 번에 묻는다. */
+    @Query("select p.id from Post p where p.id in :ids and p.board.hidden = false")
+    List<Long> visibleIds(@Param("ids") java.util.Collection<Long> ids);
+
     /** 게시판마다 글 수 — [게시판 번호, 개수]. 글이 없는 게시판은 나오지 않는다 (#1114). */
     @Query("select p.board.id, count(p) from Post p group by p.board.id")
     List<Object[]> countByBoard();
 
-    /** 한 게시판의 글 수 (#1117 · 질문 게시판 해결률). */
     long countByBoard_Id(Long boardId);
 
     /**

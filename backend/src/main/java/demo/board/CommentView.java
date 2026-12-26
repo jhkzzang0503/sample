@@ -15,7 +15,7 @@ public record CommentView(Long id, Long parentId, String author, boolean postAut
     }
 
     static CommentView of(Comment c, Long postMemberId, Long meId, long likeCount, boolean liked) {
-        if (c.isDeleted()) {
+        if (c.isGone()) { // 지웠거나 관리자가 숨긴 댓글 — 내용 · 글쓴이를 싣지 않는다(숨긴 것은 지운 것과 같게 보인다)
             return new CommentView(c.getId(), c.getParentId(), "", false, false, true, "", null, null, 0, false);
         }
         Long writer = c.getMember().getId();
