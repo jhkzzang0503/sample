@@ -571,6 +571,22 @@ STUBEOF
     check "카드 — (정상 #1245) 「댓글 확인」 앞 댓글은 본 것이라 🟡 가 뜨지 않음" 0 "" "새 댓글" -- bash scripts/review.sh brief
     { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k1 2099-01-01T00:00:00Z pm '이건 빼 주세요'; cm727 k2 2099-01-01T01:00:00Z reviewer '2099-01-01 댓글 확인 — 위 댓글 봄'; cm727 k3 2099-01-01T02:00:00Z pm '확인 뒤에 또 하나'; cm727 k4 2099-01-01T03:00:00Z reviewer '내가 단 댓글'; cm727 k5 2099-01-01T04:00:00Z dev1 '개발자가 단 댓글'; } > "$STUB_ISS"
     check "카드 — (예외 #1245) 확인 뒤 다른 사람 댓글은 🟡 (내 댓글만 뺌 · 개발자 댓글은 셈)" 0 "🟡 새 댓글 2건 — 승인 전에 확인" "새 댓글 3건" -- bash scripts/review.sh brief
+    # 재작업 (#1245) — 확인 줄과 같은 초의 댓글 · 기준 댓글이 지워짐 · 댓글 조회 실패
+    hd60() { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; }
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
+    { hd60; cm727 k1 2099-01-01T00:00:00Z pm '확인 줄과 같은 초에 단 댓글'; cm727 k2 2099-01-01T00:00:00Z reviewer '2099-01-01 댓글 확인 — 앞 댓글 봄'; } > "$STUB_ISS"
+    check "카드 — (예외 #1245) 「댓글 확인」 줄과 같은 초에 단 다른 사람 댓글은 남음" 0 "🟡 새 댓글 1건 — 승인 전에 확인" "" -- bash scripts/review.sh brief
+    printf 'gone 2099-01-01T00:30:00Z\n' > "$seen60"
+    { hd60; cm727 k1 2099-01-01T00:00:00Z pm '기준보다 앞 댓글'; cm727 k2 2099-01-01T01:00:00Z pm '기준 뒤 댓글'; } > "$STUB_ISS"
+    check "카드 — (경계 #1245) 기준 댓글이 지워졌으면 날짜가 더 이른 것만 뺌" 0 "🟡 새 댓글 1건 — 승인 전에 확인" "새 댓글 2건" -- bash scripts/review.sh brief
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"; : > "$STUB_ISS"
+    check "카드 — (예외 #1245) 댓글 조회 실패는 「없음」이 아니라 ❔ 확인 못 함" 0 "❔ 새 댓글 확인 못 함" "🟡 새 댓글" -- bash scripts/review.sh brief
+    # 「댓글 확인」 로 비우는 것은 카드 · 상황판뿐 (#1245) — 에픽 댓글 · next 알림은 한 사람이 확인해도 다른 담당자에게 뜸
+    rawe="@@COMMENTS@@"$'\n'"$(cm727 f1 2099-05-01T00:00:00Z pm '확인 전 댓글')"$'\n'"$(cm727 f2 2099-05-01T01:00:00Z dev1 '2099-05-01 댓글 확인 — 반영함')"
+    OUT="$(bash -c '. scripts/gh-lib.sh; comments_new "$1" e0 2000-01-01T00:00:00Z ""' _ "$rawe" 2>&1)"
+    grep -qF "확인 전 댓글" <<< "$OUT" && ok "(예외 #1245) 에픽 댓글은 확인 줄로 비우지 않음" || bad "(#1245) 에픽 댓글이 확인 줄에 지워짐" "$OUT"
+    OUT="$(bash -c '. scripts/gh-lib.sh; comments_new "$1" e0 2000-01-01T00:00:00Z "" 1' _ "$rawe" 2>&1)"
+    ! grep -qF "확인 전 댓글" <<< "$OUT" && ok "(정상 #1245) 카드 · 상황판(비우기 켬)은 확인 줄 앞을 뺌" || bad "(#1245) 이슈 댓글에 확인 앞이 남음" "$OUT"
     rm -f "$seen60"
     unset STUB_ISS
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass3"

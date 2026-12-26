@@ -986,7 +986,7 @@ if [ "$CMD" = brief ]; then
       # 새 댓글 (#727) — 시작 때 기록한 기준 뒤에 사람이 단 댓글이 있으면 한 줄. 알리기만 하고 판정(🟡 확인 후)은 바꾸지 않는다
       if [ -n "$iss" ] && [ -s "$TMP/isc-$iss.txt" ] && cl="$(issue_seen_line "$iss" 1)" && [ -n "$cl" ]; then
         read -r csid csd <<<"$cl"
-        cn="$(comments_new "$CMT_MARK"$'\n'"$(cat "$TMP/isc-$iss.txt")" "$csid" "$csd" "$ME" | grep -c .)" || true   # 「댓글 확인」 뒤 · 카드를 만든 사람의 댓글은 뺌(#1245)
+        cn="$(comments_new "$CMT_MARK"$'\n'"$(cat "$TMP/isc-$iss.txt")" "$csid" "$csd" "$ME" 1 | grep -c .)" || true   # 「댓글 확인」 뒤 · 카드를 만든 사람의 댓글은 뺌(#1245)
         [ "${cn:-0}" -eq 0 ] || add_chk "🟡 새 댓글 ${cn}건 — 승인 전에 확인 (gh issue view $iss --comments)"
       elif [ -n "$iss" ] && [ -e "$TMP/iss-$iss.txt" ] && [ ! -e "$TMP/isc-$iss.txt" ] && [ -n "$(issue_seen_line "$iss" 1)" ]; then
         add_chk "❔ 새 댓글 확인 못 함 — 댓글 조회 실패 (gh issue view $iss --comments)"; warn=1   # 조회 실패를 「새 댓글 없음」으로 읽지 않음(#1245)
