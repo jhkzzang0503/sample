@@ -565,6 +565,31 @@ STUBEOF
     printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
     { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k2 2099-01-01T01:00:00Z dev1 'PR #43 → qa'; } > "$STUB_ISS"
     check "카드 — (정상 #727) 스크립트가 남긴 댓글만 있으면 알리지 않음" 0 "" "새 댓글" -- bash scripts/review.sh brief
+    # 「댓글 확인」 뒤 · 내 댓글 (#1245) — 카드도 상황판과 같은 판정 · 카드를 만드는 계정(reviewer)의 댓글만 뺌
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
+    { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k1 2099-01-01T00:00:00Z pm '이건 빼 주세요'; cm727 k2 2099-01-01T01:00:00Z reviewer '2099-01-01 댓글 확인 — 위 댓글 봄'; } > "$STUB_ISS"
+    check "카드 — (정상 #1245) 「댓글 확인」 앞 댓글은 본 것이라 🟡 가 뜨지 않음" 0 "" "새 댓글" -- bash scripts/review.sh brief
+    { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k1 2099-01-01T00:00:00Z pm '이건 빼 주세요'; cm727 k2 2099-01-01T01:00:00Z reviewer '2099-01-01 댓글 확인 — 위 댓글 봄'; cm727 k3 2099-01-01T02:00:00Z pm '확인 뒤에 또 하나'; cm727 k4 2099-01-01T03:00:00Z reviewer '내가 단 댓글'; cm727 k5 2099-01-01T04:00:00Z dev1 '개발자가 단 댓글'; } > "$STUB_ISS"
+    check "카드 — (예외 #1245) 확인 뒤 다른 사람 댓글은 🟡 (내 댓글만 뺌 · 개발자 댓글은 셈)" 0 "🟡 새 댓글 2건 — 승인 전에 확인" "새 댓글 3건" -- bash scripts/review.sh brief
+    # 재작업 (#1245) — 확인 줄과 같은 초의 댓글 · 기준 댓글이 지워짐 · 댓글 조회 실패
+    hd60() { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; }
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
+    { hd60; cm727 k1 2099-01-01T00:00:00Z pm '확인 줄과 같은 초에 단 댓글'; cm727 k2 2099-01-01T00:00:00Z reviewer '2099-01-01 댓글 확인 — 앞 댓글 봄'; } > "$STUB_ISS"
+    check "카드 — (예외 #1245) 「댓글 확인」 줄과 같은 초에 단 다른 사람 댓글은 남음" 0 "🟡 새 댓글 1건 — 승인 전에 확인" "" -- bash scripts/review.sh brief
+    printf 'gone 2099-01-01T00:30:00Z\n' > "$seen60"
+    { hd60; cm727 k1 2099-01-01T00:00:00Z pm '기준보다 앞 댓글'; cm727 k3 2099-01-01T00:30:00Z pm '기준과 같은 초 댓글'; cm727 k2 2099-01-01T01:00:00Z pm '기준 뒤 댓글'; } > "$STUB_ISS"
+    check "카드 — (경계 #1245) 기준 댓글이 지워졌으면 날짜가 더 이른 것만 뺌(기준과 같은 초는 남음)" 0 "🟡 새 댓글 2건 — 승인 전에 확인" "새 댓글 3건" -- bash scripts/review.sh brief
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"; : > "$STUB_ISS"
+    check "카드 — (예외 #1245) 댓글 조회 실패는 「없음」이 아니라 ❔ 확인 못 함" 0 "❔ 새 댓글 확인 못 함" "🟡 새 댓글" -- bash scripts/review.sh brief
+    # 「댓글 확인」 로 비우는 것은 카드 · 상황판뿐 (#1245) — 에픽 댓글 · next 알림은 한 사람이 확인해도 다른 담당자에게 뜸
+    rawe="@@COMMENTS@@"$'\n'"$(cm727 f1 2099-05-01T00:00:00Z pm '확인 전 댓글')"$'\n'"$(cm727 f2 2099-05-01T01:00:00Z dev1 '2099-05-01 댓글 확인 — 반영함')"
+    OUT="$(bash -c '. scripts/gh-lib.sh; comments_new "$1" e0 2000-01-01T00:00:00Z ""' _ "$rawe" 2>&1)"
+    grep -qF "확인 전 댓글" <<< "$OUT" && ok "(예외 #1245) 에픽 댓글은 확인 줄로 비우지 않음" || bad "(#1245) 에픽 댓글이 확인 줄에 지워짐" "$OUT"
+    OUT="$(bash -c '. scripts/gh-lib.sh; comments_new "$1" e0 2000-01-01T00:00:00Z "" 1' _ "$rawe" 2>&1)"
+    ! grep -qF "확인 전 댓글" <<< "$OUT" && ok "(정상 #1245) 카드 · 상황판(비우기 켬)은 확인 줄 앞을 뺌" || bad "(#1245) 이슈 댓글에 확인 앞이 남음" "$OUT"
+    # 앞에 빈 줄이 여럿이고 글이 아주 짧아도 첫 줄이 비지 않음 (#1245 · first_line)
+    OUT="$(bash -c '. scripts/gh-lib.sh; comments_new "$1" e0 2000-01-01T00:00:00Z ""' _ "@@COMMENTS@@"$'\n'"$(cm727 g1 2099-06-01T00:00:00Z pm $'\n\nx')" 2>&1)"
+    grep -qF "pm	x" <<< "$OUT" && ok "(경계 #1245) 빈 줄 둘 + 한 글자 댓글도 첫 줄이 비지 않음" || bad "(#1245) 빈 줄 여럿 뒤 짧은 글의 첫 줄이 빔" "$OUT"
     rm -f "$seen60"
     unset STUB_ISS
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass3"
@@ -802,14 +827,15 @@ STUBEOF
 t_dbpre() {
   echo "[brief] qa 카드 — DB 변경 표시 (패턴 파일) · 선행 이슈 경고 (#637)"
   mkrepo dbp || { bad "DB 시험 레포 준비 실패"; return; }
-  local d="$W/dbp" work="$W/dbp/work" stub="$W/dbp/stub" sha81 sha82 sha83
+  local d="$W/dbp" work="$W/dbp/work" stub="$W/dbp/stub" sha81 sha82 sha83 sha84
   mkdir -p "$stub"
   ( cd "$work" || exit 1
     git checkout -q -b issue/81-ent prod && printf '@Entity\nclass E {}\n' > backend/src/main/java/E.java && git add -A && git commit -qm "#81 엔티티" && git push -q origin issue/81-ent
     git checkout -q -b issue/82-doc prod && echo x >> docs/a.md && git add -A && git commit -qm "#82 문서" && git push -q origin issue/82-doc
     git checkout -q -b issue/83-foo prod && echo x > docs/data.foo && git add -A && git commit -qm "#83 foo" && git push -q origin issue/83-foo
+    git checkout -q -b issue/84-big prod && { printf "@Entity\nclass Big {}\n"; head -c 3000000 /dev/zero | tr "\\0" "x" | fold -w 80; } > backend/src/main/java/Big.java && git add -A && git commit -qm "#84 큰 엔티티" && git push -q origin issue/84-big
     git checkout -q prod ) || { bad "DB 시험 브랜치 준비 실패"; return; }
-  sha81="$(git -C "$work" rev-parse origin/issue/81-ent)"; sha82="$(git -C "$work" rev-parse origin/issue/82-doc)"; sha83="$(git -C "$work" rev-parse origin/issue/83-foo)"
+  sha81="$(git -C "$work" rev-parse origin/issue/81-ent)"; sha82="$(git -C "$work" rev-parse origin/issue/82-doc)"; sha83="$(git -C "$work" rev-parse origin/issue/83-foo)"; sha84="$(git -C "$work" rev-parse origin/issue/84-big)"
   cat > "$stub/gh" <<STUBEOF
 #!/usr/bin/env bash
 pr() { printf '@@@@PR qa %s\ntitle=#%s 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=%s\n' "\$1" "\$1" "\$2" "\$3" "\$1" "\$4"; }
@@ -819,7 +845,7 @@ case "\$1 \$2" in
   "api graphql")
     case "\$*" in
       *issueOrPullRequest*) printf '@@@@ISS 82\nititle=문서\n@@\n## 목적\n문서\n선행: #7\n' ;;
-      *pullRequests*) case "\$STUB_ONLY" in 81) pr 81 issue/81-ent $sha81 backend/src/main/java/E.java ;; 82) pr 82 issue/82-doc $sha82 docs/a.md ;; 83) pr 83 issue/83-foo $sha83 docs/data.foo ;; esac ;;
+      *pullRequests*) case "\$STUB_ONLY" in 81) pr 81 issue/81-ent $sha81 backend/src/main/java/E.java ;; 82) pr 82 issue/82-doc $sha82 docs/a.md ;; 83) pr 83 issue/83-foo $sha83 docs/data.foo ;; 84) pr 84 issue/84-big $sha84 backend/src/main/java/Big.java ;; esac ;;
     esac ;;
   "pr diff") : ;;
   *) exit 1 ;;
@@ -837,6 +863,7 @@ STUBEOF
     grep -qF '🟡 확인 후' <<< "$OUT" && ok "DB — 의견이 🟡 확인 후" || bad "DB — 의견이 🟡 이 아님" "$OUT"
     printf '경로 \\.foo$\n' >> scripts/db-patterns.conf && git commit -qam "패턴 .foo" && git push -q origin prod 2>/dev/null || exit 1
     check "DB — (정상) 패턴 파일만 바꾸면(스크립트 그대로) 다른 경로도 판정" 0 "⚠ DB 변경: docs/data.foo" "" -- env STUB_ONLY=83 bash scripts/review.sh brief qa
+    check "DB — (경계 #1245) 3MB 가 넘는 엔티티 파일도 DB 변경 경고가 빠지지 않음" 0 "⚠ DB 변경: backend/src/main/java/Big.java" "" -- env STUB_ONLY=84 bash scripts/review.sh brief qa
     check "선행 — (정상) 본문 「선행: #7」 인데 qa 에 #7 이 없으면 경고" 0 "⚠ 선행 #7 이 qa 에 아직 없음" "" -- env STUB_ONLY=82 bash scripts/review.sh brief qa
     git checkout -q qa && git commit -q --allow-empty -m "#7 선행 변경" && git push -q origin qa 2>/dev/null || exit 1
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"

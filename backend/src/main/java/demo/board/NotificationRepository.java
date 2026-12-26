@@ -22,12 +22,13 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     @Query("select new demo.board.AlertRow(n.id, n.kind, a.nickname, a.photoName, n.postId, n.commentId, p.title, c.content, n.createdAt, n.readAt) "
             + "from Notification n join Member a on a.id = n.actorId join Post p on p.id = n.postId join p.board b "
             + "left join Comment c on c.id = n.commentId "
-            + "where n.recipientId = :me and b.hidden = false order by n.id desc")
+            + "where n.recipientId = :me and b.hidden = false and (c.id is null or c.hidden = false) order by n.id desc")
     List<AlertRow> recent(@Param("me") Long me, Pageable page);
 
     /** 안 읽은 개수 — 받는 사람 + 안 읽음 색인으로 센다. 숨긴 게시판의 것은 세지 않는다. */
     @Query("select count(n) from Notification n join Post p on p.id = n.postId join p.board b "
-            + "where n.recipientId = :me and n.readAt is null and b.hidden = false")
+            + "left join Comment c on c.id = n.commentId "
+            + "where n.recipientId = :me and n.readAt is null and b.hidden = false and (c.id is null or c.hidden = false)")
     long unread(@Param("me") Long me);
 
     /** 한 건 읽음 — 내 것이고 아직 안 읽은 것만 바꾸고 바뀐 행 수를 돌려준다. */

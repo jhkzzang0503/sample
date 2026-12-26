@@ -11,6 +11,7 @@ import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -48,10 +49,12 @@ public class AdminBoardController {
 
     private final BoardRepository boards;
     private final PostRepository posts;
+    private final AdminActions log;
 
-    public AdminBoardController(BoardRepository boards, PostRepository posts) {
+    public AdminBoardController(BoardRepository boards, PostRepository posts, AdminActions log) {
         this.boards = boards;
         this.posts = posts;
+        this.log = log;
     }
 
     private static void requireAdmin(Authentication auth) {
@@ -73,7 +76,8 @@ public class AdminBoardController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public AdminBoardView add(@Valid @RequestBody NewBoard req, Authentication auth) {
+    @Transactional // 게시판을 만드는 것과 처리 기록이 한 번에 (#1128)
+    public AdminBoardView add(@Valid @RequestBody NewBoard req, @AuthenticationPrincipal MemberPrincipal me, Authentication auth) {
         requireAdmin(auth);
         String name = req.name().strip();
         if (name.isEmpty()) {
@@ -83,7 +87,9 @@ public class AdminBoardController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 있는 게시판이에요");
         }
         try {
-            return view(boards.saveAndFlush(new Board(name, false, false)), 0);
+            Board saved = boards.saveAndFlush(new Board(name, false, false));
+            log.record(me.id(), "ADD_BOARD", "BOARD", saved.getId(), saved.getName() + " 게시판", null, "새로 만듦");
+            return view(saved, 0);
         } catch (DataIntegrityViolationException e) {
             // 동시에 같은 이름이 들어와 UNIQUE 에 걸린 경우 — 500 이 아니라 409
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 있는 게시판이에요");
@@ -92,11 +98,17 @@ public class AdminBoardController {
 
     @PutMapping("/{id}/hidden")
     @Transactional
-    public AdminBoardView setHidden(@PathVariable Long id, @Valid @RequestBody HiddenRequest req, Authentication auth) {
+    public AdminBoardView setHidden(@PathVariable Long id, @Valid @RequestBody HiddenRequest req,
+                                    @AuthenticationPrincipal MemberPrincipal me, Authentication auth) {
         requireAdmin(auth);
         Board b = boards.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PostController.NO_BOARD));
+        boolean was = b.isHidden();
         b.setHidden(req.hidden());
+        if (was != req.hidden()) { // 같은 상태를 다시 보내면 기록이 겹쳐 남지 않는다
+            log.record(me.id(), req.hidden() ? "HIDE_BOARD" : "SHOW_BOARD", "BOARD", id, b.getName() + " 게시판",
+                    was ? "숨김" : "보임", req.hidden() ? "숨김" : "보임");
+        }
         return view(boards.save(b), posts.countByBoard_Id(id));
     }
 

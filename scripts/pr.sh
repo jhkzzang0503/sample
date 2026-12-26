@@ -24,6 +24,7 @@
 # qa 빌드 확인 (#56 · #165): PR 을 초안으로 올리고 GitHub 가 계산한 머지 결과(refs/pull/N/merge)를 「깨지는지」만 빠르게 검사 → 통과하면 초안 해제:
 #   바뀐 쪽만 — BE 바뀜 compileJava · FE 바뀜 tsc --incremental · 문서 · 스크립트만이면 건너뜀 (scripts/check-build.sh · 레포 밖 고정 검사 폴더 재사용)
 #   실패 · 충돌이면 초안으로 두고 멈춤 (브리핑에 ❌ draft). 배포용 전체 빌드는 release.sh 에서만 · build/ 는 건드리지 않음
+#   앞 이슈 위에 쌓은 이슈(#1205)의 qa PR 이 앞 장이 qa 에 들기 전이면: PR 은 초안 없이 미리 올리고 충돌 사전 확인 · 빌드 확인은 건너뜀(앞 장이 빠진 qa 로는 헛결과) — 본문에 「빌드 확인: 승인 때 확인」 · review.sh approve 가 머지 직전에 그때의 qa 와 합친 결과로 돌림
 # prod PR 사전 확인 (PR 을 만들기 전): ① 이슈 브랜치(issue/…)가 최신 QAS- 태그에 들어 있어야 함 (핫픽스는 해당 없음)
 #   ② origin/prod 와 모의 머지(git merge-tree)해 충돌이 나면 PR 을 만들지 않고 멈춤
 #   → 충돌이면 지침 3.15-5 순서: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod
@@ -43,7 +44,7 @@ fi
 
 die()  { R_WHY="$1"; printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 glog() { [ "$DRY" = 0 ] && [ -f "$HERE/gate-log.sh" ] && bash "$HERE/gate-log.sh" add pr.sh "$1" "${N:-}" 막음 "$2" || true; }   # 잡은 것 기록 (#891) — 검사로 멈출 때 한 줄 · 실패해도 멈추지 않음
-usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0 DECIDED="" REMOVED=""
 report_text() {   # report_text <옵션> <글> → 글 (PR 본문에 넣으면 안 되는 것이 있으면 멈춤)
@@ -202,6 +203,16 @@ if [ "$TGT" = qa+prod ]; then
     R_WHY="qa+prod 를 쓸 수 없음 — $TOOL_WHY"
     echo "qa+prod 를 쓸 수 없음 — $TOOL_WHY (일반 이슈는 qa → QAS → prod 순서: 지침 3.4 · 3.7)" >&2; exit 1
   fi
+  # 앞 이슈 위에 쌓은 도구 변경은 선행이 prod 에 없으면 시작할 때 멈추고 어떤 PR 도 만들지 않는다 (#1205 — 쌓은 이슈의 qa PR 은 선행이 qa 에 없어도 올라가게 됐으므로 qa PR 만 남는 일이 없게 · 고치기 전과 같은 결과)
+  subj="$(git log --no-merges --format=%s "origin/$B" "^${BASE:-origin/prod}" 2>/dev/null)" || { R_WHY="커밋 목록을 읽지 못함"; echo "qa+prod: 이슈 브랜치의 커밋을 읽지 못해 쌓은 이슈인지 알 수 없음 — PR 을 만들지 않고 멈춤" >&2; exit 1; }
+  if [ -n "$subj" ] && grep -qvE "^#$N([^0-9]|$)" <<< "$subj"; then
+    pend="$( . "$(prod_script gh-lib.sh)" >/dev/null 2>&1 || exit 2; type stack_pending >/dev/null 2>&1 || exit 2; stack_pending "$B" "$N" prod )"; rc=$?
+    case "$rc" in
+      0|4) ;;
+      1) R_WHY="선행 이슈가 prod 에 아직 없음"; echo "qa+prod: 쌓은 이슈 — 선행 #$(printf '%s' "$pend" | tr '\n' ' ')의 커밋이 origin/prod 에 아직 없음 — qa · prod PR 을 만들지 않고 멈춤(그 이슈를 prod 에 먼저 반영한 뒤 다시 · 지침 3.2-3)" >&2; exit 1 ;;
+      *) R_WHY="이어 쌓기 선행 확인 못 함"; echo "qa+prod: 선행 이슈를 읽지 못해 통과시키지 않음 — PR 을 만들지 않고 멈춤" >&2; exit 1 ;;
+    esac
+  fi
   echo "AI 도구 변경 — qa · prod PR 을 함께 올림 (QAS · PROD 릴리스 없음 · 승인은 카드 한 장 · 지침 3.4-7)"
   R_STAGE="스크립트 시험"; tool_test_lines "$B"; export TOOL_TEST_LINES="$TESTLINES"
   devver_line "$B"; export DEVVER_LINE="$DEVVERLINE"
@@ -237,8 +248,8 @@ SRC="${T:-$B}"
 SHA="$(git rev-parse "origin/$SRC")" || die "origin/$SRC 를 찾을 수 없습니다"
 
 # ---- 1-1. 이어 쌓기 (#1141) — 혼입 검사가 「이어 쌓기 허용」을 보였으면 선행 이슈 커밋이 대상 브랜치에 먼저 있어야 한다 (dev 는 머지할 때 · qa · prod 는 PR 을 올릴 때) ----
-# 선행이 대상에 없거나 읽지 못하면 PR 을 만들지 않고 멈춘다. 이어 쌓지 않은 이슈는 이 단계가 아무것도 하지 않는다.
-STACKED=""; STACKTIPS=""
+# 선행이 대상에 없거나 읽지 못하면 멈춘다 — dev 머지(--merge) · prod PR 은 PR 을 만들지 않고, qa PR 은 예외로 미리 올린다(#1205 · 본문에 「승인 때 확인」 · 승인 · 머지는 review.sh 가 앞 장이 qa 에 든 뒤에만). 읽지 못하면 qa 도 멈춘다. 이어 쌓지 않은 이슈는 이 단계가 아무것도 하지 않는다.
+STACKED=""; STACKTIPS=""; STACKWAIT=""
 case "$MIXLINE" in *"이어 쌓기 허용"*) STACKED=1 ;; esac
 if [ -n "$STACKED" ]; then
   R_STAGE="이어 쌓기 선행 확인"
@@ -247,8 +258,14 @@ if [ -n "$STACKED" ]; then
     pend="$( . "$(prod_script gh-lib.sh)" >/dev/null 2>&1 || exit 2; type stack_pending >/dev/null 2>&1 || exit 2; stack_pending "$B" "$N" "$TGT" )"; rc=$?
     case "$rc" in
       0|4) [ "$rc" = 4 ] || echo "이어 쌓기: 선행 이슈 커밋이 origin/$TGT 에 있음" ;;
-      1) R_WHY="선행 이슈가 $TGT 에 아직 없음"; glog 이어쌓기 "$TGT PR · 선행 #$(printf '%s' "$pend" | tr '\n' ' ')미반영"
-         echo "이어 쌓기: 선행 #$(printf '%s' "$pend" | tr '\n' ' ')의 커밋이 origin/$TGT 에 아직 없음 — 그 이슈를 $TGT 에 먼저 반영한 뒤 다시 ($TGT PR 올리기 · 머지 전 · 지침 3.2)" >&2; exit 1 ;;
+      1) if [ "$TGT" = qa ] && [ -z "$T" ]; then
+           # 앞 이슈 위에 쌓은 이슈의 qa PR 은 앞 장이 qa 에 들기 전에도 미리 올린다(#1205) — 승인 · 머지는 review.sh 가 앞 장이 든 뒤에만 한다
+           STACKWAIT="$(printf '%s' "$pend" | tr '\n' ' ')"; STACKWAIT="${STACKWAIT% }"
+           echo "이어 쌓기: 선행 #${STACKWAIT// / #}의 커밋이 origin/qa 에 아직 없음 — qa PR 은 미리 올림(승인 · 머지는 앞 장이 qa 에 든 뒤 · 충돌 확인 · 빌드 확인은 승인 때 · 지침 3.2-3)"
+         else
+         R_WHY="선행 이슈가 $TGT 에 아직 없음"; glog 이어쌓기 "$TGT PR · 선행 #$(printf '%s' "$pend" | tr '\n' ' ')미반영"
+         echo "이어 쌓기: 선행 #$(printf '%s' "$pend" | tr '\n' ' ')의 커밋이 origin/$TGT 에 아직 없음 — 그 이슈를 $TGT 에 먼저 반영한 뒤 다시 ($TGT PR 올리기 · 머지 전 · 지침 3.2)" >&2; exit 1
+         fi ;;
       *) R_WHY="이어 쌓기 선행 확인 못 함"; echo "이어 쌓기: 선행 이슈를 읽지 못해 통과시키지 않음" >&2; exit 1 ;;
     esac
   else echo "이어 쌓기: dev PR 은 올리지만 머지(--merge)는 선행 이슈가 dev 에 있어야 함"; fi
@@ -290,7 +307,8 @@ esac
 # 이슈 브랜치만 빌드하거나 로컬에서 머지해 빌드하면, 서버가 실제로 만드는 머지 결과의 깨짐을 못 본다
 # (#53: 같은 변경이 prod 를 거쳐 다시 들어와 GitHub 머지에서 테스트가 두 번 들어감 — 로컬 git 머지는 멀쩡했음).
 BUILDLINE=""
-if [ "$TGT" = qa ] && [ "$DRY" = 1 ]; then BUILDLINE="빌드 확인: qa 머지 결과 · 바뀐 쪽만 (--dry-run 이라 검사하지 않음)"; echo "$BUILDLINE"; fi
+if [ "$TGT" = qa ] && [ -n "$STACKWAIT" ]; then BUILDLINE="빌드 확인: 승인 때 확인 (앞 장 #${STACKWAIT// / #} 이 qa 에 든 뒤 · review.sh approve 가 그때의 qa 와 합친 결과로 돌림)"; echo "$BUILDLINE"
+elif [ "$TGT" = qa ] && [ "$DRY" = 1 ]; then BUILDLINE="빌드 확인: qa 머지 결과 · 바뀐 쪽만 (--dry-run 이라 검사하지 않음)"; echo "$BUILDLINE"; fi
 
 # ---- 3. PR 내용 ----
 # 「이슈 세션 보고」 절 (#559) — 본문 끝 · 시작 · 끝 표시 사이. 글은 줄마다 「> 」 를 붙여 검사 · 시험 줄로 읽히지 않게 한다(review.sh 는 이 절을 빼고 검사 줄을 읽는다)
@@ -321,7 +339,10 @@ fi
 # ---- 3-1. dev · qa PR 사전 충돌 확인 (PR 을 만들기 전 · 실제로 머지하지 않음 · 충돌이 없으면 멈추지 않음 — 지침 3.15) ----
 # 이슈 브랜치로 직접 PR 하는 경우만(--temp 는 이미 대상을 머지한 브랜치). git 2.38 이상(merge-tree --write-tree).
 [ -z "$T" ] || R_CONF="사전 확인 생략 (충돌 해결 임시 브랜치)"
-if [ "$TGT" != prod ] && [ -z "$T" ]; then
+if [ -n "$STACKWAIT" ]; then
+  # 앞 장이 빠진 qa 와 견주면 헛결과(앞 장의 파일이 qa 에 없어 생기는 충돌 · 없는 충돌) — 승인 때 앞 장이 든 qa 로 다시 본다
+  R_CONF="승인 때 확인 (앞 장 #${STACKWAIT// / #} 이 qa 에 든 뒤)"; echo "충돌 사전 확인: 건너뜀 — $R_CONF"
+elif [ "$TGT" != prod ] && [ -z "$T" ]; then
   R_STAGE="충돌 사전 확인"
   gv="$(git --version | sed -E 's/^git version ([0-9]+)\.([0-9]+).*/\1 \2/')"; read -r gmaj gmin <<< "$gv"
   if [ "${gmaj:-0}" -lt 2 ] || { [ "${gmaj:-0}" = 2 ] && [ "${gmin:-0}" -lt 38 ]; }; then
@@ -481,7 +502,7 @@ if [ -n "$PRN" ]; then
   R_STATE="열림(이미 있던 PR) · 머지 전"
   R_STAGE="PR 본문 갱신"
   LINES_NOW="- $MIXLINE"$'\n'"- $SECLINE"
-  [ "$TGT" != qa ] || LINES_NOW="$LINES_NOW"$'\n'"- 빌드 확인: qa 머지 결과 · 확인 전"   # 옛 커밋의 빌드 결과를 남기지 않음 — 아래 빌드 확인이 다시 씀
+  [ "$TGT" != qa ] || LINES_NOW="$LINES_NOW"$'\n'"- ${BUILDLINE:-빌드 확인: qa 머지 결과 · 확인 전}"   # 옛 커밋의 빌드 결과를 남기지 않음 — 아래 빌드 확인이 다시 씀
   [ -z "$TESTLINES" ] || LINES_NOW="$LINES_NOW"$'\n'"$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')"
   [ -z "$DEVVERLINE" ] || LINES_NOW="$LINES_NOW"$'\n'"- $DEVVERLINE"
   [ -z "$GUIDELINES" ] || LINES_NOW="$LINES_NOW"$'\n'"$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')"
@@ -490,11 +511,11 @@ if [ -n "$PRN" ]; then
   report_refresh || die "PR #$PRN 본문의 「이슈 세션 보고」 절을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
 else
   printf '%s\n' "$DESC" > "$TMP/body.md"
-  DRAFT=(); [ "$TGT" = qa ] && DRAFT=(--draft)   # qa 는 머지 결과 빌드가 통과할 때까지 초안
+  DRAFT=(); [ "$TGT" = qa ] && [ -z "$STACKWAIT" ] && DRAFT=(--draft)   # qa 는 머지 결과 빌드가 통과할 때까지 초안 — 앞 장을 기다리는 쌓은 이슈는 초안으로 두지 않음(#1205)
   URL="$(gh_ pr create "${DRAFT[@]}" --head "$SRC" --base "$TGT" --title "#$N $TITLE → $TGT" --body-file "$TMP/body.md")" || die "PR 을 만들지 못했습니다"
   PRN="${URL##*/}"; echo "PR #$PRN 생성: $SRC → $TGT"
   if [ "$TGT" != dev ] && { [ -z "$DECIDED" ] || [ -z "$REMOVED" ]; }; then echo "주의: --decided · --removed 를 다 주지 않음 — 승인 카드에 「⚠ 비어 있음」으로 보임. 같은 명령에 붙여 다시 실행하면 채움 (없으면 「없음」)" >&2; fi
-  R_STATE="열림 · 머지 전"; [ "$TGT" != qa ] || R_STATE="초안 · 머지 전"
+  R_STATE="열림 · 머지 전"; [ "$TGT" != qa ] || [ -n "$STACKWAIT" ] || R_STATE="초안 · 머지 전"
 fi
 R_PR="$PRN"
 echo "$(gh_ pr view "$PRN" --json url --jq .url)"
@@ -524,7 +545,12 @@ if [ "$TGT" != qa ]; then
   esac
 fi
 
-if [ "$TGT" = qa ]; then
+if [ "$TGT" = qa ] && [ -n "$STACKWAIT" ]; then
+  R_STAGE="빌드 확인"
+  gh_ pr ready "$PRN" >/dev/null 2>&1 || true   # 이미 초안으로 올라간 PR 이면 풀어 둠(이미 열려 있으면 변화 없음)
+  R_STATE="열림 · 머지 전 · 앞 장 #${STACKWAIT// / #} 이 qa 에 든 뒤에만 승인 · 머지"
+  echo "빌드 확인: 건너뜀 — 앞 장이 빠진 qa 로는 헛결과라 승인 때 확인 (review.sh approve · 지침 3.2-3)"
+elif [ "$TGT" = qa ]; then
   R_STAGE="빌드 확인"
   mg=""
   for _ in $(seq 1 30); do mg="$(gh_ pr view "$PRN" --json mergeable --jq .mergeable)"; [ "$mg" = UNKNOWN ] || [ -z "$mg" ] || break; sleep 2; done

@@ -406,7 +406,7 @@ export default function HomePage() {
         </aside>
       </div>
       {toast && (
-        <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-9 z-20 flex justify-center">
+        <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-[calc(2.25rem+var(--dock))] z-20 flex justify-center">
           <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
         </div>
       )}

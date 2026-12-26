@@ -60,13 +60,13 @@ public class CommentController {
         List<Comment> all = comments.findByPostIdOrderByIdAsc(postId);
         Set<Long> liveParents = new HashSet<>(); // 지우지 않은 대댓글을 가진 댓글
         for (Comment c : all) {
-            if (c.getParentId() != null && !c.isDeleted()) {
+            if (c.getParentId() != null && !c.isGone()) {
                 liveParents.add(c.getParentId());
             }
         }
         Long postMember = post.memberId();
         // 공감 수 · 내가 공감한 것은 댓글마다 묻지 않고 한 번씩만 묻는다 (#1119)
-        List<Long> ids = all.stream().filter(c -> !c.isDeleted()).map(Comment::getId).toList();
+        List<Long> ids = all.stream().filter(c -> !c.isGone()).map(Comment::getId).toList();
         Map<Long, Long> counts = new HashMap<>();
         Set<Long> mine = new HashSet<>();
         if (!ids.isEmpty()) {
@@ -78,12 +78,12 @@ public class CommentController {
         java.util.ArrayList<CommentView> out = new java.util.ArrayList<>();
         for (int i = all.size() - 1; i >= 0; i--) { // 최신 댓글부터
             Comment top = all.get(i);
-            if (top.getParentId() != null || (top.isDeleted() && !liveParents.contains(top.getId()))) {
+            if (top.getParentId() != null || (top.isGone() && !liveParents.contains(top.getId()))) {
                 continue;
             }
             out.add(view(top, postMember, me, counts, mine));
             for (Comment r : all) {
-                if (top.getId().equals(r.getParentId()) && !r.isDeleted()) {
+                if (top.getId().equals(r.getParentId()) && !r.isGone()) {
                     out.add(view(r, postMember, me, counts, mine));
                 }
             }
@@ -115,7 +115,7 @@ public class CommentController {
             if (parent.getParentId() != null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "대댓글에는 답글을 달 수 없습니다");
             }
-            if (parent.isDeleted()) {
+            if (parent.isGone()) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "삭제된 댓글에는 답글을 달 수 없습니다");
             }
             parentMemberId = parent.getMember().getId();
@@ -135,7 +135,7 @@ public class CommentController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Transactional // 지운 표시 · 공감 지우기 · 알림 거두기가 한 번에 (#1119 · #1120)
     public void delete(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
-        Comment c = comments.findById(id).filter(x -> !x.isDeleted())
+        Comment c = comments.findById(id).filter(x -> !x.isGone())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "댓글이 없습니다"));
         // 숨긴 게시판의 글에 달린 댓글은 없는 것과 같다
         visiblePost(c.getPostId());
@@ -161,7 +161,7 @@ public class CommentController {
         } catch (DataIntegrityViolationException e) {
             // 그 사이 글이 지워져 댓글이 같이 사라졌거나(404), 기본 키가 겹친 것(이미 공감) — 트랜잭션 밖에서 다시 확인한다
             if (!likes.existsById(new CommentLike.Key(id, me.id()))) {
-                if (comments.findById(id).filter(x -> !x.isDeleted()).isEmpty()) {
+                if (comments.findById(id).filter(x -> !x.isGone()).isEmpty()) {
                     throw new ResponseStatusException(HttpStatus.NOT_FOUND, NO_COMMENT);
                 }
                 throw e;

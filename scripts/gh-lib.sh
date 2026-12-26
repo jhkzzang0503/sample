@@ -356,7 +356,7 @@ _diff_lines() {   # 표준입력 = git diff -U0 → 「<+|->\t<파일>\t<줄>」
 }
 issue_reverted_in_prod() {
   local n="$1" from="${2:-}" to="${3:-origin/prod}" rng="${2:+$2..}${3:-origin/prod}" base c fs=() cs=() own dif
-  git log --no-merges --format='%s' "$rng" 2>/dev/null | grep -E "(^|[^0-9])#$n([^0-9]|$)" | grep -q '되돌' || return 1
+  base="$(git log --no-merges --format='%s' "$rng" 2>/dev/null | grep -E "(^|[^0-9])#$n([^0-9]|$)")"; grep -q '되돌' <<< "$base" || return 1   # 변수에 받은 뒤 판정 — | grep -q 는 pipefail 에서 SIGPIPE 로 거짓(#469 · #1245)
   while IFS= read -r c; do [ -n "$c" ] && cs+=("$c"); done < <(git log --no-merges --format='%H %s' "$rng" 2>/dev/null | awk -v p="#$n " 'index($0, " " p) == 41 { print $1 }')
   [ "${#cs[@]}" -gt 0 ] || return 1
   while IFS= read -r c; do [ -n "$c" ] && fs+=("$c"); done < <(for c in "${cs[@]}"; do git show --no-renames --name-only --format= "$c"; done | sort -u)
@@ -521,19 +521,61 @@ script_comment() {
 # 마지막 댓글 「id 날짜」 (없으면 빈 값)
 raw_last() { raw_rows "$1" | tail -1 | cut -f1,2 | tr '\t' ' '; }
 raw_seen_line() { local l; l="$(raw_last "$1")"; printf '%s' "${l:-- $(date -u +%Y-%m-%dT%H:%M:%SZ)}"; }   # 기록할 1째 줄 — 댓글이 없으면 「- 지금 시각」
-# comments_new <raw> <기준 id> <기준 날짜> — 기준 뒤의 사람 댓글을 「날짜 탭 작성자 탭 첫 줄」로. id 를 못 찾으면(지워짐) 날짜가 더 늦은 것.
+# comments_new <raw> <기준 id> <기준 날짜> [내 로그인] [확인 줄로 비우려면 1] — 기준 뒤의 사람 댓글을 「날짜 탭 작성자 탭 첫 줄」로 (판정은 comments_pick 한 곳 · #1245)
+#   기준 앞 댓글은 풀지 않고, 남은 것은 awk 한 번으로 첫 줄만 푼다(댓글마다 프로세스를 띄우지 않음 — 댓글이 쌓여도 느려지지 않게). 기준 id 를 못 찾으면(지워짐) 날짜가 더 이른 것만 뺀다.
 comments_new() {
-  local id d lg b txt first
-  raw_rows "$1" | awk -F'\t' -v sid="$2" -v sd="$3" '{ r[NR] = $0; i[NR] = $1; t[NR] = $2 }
-    END { s = 0; if (sid != "" && sid != "-") for (k = 1; k <= NR; k++) if (i[k] == sid) s = k
-          if (s > 0) { for (k = s + 1; k <= NR; k++) print r[k] } else { for (k = 1; k <= NR; k++) if (t[k] > sd) print r[k] } }' |
-  while IFS=$'\t' read -r id d lg b; do
+  local dec
+  dec="$(printf '%s\n' "$1" | LC_ALL=C awk -F'\t' -v sid="$2" -v sd="$3" '
+    BEGIN { c = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; for (i = 1; i <= 64; i++) v[substr(c, i, 1)] = i - 1 }
+    function first_line(s,   n, i, a, b, d, e, x, t, out, cur, p, ln) {   # base64 → 첫 글자 있는 줄(앞 1000자만 풂)
+      s = substr(s, 1, 1000); n = length(s); out = ""; cur = ""
+      for (i = 1; i <= n; i += 4) {
+        a = v[substr(s, i, 1)] + 0; b = v[substr(s, i + 1, 1)] + 0
+        d = substr(s, i + 2, 1); e = substr(s, i + 3, 1)
+        t = a * 4 + int(b / 16); cur = cur chr(t)
+        if (d != "" && d != "=") { t = (b % 16) * 16 + int(v[d] / 4); cur = cur chr(t) }
+        if (e != "" && e != "=" && d != "=") { t = (v[d] % 4) * 64 + v[e]; cur = cur chr(t) }
+        while ((p = index(cur, "\n")) > 0) { ln = substr(cur, 1, p - 1); cur = substr(cur, p + 1); if (ln ~ /[^ \t\r]/) { out = ln; break } }
+        if (out != "") break
+      }
+      if (out == "" && cur ~ /[^ \t\r\n]/) { split(cur, x, "\n"); out = x[1] }
+      gsub(/[\r\t]/, " ", out); return out
+    }
+    function chr(n) { return n == 0 ? "" : sprintf("%c", n) }
+    /^@@COMMENTS@@$/ { f = 1; next }
+    f && NF { n++; id[n] = $1; dt[n] = $2; lg[n] = $3; b[n] = $4 }
+    END {
+      s = 0; if (sid != "" && sid != "-") for (k = 1; k <= n; k++) if (id[k] == sid) s = k
+      for (k = 1; k <= n; k++) {
+        if (s > 0) { if (k <= s) continue } else if ((dt[k] "") < (sd "")) continue
+        print id[k] "\t" dt[k] "\t" lg[k] "\t" first_line(b[k])
+      }
+    }')"
+  comments_pick "-" "" "${4:-}" "${5:-}" <<<"$dec"
+}
+# comments_pick <기준 id> <기준 날짜> [내 로그인] [확인 줄로 비우려면 1] — 표준입력 「id 탭 날짜 탭 작성자 탭 첫 줄」 중 새 사람 댓글만 「날짜 탭 작성자 탭 첫 줄」로.
+#   기준 id 가 있으면 그 뒤 · 없으면(지워짐) 기준 날짜보다 이르지 않은 것 · 마지막 「YYYY-MM-DD 댓글 확인」 앞은 본 것 — 넷째 인자가 1 일 때만(카드 · 상황판) · 단 확인 줄과 같은 초의 것은 남김. 에픽 댓글은 여럿이 보므로 비우지 않고, pr.sh · start.sh next 알림은 전과 같게 둠
+#   스크립트 댓글 · 내 댓글은 뺌. 프로세스를 띄우지 않는다(read -d '' · 입력은 한 번에 받음).
+comments_pick() {
+  local sid="$1" sd="$2" me="${3:-}" reset="${4:-}" id d lg first out="" res="" byid=0 NL=$'\n' TAB=$'\t' rows e k
+  IFS= read -r -d '' rows || true
+  case "$sid" in ""|-) ;; *) case "$NL$rows" in *"$NL$sid$TAB"*) byid=1 ;; esac ;; esac
+  while IFS=$TAB read -r id d lg first; do
     [ -n "$id" ] || continue
-    txt="$(printf '%s' "$b" | base64 -d 2>/dev/null | tr -d '\r')" || txt=""
-    script_comment "$txt" && continue
-    first="$(printf '%s\n' "$txt" | awk 'NF { print; exit }' | cut -c1-120)"
-    printf '%s\t%s\t%s\n' "${d:0:10}" "$lg" "$first"
-  done
+    if [ "$byid" = 1 ]; then [ "$id" != "$sid" ] || { out=""; continue; }   # 기준 댓글까지는 본 것
+    else [[ "$d" < "$sd" ]] && continue; fi                                  # 기준 id 를 못 찾으면(지워짐) 날짜가 더 이른 것만 뺌
+    if [[ "$first" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ 댓글\ 확인 ]]; then
+      if [ -n "$reset" ]; then   # 「댓글 확인」 앞은 본 것 — 확인 줄과 같은 초에 단 것은 못 봤을 수 있어 남김
+        k=""; while IFS= read -r e; do [ -n "$e" ] && [ "${e%%$TAB*}" = "$d" ] && k="${k:+$k$NL}$e"; done <<<"$out"; out="$k"
+      fi
+      continue
+    fi
+    script_comment "$first" && continue
+    [ -z "$me" ] || [ "$lg" != "$me" ] || continue
+    out="${out:+$out$NL}$d$TAB$lg$TAB${first:0:120}"
+  done <<<"$rows"
+  while IFS=$TAB read -r d lg first; do [ -n "$d" ] && res="${res:+$res$NL}${d:0:10}$TAB$lg$TAB$first"; done <<<"$out"
+  [ -z "$res" ] || printf '%s\n' "$res"
 }
 # comments_show <머리 말> <새 댓글 줄들> — 「🟡 새 댓글 N건 …」 + 댓글마다 날짜 · 작성자 · 첫 줄 (5건을 넘으면 「외 n건」)
 comments_show() {
@@ -555,20 +597,10 @@ comments_alert() {
 #   댓글 줄 = 「id 탭 날짜 탭 작성자 탭 첫 줄(글자 그대로)」 — 여러 이슈를 한 번에 읽는 조회(issues.sh)가 만든다. 프로세스를 거의 띄우지 않는다(이슈가 많아도 느려지지 않게).
 #   기준 = issue-seen 과 마지막 「YYYY-MM-DD 댓글 확인」 댓글 중 늦은 것 · 내 댓글 · 스크립트 댓글은 뺌 · 기준 기록이 없는 이슈는 알리지 않음.
 comments_watch() {
-  local n="$1" rows="$2" me="$3" l sid="" sd="" id d lg first out="" byid=0 NL=$'\n' TAB=$'\t'
+  local n="$1" rows="$2" me="$3" l sid="" sd=""
   l="$(issue_seen_line "$n" 1)"; [ -n "$l" ] || return 0
   read -r sid sd <<<"$l"
-  case "$sid" in ""|-) ;; *) case "$NL$rows" in *"$NL$sid$TAB"*) byid=1 ;; esac ;; esac
-  while IFS=$TAB read -r id d lg first; do
-    [ -n "$id" ] || continue
-    if [ "$byid" = 1 ]; then [ "$id" != "$sid" ] || { out=""; continue; }   # 기준 댓글까지는 본 것
-    else [[ "$d" > "$sd" ]] || continue; fi                                  # 기준 id 를 못 찾으면(지워짐) 날짜가 더 늦은 것
-    if [[ "$first" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ 댓글\ 확인 ]]; then out=""; continue; fi   # 「댓글 확인」 앞은 본 것
-    script_comment "$first" && continue
-    [ "$lg" != "$me" ] || continue
-    out="${out:+$out$NL}${d:0:10}$TAB$lg$TAB${first:0:120}"
-  done <<<"$rows"
-  [ -z "$out" ] || printf '%s\n' "$out"
+  comments_pick "$sid" "$sd" "$me" 1 <<<"$rows"
 }
 # comments_next <번호> <raw> — start.sh next 용: 알릴 글을 전역 CMT_OUT 에 두고 기준을 옮긴다(원래 세션이 봤다). 그 이슈의 에픽에 달린 새 댓글도 같이.
 #   기준이 없으면(이 기능 전에 연 이슈) 「댓글 기준 없음 — 지금부터 봄」 으로 기록만 · 에픽 기준이 없으면 이슈 기준의 날짜 뒤 것만 · 조회가 실패하면 기준을 그대로 두고 「댓글 확인 못 함」.
@@ -738,10 +770,14 @@ stack_pre_of() {   # stack_pre_of <번호> → 본문 「선행:」 의 번호(�
   body="$(gh_ issue view "$1" --json body --jq '.body // ""')" || return 1
   printf '%s\n' "$body" | pre_numbers | { grep -vx "$1" || true; }
 }
-stack_branches_of() { git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$1-*" 2>/dev/null; }   # 그 이슈의 원격 브랜치(한 줄에 하나 · origin/ 붙음)
-stack_foreign() {   # stack_foreign <ref> <기준> <번호> — 기준 뒤 커밋 가운데 다른 이슈 번호 커밋이 있으면 0
+stack_branches_of() {   # 그 이슈의 원격 브랜치(한 줄에 하나 · origin/ 붙음) · git 이 실패하면 1(브랜치 없음 0 · 빈 출력과 섞지 않음 · #1236)
+  local o
+  o="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$1-*" 2>/dev/null)" || return 1
+  [ -z "$o" ] || printf '%s\n' "$o"
+}
+stack_foreign() {   # stack_foreign <ref> <기준> <번호> — 기준 뒤 커밋 가운데 다른 이슈 번호 커밋이 있으면 0 · 없으면 1 · 커밋 목록을 읽지 못하면 2(없음과 섞지 않음 · 부르는 곳은 2 를 「확인 못 함」으로 받는다 · #1236)
   local subj
-  subj="$(git log --no-merges --format=%s "$1" "^$2" 2>/dev/null)" || return 1
+  subj="$(git log --no-merges --format=%s "$1" "^$2" 2>/dev/null)" || return 2
   [ -n "$subj" ] || return 1
   grep -qvE "^#$3([^0-9]|$)" <<< "$subj"
 }
@@ -751,7 +787,7 @@ stack_in() {   # stack_in <커밋> [허용 끝 커밋…] — 그 끝 커밋 중
   return 1
 }
 stack_start_ok() {   # stack_start_ok <커밋> <기준> [허용 끝 커밋…] — 시작점 판정(#1160): 그 커밋이 기준 · 허용한 선행 끝 안이면 0. 아니면 부모가 정확히 둘인 머지이고 들여온 쪽(둘째 부모)이 기준 · 허용한 선행 안일 때만 첫째 부모로 거슬러 올라가 다시 본다(첫 커밋 전에 선행을 다시 받은 모양). 단 건너갈 머지가 origin/dev · origin/qa 의 첫째 부모 이력(PR 머지 커밋)이면 dev · qa 에서 시작한 것이라 실패 — 그 이력은 건너갈 일이 있을 때만 한 번 읽는다. 그 밖(dev · qa · 선언하지 않은 이슈 · 부모 셋 · 부모 없음)은 1
-  local c="$1" base="$2" ps p1 p2 p3 fp="" fpread=0 r; shift 2
+  local c="$1" base="$2" ps p1 p2 p3 fp="" fpread=0 r fl; shift 2
   while :; do
     c="$(git rev-parse --verify --quiet "$c^{commit}" 2>/dev/null)" || return 1   # 「<커밋>^」 같은 식도 해시로
     { git merge-base --is-ancestor "$c" "$base" 2>/dev/null || stack_in "$c" "$@"; } && return 0
@@ -762,41 +798,50 @@ stack_start_ok() {   # stack_start_ok <커밋> <기준> [허용 끝 커밋…] �
     if [ "$fpread" = 0 ]; then   # dev · qa 원격이 없으면 이 확인만 건너뜀 · 목록을 다 받은 뒤 찾는다(SIGPIPE · #469)
       fpread=1
       for r in origin/dev origin/qa; do
-        git rev-parse --verify --quiet "$r^{commit}" >/dev/null 2>&1 && fp="$fp$(git rev-list --first-parent "$r" 2>/dev/null)"$'\n'
+        git rev-parse --verify --quiet "$r^{commit}" >/dev/null 2>&1 || continue
+        fl="$(git rev-list --first-parent "$r" 2>/dev/null)" || return 1   # 이력을 읽지 못하면 dev · qa 확인을 건너뛰지 않고 실패(#1236)
+        fp="$fp$fl"$'\n'
       done
     fi
     [ -z "$fp" ] || ! grep -qxF "$c" <<< "$fp" || return 1
     c="$p1"
   done
 }
-stack_taken() {   # stack_taken <선행 번호> <선행 브랜치> <이 브랜치 ref> <기준> — 이 브랜치에 그 선행 이슈 자신의 커밋(#n …)이 하나라도 들어 있으면 0
-  local cs c
-  cs="$(git log --no-merges --format=%H -E --grep="^#$1( |\$)" "$2" "^$4" 2>/dev/null)" || return 1
-  for c in $cs; do git merge-base --is-ancestor "$c" "$3" 2>/dev/null && return 0; done
+stack_taken() {   # stack_taken <선행 번호> <선행 브랜치> <이 브랜치 ref> <기준> — 이 브랜치에 그 선행 이슈 자신의 커밋(#n …)이 하나라도 들어 있으면 0 · 없으면 1 · git 이 실패해 알 수 없으면 2(받지 않음과 섞지 않는다 · #1236)
+  local cs c r
+  cs="$(git log --no-merges --format=%H -E --grep="^#$1( |\$)" "$2" "^$4" 2>/dev/null)" || return 2
+  for c in $cs; do
+    r=0; git merge-base --is-ancestor "$c" "$3" 2>/dev/null || r=$?
+    case "$r" in 0) return 0 ;; 1) ;; *) return 2 ;; esac
+  done
   return 1
 }
 stack_each() {   # stack_each <선행 번호들> <이 브랜치 ref> <기준> <지나온 번호들> — 받은 선행만 확인하고 STACK_ALL(허용 끝 커밋)을 모은다. 실패 1
-  local q brs acc="" b tk tn
+  local q brs acc="" b tk tn trc t
   STACK_ALL=""
   for q in $1; do
-    brs="$(stack_branches_of "$q")"
+    brs="$(stack_branches_of "$q")" || { STACK_ERR="선행 #$q 의 브랜치 목록을 읽지 못함(git 실패)"; return 1; }
     [ -n "$brs" ] || continue   # 시작 전 · 이미 prod 에 들어가 지워진 선행 — 허용할 것이 없음
     # 이 브랜치가 받은 선행만 본다 — 받지 않은 선행은 브랜치가 여럿이어도 막지 않고, 받았는데 브랜치가 여럿이면 어느 것인지 고를 수 없어 실패
     tk=""; tn=0
-    for b in $brs; do stack_taken "$q" "$b" "$2" "$3" && { tk="$b"; tn=$((tn+1)); }; done
+    for b in $brs; do
+      trc=0; stack_taken "$q" "$b" "$2" "$3" || trc=$?
+      case "$trc" in 0) tk="$b"; tn=$((tn+1)) ;; 1) ;; *) STACK_ERR="선행 #$q 를 받았는지 확인하지 못함(git 실패): $b"; return 1 ;; esac
+    done
     [ "$tn" -gt 0 ] || continue
     [ "$tn" = 1 ] || { STACK_ERR="선행 #$q 의 브랜치가 여럿이라 고를 수 없음: $(printf '%s' "$brs" | tr '\n' ' ')"; return 1; }
     stack_verify "$q" "$3" "$4" "$tk" || return 1
-    acc="$acc ${STACK_SEEN[$q]:-}"   # 아래 단계의 재귀가 STACK_ALL 을 덮으므로 따로 모은다
+    # 아래 단계의 재귀가 STACK_ALL 을 덮으므로 따로 모은다 · 같은 끝 커밋은 한 번만(#1236 — 선행끼리 겹치면 목록이 단마다 곱절로 불어남) · STACK_SEEN 의 첫 칸(그 선행의 끝)과 순서는 그대로
+    for t in ${STACK_SEEN[$q]:-}; do case "$acc " in *" $t "*) ;; *) acc="$acc $t" ;; esac; done
   done
   STACK_ALL="$acc"
   return 0
 }
 stack_verify() {   # stack_verify <선행 번호> <기준> <지나온 번호들> [받은 브랜치] — 0 허용 · 1 실패(STACK_ERR)
-  local p="$1" base="$2" path="$3" br tip pre all ex=() t c p1 p2 rest F lines cnt
+  local p="$1" base="$2" path="$3" br tip pre all ex=() t c p1 p2 rest F lines mlist rl cnt
   case " $path " in *" $p "*) STACK_ERR="선행이 서로를 가리킴(고리): $path → #$p"; return 1 ;; esac
   [ -z "${STACK_SEEN[$p]+x}" ] || return 0
-  br="${4:-$(stack_branches_of "$p")}"
+  if [ -n "${4:-}" ]; then br="$4"; else br="$(stack_branches_of "$p")" || { STACK_ERR="선행 #$p 의 브랜치 목록을 읽지 못함(git 실패)"; return 1; }; fi
   [ -n "$br" ] || { STACK_ERR="선행 #$p 의 브랜치(origin/issue/$p-…)가 없음"; return 1; }
   case "$br" in *$'\n'*) STACK_ERR="선행 #$p 의 브랜치가 여럿이라 고를 수 없음: $(printf '%s' "$br" | tr '\n' ' ')"; return 1 ;; esac
   tip="$(git rev-parse "$br")" || { STACK_ERR="선행 #$p 브랜치를 읽지 못함"; return 1; }
@@ -805,15 +850,19 @@ stack_verify() {   # stack_verify <선행 번호> <기준> <지나온 번호들>
   all="$STACK_ALL"
   for t in $all; do ex+=("^$t"); done
   # ① 이 이슈 번호가 아닌 커밋 · ② 머지 커밋은 기준 · 허용한 선행 끝을 받은 것만 · ③ 시작점
-  lines="$(git log --format='%h %s' --no-merges "$br" "^$base" "${ex[@]}" | { grep -vE "#$p([^0-9]|$)" || true; })"
+  # 판정에 쓰는 git 이 실패하면 빈 출력을 「문제 없음」으로 읽지 않고 실패로 끝낸다(#1236)
+  lines="$(git log --format='%h %s' --no-merges "$br" "^$base" "${ex[@]}")" || { STACK_ERR="선행 #$p 브랜치의 커밋 목록을 읽지 못함(git 실패)"; return 1; }
+  lines="$(printf '%s\n' "$lines" | { grep -vE "#$p([^0-9]|$)" || true; })"
   [ -z "$lines" ] || { STACK_ERR="선행 #$p 브랜치에 #$p 가 아닌 커밋이 있음(dev · qa · 다른 이슈가 섞임): ${lines%%$'\n'*}"; return 1; }
+  mlist="$(git log --merges --format='%H %P' "$br" "^$base" "${ex[@]}")" || { STACK_ERR="선행 #$p 브랜치의 머지 목록을 읽지 못함(git 실패)"; return 1; }
   while read -r c p1 p2 rest; do
     [ -n "${c:-}" ] || continue
     if [ -n "${rest:-}" ] || ! { git merge-base --is-ancestor "$p2" "$base" 2>/dev/null || stack_in "$p2" $all; }; then STACK_ERR="선행 #$p 브랜치에 기준 · 허용한 선행이 아닌 머지가 있음: $(git log -1 --format='%h %s' "$c")"; return 1; fi
-  done < <(git log --merges --format='%H %P' "$br" "^$base" "${ex[@]}")
-  F="$(git rev-list --reverse --no-merges "$br" "^$base" "${ex[@]}")"; F="${F%%$'\n'*}"
+  done <<< "$mlist"
+  rl="$(git rev-list --reverse --no-merges "$br" "^$base" "${ex[@]}")" || { STACK_ERR="선행 #$p 브랜치의 시작점을 읽지 못함(git 실패)"; return 1; }
+  F="${rl%%$'\n'*}"
   if [ -n "$F" ] && ! stack_start_ok "$F^" "$base" $all; then STACK_ERR="선행 #$p 브랜치의 시작점이 기준 · 허용한 선행 밖"; return 1; fi
-  cnt="$(git rev-list --no-merges --count "$br" "^$base" "${ex[@]}")"
+  cnt="$(git rev-list --no-merges --count "$br" "^$base" "${ex[@]}")" || { STACK_ERR="선행 #$p 브랜치의 커밋 수를 읽지 못함(git 실패)"; return 1; }
   STACK_SEEN[$p]="$tip$all"; STACK_CNT[$p]="$cnt"
   return 0
 }
@@ -838,7 +887,7 @@ stack_tips() {   # stack_tips <ref> <번호> [기준=origin/prod] — 허용한 
   printf '%s\n' $STACK_TIPS
 }
 stack_pending() {   # stack_pending <이슈 브랜치> <번호> <대상: dev|qa|prod> — 이 브랜치가 받은 선행 이슈의 커밋이 대상에 아직 없으면 그 이슈 번호를 한 줄에 하나 출력하고 1 · 읽지 못하면 2(통과시키지 않음) · 쌓지 않았으면 4 · 모두 있으면 0
-  local b="$1" n="$2" tgt="$3" rc p tip mine miss any=0
+  local b="$1" n="$2" tgt="$3" rc p tip mine theirs miss any=0
   stack_allow "$n" origin/prod "origin/$b"; rc=$?
   case "$rc" in 3) return 4 ;; 0) ;; *) printf '%s\n' "$STACK_ERR" >&2; return 2 ;; esac
   git rev-parse --verify --quiet "origin/$tgt^{commit}" >/dev/null || { printf 'origin/%s 를 찾을 수 없음\n' "$tgt" >&2; return 2; }
@@ -846,33 +895,42 @@ stack_pending() {   # stack_pending <이슈 브랜치> <번호> <대상: dev|qa|
   for p in $STACK_PRE; do
     # 이 브랜치가 그 선행 끝과 함께 가진 커밋이 모두 대상의 조상이어야 한다 — 제목(#n)이 아니라 조상 관계로(Revert · 본문 줄의 #n 에 속지 않음)
     tip="${STACK_SEEN[$p]%% *}"
-    miss="$(comm -12 <(git rev-list "$tip" ^origin/prod "^origin/$tgt" | sort) <(printf '%s\n' "$mine" | sort))" || { printf '커밋 목록을 읽지 못함\n' >&2; return 2; }
+    # 프로세스 치환 안의 git 실패는 가려지므로 변수에 받아 실패를 잡는다(#1236)
+    theirs="$(git rev-list "$tip" ^origin/prod "^origin/$tgt")" || { printf '커밋 목록을 읽지 못함\n' >&2; return 2; }
+    miss="$(comm -12 <(printf '%s\n' "$theirs" | sort) <(printf '%s\n' "$mine" | sort))" || { printf '커밋 목록을 읽지 못함\n' >&2; return 2; }
     [ -z "$miss" ] || { printf '%s\n' "$p"; any=1; }
   done
   [ "$any" = 0 ]
 }
-stack_merge_files() {   # stack_merge_files <ref> <기준> [허용 끝 커밋…] — 이 이슈의 머지 커밋이 자동 머지 결과와 다르게 만든 파일(충돌을 푼 파일 포함 · check-mix ⑤-4 방식)
-  local ref="$1" base="$2" m p1 p2 rest out tree ex=() t; shift 2
+stack_merge_files() {   # stack_merge_files <ref> <기준> [허용 끝 커밋…] — 이 이슈의 머지 커밋이 자동 머지 결과와 다르게 만든 파일(충돌을 푼 파일 포함 · check-mix ⑤-4 방식). git 이 실패하면 1(빈 목록과 섞지 않음 · #1236 — merge-tree 는 충돌이 있으면 정상으로도 1 이라 2 이상이거나 출력이 빌 때만 실패)
+  local ref="$1" base="$2" m p1 p2 rest out tree mlist d mrc res="" ex=() t; shift 2
   for t in "$@"; do ex+=("^$t"); done
+  mlist="$(git log --merges --format='%H %P' "$ref" "^$base" "${ex[@]}")" || return 1
   while read -r m p1 p2 rest; do
     [ -n "${m:-}" ] && [ -n "${p2:-}" ] && [ -z "${rest:-}" ] || continue
-    out="$(git merge-tree --write-tree --no-messages "$p1" "$p2" 2>/dev/null)"; [ -n "$out" ] || continue
+    mrc=0; out="$(git merge-tree --write-tree --no-messages "$p1" "$p2" 2>/dev/null)" || mrc=$?
+    { [ "$mrc" -le 1 ] && [ -n "$out" ]; } || return 1
     tree="${out%%$'\n'*}"
-    git -c core.quotePath=false diff --no-renames --name-only "$tree" "$m"
-  done < <(git log --merges --format='%H %P' "$ref" "^$base" "${ex[@]}") | sort -u
+    d="$(git -c core.quotePath=false diff --no-renames --name-only "$tree" "$m")" || return 1
+    [ -z "$d" ] || res="$res$d"$'\n'
+  done <<< "$mlist"
+  [ -z "$res" ] || printf '%s' "$res" | sort -u
 }
-stack_commit_files() {   # stack_commit_files <ref> <기준> [허용 끝 커밋…] — 이 이슈의 커밋(머지 아님)이 바꾼 파일
-  local ref="$1" base="$2" ex=() t; shift 2
+stack_commit_files() {   # stack_commit_files <ref> <기준> [허용 끝 커밋…] — 이 이슈의 커밋(머지 아님)이 바꾼 파일. git 이 실패하면 1(#1236)
+  local ref="$1" base="$2" out ex=() t; shift 2
   for t in "$@"; do ex+=("^$t"); done
-  git -c core.quotePath=false log --no-merges --format= --name-only "$ref" "^$base" "${ex[@]}" | sed '/^$/d' | sort -u
+  out="$(git -c core.quotePath=false log --no-merges --format= --name-only "$ref" "^$base" "${ex[@]}")" || return 1
+  printf '%s\n' "$out" | sed '/^$/d' | sort -u
 }
-stack_own_files() {   # stack_own_files <ref> <번호> — 한 줄에 「F<TAB>파일」(이 이슈의 커밋) 또는 「M<TAB>파일」(머지가 자동 머지와 다르게 만든 파일). 쌓지 않았으면 3
-  local rc t tips=()
+stack_own_files() {   # stack_own_files <ref> <번호> — 한 줄에 「F<TAB>파일」(이 이슈의 커밋) 또는 「M<TAB>파일」(머지가 자동 머지와 다르게 만든 파일). 쌓지 않았으면 3 · 파일 목록을 읽지 못하면 1(#1236)
+  local rc t tips=() cf mf
   stack_allow "$2" origin/prod "$1"; rc=$?
   [ "$rc" = 0 ] || { [ "$rc" = 3 ] || printf '%s\n' "$STACK_ERR" >&2; return "$rc"; }
   for t in $STACK_TIPS; do tips+=("$t"); done
-  stack_commit_files "$1" origin/prod "${tips[@]}" | sed 's/^/F\t/'
-  stack_merge_files "$1" origin/prod "${tips[@]}" | sed 's/^/M\t/'
+  cf="$(stack_commit_files "$1" origin/prod "${tips[@]}")" || { printf '이 이슈의 커밋 파일 목록을 읽지 못함(git 실패)\n' >&2; return 1; }
+  mf="$(stack_merge_files "$1" origin/prod "${tips[@]}")" || { printf '선행을 받은 머지의 파일 목록을 읽지 못함(git 실패)\n' >&2; return 1; }
+  [ -z "$cf" ] || printf '%s\n' "$cf" | sed 's/^/F\t/'
+  [ -z "$mf" ] || printf '%s\n' "$mf" | sed 's/^/M\t/'
 }
 stack_is_revert() {   # stack_is_revert <ref> <번호> — 되돌림(지침 3.19): 이어 쌓은 이슈(맨 위 선행 끝이 하나 — 세 단 이상도 됨)가 이 이슈의 커밋은 있는데 선행 끝과 내용이 같음. 선행이 갈래로 둘 이상이면 알아보지 않음(1)
   local tips
