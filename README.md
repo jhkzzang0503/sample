@@ -81,15 +81,17 @@ bash scripts/check-vuln.sh
 
 ### 처음 한 번 — 실행 파일 받기
 
-`tools/osv-scanner/`(레포 최상위 · git 에 올리지 않음)에 둔다. 받기 전에 아래 이름 · 출처 · 크기를 사람이 확인하고, 받은 뒤 해시를 비교한다.
+```bash
+bash scripts/check-vuln.sh --get
+```
+
+`tools/osv-scanner/`(레포 최상위 · git 에 올리지 않음)에 받는다 — 작업 폴더에서 해도 원래 레포 폴더의 `tools/` 다. 스크립트에 적힌 주소 · 해시로만 받고 **해시가 맞을 때만** 제자리에 둔다(다르면 받은 파일을 지우고 종료 2 · 이미 있고 해시가 맞으면 다시 받지 않음). 평소 검사는 실행 파일이 없어도 저절로 받지 않고 「없음 — 이 명령으로 받기」만 알린다(종료 2). Windows 파일(`osv-scanner_windows_amd64.exe`)만 다루며, 다른 운영체제는 [공식 릴리스](https://github.com/google/osv-scanner/releases/tag/v2.7.1)에서 받아 `tools/osv-scanner/` 에 둔다.
 
 | 이름 | 출처 | 크기 | SHA-256 (공식 릴리스 `osv-scanner_SHA256SUMS`) |
 |---|---|---|---|
 | `osv-scanner_windows_amd64.exe` v2.7.1 | `https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_windows_amd64.exe` | 59,462,656 바이트 | `7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800` |
 
-```bash
-sha256sum tools/osv-scanner/osv-scanner_windows_amd64.exe   # 위 SHA-256 과 같아야 한다
-```
+걸린 시간(이 PC · 2026-12-27 · 인터넷 연결): 받기 약 11초 · 검사 약 8초(서버 잠금 확인 약 5초 + OSV-Scanner 약 2초 · 서버 라이브러리 75개 · 화면 172개).
 
 ### 서버 잠금 파일
 
@@ -104,7 +106,9 @@ cd backend && ./gradlew dependencies --configuration runtimeClasspath --write-lo
 ### 밖으로 보내는 것 · 인터넷 없이 돌리기
 
 - 공식 안내(OSV-Scanner README 「Data Sources and Privacy」)로 인터넷을 쓰는 검사가 osv.dev 에 보내는 것은 **패키지 이름 · 버전 · 생태계**(와 C/C++ 소스 폴더를 볼 때의 파일 해시)다. 소스 코드는 보내지 않는다. 이 명령은 잠금 파일만 읽고 `--no-resolve` 로 의존성 풀이를 꺼 둔다.
-- 인터넷 없이: 인터넷이 되는 PC 에서 취약점 목록을 한 번 받아 두고(`OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY` 폴더 · 공식 「Offline Mode」), 이 명령에 `--offline` 을 준다. `--offline` 은 목록을 받지도 어디로 보내지도 않으며, 목록이 없으면 오류로 끝난다(종료 2).
+- 실제로 한 번 봤다(2026-12-27): 접속을 기록하는 프록시를 거쳐 돌리니 접속은 `api.osv.dev:443` 한 곳뿐이었다(deps.dev 등 다른 곳 없음). 암호화된 내용은 보지 않았으므로 「이름 · 버전 · 생태계」는 공식 안내를 따른다.
+- 인터넷이 막히면 OSV-Scanner 가 종료 코드 127 로 끝나고 「0 known vulnerabilities」를 출력하지만, 이 명령은 그 코드를 읽어 종료 2(「검사하지 못함」)로 끝낸다 — 확인함(없는 프록시로 막고 실행 · 약 18초).
+- 인터넷 없이: 인터넷이 되는 PC 에서 취약점 목록을 한 번 받아 두고(`OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY` 폴더 · 공식 「Offline Mode」), 이 명령에 `--offline` 을 준다. 공식 설명은 `--offline` 이 목록을 받지도 어디로 보내지도 않고 목록이 없으면 오류로 끝난다는 것이다. 이 레포에서 직접 돌려 보지는 않았다.
 
 ## Windows 에서 실행
 

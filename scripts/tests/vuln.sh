@@ -26,6 +26,15 @@ t_vuln() {
   mv "$R/backend/gradle.lockfile.x" "$R/backend/gradle.lockfile"
   OSV_SCANNER_BIN="$W/없는-파일" FAKE_RC=0 check "실행 파일 없음 → 종료 2" 2 "실행 파일이 없음" "✅" -- bash "$c"
   unset OSV_SCANNER_BIN
+  # --get : 해시 맞음 · 틀림 · 이미 있음 (가짜 파일 · file:// 주소 — 시험 모드에서만 주소 · 해시를 바꿀 수 있음)
+  printf 'FAKE-EXE\n' > "$W/fake-dl.bin"
+  local H D="$R/tools/osv-scanner/osv-scanner_windows_amd64.exe"; H="$(sha256sum "$W/fake-dl.bin" | cut -d' ' -f1)"
+  CHECK_VULN_TEST_URL="file://$(cd "$W" && pwd)/fake-dl.bin" CHECK_VULN_TEST_SHA256="0000000000000000000000000000000000000000000000000000000000000000" check "--get 해시가 다르면 종료 2 · 파일을 두지 않음" 2 "해시가 다름" "받음" -- bash "$c" --get
+  [ ! -e "$D" ] && [ ! -e "$D.part" ] && ok "해시가 다르면 받은 파일이 남지 않음" || bad "해시가 다른데 파일이 남음"
+  CHECK_VULN_TEST_URL="file://$(cd "$W" && pwd)/fake-dl.bin" CHECK_VULN_TEST_SHA256="$H" check "--get 해시가 맞으면 받아서 둠" 0 "해시 일치" "" -- bash "$c" --get
+  [ -f "$D" ] && ok "받은 파일이 tools/osv-scanner/ 에 있음" || bad "받은 파일이 없음"
+  CHECK_VULN_TEST_URL="file://$W/없는.bin" CHECK_VULN_TEST_SHA256="$H" check "--get 이미 있고 해시가 맞으면 다시 받지 않음(주소가 틀려도 성공)" 0 "이미 있음" "" -- bash "$c" --get
+  rm -f "$D"
   # 작업 폴더(worktree)에서 돌려도 원래 레포 폴더의 tools/osv-scanner/ 를 찾는다
   git -C "$R" add -A && git -C "$R" commit -qm init && git -C "$R" worktree add -q "$W/vuln-wt" -b wt 2>/dev/null || { bad "시험 worktree 준비 실패"; return; }
   mkdir -p "$R/tools/osv-scanner"; cp "$FB" "$R/tools/osv-scanner/osv-scanner_windows_amd64.exe"
