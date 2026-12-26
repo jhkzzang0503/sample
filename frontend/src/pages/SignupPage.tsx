@@ -97,7 +97,9 @@ export default function SignupPage() {
           <h1 className="break-words text-[26px] font-black tracking-tight">{done}님, 환영해요</h1>
           <p className="text-[15px] text-ink-sub">로그인하면 바로 시작할 수 있어요</p>
           <Button asChild className="mt-1 h-[52px] rounded-2xl px-7 text-base font-extrabold">
-            <Link to="/login" state={{ from, back }}>로그인하러 가기</Link>
+            <Link to="/login" state={{ from, back }}>
+              로그인하러 가기
+            </Link>
           </Button>
         </div>
       </AuthShell>

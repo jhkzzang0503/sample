@@ -15,14 +15,12 @@ import { Card } from '@/components/ui/card';
 
 // 서버(ProfileRequest · ProfileRules)와 같은 규칙 — 서버가 다시 검증하니 여기는 빨리 알려 주기 위한 것.
 // 넘치는 글은 말없이 자르지 않고 문구로 알린다.
-const checkNick = (n: string) =>
-  !n ? '닉네임을 적어 주세요' : /^[가-힣A-Za-z0-9_]{2,12}$/.test(n) ? '' : '닉네임은 한글 · 영문 · 숫자 · _ 로 2~12자여야 합니다';
+const checkNick = (n: string) => (!n ? '닉네임을 적어 주세요' : /^[가-힣A-Za-z0-9_]{2,12}$/.test(n) ? '' : '닉네임은 한글 · 영문 · 숫자 · _ 로 2~12자여야 합니다');
 const checkBio = (b: string) =>
   /[\p{Cc}\u2028\u2029]/u.test(b) ? '소개에는 줄바꿈이나 제어 문자를 쓸 수 없습니다' : countChars(b.trim()) > BIO_MAX ? `소개는 ${BIO_MAX}자 이하로 적어 주세요` : '';
 
 // 시안의 카드 — 반투명 흰 바탕 · 흐림 · 둥근 24px. 시안의 내 아이콘 색(고정 그라데이션).
-const CARD =
-  '!rounded-3xl border-white/95 bg-white/80 p-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-8 xs:py-[30px]';
+const CARD = '!rounded-3xl border-white/95 bg-white/80 p-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-8 xs:py-[30px]';
 const PROFILE_NOTE = 'profile';
 const MY_AVATAR = 'bg-[linear-gradient(135deg,#ffd9a0,#ffb4c6)] text-[#7a3d00]';
 
@@ -191,8 +189,7 @@ export default function ProfilePage() {
     saving.current = true;
     const gen = currentAuthGen();
     try {
-      const photo =
-        pend?.kind === 'new' && pend.id !== undefined ? { photoId: pend.id } : pend?.kind === 'remove' ? { removePhoto: true } : {};
+      const photo = pend?.kind === 'new' && pend.id !== undefined ? { photoId: pend.id } : pend?.kind === 'remove' ? { removePhoto: true } : {};
       const m = await updateProfile({ nickname: nick.trim(), bio: bio.trim(), ...photo });
       saving.current = false; // 올려 둔 사진은 이제 내 사진 — 떠나도 버리지 않는다
       setProfile(m, gen);
@@ -212,7 +209,8 @@ export default function ProfilePage() {
         return;
       }
       const message = (err as Error).message;
-      if (err instanceof ApiError && err.status === 409 && message.includes('닉네임')) setNickServer('이미 쓰고 있는 닉네임이에요'); // 시안 문구
+      if (err instanceof ApiError && err.status === 409 && message.includes('닉네임'))
+        setNickServer('이미 쓰고 있는 닉네임이에요'); // 시안 문구
       else if (err instanceof ApiError && message.includes('닉네임')) setNickServer(message);
       else setGeneral(message);
     } finally {
@@ -235,22 +233,14 @@ export default function ProfilePage() {
             <Avatar name={member.nickname} photo={member.photo} className={cn(MY_AVATAR, 'size-[92px] text-4xl shadow-[0_0_0_4px_#fff,0_0_0_6px_#ffd9c2]')} />
             <div className="min-w-0 flex-1 basis-60">
               <h1 className="break-words text-[28px] font-black tracking-tight [overflow-wrap:anywhere]">{member.nickname}</h1>
-              <p className={cn('mt-1.5 text-base [overflow-wrap:anywhere]', member.bio ? 'text-ink-sub' : 'text-ink-mute')}>
-                {member.bio || '아직 소개가 없어요'}
-              </p>
+              <p className={cn('mt-1.5 text-base [overflow-wrap:anywhere]', member.bio ? 'text-ink-sub' : 'text-ink-mute')}>{member.bio || '아직 소개가 없어요'}</p>
               <p className="mt-1 text-[13px] text-ink-mute">@{member.loginId}</p>
             </div>
             <div className="flex gap-2">
               <Button variant="outline" className="h-[46px] rounded-[14px] border-[1.5px] px-[18px]" onClick={start}>
                 내 정보 고치기
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-[46px] rounded-[14px] bg-ink/5 px-4 hover:bg-ink/10"
-                disabled={outBusy}
-                onClick={out}
-              >
+              <Button type="button" variant="ghost" className="h-[46px] rounded-[14px] bg-ink/5 px-4 hover:bg-ink/10" disabled={outBusy} onClick={out}>
                 로그아웃
               </Button>
             </div>
@@ -261,10 +251,7 @@ export default function ProfilePage() {
             )}
             {/* 휴대폰은 아래 메뉴에 관리자가 없다 — 여기서 들어간다 (#1189). 560px 부터는 옆 메뉴에 있다. */}
             {member.admin && (
-              <Link
-                to="/admin"
-                className="inline-flex h-11 basis-full items-center justify-center gap-2 rounded-[14px] bg-ink/5 text-[15px] font-bold hover:bg-ink/10 xs:hidden"
-              >
+              <Link to="/admin" className="inline-flex h-11 basis-full items-center justify-center gap-2 rounded-[14px] bg-ink/5 text-[15px] font-bold hover:bg-ink/10 xs:hidden">
                 <Lock size={16} aria-hidden="true" />
                 관리자 화면
               </Link>
@@ -284,13 +271,7 @@ export default function ProfilePage() {
                 className={cn(MY_AVATAR, 'size-[104px] text-[40px]', photoBusy && 'opacity-60')}
               />
               <input ref={fileInput} type="file" accept={PHOTO_ACCEPT} hidden onChange={pickPhoto} />
-              <Button
-                type="button"
-                variant="outline"
-                className="h-11 rounded-xl border-[1.5px] px-3.5 text-sm"
-                disabled={busy}
-                onClick={() => fileInput.current?.click()}
-              >
+              <Button type="button" variant="outline" className="h-11 rounded-xl border-[1.5px] px-3.5 text-sm" disabled={busy} onClick={() => fileInput.current?.click()}>
                 {photoBusy && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
                 {pend?.kind === 'new' || (member.photo && pend?.kind !== 'remove') ? '사진 바꾸기' : '사진 올리기'}
               </Button>

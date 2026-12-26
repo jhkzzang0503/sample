@@ -174,10 +174,7 @@ function Frame() {
             {outError}
           </p>
         )}
-        <nav
-          aria-label="메뉴"
-          className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] max-xs:hidden md:hidden [&::-webkit-scrollbar]:hidden"
-        >
+        <nav aria-label="메뉴" className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] max-xs:hidden md:hidden [&::-webkit-scrollbar]:hidden">
           {menu.map((it) => (
             <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className="flex-1" />
           ))}

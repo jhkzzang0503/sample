@@ -43,9 +43,14 @@ export default function PostWritePage() {
       setGen((g) => g + 1);
     }
   }, [key]);
-  return <WriteForm key={`${id ?? 'new'}-${gen}`} onFinished={(v) => {
-      finished.current = v;
-    }} />;
+  return (
+    <WriteForm
+      key={`${id ?? 'new'}-${gen}`}
+      onFinished={(v) => {
+        finished.current = v;
+      }}
+    />
+  );
 }
 
 function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) {
@@ -163,7 +168,13 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         // 세션이 끝났으면 로그인 화면으로 가니 쓰던 글을 맡겨 둔다 — 게시판을 아직 못 골랐어도(boardId 없음) 되살아난다
         const { form: f, picked: p, loadedOk } = latest.current;
         // 아무것도 안 썼으면 맡기지 않는다 — 안 그러면 「쓰던 글을 되살렸습니다」가 빈 글로 나온다. 고치던 글은 글을 불러온 뒤의 것만.
-        if (e instanceof ApiError && e.status === 401 && member && (!editing || (loadedOk && editId !== null)) && (f.title.trim() !== '' || f.content.trim() !== '' || photos.items.length > 0)) {
+        if (
+          e instanceof ApiError &&
+          e.status === 401 &&
+          member &&
+          (!editing || (loadedOk && editId !== null)) &&
+          (f.title.trim() !== '' || f.content.trim() !== '' || photos.items.length > 0)
+        ) {
           const snap = photos.snapshot();
           saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f, photos: snap.photos, photosLost: snap.lost, unsure: unsureRef.current });
           photos.keep(); // 되살릴 사진이니 버리지 않는다
@@ -232,7 +243,11 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       if (mounted.current) {
         // 시간 안에 응답이 없었다 — 서버가 이미 받았을 수 있다. 자동으로 다시 보내지 않고 확인하게 한다 (#1243)
         if (err instanceof TimeoutError) {
-          setError(editing ? '서버 응답이 늦어요. 저장됐을 수 있으니 글을 열어 확인한 뒤 다시 저장해 주세요' : '서버 응답이 늦어요. 글이 올라갔을 수 있으니 내 정보의 「내 활동」에서 확인한 뒤 다시 올려 주세요');
+          setError(
+            editing
+              ? '서버 응답이 늦어요. 저장됐을 수 있으니 글을 열어 확인한 뒤 다시 저장해 주세요'
+              : '서버 응답이 늦어요. 글이 올라갔을 수 있으니 내 정보의 「내 활동」에서 확인한 뒤 다시 올려 주세요',
+          );
         } else setError((err as Error).message);
       }
     } finally {
@@ -262,7 +277,8 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           navigate(from ?? '/boards', { replace: true });
         }
       } else if (mounted.current) {
-        if (err instanceof TimeoutError) setAskError(err.message); // 창 안에 안내하고 닫을 수 있다
+        if (err instanceof TimeoutError)
+          setAskError(err.message); // 창 안에 안내하고 닫을 수 있다
         else {
           setAsking(false);
           setError((err as Error).message);
@@ -330,7 +346,9 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
             <h1 className="text-[28px] font-black tracking-[-0.03em]">{editing ? '글 고치기' : '새 글 쓰기'}</h1>
 
             <div className="flex flex-col gap-2">
-              <span className="text-sm font-bold" id="board-label">어디에 쓸까요?</span>
+              <span className="text-sm font-bold" id="board-label">
+                어디에 쓸까요?
+              </span>
               {boardError ? (
                 <div className="flex flex-wrap items-center gap-3 text-danger">
                   <span className="min-w-0 break-words">{boardError}</span>
@@ -385,8 +403,12 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
 
             <div className="flex flex-col gap-2">
               <div className="flex justify-between text-sm">
-                <label htmlFor="w-title" className="font-bold">제목</label>
-                <span className={titleCount >= TITLE_MAX ? 'text-[#b4232f]' : 'text-[#5a6472]'}>{titleCount} / {TITLE_MAX}</span>
+                <label htmlFor="w-title" className="font-bold">
+                  제목
+                </label>
+                <span className={titleCount >= TITLE_MAX ? 'text-[#b4232f]' : 'text-[#5a6472]'}>
+                  {titleCount} / {TITLE_MAX}
+                </span>
               </div>
               <div className={cn(box, 'flex h-[54px] items-center px-4', lineOf(tried && noTitle))}>
                 <input
@@ -398,13 +420,21 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                   className="w-full bg-transparent text-lg font-bold outline-none placeholder:font-medium placeholder:text-ink-mute"
                 />
               </div>
-              {tried && noTitle && <span role="alert" className="text-[13px] font-bold text-[#b4232f]">제목을 적어 주세요</span>}
+              {tried && noTitle && (
+                <span role="alert" className="text-[13px] font-bold text-[#b4232f]">
+                  제목을 적어 주세요
+                </span>
+              )}
             </div>
 
             <div className="flex flex-col gap-2">
               <div className="flex justify-between text-sm">
-                <label htmlFor="w-text" className="font-bold">내용</label>
-                <span className="text-[#5a6472]">{contentCount.toLocaleString('ko-KR')} / {CONTENT_MAX.toLocaleString('ko-KR')}</span>
+                <label htmlFor="w-text" className="font-bold">
+                  내용
+                </label>
+                <span className="text-[#5a6472]">
+                  {contentCount.toLocaleString('ko-KR')} / {CONTENT_MAX.toLocaleString('ko-KR')}
+                </span>
               </div>
               <div className={cn(box, 'p-4', lineOf(tried && noContent))}>
                 <textarea
@@ -417,12 +447,20 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                   className="block w-full resize-y bg-transparent text-base leading-[1.75] outline-none placeholder:text-ink-mute"
                 />
               </div>
-              {tried && noContent && <span role="alert" className="text-[13px] font-bold text-[#b4232f]">내용을 적어 주세요</span>}
+              {tried && noContent && (
+                <span role="alert" className="text-[13px] font-bold text-[#b4232f]">
+                  내용을 적어 주세요
+                </span>
+              )}
             </div>
 
             <PhotoPicker photos={photos} disabled={busy} />
 
-            {error && <p role="alert" className="break-words text-danger">{error}</p>}
+            {error && (
+              <p role="alert" className="break-words text-danger">
+                {error}
+              </p>
+            )}
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               {editing && (
                 <button
@@ -471,9 +509,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               )}
             </div>
             <b className="break-words text-[17px] leading-snug [overflow-wrap:anywhere]">{clip(form.title.trim() || '제목이 여기에 보여요', 60)}</b>
-            <span className="text-sm leading-relaxed text-ink-sub [overflow-wrap:anywhere]">
-              {clip(form.content.trim() || '내용 앞부분이 여기에 보여요', 90)}
-            </span>
+            <span className="text-sm leading-relaxed text-ink-sub [overflow-wrap:anywhere]">{clip(form.content.trim() || '내용 앞부분이 여기에 보여요', 90)}</span>
             {photos.items.length > 0 && (
               <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#00704f]">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">

@@ -4,11 +4,13 @@ const OFFLINE = '서버에 연결할 수 없습니다';
 
 /** 서버가 오류로 답한 경우 — 화면이 404(없는 글)와 그 밖을 나눠 보여 준다 (#1070). */
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
     super(message);
   }
 }
-
 
 // 로그인 · 로그아웃마다 올라가는 번호 (#1071). 요청을 보낸 때의 번호가 지금과 다르면 그 결과(늦게 온 /me 응답 · 401)는
 // 새 로그인 상태를 덮지 않는다.

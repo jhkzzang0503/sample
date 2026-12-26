@@ -5,5 +5,5 @@
   "project": ["src/**/*.{ts,tsx}", "e2e/**/*.mjs"],
   // tailwindcss: styles.css 의 @import 로 쓰여 knip 이 못 본다 · java: e2e 가 PC 의 java 를 부른다 · user-event: 시험이 늘면 쓸 짝 도구(testing-library 세트)
   "ignoreDependencies": ["tailwindcss", "@testing-library/user-event"],
-  "ignoreBinaries": ["java"]
+  "ignoreBinaries": ["java"],
 }

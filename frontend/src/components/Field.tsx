@@ -43,12 +43,7 @@ export function Field({
           id={id}
           aria-invalid={error || invalid ? true : undefined}
           aria-describedby={msgId}
-          className={cn(
-            'h-[52px] rounded-2xl border-[1.5px] px-4 text-base',
-            leading && 'pl-11',
-            (trailing || showCheck) && 'pr-12',
-            (error || invalid) && 'border-[#f04452]',
-          )}
+          className={cn('h-[52px] rounded-2xl border-[1.5px] px-4 text-base', leading && 'pl-11', (trailing || showCheck) && 'pr-12', (error || invalid) && 'border-[#f04452]')}
           {...input}
         />
         {showCheck && (
