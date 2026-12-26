@@ -6,17 +6,18 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { Avatar } from '@/components/Avatar';
 import { AlertBell } from '@/components/AlertBell';
+import { HeaderSearchBox, SearchButton } from '@/components/HeaderSearch';
 import { AlertsProvider, useAlerts } from '@/lib/alerts';
 import { Button } from '@/components/ui/button';
 import { GLOWS, glowIdFor, lightStyle, trimSlash } from '@/lib/glow';
 
 type Item = { label: string; icon: ReactNode; to?: string; match?: (path: string) => boolean };
 
-// to 가 없는 것은 아직 못 쓰는 자리(홈 등) — 비활성으로 보인다.
-// 글 상세(/posts/…)에서도 「게시판」이 선택돼 보인다.
+// to 가 없는 것은 아직 못 쓰는 자리 — 비활성으로 보인다.
+// 홈은 `/` · 게시판 목록은 `/boards` (#1122). 글 상세(/posts/…)에서도 「게시판」이 선택돼 보인다.
 const MENU: Item[] = [
-  { label: '홈', icon: <Home size={18} /> },
-  { label: '게시판', icon: <FileText size={18} />, to: '/', match: (p) => p === '/' || p.startsWith('/posts/') },
+  { label: '홈', icon: <Home size={18} />, to: '/', match: (p) => p === '/' },
+  { label: '게시판', icon: <FileText size={18} />, to: '/boards', match: (p) => p === '/boards' || p.startsWith('/posts/') },
   { label: '글쓰기', icon: <PenLine size={18} />, to: '/write', match: (p) => p === '/write' },
   { label: '알림', icon: <Bell size={18} />, to: '/alerts', match: (p) => p === '/alerts' },
   { label: '내 정보', icon: <User size={18} />, to: '/profile', match: (p) => p === '/profile' },
@@ -101,7 +102,7 @@ function Frame() {
   // 주소 끝의 `/` 는 뗀다 — 빛 · 메뉴 · 글쓰기 단추가 같은 주소로 견준다
   const pathname = trimSlash(loc.pathname);
   // 게시판을 보고 있을 때는 메뉴의 「글쓰기」도 그 게시판이 골라진 채 열린다
-  const viewing = pathname === '/' ? parseCount(new URLSearchParams(search).get('board')) : null;
+  const viewing = pathname === '/boards' ? parseCount(new URLSearchParams(search).get('board')) : null;
   const writeTo = viewing !== null ? `/write?board=${viewing}` : undefined;
   const { member, logout } = useAuth();
   const glow = GLOWS[glowIdFor(pathname)];
@@ -145,19 +146,23 @@ function Frame() {
             </span>
             우리끼리
           </Link>
-          {/* 휴대폰의 머리는 로고뿐 — 알림은 아래 메뉴 · 로그아웃은 내 정보 화면에서. (검색 자리는 #1124) */}
-          <div className="ml-auto flex min-w-0 items-center gap-2 max-xs:hidden">
-            <AlertBell />
-            {member && (
-              <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>
-                <Avatar name={member.nickname} photo={member.photo} className="size-8 text-sm" />
-                <span className="max-w-[140px] truncate">{member.nickname}</span>
-              </span>
-            )}
-            <Button variant="outline" size="sm" onClick={out} disabled={outBusy}>
-              <LogOut size={15} aria-hidden="true" />
-              로그아웃
-            </Button>
+          <HeaderSearchBox />
+          <div className="ml-auto flex min-w-0 items-center gap-2">
+            <SearchButton />
+            {/* 휴대폰의 머리는 로고 + 돋보기뿐 — 알림은 아래 메뉴 · 로그아웃은 내 정보 화면에서 (#1189) */}
+            <div className="contents max-xs:hidden">
+              <AlertBell />
+              {member && (
+                <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>
+                  <Avatar name={member.nickname} photo={member.photo} className="size-8 text-sm" />
+                  <span className="max-w-[140px] truncate">{member.nickname}</span>
+                </span>
+              )}
+              <Button variant="outline" size="sm" onClick={out} disabled={outBusy}>
+                <LogOut size={15} aria-hidden="true" />
+                로그아웃
+              </Button>
+            </div>
           </div>
         </div>
         {outError && (
