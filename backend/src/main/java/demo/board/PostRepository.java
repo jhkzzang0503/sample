@@ -62,6 +62,5 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     @Query("select p.board.id, count(p) from Post p group by p.board.id")
     List<Object[]> countByBoard();
 
-    /** 한 게시판의 글 수 (#1117 · 질문 게시판 해결률). */
     long countByBoard_Id(Long boardId);
 }
