@@ -75,7 +75,9 @@ mixeval() {
   M2="$(git log --merges --format='%H %P' "origin/$B" "^$BASE" "${EX[@]}")" || die "머지 목록을 읽지 못했습니다(git 오류): origin/$B"
   while read -r c p1 p2 rest; do
     [ -n "${c:-}" ] || continue
-    if [ -n "${rest:-}" ] || ! anc_in "$p2" "$BASE" "${TIPS[@]}"; then O2="$O2$(git log -1 --format='%h %s' "$c")"$'\n'; fi
+    arc=0; anc_in "$p2" "$BASE" "${TIPS[@]}" || arc=$?
+    [ "$arc" != 2 ] || die "머지의 부모를 받은 커밋 관계에서 찾지 못했습니다(git 오류): origin/$B"
+    if [ -n "${rest:-}" ] || [ "$arc" != 0 ]; then O2="$O2$(git log -1 --format='%h %s' "$c")"$'\n'; fi
   done <<< "$M2"
   O2="${O2%$'\n'}"
   C2=0; [ -z "$O2" ] || C2="$(printf '%s\n' "$O2" | wc -l | tr -d ' ')"
@@ -87,6 +89,8 @@ mixeval() {
   elif stack_start_ok "$F^" "$BASE" "${TIPS[@]}"; then R3="OK"
   else R3="기준 밖"; fi
 }
+# 조상 · 시작점 판정은 받은 커밋 관계(gh-lib.sh)에서 한다 — 검사할 브랜치 끝을 먼저 받는다(이슈 브랜치가 아닌 핫픽스 · 임시 브랜치도). 못 받으면 통과로 읽지 않고 멈춘다(#1246)
+stack_load_branch "$BASE" "origin/$B" || die "커밋 관계를 읽지 못했습니다(git 오류): origin/$B · 기준 $BASE"
 mixeval
 STACKLINE=""
 if [ "$C1" != 0 ] || [ "$C2" != 0 ] || [ "$R3" != OK ]; then

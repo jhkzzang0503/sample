@@ -769,7 +769,7 @@ pre_numbers() {   # 표준입력 = 이슈 본문 → 「선행:」 줄의 번호
 # 표(G_*)에 없는 커밋 = 기준 안이다(이슈 브랜치에서 닿는 커밋은 기준 안이거나 표에 있다). 기준이 다르면(핫픽스) 그 기준으로 다시 받고, 브랜치 끝이 아닌 커밋(PR HEAD)은 표에 없을 때 그 커밋만 더 받는다(g_need). 하나씩 묻는 길은 남기지 않는다 — 두 벌이 되면 결과가 갈린다.
 # 한 명령 안에서 나눠 쓰는 것은 받은 원자료(브랜치 목록 · 커밋 관계 · 이슈 본문)와 앞 이슈 확인 결과(stack_allow)뿐이다. 하위 셸끼리는 STACK_MEMO_DIR(명령의 임시 폴더) 파일로 나누고, 다 쓴 파일의 이름을 바꿔 두므로 쓰다 만 것은 읽히지 않는다.
 # 실패(git · 본문 읽기)는 저장하지 않고 「확인 못 함」으로 끝낸다. 빈 목록은 git 이 성공했을 때만 「없음」이다(#1236).
-declare -gA STACK_MEMO=() STACK_REVS=() G_P1=() G_P2=() G_P3=() G_S=() G_IN=() G_LOADED=() G_REFSHA=() G_REACH=() STACK_BULK=()
+declare -gA STACK_MEMO=() STACK_REVS=() G_PAR=() G_P1=() G_P2=() G_P3=() G_S=() G_IN=() G_LOADED=() G_REFSHA=() G_REACH=() STACK_BULK=()
 declare -ga G_LIST=()
 G_BASE="" G_REFS="" G_FPH="" G_FPOK=0 STACK_MEMO_VAL="" STACK_BULK_TRIED=0 G_SHA="" G_BR="" STACK_REV="" STACK_PREV=""
 stack_memo_file() { local k="${1//[^A-Za-z0-9._-]/_}"; printf '%s/%s' "${STACK_MEMO_DIR:-}" "${k:0:200}"; }
@@ -787,7 +787,7 @@ stack_memo_put() {   # stack_memo_put <키> <값> — 임시 파일에 다 쓴 �
   STACK_MEMO[$1]="$2"
   if [ -n "${STACK_MEMO_DIR:-}" ] && [ -d "$STACK_MEMO_DIR" ]; then
     f="$(stack_memo_file "$1")"
-    { printf '%s' "$2" > "$f.tmp$$" && mv -f "$f.tmp$$" "$f.ok"; } 2>/dev/null || rm -f "$f.tmp$$" 2>/dev/null || true
+    { printf '%s' "$2" > "$f.tmp$BASHPID" && mv -f "$f.tmp$BASHPID" "$f.ok"; } 2>/dev/null || rm -f "$f.tmp$BASHPID" 2>/dev/null || true
   fi
   return 0
 }
@@ -799,7 +799,7 @@ stack_rev() {   # stack_rev <ref> → STACK_REV(커밋 해시) · 0 · 읽지 �
   [ -n "$r" ] || return 1
   STACK_REVS[$1]="$r"; STACK_REV="$r"
 }
-g_reset() { G_P1=() G_P2=() G_P3=() G_S=() G_IN=() G_LOADED=() G_REFSHA=() G_REACH=(); G_LIST=(); G_BASE="" G_REFS=""; }
+g_reset() { G_PAR=() G_P1=() G_P2=() G_P3=() G_S=() G_IN=() G_LOADED=() G_REFSHA=() G_REACH=(); G_LIST=(); G_BASE="" G_REFS=""; }
 stack_data_reset() { g_reset; STACK_REVS=(); G_FPH="" G_FPOK=0; }   # 머지 · fetch 로 브랜치 · 기준이 바뀐 뒤에는 원자료를 다시 받는다(여러 장을 잇달아 승인할 때)
 g_parse() {   # g_parse <커밋 관계 줄들: 해시|부모들|제목> — 표에 더한다
   local l c ps subj p1 p2 p3
@@ -810,11 +810,12 @@ g_parse() {   # g_parse <커밋 관계 줄들: 해시|부모들|제목> — 표�
     [ -z "${G_IN[$c]+x}" ] || continue
     p1="" p2="" p3=""; read -r p1 p2 p3 <<< "$ps"
     G_IN[$c]=1; G_P1[$c]="$p1"; G_P2[$c]="${p2:-}"; G_P3[$c]="${p3:-}"; G_S[$c]="$subj"; G_LIST+=("$c")
+    for p1 in $ps; do G_PAR[$p1]=1; done   # 표에 있는 커밋의 부모 — 표에 없으면 기준 안이라고 읽어도 되는 커밋
   done <<< "$1"
 }
 g_use() {   # g_use <기준> — 기준 뒤의 커밋 관계를 받는다(이미 받았으면 그대로) · 0 · 읽지 못하면 1
   [ "$G_BASE" != "$1" ] || return 0
-  local refs lines="" have=0 sha name k
+  local refs lines="" have=0 sha name k rs=()
   g_reset
   refs="$(git for-each-ref --format='%(objectname) %(refname:short)' 'refs/remotes/origin/issue/' 2>/dev/null)" || return 1
   stack_rev "$1" || return 1
@@ -822,7 +823,9 @@ g_use() {   # g_use <기준> — 기준 뒤의 커밋 관계를 받는다(이미
   # 끝 표시(END)가 없으면 쓰다 만 것이라 쓰지 않고 다시 받는다
   if stack_memo_get "$k" && [ "${STACK_MEMO_VAL%%$'\x1e'*}" = "$refs" ] && [[ "$STACK_MEMO_VAL" == *$'\x1e'END ]]; then lines="${STACK_MEMO_VAL#*$'\x1e'}"; lines="${lines%$'\x1e'END}"; have=1; fi
   if [ "$have" = 0 ]; then
-    lines="$(git log --format='%H|%P|%s' --remotes='origin/issue/*' "^$1" 2>/dev/null)" || return 1
+    # 브랜치 목록을 읽은 뒤 브랜치가 바뀌어도 목록과 같은 끝으로 읽도록 끝 커밋을 직접 넘긴다
+    rs=(); while read -r sha name; do [ -z "$sha" ] || rs+=("$sha"); done <<< "$refs"
+    if [ "${#rs[@]}" -gt 0 ]; then lines="$(git log --topo-order --format='%H|%P|%s' "${rs[@]}" "^$1" 2>/dev/null)" || return 1; else lines=""; fi
     stack_memo_put "$k" "$refs"$'\x1e'"$lines"$'\x1e'END
   fi
   g_parse "$lines"
@@ -841,9 +844,12 @@ g_need() {   # g_need <커밋> — 표에 그 커밋의 조상이 다 있게 한
   local lines
   [ -z "${G_IN[$1]+x}" ] || return 0
   [ -z "${G_LOADED[$1]+x}" ] || return 0
-  lines="$(git log --format='%H|%P|%s' "$1" "^$G_BASE" 2>/dev/null)" || return 1
+  lines="$(git log --topo-order --format='%H|%P|%s' "$1" "^$G_BASE" 2>/dev/null)" || return 1
   g_parse "$lines"
   G_LOADED[$1]=1
+}
+stack_load_branch() {   # stack_load_branch <기준> <ref> — 검사할 브랜치 끝까지 받는다(브랜치 목록 밖의 브랜치 · 핫픽스도) · 읽지 못하면 1
+  g_use "$1" && g_sha "$2" && g_need "$G_SHA"
 }
 g_reach() {   # g_reach <커밋> — 그 커밋에서 닿는 기준 밖 커밋(자기 포함)을 G_REACH[<커밋>] 에 줄마다 담는다 · 읽지 못하면 1
   local s="$1" c p r="" stk=()
@@ -868,10 +874,15 @@ g_branches() {   # g_branches <번호> → G_BR(그 이슈의 원격 브랜치 �
     case "$name" in "origin/issue/$1-"*) G_BR="$G_BR${G_BR:+$'\n'}$name" ;; esac
   done <<< "$G_REFS"
 }
-anc_in() {   # anc_in <커밋> <기준> [허용 끝 커밋…] — 그 커밋이 기준 또는 끝 커밋 중 하나의 조상(같은 것 포함)이면 0 · 아니면 1(이력을 읽지 못해도 1)
+anc_in() {   # anc_in <커밋> <기준> [허용 끝 커밋…] — 그 커밋이 기준 또는 끝 커밋 중 하나의 조상(같은 것 포함)이면 0 · 아니면 1(이력을 읽지 못해도 1) · 받은 이력으로 알 수 없는 커밋이면 2
   local c="$1" base="$2" t; shift 2
+  [ -n "$c" ] || return 2
   g_use "$base" || return 1
-  [ -n "${G_IN[$c]+x}" ] || return 0
+  if [ -z "${G_IN[$c]+x}" ]; then
+    # 「표에 없음 = 기준 안」은 그 커밋이 받은 커밋의 부모일 때(= 그 끝을 받았을 때)만 맞다. 받지 않은 끝의 커밋이면 알 수 없어 2 로 멈춘다 — 부르는 쪽이 끝을 받는 것을 잊어도 통과로 새지 않게
+    [ -n "${G_PAR[$c]+x}" ] || [ -n "${G_LOADED[$c]+x}" ] || return 2
+    return 0
+  fi
   for t in "$@"; do
     g_sha "$t" || return 1; t="$G_SHA"   # 끝 커밋이 브랜치 이름이어도 된다
     g_reach "$t" || return 1
@@ -898,18 +909,16 @@ pre_numbers_line() {   # pre_numbers_line <「선행:」 줄> <제외할 번호>
 }
 stack_pre_get() {   # stack_pre_get <번호> [bulk] → STACK_PREV(본문 「선행:」 의 번호 · 자기 제외 · 줄바꿈 구분). 본문을 못 읽으면 1(실패는 저장하지 않음). bulk 면 이슈 본문의 「선행:」 줄을 한 번에 받아 쓴다(없으면 그 이슈만 읽음)
   local body line out l n
-  if stack_memo_get "pre|$1"; then STACK_PREV="$STACK_MEMO_VAL"; return 0; fi
+  # 저장한 본문 결과는 끝 표시(END)가 있을 때만 쓴다 — 빈 파일 · 쓰다 만 것은 「선행 없음」으로 읽지 않고 다시 받는다
+  if stack_memo_get "pre|$1" && [[ "$STACK_MEMO_VAL" == *$'\x1e'END ]]; then STACK_PREV="${STACK_MEMO_VAL%$'\x1e'END}"; return 0; fi
   if [ "${2:-}" = bulk ] && [ "$STACK_BULK_TRIED" = 0 ]; then
     STACK_BULK_TRIED=1
-    if stack_memo_get "bulk"; then out="$STACK_MEMO_VAL"
+    if stack_memo_get "bulk" && [[ "$STACK_MEMO_VAL" == *$'\n'END ]]; then out="${STACK_MEMO_VAL%$'\n'END}"
     else
       out="$(gh_ issue list --state all --limit 3000 --json number,body --jq '.[] | "\(.number)\t" + ((first((.body // "") | split("\n")[] | select(test("^\\s*선행\\s*:")))) // "")' 2>/dev/null)" || out=""
-      [ -z "$out" ] || stack_memo_put "bulk" "$out"
+      [ -z "$out" ] || stack_memo_put "bulk" "$out"$'\n'END
     fi
     while IFS=$'\t' read -r n l; do [[ "$n" =~ ^[0-9]+$ ]] && STACK_BULK[$n]="$l"; done <<< "$out"
-  fi
-  if [ -z "${STACK_BULK[$1]+x}" ] && [ "${2:-}" = bulk ] && stack_memo_get "bulk"; then   # 다른 하위 셸이 받아 둔 것
-    while IFS=$'\t' read -r n l; do [[ "$n" =~ ^[0-9]+$ ]] && STACK_BULK[$n]="$l"; done <<< "$STACK_MEMO_VAL"
   fi
   if [ "${2:-}" = bulk ] && [ -n "${STACK_BULK[$1]+x}" ]; then
     pre_numbers_line "${STACK_BULK[$1]}" "$1"
@@ -917,7 +926,7 @@ stack_pre_get() {   # stack_pre_get <번호> [bulk] → STACK_PREV(본문 「선
     body="$(gh_ issue view "$1" --json body --jq '.body // ""')" || return 1
     STACK_PREV="$(printf '%s\n' "$body" | pre_numbers | { grep -vx "$1" || true; })"
   fi
-  stack_memo_put "pre|$1" "$STACK_PREV"
+  stack_memo_put "pre|$1" "$STACK_PREV"$'\x1e'END
 }
 stack_pre_of() {   # stack_pre_of <번호> → 본문 「선행:」 의 번호(자기 제외). 본문을 못 읽으면 1
   local body
@@ -1002,7 +1011,8 @@ stack_each() {   # stack_each <선행 번호들> <이 브랜치 ref> <기준> <�
   return 0
 }
 stack_verify() {   # stack_verify <선행 번호> <기준> <지나온 번호들> [받은 브랜치] — 0 허용 · 1 실패(STACK_ERR)
-  local p="$1" base="$2" path="$3" br tip pre all t c re mc F="" cnt=0 in
+  local p="$1" base="$2" path="$3" br tip pre all t c re F="" cnt=0 in p1 nm=()
+  local -A inS=()
   case " $path " in *" $p "*) STACK_ERR="선행이 서로를 가리킴(고리): $path → #$p"; return 1 ;; esac
   [ -z "${STACK_SEEN[$p]+x}" ] || return 0
   g_use "$base" || { STACK_ERR="선행 #$p 브랜치의 커밋 목록을 읽지 못함(git 실패)"; return 1; }
@@ -1026,8 +1036,14 @@ stack_verify() {   # stack_verify <선행 번호> <기준> <지나온 번호들>
       if [ -n "${G_P3[$c]}" ] || ! anc_in "${G_P2[$c]}" "$base" $all; then STACK_ERR="선행 #$p 브랜치에 기준 · 허용한 선행이 아닌 머지가 있음: ${c:0:7} ${G_S[$c]}"; return 1; fi
     else
       [[ "${G_S[$c]}" =~ $re ]] || { STACK_ERR="선행 #$p 브랜치에 #$p 가 아닌 커밋이 있음(dev · qa · 다른 이슈가 섞임): ${c:0:7} ${G_S[$c]}"; return 1; }
-      cnt=$((cnt+1)); F="$c"   # 목록은 새 커밋부터라 마지막이 이 브랜치의 첫 커밋
+      cnt=$((cnt+1)); nm+=("$c")
     fi
+    inS[$c]=1
+  done
+  # 이 브랜치의 첫 커밋 — 목록 순서(날짜)가 아니라 부모 관계로 구한다: 첫째 부모가 이 브랜치의 커밋이 아니거나(기준 · 선행 쪽) 머지 커밋인(선행을 받은 머지) 커밋. 여럿이면 목록(위상 순서)에서 가장 뒤
+  for c in "${nm[@]}"; do
+    p1="${G_P1[$c]}"
+    if [ -z "$p1" ] || [ -z "${inS[$p1]+x}" ] || [ -n "${G_P2[$p1]}" ]; then F="$c"; fi
   done
   if [ -n "$F" ]; then
     [ -n "${G_P1[$F]}" ] || { STACK_ERR="선행 #$p 브랜치의 시작점이 기준 · 허용한 선행 밖"; return 1; }

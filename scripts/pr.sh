@@ -83,6 +83,8 @@ fi
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git 레포 안에서 실행하세요"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"
+# 이어 쌓기 확인(선행 본문 · 브랜치 · 커밋 관계 · 결과)을 이 명령의 하위 셸끼리 나눠 쓰는 폴더 — 명령이 끝나면 지워진다. 키에 커밋 · 브랜치 목록이 들어 있어 fetch 로 바뀌면 앞 결과를 쓰지 않는다(#1246)
+export STACK_MEMO_DIR="$TMP/stack-memo"; mkdir -p "$STACK_MEMO_DIR" 2>/dev/null || unset STACK_MEMO_DIR
 
 # ---- 보고 틀 (#382) — 끝날 때(EXIT) 출력. qa+prod 가 부른 하위 실행은 PR_REPORT_OUT 파일에 자기 줄만 쓰고, 부른 쪽이 모아 한 번 출력 ----
 R_STAGE="본문 확인" R_WHY="" R_PR="" R_STATE="" R_CONF="" SHA="" MIXLINE="" SECLINE="" BUILDLINE="" TESTLINES="" DEVVERLINE=""
