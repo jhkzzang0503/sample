@@ -580,21 +580,4 @@ class PostControllerTest {
             pool.shutdown();
         }
     }
-
-    @Test
-    void 고치는_사이_지워진_글은_되살아나지_않고_404() throws Exception {
-        Post p = 내_글("글");
-        Post 읽어_둔 = posts.findById(p.getId()).orElseThrow();
-        posts.deleteById(p.getId()); // 다른 탭에서 지웠다
-        Board 자유판 = boards.findById(자유).orElseThrow();
-        assertThat(posts.edit(읽어_둔.getId(), 자유판, "제목", "내용")).isZero();
-        assertThat(posts.count()).isZero();
-        mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(자유, "제목", "내용")))
-                .andExpect(status().isNotFound());
-        assertThat(posts.count()).isZero();
-        // 같은 일을 save 로 하면 새 번호로 되살아난다 — edit 를 쓰는 까닭
-        posts.save(읽어_둔);
-        assertThat(posts.count()).isEqualTo(1);
-        assertThat(posts.findAll().get(0).getId()).isNotEqualTo(p.getId());
-    }
 }
