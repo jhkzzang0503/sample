@@ -26,6 +26,10 @@ t_vuln() {
   mv "$R/backend/gradle.lockfile.x" "$R/backend/gradle.lockfile"
   OSV_SCANNER_BIN="$W/없는-파일" FAKE_RC=0 check "실행 파일 없음 → 종료 2" 2 "실행 파일이 없음" "✅" -- bash "$c"
   unset OSV_SCANNER_BIN
+  # 작업 폴더(worktree)에서 돌려도 원래 레포 폴더의 tools/osv-scanner/ 를 찾는다
+  git -C "$R" add -A && git -C "$R" commit -qm init && git -C "$R" worktree add -q "$W/vuln-wt" -b wt 2>/dev/null || { bad "시험 worktree 준비 실패"; return; }
+  mkdir -p "$R/tools/osv-scanner"; cp "$FB" "$R/tools/osv-scanner/osv-scanner_windows_amd64.exe"
+  FAKE_RC=0 check "작업 폴더에서 돌려도 원래 레포의 tools/osv-scanner/ 를 씀" 0 "fake osv-scanner scan source" "" -- bash "$W/vuln-wt/scripts/check-vuln.sh"
 }
 
 bundle_vuln() { t_vuln; }

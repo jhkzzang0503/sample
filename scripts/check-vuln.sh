@@ -5,7 +5,7 @@
 #   bash scripts/check-vuln.sh [--offline]
 #       서버: backend/gradle.lockfile(실행에 쓰는 라이브러리 · runtimeClasspath) · 화면: frontend/package-lock.json
 #       --offline : 인터넷을 쓰지 않고 미리 받아 둔 취약점 목록으로만 본다(README 「취약점 확인」)
-#   실행 파일: 레포 최상위 tools/ 의 osv-scanner*(git 에 올리지 않음) · 다른 것을 쓰려면 OSV_SCANNER_BIN=<경로>
+#   실행 파일: 레포 최상위 tools/osv-scanner/ 의 osv-scanner*(git 에 올리지 않음 · 작업 폴더에서 돌리면 원래 레포 폴더의 tools/) → 없으면 PATH · 다른 것을 쓰려면 OSV_SCANNER_BIN=<경로>
 # 종료 코드: 0 취약점 없음 · 1 취약점 있음(결과 표를 본다) · 2 검사하지 못함 — 「문제 없음」이 아니다
 #   (실행 파일 없음 · 잠금 파일 없음 · 잠금이 build.gradle 과 다름 · 인터넷 · 검사 실패 · 검사할 것이 없음)
 set -u
@@ -29,10 +29,11 @@ if [ -z "$BIN" ]; then
   common="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
     && tdirs="$tdirs $(cd "$(dirname "$common")" 2>/dev/null && pwd)/tools"
   for d in $tdirs; do
-    for f in "$d"/osv-scanner*; do [ -f "$f" ] && { BIN="$f"; break 2; }; done
+    for f in "$d"/osv-scanner/osv-scanner* "$d"/osv-scanner*; do [ -f "$f" ] && { BIN="$f"; break 2; }; done
   done
 fi
-[ -n "$BIN" ] && [ -f "$BIN" ] || fail "tools/ 에 osv-scanner 실행 파일이 없음 (README 「취약점 확인」 — 받기 · 해시 확인)"
+[ -n "$BIN" ] || BIN="$(command -v osv-scanner 2>/dev/null || true)"   # tools/ 에 없으면 PATH
+[ -n "$BIN" ] && [ -f "$BIN" ] || fail "tools/osv-scanner/ 에 osv-scanner 실행 파일이 없음 (PATH 에도 없음) (README 「취약점 확인」 — 받기 · 해시 확인)"
 
 [ -f "$ROOT/backend/gradle.lockfile" ] || fail "backend/gradle.lockfile 이 없음 (README 「취약점 확인」의 잠금 만들기)"
 [ -f "$ROOT/frontend/package-lock.json" ] || fail "frontend/package-lock.json 이 없음"

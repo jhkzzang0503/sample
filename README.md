@@ -81,14 +81,14 @@ bash scripts/check-vuln.sh
 
 ### 처음 한 번 — 실행 파일 받기
 
-`tools/`(git 에 올리지 않음)에 둔다. 받기 전에 아래 이름 · 출처 · 크기를 사람이 확인하고, 받은 뒤 해시를 비교한다.
+`tools/osv-scanner/`(레포 최상위 · git 에 올리지 않음)에 둔다. 받기 전에 아래 이름 · 출처 · 크기를 사람이 확인하고, 받은 뒤 해시를 비교한다.
 
 | 이름 | 출처 | 크기 | SHA-256 (공식 릴리스 `osv-scanner_SHA256SUMS`) |
 |---|---|---|---|
 | `osv-scanner_windows_amd64.exe` v2.7.1 | `https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_windows_amd64.exe` | 59,462,656 바이트 | `7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800` |
 
 ```bash
-sha256sum tools/osv-scanner_windows_amd64.exe   # 위 SHA-256 과 같아야 한다
+sha256sum tools/osv-scanner/osv-scanner_windows_amd64.exe   # 위 SHA-256 과 같아야 한다
 ```
 
 ### 서버 잠금 파일
