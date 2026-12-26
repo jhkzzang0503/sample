@@ -9,7 +9,7 @@ import org.springframework.web.server.ResponseStatusException;
 /**
  * 글 · 댓글 신고 (#1127). 짧은 트랜잭션에서 글(댓글) 행을 쓰기 잠금으로 읽고 넣는다 — 지우는 요청과 겹쳐도 차례로 일어난다.
  * 없는 글 · 숨긴 게시판의 글 · 지운 댓글은 404, 본인 것은 403, 이미 신고한 것은 409.
- * 같은 사람이 동시에 두 번 보내 유일 키가 겹치면 뒤 요청은 409 로 바꾼다(500 이 나지 않게).
+ * 같은 사람이 동시에 두 번 보내 유일 키가 겹치면 뒤 요청은 409 로 바꾼다(500 이 나지 않게) — 바꾸는 일은 트랜잭션 밖(conflictOrGone)에서 한다(PostController.save 와 같은 방식).
  */
 @Service
 public class ReportService {
@@ -38,7 +38,7 @@ public class ReportService {
         if (reports.existsByReporterIdAndPostId(me, postId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, DUPLICATE);
         }
-        insert(new Report(me, postId, null, req.reason(), req.cleanDetail()), me, postId, null);
+        insert(new Report(me, postId, null, req.reason(), req.cleanDetail()));
     }
 
     @Transactional
@@ -54,20 +54,28 @@ public class ReportService {
         if (reports.existsByReporterIdAndCommentId(me, commentId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, DUPLICATE);
         }
-        insert(new Report(me, null, commentId, req.reason(), req.cleanDetail()), me, null, commentId);
+        insert(new Report(me, null, commentId, req.reason(), req.cleanDetail()));
     }
 
-    private void insert(Report r, Long me, Long postId, Long commentId) {
-        try {
-            reports.saveAndFlush(r);
-        } catch (DataIntegrityViolationException e) {
-            boolean dup = postId != null ? reports.existsByReporterIdAndPostId(me, postId)
-                    : reports.existsByReporterIdAndCommentId(me, commentId);
-            if (dup) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT, DUPLICATE);
-            }
-            // 넣는 사이 글이 지워졌다 (글을 지우면 댓글 · 신고가 같이 지워지는 외래 키)
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, postId != null ? NO_POST : NO_COMMENT);
+    private void insert(Report r) {
+        reports.saveAndFlush(r); // 유일 키 · 외래 키가 걸리면 DataIntegrityViolationException — 트랜잭션은 되돌려지고 부른 쪽(컨트롤러)이 conflictOrGone 으로 답을 정한다
+    }
+
+    /**
+     * 신고를 넣다가 DB 제약에 걸린 뒤 어떤 답을 줄지 정한다 — 트랜잭션 **밖에서** 새로 물어본다(걸린 트랜잭션은 되돌려져 다시 쓸 수 없다).
+     * 이미 신고한 것이면 409, 그사이 글(댓글)이 없어졌으면 404, 둘 다 아니면 예상 밖이라 원래 예외를 그대로 던진다.
+     * 글 · 댓글 행을 잠그고 넣으므로 보통은 여기까지 오지 않는다 — 방어용이다.
+     */
+    public ResponseStatusException conflictOrGone(Long me, Long postId, Long commentId, DataIntegrityViolationException original) {
+        boolean dup = postId != null ? reports.existsByReporterIdAndPostId(me, postId)
+                : reports.existsByReporterIdAndCommentId(me, commentId);
+        if (dup) {
+            return new ResponseStatusException(HttpStatus.CONFLICT, DUPLICATE);
         }
+        boolean gone = postId != null ? !posts.existsById(postId) : !comments.existsById(commentId);
+        if (gone) {
+            return new ResponseStatusException(HttpStatus.NOT_FOUND, postId != null ? NO_POST : NO_COMMENT);
+        }
+        throw original;
     }
 }

@@ -1,6 +1,7 @@
 package demo.board;
 
 import jakarta.validation.Valid;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -30,7 +31,11 @@ public class ReportController {
     @ResponseStatus(HttpStatus.CREATED)
     public ReportResponse reportPost(@PathVariable Long id, @Valid @RequestBody ReportRequest req,
                                      @AuthenticationPrincipal MemberPrincipal me) {
-        service.reportPost(id, me.id(), req);
+        try {
+            service.reportPost(id, me.id(), req);
+        } catch (DataIntegrityViolationException e) {
+            throw service.conflictOrGone(me.id(), id, null, e);
+        }
         return new ReportResponse(true);
     }
 
@@ -38,7 +43,11 @@ public class ReportController {
     @ResponseStatus(HttpStatus.CREATED)
     public ReportResponse reportComment(@PathVariable Long id, @Valid @RequestBody ReportRequest req,
                                         @AuthenticationPrincipal MemberPrincipal me) {
-        service.reportComment(id, me.id(), req);
+        try {
+            service.reportComment(id, me.id(), req);
+        } catch (DataIntegrityViolationException e) {
+            throw service.conflictOrGone(me.id(), null, id, e);
+        }
         return new ReportResponse(true);
     }
 }

@@ -331,9 +331,13 @@ export default function PostDetailPage() {
             await reportPost(post.id, reason, detail);
           }}
           onClose={() => setReporting(false)}
-          onDone={(r) => {
+          onDone={(r, message) => {
             if (!mounted.current || currentId.current !== id) return;
             setReporting(false);
+            if (r === 'missing') {
+              say(message ?? '글이 없어요'); // 그사이 글이 지워졌다 — 기억할 것이 없다
+              return;
+            }
             setReported((l) => (l.includes(post.id) ? l : [...l, post.id]));
             say(r === 'sent' ? '신고를 보냈어요' : '이미 신고했어요');
           }}

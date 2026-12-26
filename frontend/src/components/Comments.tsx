@@ -422,10 +422,17 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
             await reportComment(reporting.id, reason, detail);
           }}
           onClose={() => setReporting(null)}
-          onDone={(r) => {
+          onDone={(r, message) => {
             if (!alive.current) return;
             const id = reporting.id;
             setReporting(null);
+            if (r === 'missing') {
+              // 그사이 댓글이 지워졌다 — 안내하고 목록을 새로 맞춘다(댓글 지우기가 404 를 받았을 때와 같다)
+              say(message ?? '댓글이 없어요');
+              load();
+              onChanged();
+              return;
+            }
             setReported((l) => (l.includes(id) ? l : [...l, id]));
             say(r === 'sent' ? '신고를 보냈어요' : '이미 신고했어요');
           }}

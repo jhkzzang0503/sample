@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, REPORT_DETAIL_MAX, REPORT_REASONS, ReportReason } from '@/api';
 import { cn } from '@/lib/utils';
+import { cutChars } from '@/lib/text';
 
 /**
  * 신고 창 (#1127) — 확정 시안의 「신고하기」. 사유 넷 중 하나를 고르기 전에는 「신고」가 잠겨 있고, 자세한 내용은 선택(200자).
  * 키보드로 쓸 수 있다(확인 창과 같은 방식): 열리면 창 안으로 초점이 가고, Tab 은 창 안에서만 돌고, Esc · 취소 · 바깥 누름으로 닫으며,
  * 닫으면 눌렀던 단추로 초점이 돌아가고, 열려 있는 동안 뒤 화면은 스크롤되지 않는다. 보내는 중에는 닫거나 다시 누를 수 없다.
- * onSend 가 던진 오류가 409(이미 신고함)면 안내를 내고 닫는다 — 그 밖의 오류는 창 안에 문구로 보이고 창은 그대로 둔다.
+ * 보내는 중에는 닫히지 않는다(Esc · 취소 · 바깥 누름 모두) — 결과(접수 · 이미 신고함 · 없어짐)가 오면 그때 닫고 안내한다.
+ * 단추가 잠겨도 초점은 창에 남는다(창 자체가 초점을 받는다) — Esc · Tab 가두기가 보내는 중에도 실패 뒤에도 듣는다.
+ * onSend 가 던진 오류가 409(이미 신고함) · 404(글 · 댓글이 없어짐)면 닫고 알린다 — 그 밖의 오류는 창 안에 문구로 보이고 창은 그대로 둔다.
+ * 자세한 내용의 200자는 코드포인트로 센다(이모지도 한 글자 · 서버와 같다).
  */
 export function ReportDialog(props: {
   /** 「이수진님의 글」 · 「이수진님의 댓글」 */
@@ -14,7 +18,7 @@ export function ReportDialog(props: {
   onSend: (reason: ReportReason, detail: string) => Promise<void>;
   onClose: () => void;
   /** 신고가 접수됐다 · 이미 신고한 것이었다 */
-  onDone: (result: 'sent' | 'duplicate') => void;
+  onDone: (result: 'sent' | 'duplicate' | 'missing', message?: string) => void;
 }) {
   const { target, onSend, onClose, onDone } = props;
   const [why, setWhy] = useState<ReportReason | null>(null);
@@ -46,18 +50,24 @@ export function ReportDialog(props: {
     sending.current = true;
     setBusy(true);
     setError('');
+    dialogRef.current?.focus(); // 곧 잠길 단추에서 초점이 빠져나가지 않게
     try {
       await onSend(why, text);
       latest.current.onDone('sent');
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         latest.current.onDone('duplicate');
+      } else if (e instanceof ApiError && e.status === 404) {
+        latest.current.onDone('missing', e.message);
       } else if (alive.current) {
         setError(e instanceof Error ? e.message : '신고하지 못했어요. 잠시 뒤 다시 해 주세요');
       }
     } finally {
       sending.current = false;
-      if (alive.current) setBusy(false);
+      if (alive.current) {
+        setBusy(false);
+        dialogRef.current?.focus(); // 실패해서 창이 남을 때도 초점은 창 안에
+      }
     }
   };
 
@@ -70,7 +80,7 @@ export function ReportDialog(props: {
       if (items.length === 0) return;
       const first = items[0];
       const last = items[items.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -91,8 +101,9 @@ export function ReportDialog(props: {
         aria-modal="true"
         aria-labelledby="report-title"
         aria-describedby="report-text"
+        tabIndex={-1}
         onKeyDown={onKeyDown}
-        className="pop flex max-h-full w-full max-w-[400px] flex-col gap-3 overflow-y-auto rounded-3xl bg-white p-[26px]"
+        className="pop flex max-h-full outline-none w-full max-w-[400px] flex-col gap-3 overflow-y-auto rounded-3xl bg-white p-[26px]"
       >
         <h2 id="report-title" className="text-xl font-black">신고하기</h2>
         <p id="report-text" className="break-words text-sm text-ink-sub">{target}을 운영팀이 살펴봐요. 누가 신고했는지는 알리지 않아요.</p>
@@ -117,10 +128,9 @@ export function ReportDialog(props: {
         <textarea
           aria-label="자세한 내용"
           rows={2}
-          maxLength={REPORT_DETAIL_MAX}
           value={text}
           disabled={busy}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => setText(cutChars(e.target.value, REPORT_DETAIL_MAX))}
           placeholder={`더 알려 줄 내용이 있으면 적어 주세요 (${REPORT_DETAIL_MAX}자)`}
           className="box-border w-full resize-none rounded-[14px] border-[1.5px] border-ink/10 px-3.5 py-3 text-[15px]"
         />

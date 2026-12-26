@@ -15,12 +15,15 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -36,6 +39,7 @@ class ReportControllerTest {
     @Autowired BoardRepository boards;
     @Autowired CommentRepository comments;
     @Autowired ReportRepository reports;
+    @Autowired PlatformTransactionManager tm;
 
     Member 나;
     Member 남;
@@ -248,7 +252,7 @@ class ReportControllerTest {
     }
 
     @Test
-    void 신고하는_사이_글이_지워지면_404이고_지운_글의_신고는_함께_지워진다_댓글은_행이_남아_신고도_남는다() throws Exception {
+    void 지운_글은_404이고_지운_글의_신고는_함께_지워진다_댓글은_행이_남아_신고도_남는다() throws Exception {
         Post 글 = 글(자유, 남);
         Post 지울글 = 글(자유, 남);
         Comment 댓 = 댓글(글, 남);
@@ -261,5 +265,70 @@ class ReportControllerTest {
         남이.perform(delete("/api/comments/" + 댓.getId())).andExpect(status().isNoContent());
         assertThat(reports.count()).isEqualTo(1);
         assertThat(reports.findAll().get(0).getCommentId()).isEqualTo(댓.getId());
+    }
+
+    /** 다른 트랜잭션이 글을 지우고 커밋을 미루는 동안 신고를 보낸다 — 신고는 글 행 잠금에서 기다렸다가 커밋 뒤 404 를 받고 신고는 남지 않는다. */
+    private void 지우는_사이_신고(Runnable 지움, java.util.function.Supplier<Integer> 신고) throws Exception {
+        TransactionTemplate tt = new TransactionTemplate(tm);
+        CountDownLatch 지웠다 = new CountDownLatch(1);
+        CountDownLatch 커밋해도_된다 = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> 삭제 = pool.submit(() -> tt.executeWithoutResult(st -> {
+                지움.run();
+                지웠다.countDown();
+                try {
+                    커밋해도_된다.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertThat(지웠다.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<Integer> 결과 = pool.submit(() -> 신고.get());
+            Thread.sleep(500);
+            assertThat(결과.isDone()).as("지우는 트랜잭션이 끝나기 전에는 신고가 끝나지 않고 기다린다").isFalse();
+            커밋해도_된다.countDown();
+            삭제.get(10, TimeUnit.SECONDS);
+            assertThat(결과.get(10, TimeUnit.SECONDS)).isEqualTo(404);
+        } finally {
+            커밋해도_된다.countDown();
+            pool.shutdownNow();
+        }
+        assertThat(reports.count()).isZero();
+    }
+
+    @Test
+    void 글을_지우는_중에_온_글_신고는_기다렸다가_커밋_뒤_404이고_신고는_남지_않는다() throws Exception {
+        Post 글 = 글(자유, 남);
+        지우는_사이_신고(
+                () -> {
+                    posts.deleteById(글.getId());
+                    posts.flush();
+                },
+                () -> {
+                    try {
+                        return 보냄(내가, 글주소(글), 본문("AD")).andReturn().getResponse().getStatus();
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+    }
+
+    @Test
+    void 글을_지우는_중에_온_댓글_신고도_기다렸다가_커밋_뒤_404이고_신고는_남지_않는다() throws Exception {
+        Post 글 = 글(자유, 남);
+        Comment 댓 = 댓글(글, 남);
+        지우는_사이_신고(
+                () -> {
+                    posts.deleteById(글.getId());
+                    posts.flush();
+                },
+                () -> {
+                    try {
+                        return 보냄(내가, 댓글주소(댓), 본문("AD")).andReturn().getResponse().getStatus();
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
     }
 }
