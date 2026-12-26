@@ -62,6 +62,12 @@ public class UploadController {
         }
         byte[] bytes = file.getBytes();
         ImageRules.Type type = ImageRules.check(file.getOriginalFilename(), file.getContentType(), bytes);
+        // 촬영 위치 등 숨은 정보를 지우고 저장한다(#1220) — 읽을 수 없는 사진은 저장하지 않고 400
+        try {
+            bytes = ImageScrubber.scrub(type, bytes);
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, ImageScrubber.UNREADABLE);
+        }
         synchronized (locks.computeIfAbsent(me.id(), k -> new Object())) {
             makeRoom(me.id());
             String name = ImageStorage.newName(type);
