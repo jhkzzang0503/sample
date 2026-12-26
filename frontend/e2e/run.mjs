@@ -188,7 +188,7 @@ async function main() {
 
   // 4. 시험
   const files = fs.readdirSync(here).filter((f) => f.endsWith('.test.mjs')).map((f) => path.join(here, f));
-  const t = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...(process.env.E2E_ONLY ? ['--test-name-pattern', process.env.E2E_ONLY] : []), ...files], {
+  const t = spawnSync(process.execPath, ['--test', '--test-reporter=tap', '--test-concurrency=1', ...(process.env.E2E_ONLY ? ['--test-name-pattern', process.env.E2E_ONLY] : []), ...files], {
     stdio: ['ignore', 'pipe', 'inherit'],
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
