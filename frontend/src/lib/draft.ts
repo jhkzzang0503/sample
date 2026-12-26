@@ -26,3 +26,24 @@ export const clearDraft = () => {
 export const dropDraftExcept = (loginId: string) => {
   if (draft && draft.loginId !== loginId) draft = null;
 };
+
+// ---- 쓰던 짧은 것 (#1243) — 내 정보 · 댓글 · 답글 · 신고 내용 ----
+// 위 글쓰기 되살림과 같은 규칙: 메모리에만 두고(새로 고치면 사라진다) 같은 회원이 다시 로그인하면 되살리고, 다른 회원이 로그인하면 버린다.
+// key 로 나눠 두어 글마다 · 답글마다 · 신고 대상마다 섞이지 않는다. 비밀번호 같은 칸은 부르는 쪽이 넘기지 않는다.
+const notes = new Map<string, { loginId: string; value: unknown }>();
+
+export const saveNote = (loginId: string, key: string, value: unknown) => {
+  notes.set(key, { loginId, value });
+};
+/** 같은 회원이 맡긴 것만 돌려준다(지우지는 않는다 — 지우기는 dropNote). */
+export const peekNote = <T,>(loginId: string, key: string): T | null => {
+  const n = notes.get(key);
+  return n && n.loginId === loginId ? (n.value as T) : null;
+};
+export const dropNote = (key: string) => {
+  notes.delete(key);
+};
+/** 다른 회원이 로그인했으면 앞 회원이 맡긴 것은 버린다. */
+export const dropNotesExcept = (loginId: string) => {
+  for (const [k, n] of notes) if (n.loginId !== loginId) notes.delete(k);
+};

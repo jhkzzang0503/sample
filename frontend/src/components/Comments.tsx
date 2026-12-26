@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Send } from 'lucide-react';
-import { ApiError, COMMENT_MAX, Comment, CommentLikeState, createComment, deleteComment, listComments, reportComment } from '@/api';
+import { ApiError, COMMENT_MAX, Comment, CommentLikeState, createComment, deleteComment, listComments, reportComment, TimeoutError, type ReportReason } from '@/api';
 import { formatAgo, formatDate } from '@/formatDate';
 import { useAuth } from '@/lib/auth';
+import { dropNote, peekNote, saveNote } from '@/lib/draft';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -64,11 +65,21 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const { member } = useAuth();
   const [list, setList] = useState<Comment[] | null>(null);
   const [loadError, setLoadError] = useState('');
-  const [draft, setDraft] = useState('');
+  // 로그인이 끊겨(401) 맡겨 둔 댓글 · 답글 · 신고 내용 — 같은 회원 · 같은 글의 것만 같은 자리에 되살린다 (#1243)
+  const topKey = `comment:${postId}`;
+  const replyKey = `reply:${postId}`;
+  const reportKey = `report-comment:${postId}`;
+  const [kept] = useState(() =>
+    member
+      ? { top: peekNote<string>(member.loginId, topKey), reply: peekNote<{ parentId: number; text: string }>(member.loginId, replyKey), report: peekNote<{ commentId: number; why: ReportReason; text: string }>(member.loginId, reportKey) }
+      : { top: null, reply: null, report: null },
+  );
+  const [draft, setDraft] = useState(kept.top ?? '');
+  const restoredReport = useRef(kept.report); // 목록이 오면 그 댓글의 신고 창을 다시 연다 · 한 번만
   const [focus, setFocus] = useState(false);
   const [error, setError] = useState('');
-  const [replyTo, setReplyTo] = useState<number | null>(null);
-  const [replyDraft, setReplyDraft] = useState('');
+  const [replyTo, setReplyTo] = useState<number | null>(kept.reply?.parentId ?? null);
+  const [replyDraft, setReplyDraft] = useState(kept.reply?.text ?? '');
   const [replyError, setReplyError] = useState('');
   const [sending, setSending] = useState(false);
   const [asking, setAsking] = useState<Comment | null>(null);
@@ -98,6 +109,10 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
 
   useEffect(() => {
     alive.current = true;
+    // 한 번 되살렸으면 더는 들고 있지 않는다
+    dropNote(topKey);
+    dropNote(replyKey);
+    dropNote(reportKey);
     return () => {
       alive.current = false;
     };
@@ -146,6 +161,13 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     if (res) confirmed.current.set(id, res);
   };
   useEffect(load, [postId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const r = restoredReport.current;
+    if (!r || !list) return;
+    const c = list.find((x) => x.id === r.commentId && !x.deleted && !x.mine);
+    if (c) setReporting(c);
+    else restoredReport.current = null; // 그사이 댓글이 없어졌다
+  }, [list]);
 
   const total = list ? list.filter((c) => !c.deleted).length : 0;
   const { rows, bestId } = useMemo(() => (list && layout ? placeRows(list, layout) : { rows: [] as Comment[], bestId: null }), [list, layout]);
@@ -176,11 +198,22 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       load(parentId === undefined ? '최신' : undefined);
       onChanged();
     } catch (e) {
+      // 세션이 끝났다 — 로그인 화면으로 가니 쓰던 댓글 · 답글을 맡겨 둔다(보내려던 것이 아닌 칸의 글도 함께) (#1243)
+      if (e instanceof ApiError && e.status === 401 && member) {
+        const l = latest.current;
+        const top = parentId === undefined ? content : l.draft;
+        if (top.trim()) saveNote(member.loginId, topKey, top);
+        const rt = parentId ?? l.replyTo;
+        const rx = parentId !== undefined ? content : l.replyDraft;
+        if (rt !== null && rx.trim()) saveNote(member.loginId, replyKey, { parentId: rt, text: rx });
+      }
       if (!alive.current) return;
-      setErr((e as Error).message);
-      say((e as Error).message); // 아래 입력줄에서 보냈거나 아래쪽 칸이면 위의 문구가 안 보인다 — 늘 보이는 자리에도 알린다
+      // 시간 안에 응답이 없었다 — 올라갔을 수 있다. 자동으로 다시 보내지 않고 목록을 새로 받아 확인하게 한다 (#1243)
+      const message = e instanceof TimeoutError ? `서버 응답이 늦어요. ${parentId === undefined ? '댓글' : '답글'}이 올라갔을 수 있으니 목록을 확인한 뒤 다시 등록해 주세요` : (e as Error).message;
+      setErr(message);
+      say(message); // 아래 입력줄에서 보냈거나 아래쪽 칸이면 위의 문구가 안 보인다 — 늘 보이는 자리에도 알린다
       // 그사이 글 · 댓글이 지워졌으면 보이는 목록이 틀린 것이다 — 다시 불러온다
-      if (e instanceof ApiError && (e.status === 404 || e.status === 409)) {
+      if ((e instanceof ApiError && (e.status === 404 || e.status === 409)) || e instanceof TimeoutError) {
         load();
         onChanged();
       }
@@ -327,7 +360,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                     </div>
                     <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.65] text-[#333d4b]">{c.content}</p>
                     <div className="-ml-2.5 flex gap-0.5">
-                      <CommentLikeButton commentId={c.id} liked={c.liked} count={c.likeCount} source={list} onNotice={say} onTouch={onLikeTouch} />
+                      <CommentLikeButton commentId={c.id} liked={c.liked} count={c.likeCount} source={list} onNotice={say} onTouch={onLikeTouch} onTimeout={() => load()} />
                       {!reply && (
                         <button
                           type="button"
@@ -421,8 +454,14 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
           onSend={async (reason, detail) => {
             await reportComment(reporting.id, reason, detail);
           }}
-          onClose={() => setReporting(null)}
+          saved={restoredReport.current && restoredReport.current.commentId === reporting.id ? restoredReport.current : undefined}
+          onLost={(why, text) => member && saveNote(member.loginId, reportKey, { commentId: reporting.id, why, text })}
+          onClose={() => {
+            restoredReport.current = null;
+            setReporting(null);
+          }}
           onDone={(r, message) => {
+            restoredReport.current = null;
             if (!alive.current) return;
             const id = reporting.id;
             setReporting(null);

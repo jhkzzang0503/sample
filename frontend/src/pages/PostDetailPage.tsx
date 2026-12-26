@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, Flag, Link2 } from 'lucide-react';
-import { ApiError, deletePost, getPost, listPosts, Post, reportPost, setSolved } from '@/api';
+import { ApiError, deletePost, getPost, listPosts, Post, reportPost, setSolved, TimeoutError } from '@/api';
 import { formatLong } from '@/formatDate';
 import { parseCount } from '@/lib/author';
+import { safeBack, useAuth } from '@/lib/auth';
+import { peekNote, dropNote, saveNote } from '@/lib/draft';
+import { isGone, markGone } from '@/lib/gone';
 import { boardTone, QUESTION_BOARD, questionStatus } from '@/lib/board';
 import { readMinutes } from '@/lib/text';
 import { Avatar } from '@/components/Avatar';
@@ -13,6 +16,7 @@ import { LikeScope } from '@/components/LikeScope';
 import { SaveButton } from '@/components/SaveButton';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ReportDialog } from '@/components/ReportDialog';
+import type { ReportReason } from '@/api';
 import { Notice } from '@/components/Notice';
 
 type State = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing' } | { kind: 'error'; message: string };
@@ -23,12 +27,19 @@ export default function PostDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
   // 목록에서 열었으면 보던 쪽으로 · 주소로 바로 열었으면 1쪽
-  const back = (location.state as { from?: string } | null)?.from ?? '/boards';
+  // 앱 안 주소만 받는다 (#1243)
+  const back = safeBack((location.state as { from?: unknown } | null)?.from) ?? '/boards';
+  const { member } = useAuth();
+  const reportKey = `report-post:${id}`;
+  // 로그인이 끊겨 맡겨 둔 신고 내용이 있으면(같은 회원 · 같은 글) 같은 자리에서 신고 창을 다시 연다 (#1243)
+  const [savedReport] = useState(() => (member ? peekNote<{ why: ReportReason; text: string }>(member.loginId, reportKey) : null));
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [related, setRelated] = useState<Post[]>([]);
   const [error, setError] = useState('');
   const [asking, setAsking] = useState(false);
-  const [reporting, setReporting] = useState(false);
+  const restoreId = useRef(savedReport ? id : undefined); // 되살린 신고 내용은 처음 연 그 글의 신고 창에서 한 번만
+  const [reporting, setReporting] = useState(() => savedReport !== null);
+  const [askError, setAskError] = useState('');
   const [reported, setReported] = useState<number[]>([]); // 이 화면에서 신고했거나 이미 신고한 것으로 확인된 글 — 다시 누르면 창 없이 안내만
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -43,10 +54,12 @@ export default function PostDetailPage() {
   currentId.current = id;
   useEffect(() => {
     mounted.current = true;
+    dropNote(reportKey); // 한 번 되살렸으면 더는 들고 있지 않는다
     return () => {
       mounted.current = false;
       window.clearTimeout(toastTimer.current);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -55,7 +68,8 @@ export default function PostDetailPage() {
     setRelated([]);
     setError('');
     setAsking(false);
-    setReporting(false);
+    setAskError('');
+    setReporting(restoreId.current === id);
     const n = parseCount(id);
     if (n === null || n <= 0) {
       setState({ kind: 'missing' });
@@ -95,6 +109,8 @@ export default function PostDetailPage() {
     };
   }, [state.kind, id]);
 
+  // 이 화면에서 지운 글이면 뒤로 가기로 와도 지운 글 화면을 보이지 않고 온 곳으로 보낸다 (#1243)
+  if (isGone(parseCount(id))) return <Navigate to={back} replace />;
   if (state.kind === 'loading') return <p className="py-10 text-center text-ink-mute">불러오는 중…</p>;
   if (state.kind === 'missing') return <Notice title="글이 없습니다" detail="지워졌거나 주소가 잘못되었습니다." />;
   if (state.kind === 'error') return <Notice title="글을 불러오지 못했습니다" detail={state.message} />;
@@ -143,15 +159,25 @@ export default function PostDetailPage() {
     if (inflight.current) return;
     inflight.current = true;
     setError('');
+    setAskError('');
     setBusy(true);
+    const gone = () => {
+      // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
+      markGone(post.id);
+      if (mounted.current && currentId.current === id) navigate(back, { replace: true }); // 지운 글 화면이 기록에 남지 않게 바꿔 쓴다
+    };
     try {
       await deletePost(post.id);
-      // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
-      if (mounted.current && currentId.current === id) navigate(back);
+      gone();
     } catch (e) {
-      if (mounted.current && currentId.current === id) {
-        setAsking(false);
-        setError((e as Error).message);
+      if (e instanceof ApiError && e.status === 404) {
+        gone(); // 다른 탭에서 이미 지웠다 — 지운 것으로 본다
+      } else if (mounted.current && currentId.current === id) {
+        if (e instanceof TimeoutError) setAskError(e.message); // 창 안에 안내하고 닫을 수 있다 — 지워졌는지는 목록에서 확인
+        else {
+          setAsking(false);
+          setError((e as Error).message);
+        }
       }
     } finally {
       inflight.current = false;
@@ -243,7 +269,10 @@ export default function PostDetailPage() {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => setAsking(true)}
+                    onClick={() => {
+                      setAskError('');
+                      setAsking(true);
+                    }}
                     className="h-10 rounded-xl bg-[#ffeef0] px-4 text-sm font-extrabold text-[#b4232f] disabled:opacity-50"
                   >
                     삭제
@@ -320,7 +349,11 @@ export default function PostDetailPage() {
           cancelLabel="그대로 두기"
           okLabel="지우기"
           busy={busy}
-          onCancel={() => setAsking(false)}
+          error={askError}
+          onCancel={() => {
+            setAsking(false);
+            setAskError('');
+          }}
           onOk={remove}
         />
       )}
@@ -330,9 +363,16 @@ export default function PostDetailPage() {
           onSend={async (reason, detail) => {
             await reportPost(post.id, reason, detail);
           }}
-          onClose={() => setReporting(false)}
+          saved={restoreId.current === id ? (savedReport ?? undefined) : undefined}
+          onLost={(why, text) => member && saveNote(member.loginId, reportKey, { why, text })}
+          onClose={() => {
+            restoreId.current = undefined;
+            setReporting(false);
+          }}
           onDone={(r, message) => {
+            restoreId.current = undefined;
             if (!mounted.current || currentId.current !== id) return;
+            dropNote(reportKey);
             setReporting(false);
             if (r === 'missing') {
               say(message ?? '글이 없어요'); // 그사이 글이 지워졌다 — 기억할 것이 없다

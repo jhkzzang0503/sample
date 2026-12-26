@@ -17,20 +17,24 @@ export function ReportDialog(props: {
   target: string;
   onSend: (reason: ReportReason, detail: string) => Promise<void>;
   onClose: () => void;
+  /** 로그인이 끊겨(401) 맡겨 둔 내용으로 열 때 — 사유와 자세한 내용을 되살린다 (#1243) */
+  saved?: { why: ReportReason; text: string };
+  /** 로그인이 끊겨(401) 못 보냈다 — 쓰던 내용을 맡긴다. 다시 로그인하면 같은 자리에서 되살아난다 (#1243) */
+  onLost?: (why: ReportReason, text: string) => void;
   /** 신고가 접수됐다 · 이미 신고한 것이었다 */
   onDone: (result: 'sent' | 'duplicate' | 'missing', message?: string) => void;
 }) {
-  const { target, onSend, onClose, onDone } = props;
-  const [why, setWhy] = useState<ReportReason | null>(null);
-  const [text, setText] = useState('');
+  const { target, onSend, onClose, onDone, saved, onLost } = props;
+  const [why, setWhy] = useState<ReportReason | null>(saved?.why ?? null);
+  const [text, setText] = useState(saved?.text ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const dialogRef = useRef<HTMLDivElement>(null);
   const firstRef = useRef<HTMLButtonElement>(null);
   const sending = useRef(false);
   const alive = useRef(true);
-  const latest = useRef({ onClose, onDone });
-  latest.current = { onClose, onDone };
+  const latest = useRef({ onClose, onDone, onLost });
+  latest.current = { onClose, onDone, onLost };
 
   useEffect(() => {
     alive.current = true;
@@ -59,6 +63,9 @@ export function ReportDialog(props: {
         latest.current.onDone('duplicate');
       } else if (e instanceof ApiError && e.status === 404) {
         latest.current.onDone('missing', e.message);
+      } else if (e instanceof ApiError && e.status === 401) {
+        latest.current.onLost?.(why, text); // 세션이 끝났다 — 로그인 화면으로 가니 쓰던 내용을 맡겨 둔다
+        if (alive.current) setError(e.message);
       } else if (alive.current) {
         setError(e instanceof Error ? e.message : '신고하지 못했어요. 잠시 뒤 다시 해 주세요');
       }

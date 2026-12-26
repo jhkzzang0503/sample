@@ -106,11 +106,13 @@ function Frame() {
   const writeTo = viewing !== null ? `/write?board=${viewing}` : undefined;
   const { member, logout } = useAuth();
   const glow = GLOWS[glowIdFor(pathname)];
-  // 휴대폰에서 화면(주소의 경로)이 바뀌면 앞 화면의 스크롤 자리가 남지 않게 맨 위에서 시작한다(로그인 직후의 REPLACE 도). 뒤로 · 앞으로 가기(POP)는 건드리지 않는다.
+  // 새 화면으로 옮기거나(경로가 바뀜) 쪽을 넘기면(?page= 가 바뀜) 앞 화면의 스크롤 자리가 남지 않게 맨 위에서 시작한다 — 폭과 상관없이(#1243).
+  // 같은 화면에서 탭 · 정렬만 바꾸는 것은 건드리지 않는다. 뒤로 · 앞으로 가기(POP)도 건드리지 않는다 — 목록은 자료가 온 뒤 보던 자리로 되돌린다(lib/scroll.ts).
+  const pageParam = new URLSearchParams(search).get('page') ?? '';
   useEffect(() => {
-    if (navType !== 'POP' && window.matchMedia('(max-width: 559.98px)').matches) window.scrollTo(0, 0);
+    if (navType !== 'POP') window.scrollTo(0, 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname]);
+  }, [pathname, pageParam]);
   // 글쓰기 · 고치기 화면에서는 떠 있는 글쓰기 단추를 숨기고, 글 상세에서도 숨긴다(아래 댓글 입력줄을 가린다)
   const showFab = pathname !== '/write' && !/^\/posts\/[^/]+(\/edit)?$/.test(pathname);
   const menu = member?.admin ? [...MENU, ADMIN_ITEM] : MENU;

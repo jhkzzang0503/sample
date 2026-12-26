@@ -1,11 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { Check, Lock } from 'lucide-react';
-import { ApiError, Board, Post, createPost, deletePost, getPost, listBoards, updatePost } from '@/api';
+import { ApiError, Board, Post, TimeoutError, createPost, deletePost, getPost, listBoards, updatePost } from '@/api';
+import { isGone, markGone } from '@/lib/gone';
 import { clearDraft, peekDraft, saveDraft } from '@/lib/draft';
 import { parseCount } from '@/lib/author';
 import { boardDot, boardTone } from '@/lib/board';
-import { useAuth } from '@/lib/auth';
+import { safeBack, useAuth } from '@/lib/auth';
 import { CONTENT_MAX, TITLE_MAX, clip, contentLeft, countChars, cutChars, cutContent } from '@/lib/text';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
@@ -54,8 +55,8 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const editing = id !== undefined;
   const editId = editing ? parseCount(id) : null;
   // 목록에서 열었던 글이면 보던 쪽 · 고친 뒤에도 그 상태를 이어 준다
-  const from = (location.state as { from?: string } | null)?.from;
-  const detailState = from ? { from } : undefined;
+  // 앱 안 주소만 받는다 (#1243)
+  const from = safeBack((location.state as { from?: unknown } | null)?.from);
 
   // 세션이 끝나 401 이 났던 새 글이 있으면(같은 회원일 때만) 되살린다 — 메모리에만 있는 것
   // 고치던 글이면 같은 글일 때만 — 새 글 · 다른 글의 것은 되살리지 않는다
@@ -71,6 +72,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [askError, setAskError] = useState('');
   const [done, setDone] = useState<Done | null>(null);
   // 「사진 넣기」 · 「빼기」 에서 세션이 끝났음을 알게 되면 저장할 때와 똑같이 쓰던 글을 맡긴다 (#1118)
   const photos = usePhotos((lostUpload) => {
@@ -156,7 +158,9 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const writable = boards?.filter((b) => b.writable) ?? [];
   // 고치기는 글이 있는 게시판을 저절로 다른 곳으로 바꾸지 않는다 — 지금 쓸 수 없는 게시판이면 회원이 직접 고를 때까지 비워 둔다
   const pickedBoard = boards?.find((b) => b.id === picked);
-  const boardId = editing ? (pickedBoard?.writable ? pickedBoard.id : null) : (writable.find((b) => b.id === picked)?.id ?? writable[0]?.id ?? null);
+  // 쓸 수 없는 게시판(공지 등)의 주소로 바로 들어왔으면 다른 게시판을 저절로 고르지 않는다 — 이유를 알리고 직접 고르게 한다 (#1243)
+  const blocked = !editing && pickedBoard !== undefined && !pickedBoard.writable ? pickedBoard : null;
+  const boardId = editing ? (pickedBoard?.writable ? pickedBoard.id : null) : blocked ? null : (writable.find((b) => b.id === picked)?.id ?? writable[0]?.id ?? null);
   const postBoardName = loaded.kind === 'ok' ? loaded.post.boardName : '';
   const boardName = boards?.find((b) => b.id === boardId)?.name ?? (editing ? postBoardName : '');
   const mustPick = editing && boards !== null && !boardError && boardId === null;
@@ -194,7 +198,12 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         photos.keep();
       }
       photos.endSave(false); // 실패가 확인됐다 — 이미 떠난 화면이면 이제 올린 사진을 버린다(되살릴 것이면 keep 으로 남김)
-      if (mounted.current) setError((err as Error).message);
+      if (mounted.current) {
+        // 시간 안에 응답이 없었다 — 서버가 이미 받았을 수 있다. 자동으로 다시 보내지 않고 확인하게 한다 (#1243)
+        if (err instanceof TimeoutError) {
+          setError(editing ? '서버 응답이 늦어요. 저장됐을 수 있으니 글을 열어 확인한 뒤 다시 저장해 주세요' : '서버 응답이 늦어요. 글이 올라갔을 수 있으니 내 정보의 「내 활동」에서 확인한 뒤 다시 올려 주세요');
+        } else setError((err as Error).message);
+      }
     } finally {
       inflight.current = false;
       if (mounted.current) setBusy(false);
@@ -205,17 +214,27 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     if (inflight.current || editId === null) return;
     inflight.current = true;
     setError('');
+    setAskError('');
     setBusy(true);
-    try {
-      await deletePost(editId);
+    const gone = () => {
+      markGone(editId); // 뒤로 가기로 지운 글 화면이 다시 나오지 않게 (#1243)
       if (mounted.current) {
         setAsking(false);
         setDone({ kind: 'gone' });
       }
+    };
+    try {
+      await deletePost(editId);
+      gone();
     } catch (err) {
-      if (mounted.current) {
-        setAsking(false);
-        setError((err as Error).message);
+      if (err instanceof ApiError && err.status === 404) {
+        gone(); // 다른 탭에서 이미 지웠다 — 지운 것으로 본다
+      } else if (mounted.current) {
+        if (err instanceof TimeoutError) setAskError(err.message); // 창 안에 안내하고 닫을 수 있다
+        else {
+          setAsking(false);
+          setError((err as Error).message);
+        }
       }
     } finally {
       inflight.current = false;
@@ -223,12 +242,15 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     }
   };
 
+  if (editing && isGone(editId) && !done) return <Navigate to={from ?? '/boards'} replace />;
   if (editing && loaded.kind === 'loading') return <p className="py-10 text-center text-ink-mute">불러오는 중…</p>;
   if (editing && loaded.kind === 'missing') return <Notice title="글이 없습니다" detail="지워졌거나 주소가 잘못되었습니다." />;
   if (editing && loaded.kind === 'forbidden') return <Notice title="고칠 수 없는 글입니다" detail="본인이 쓴 글만 고칠 수 있습니다." />;
   if (editing && loaded.kind === 'error') return <Notice title="글을 불러오지 못했습니다" detail={loaded.message} />;
 
   const cardCls = 'glass-card flex-[999_1_560px] min-w-0 p-5 xs:p-9';
+  // 고친 뒤 · 새 글 뒤의 「내 글 보기」에서 「목록」이 온 곳으로 가게 — 온 곳을 모르면 그 글의 게시판 (#1243)
+  const listAfter = (boardOf: number | null) => from ?? (boardOf !== null ? `/boards?board=${boardOf}` : '/boards');
   const backTo = editing && editId !== null ? `/posts/${editId}` : boardId !== null ? `/boards?board=${boardId}` : '/boards';
 
   return (
@@ -246,8 +268,9 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               {done.kind === 'gone' ? '지운 글은 목록에서 사라졌어요. 댓글과 사진도 함께 정리했어요.' : `${done.boardName} 게시판에서 동료들이 볼 수 있어요.`}
             </p>
             <Link
-              to={done.kind === 'gone' ? '/boards' : `/posts/${done.postId}`}
-              state={done.kind === 'gone' ? undefined : detailState}
+              to={done.kind === 'gone' ? (from ?? '/boards') : `/posts/${done.postId}`}
+              replace={done.kind === 'gone'}
+              state={done.kind === 'gone' ? undefined : { from: listAfter(boardId) }}
               className="mt-2 inline-flex h-[50px] items-center rounded-2xl bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-6 font-extrabold text-white shadow-[0_10px_24px_#5b5bf755]"
             >
               {done.kind === 'gone' ? '목록으로' : '내 글 보기'}
@@ -299,6 +322,11 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                     ),
                   )}
                 </div>
+              )}
+              {blocked && (
+                <p role="status" className="text-[13px] font-bold text-amber-800">
+                  「{blocked.name}」 게시판에는 글을 쓸 수 없어요{blocked.adminOnly ? ' (관리자만 쓸 수 있어요)' : ''}. 올릴 게시판을 직접 골라 주세요.
+                </p>
               )}
               {mustPick && (
                 <p role="status" className="text-[13px] font-bold text-amber-800">
@@ -352,7 +380,10 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => setAsking(true)}
+                  onClick={() => {
+                    setAskError('');
+                    setAsking(true);
+                  }}
                   className="h-[52px] rounded-2xl bg-[#ffeef0] px-5 font-extrabold text-[#b4232f] disabled:opacity-50"
                 >
                   글 삭제
@@ -360,7 +391,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               )}
               <Link
                 to={backTo}
-                state={detailState}
+                state={editing ? { from: listAfter(loaded.kind === 'ok' ? loaded.post.boardId : null) } : undefined}
                 className="ml-auto inline-flex h-[52px] items-center rounded-2xl border-[1.5px] border-ink/12 bg-white px-[22px] font-bold"
               >
                 취소
@@ -417,7 +448,11 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           cancelLabel="그대로 두기"
           okLabel="지우기"
           busy={busy}
-          onCancel={() => setAsking(false)}
+          error={askError}
+          onCancel={() => {
+            setAsking(false);
+            setAskError('');
+          }}
           onOk={remove}
         />
       )}
