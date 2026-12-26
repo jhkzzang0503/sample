@@ -46,6 +46,24 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 - 걸린 시간(2026-12-27 · 이 PC · PC 에서 다른 작업이 돌아 바쁜 때 값 — 한가하면 더 짧다): 전체를 돌리면 한가한 때 약 80초(jar 빌드 18 · 백엔드 뜨기 12 · 화면 서버 2 · 시험 7개 47), 바쁜 때 약 210초(jar 빌드 5 ~ 41 · 백엔드 뜨기 약 20 · 시험 약 140). gradle 이 이미 받아 둔 것이 없는 PC 는 jar 빌드가 더 걸린다. 끝에 단계별 시간이 찍힌다.
 - 요소는 화면 글자 · 역할로 잡는다 — 화면 문구를 바꾸면 `frontend/e2e/screens.test.mjs` 를 같이 고친다. PR · 머지 · 릴리스 스크립트에는 자동으로 걸지 않았다(걸린 시간을 본 뒤 사람이 따로 정한다).
 
+### WEB 개발 도구 (#1253)
+
+`cd frontend && npm ci` 뒤에 명령마다 하나씩 돈다. 모두 개발용이라 `npm run build` 산출물에는 들어가지 않는다(앞뒤 빌드 파일 이름 · 크기가 같음을 확인했다).
+
+| 명령 | 하는 일 | 걸리는 시간(이 PC · 2026-12-27) |
+|---|---|---|
+| `npm run lint` | ESLint — typescript-eslint 권장 규칙 + 훅 규칙 둘(`rules-of-hooks` · `exhaustive-deps`). 걸리는 것 0 이어야 한다 | 약 8초 |
+| `npm run format:check` | Prettier 모양 검사(고치지 않고 알리기만). 고치려면 `npm run format` | 약 6초 |
+| `npm test` | Vitest · Testing Library · MSW 부품 시험(`src/**/*.test.ts(x)`) — 서버는 MSW 로 흉내 낸다 | 약 10초 |
+| `E2E_ONLY=접근성 npm run e2e` | 화면 자동 시험(#1242)에 붙은 axe — 로그인 · 홈 · 글 보기 · 글쓰기. 걸린 것은 실패시키지 않고 시험 출력의 `[axe]` 줄로 보여 준다 | 전체 e2e 와 같다(약 200초 · 바쁜 때) |
+| `npm run knip` | 안 쓰는 파일 · 내보내기 목록(필요할 때만 · 지금 코드에는 목록이 있어 0 이 아니다) | 약 6초 |
+| `npm run analyze` | 빌드 크기 그림 `frontend/stats.html` (git 에 올리지 않음) | 빌드와 같다 |
+
+- 매번 도는 자리(`scripts/check-build.sh` · PR)에는 걸지 않았다 — 지금 PR 검사는 `tsc` 타입 검사만이다. 거는 일은 따로 이슈로 정한다. 화면을 고친 PR 은 위 `lint` · `format:check` 를 손으로 한 번 돌린다.
+- 규칙 · 설정은 `frontend/eslint.config.js` · `.prettierrc.json`(작은따옴표 · 한 줄 180자) · `vitest.config.ts` · `knip.jsonc`. 검사를 끄는 줄에는 이유를 `-- 이유` 로 적는다.
+- 모양만 바꾼 커밋은 `.git-blame-ignore-revs` 에 있다 — `git config blame.ignoreRevsFile .git-blame-ignore-revs` 를 한 번 해 두면 `git blame` 이 건너뛴다.
+- `jsdom` 31 은 Node 22.22.2 이상을 요구한다(그 아래 PC 는 `npm test` 가 안 돈다).
+
 빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
 
 ## Windows 에서 실행

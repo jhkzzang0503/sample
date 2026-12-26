@@ -1,5 +1,5 @@
 // ESLint (#1253) — 흔한 실수만 잡는다. 타입 정보를 읽는 무거운 규칙 · react-hooks 의 recommended 묶음 · jsx-a11y 는 쓰지 않는다.
-// 접근성은 화면 자동 시험의 axe 가 맡는다(`npm run e2e:axe`).
+// 접근성은 화면 자동 시험의 axe 가 맡는다(`E2E_ONLY=접근성 npm run e2e`).
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
