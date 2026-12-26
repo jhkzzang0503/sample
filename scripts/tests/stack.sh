@@ -487,7 +487,7 @@ case "\$1 \$2" in
   "api graphql")
     case "\$*" in
       *issueOrPullRequest*) printf '@@@@ISS 21\nititle=뒤\n@@\n목적\n선행: #20\n' ;;
-      *pullRequests*) printf '@@@@PR qa 21\ntitle=#21 제목\nauthor=dev\ndate=12/16\nhead=issue/21-b\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/21\ndemo=false\nmix=혼입 검사: 통과%s\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 승인 때 확인 (앞 장 #20 이 qa 에 든 뒤)\nhold=\ncommits=변경\nfile=backend/src/main/java/api/New.java\n' "$sha" "\$STUB_MIXX" ;;
+      *pullRequests*) printf '@@@@PR qa 21\ntitle=#21 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/21\ndemo=false\nmix=혼입 검사: 통과%s\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 승인 때 확인 (앞 장 #20 이 qa 에 든 뒤)\nhold=\ncommits=변경\nfile=backend/src/main/java/api/New.java\n' "\${STUB_HEAD:-issue/21-b}" "\${STUB_SHA:-$sha}" "\$STUB_MIXX" ;;
     esac ;;
   "pr diff") : ;;
   *) exit 1 ;;
@@ -509,6 +509,14 @@ STUBEOF
     git checkout -q qa && git merge -q --no-ff -m "#20 qa" origin/issue/20-a && git push -q origin qa 2>/dev/null || exit 1
     check "카드 — 선행이 qa 에 들어가면 ℹ · ❌ 없음" 0 "ℹ 앞 이슈 위에 이어 쌓음" "❌ 이어 쌓음" -- bash scripts/review.sh brief qa
     check "카드 — 선행을 qa 로 받은 뒤에도 파일 · 새 API 는 이 이슈 것만" 0 "/new/b" "/old/a" -- bash scripts/review.sh brief qa
+    # 이 PC 에 이슈 브랜치 ref 가 없고 PR 커밋만 있는 쌓지 않은 PR(#1236) — brief 는 origin/prod · qa 만 받는다. 이어 쌓기 줄이 「확인 못 함」으로 새지 않고, 커밋 목록을 읽는 git 이 실패하면 ❔
+    git checkout -q -b issue/21-solo prod && echo solo > docs/solo21.md && git add -A && git commit -q -m "#21 혼자" && git push -q origin issue/21-solo 2>/dev/null || exit 1
+    local solo; solo="$(git rev-parse HEAD)"; git checkout -q prod
+    git update-ref -d refs/remotes/origin/issue/21-solo; git branch -q -D issue/21-solo
+    git rev-parse --verify --quiet origin/issue/21-solo >/dev/null && exit 1
+    check "카드 — 로컬에 이슈 브랜치 ref 가 없고 PR 커밋만 있는 쌓지 않은 PR 은 이어 쌓기 확인 못 함 줄이 없음" 0 "" "이어 쌓기 확인 못 함" -- env STUB_HEAD=issue/21-solo STUB_SHA="$solo" bash scripts/review.sh brief qa
+    mkdir -p "$d/gitbin"; printf '#!/usr/bin/env bash\nif [ -n "${FAKE_GIT_FAIL:-}" ] && [[ "$*" == *"$FAKE_GIT_FAIL"* ]]; then echo "fatal: fake git failure" >&2; exit 128; fi\nexec "$REAL_GIT" "$@"\n' > "$d/gitbin/git"; chmod +x "$d/gitbin/git"
+    check "카드 — PR 커밋의 커밋 목록을 읽는 git 이 실패하면 ❔ 이어 쌓기 확인 못 함" 0 "❔ 이어 쌓기 확인 못 함" "ℹ 앞 이슈 위에 이어 쌓음" -- env REAL_GIT="$(command -v git)" PATH="$d/gitbin:$PATH" FAKE_GIT_FAIL="--format=%s $solo" STUB_HEAD=issue/21-solo STUB_SHA="$solo" bash scripts/review.sh brief qa
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "카드 시험"; return; }
   PASS="$(cat "$d/pass")"

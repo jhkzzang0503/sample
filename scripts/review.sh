@@ -999,7 +999,8 @@ if [ "$CMD" = brief ]; then
           fi
         done
         # 이어 쌓은 이슈(#1141) — 선행 이슈 커밋이 대상에 없으면 승인 · 머지가 막힌다(approve 재확인과 같은 판정 · origin/prod 판 gh-lib.sh)
-        sfr=1; if [ "${head#issue/}" != "$head" ]; then sfr=0; stack_foreign "origin/$head" origin/prod "$iss" || sfr=$?; fi
+        # 판정은 이 PR 의 커밋($sha)으로 — brief 는 origin/prod · qa 만 받아 이 PC 에 이슈 브랜치 ref 가 없을 수 있다(없으면 「읽지 못함」으로 오인 · #1236)
+        sfr=1; if [ "${head#issue/}" != "$head" ]; then fetch_pr_commit "$n" "$sha"; sfr=0; stack_foreign "$sha" origin/prod "$iss" || sfr=$?; fi
         if [ "$sfr" = 2 ]; then add_chk "❔ 이어 쌓기 확인 못 함 — 커밋 목록을 읽지 못함 (승인 막힘)"; warn=1
         elif [ "$sfr" = 0 ]; then
           sp="$(stack_call stack_pending "$head" "$iss" "$t" 2>/dev/null)"; spr=$?
