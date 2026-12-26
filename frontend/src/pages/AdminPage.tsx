@@ -15,12 +15,14 @@ import {
   type AdminLogItem,
   type AdminMember,
   type AdminReport,
-  type AdminReportList,
+  type AdminPage,
+  type AdminReportPage,
   type ReportStatus,
 } from '@/api';
 import { useAuth } from '@/lib/auth';
 import { formatAgo, formatDate } from '@/formatDate';
 import { cn } from '@/lib/utils';
+import { pageItems } from '@/lib/text';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/Notice';
 
@@ -123,8 +125,8 @@ function LoadError({ message, retry }: { message: string; retry: () => void }) {
   );
 }
 
-/** 한 목록을 불러오고 처리 뒤 서버가 돌려준 새 목록으로 바꾼다. 늦게 온 옛 응답이 새 목록을 덮지 않게 요청마다 번호를 매긴다. */
-function useList<T>(load: () => Promise<T>) {
+/** 한 쪽을 불러온다(deps 가 바뀌면 다시). 늦게 온 옛 응답이 새 목록을 덮지 않게 요청마다 번호를 매기고, 새로 받는 동안은 앞의 목록을 그대로 둔다. */
+function useList<T>(load: () => Promise<T>, deps: unknown[]) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState('');
   const [tick, setTick] = useState(0);
@@ -143,19 +145,14 @@ function useList<T>(load: () => Promise<T>) {
       .then((r) => mounted.current && my === seq.current && setData(r))
       .catch((e) => mounted.current && my === seq.current && setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tick]);
-  /** 처리를 보내고 새 목록을 받는다 — 처리 중 시작한 요청이 더 최신이면 이 응답은 버린다. */
-  const apply = async (send: () => Promise<T>): Promise<void> => {
-    const my = ++seq.current;
-    const r = await send();
-    if (mounted.current && my === seq.current) setData(r);
-  };
-  return { data, error, reload: () => setTick((t) => t + 1), apply, setData };
+  }, [tick, ...deps]);
+  return { data, error, reload: () => setTick((t) => t + 1) };
 }
 
-/** 줄마다 처리 중인 것을 기억해 그 줄의 단추를 잠근다(빠르게 두 번 눌러도 한 번만). */
-function useWorking() {
+/** 줄마다 처리 중인 것을 기억해 그 줄의 단추를 잠근다(빠르게 두 번 눌러도 한 번만). 처리 중인 것이 모두 끝나면 onIdle 을 한 번 부른다 — 목록을 그때 다시 받는다. */
+function useWorking(onIdle: () => void) {
   const [working, setWorking] = useState<Set<number>>(new Set());
+  const pending = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -165,35 +162,79 @@ function useWorking() {
   }, []);
   const run = async (id: number, fn: () => Promise<void>) => {
     if (working.has(id)) return;
+    pending.current += 1;
     setWorking((w) => new Set(w).add(id));
     try {
       await fn();
     } finally {
-      if (mounted.current)
+      pending.current -= 1;
+      if (mounted.current) {
         setWorking((w) => {
           const x = new Set(w);
           x.delete(id);
           return x;
         });
+        if (pending.current === 0) onIdle();
+      }
     }
   };
   return { working, run };
 }
 
+/** 지우거나 처리해서 쪽이 줄어 지금 쪽이 끝을 넘으면 마지막 쪽으로 간다. */
+function useClamp(data: AdminPage<unknown> | null, page: number, setPage: (p: number) => void) {
+  useEffect(() => {
+    if (data && data.totalPages > 0 && page >= data.totalPages) setPage(data.totalPages - 1);
+  }, [data, page, setPage]);
+}
+
+const pg = 'inline-flex h-11 min-w-11 items-center justify-center rounded-xl px-2';
+
+/** 쪽 넘기기 — 글 목록과 같은 모양. 한 쪽뿐이면 보이지 않는다. */
+function Pager({ page, totalPages, go }: { page: number; totalPages: number; go: (p: number) => void }) {
+  if (totalPages <= 1) return null;
+  return (
+    <nav aria-label="쪽" className="flex flex-wrap items-center justify-center gap-1.5 text-sm">
+      <button type="button" className={cn(pg, 'text-ink-mute disabled:opacity-40')} disabled={page === 0} onClick={() => go(page - 1)}>
+        이전
+      </button>
+      {pageItems(page, totalPages).map((it, i) =>
+        it === '…' ? (
+          <span key={`gap${i}`} className="px-1 text-ink-mute">…</span>
+        ) : (
+          <button
+            key={it}
+            type="button"
+            className={cn(pg, it === page ? 'pointer-events-none bg-ink font-extrabold text-white' : 'bg-white/70')}
+            aria-current={it === page ? 'page' : undefined}
+            onClick={() => go(it)}
+          >
+            {it + 1}
+          </button>
+        ),
+      )}
+      <button type="button" className={cn(pg, 'text-ink-mute disabled:opacity-40')} disabled={page >= totalPages - 1} onClick={() => go(page + 1)}>
+        다음
+      </button>
+    </nav>
+  );
+}
+
 function Reports({ say }: { say: (t: string) => void }) {
-  const { data, error, reload, apply } = useList<AdminReportList>(adminReports);
-  const { working, run } = useWorking();
+  const [page, setPage] = useState(0);
+  const { data, error, reload } = useList<AdminReportPage>(() => adminReports(page), [page]);
+  const { working, run } = useWorking(reload); // 처리가 모두 끝나면 한 번 다시 받는다 — 앞 줄이 옛 상태로 남지 않고, 그사이 다른 관리자가 처리한 것도 보인다
   const [msg, setMsg] = useState('');
+  useClamp(data, page, setPage);
 
   const change = (r: AdminReport, to: ReportStatus, done: string) =>
     run(r.id, async () => {
       setMsg('');
       try {
-        await apply(() => setReportStatus(r.id, to));
+        await setReportStatus(r.id, to);
         say(done);
       } catch (err) {
         setMsg((err as Error).message);
-        reload(); // 그사이 다른 관리자가 먼저 처리했을 수 있다 — 최신으로 다시 본다
       }
     });
 
@@ -207,8 +248,8 @@ function Reports({ say }: { say: (t: string) => void }) {
         </span>
       )}
       {error && <LoadError message={error} retry={reload} />}
-      {data && data.items.length === 0 && <p className="text-sm text-ink-sub">들어온 신고가 없어요.</p>}
-      {data && data.items.length > 0 && (
+      {data && data.content.length === 0 && <p className="text-sm text-ink-sub">들어온 신고가 없어요.</p>}
+      {data && data.content.length > 0 && (
         <div className={wrap}>
           <table className={tableCls}>
             <thead className={theadCls}>
@@ -220,7 +261,7 @@ function Reports({ say }: { say: (t: string) => void }) {
               </tr>
             </thead>
             <tbody className="max-xs:block">
-              {data.items.map((r) => {
+              {data.content.map((r) => {
                 const head = (
                   <>
                     <b className="break-words">{r.title}</b>
@@ -286,24 +327,34 @@ function Reports({ say }: { say: (t: string) => void }) {
           </table>
         </div>
       )}
+      {data && <Pager page={page} totalPages={data.totalPages} go={setPage} />}
     </>
   );
 }
 
 function Members({ say }: { say: (t: string) => void }) {
-  const { data, error, reload, apply } = useList<AdminMember[]>(adminMembers);
-  const { working, run } = useWorking();
+  const [page, setPage] = useState(0);
+  const [input, setInput] = useState(''); // 입력 중인 검색어
+  const [q, setQ] = useState(''); // 찾은 검색어
+  const { data, error, reload } = useList<AdminPage<AdminMember>>(() => adminMembers(page, q), [page, q]);
+  const { working, run } = useWorking(reload);
   const [msg, setMsg] = useState('');
+  useClamp(data, page, setPage);
+
+  const search = (e: FormEvent) => {
+    e.preventDefault();
+    setPage(0);
+    setQ(input.trim());
+  };
 
   const toggle = (m: AdminMember) =>
     run(m.id, async () => {
       setMsg('');
       try {
-        await apply(() => setMemberSuspended(m.id, !m.suspended));
+        await setMemberSuspended(m.id, !m.suspended);
         say(m.suspended ? '정지를 풀었어요' : '이용을 정지했어요');
       } catch (err) {
         setMsg((err as Error).message);
-        reload();
       }
     });
 
@@ -316,8 +367,23 @@ function Members({ say }: { say: (t: string) => void }) {
           {msg}
         </span>
       )}
+      <form onSubmit={search} role="search" className="flex gap-2">
+        <input
+          type="search"
+          value={input}
+          maxLength={20}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="닉네임으로 찾기"
+          aria-label="닉네임으로 찾기"
+          className="h-11 min-w-0 flex-1 rounded-xl border-[1.5px] border-ink/[0.12] bg-white px-3.5 text-[15px]"
+        />
+        <button type="submit" className={act}>
+          찾기
+        </button>
+      </form>
       {error && <LoadError message={error} retry={reload} />}
-      {data && (
+      {data && data.content.length === 0 && <p className="text-sm text-ink-sub">{q ? `「${q}」 닉네임의 회원이 없어요.` : '회원이 없어요.'}</p>}
+      {data && data.content.length > 0 && (
         <div className={wrap}>
           <table className={tableCls}>
             <thead className={theadCls}>
@@ -329,7 +395,7 @@ function Members({ say }: { say: (t: string) => void }) {
               </tr>
             </thead>
             <tbody className="max-xs:block">
-              {data.map((m) => (
+              {data.content.map((m) => (
                 <tr key={m.id} className={rowCls}>
                   <th scope="row" className={cn(td, 'text-left')}>
                     <b className="break-words">{m.me ? `${m.nickname} (나 · 관리자)` : m.admin ? `${m.nickname} (관리자)` : m.nickname}</b>
@@ -339,7 +405,7 @@ function Members({ say }: { say: (t: string) => void }) {
                     <Chip tone={m.suspended ? 'HIDE' : 'ON'}>{m.suspended ? '정지' : '이용 중'}</Chip>
                   </td>
                   <td className={td}>
-                    {m.me || m.admin ? (
+                    {(m.me || m.admin) && !m.suspended ? (
                       <span className="text-sm text-ink-sub">{m.me ? '나는 정지할 수 없어요' : '관리자는 정지할 수 없어요'}</span>
                     ) : (
                       <button className={act} disabled={working.has(m.id)} onClick={() => toggle(m)}>
@@ -353,18 +419,21 @@ function Members({ say }: { say: (t: string) => void }) {
           </table>
         </div>
       )}
+      {data && <Pager page={page} totalPages={data.totalPages} go={setPage} />}
     </>
   );
 }
 
 function Log() {
-  const { data, error, reload } = useList<AdminLogItem[]>(adminLog);
+  const [page, setPage] = useState(0);
+  const { data, error, reload } = useList<AdminPage<AdminLogItem>>(() => adminLog(page), [page]);
+  useClamp(data, page, setPage);
   return (
     <>
       <h2 className="text-[19px] font-black">처리 기록</h2>
       {error && <LoadError message={error} retry={reload} />}
-      {data && data.length === 0 && <p className="text-sm text-ink-sub">아직 처리한 기록이 없어요.</p>}
-      {data && data.length > 0 && (
+      {data && data.content.length === 0 && <p className="text-sm text-ink-sub">아직 처리한 기록이 없어요.</p>}
+      {data && data.content.length > 0 && (
         <div className={wrap}>
           <table className={tableCls}>
             <thead className={theadCls}>
@@ -376,7 +445,7 @@ function Log() {
               </tr>
             </thead>
             <tbody className="max-xs:block">
-              {data.map((r) => (
+              {data.content.map((r) => (
                 <tr key={r.id} className={rowCls}>
                   <td className={td} title={formatDate(r.at).full}>
                     {formatDate(r.at).short}
@@ -392,6 +461,7 @@ function Log() {
           </table>
         </div>
       )}
+      {data && <Pager page={page} totalPages={data.totalPages} go={setPage} />}
     </>
   );
 }

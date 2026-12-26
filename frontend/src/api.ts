@@ -318,17 +318,20 @@ export type AdminReport = {
   /** 지금 볼 수 있는 글로 가는 번호 — 숨긴 · 지워진 것은 null */
   postId: number | null;
 };
-export type AdminReportList = { open: number; items: AdminReport[] };
-export const adminReports = () => call<AdminReportList>('/api/admin/reports');
+/** 관리자 목록 한 쪽 — 글 목록과 같은 모양(page 는 0부터). */
+export type AdminPage<T> = { content: T[]; totalElements: number; totalPages: number; page: number; size: number };
+/** open — 처리를 기다리는 신고 전체 수(쪽과 상관없이). 기다리는 것이 먼저(오래된 것부터), 처리한 것은 최신순으로 뒤에 온다. */
+export type AdminReportPage = AdminPage<AdminReport> & { open: number };
+export const adminReports = (page = 0) => call<AdminReportPage>(`/api/admin/reports?page=${page}&size=${PAGE_SIZE}`);
 export const setReportStatus = (id: number, status: ReportStatus) =>
-  call<AdminReportList>(`/api/admin/reports/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) });
+  call<{ done: boolean }>(`/api/admin/reports/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) });
 
-/** 관리자 회원 목록 · 이용 정지 (#1128) — 정지 여부는 정해서 보낸다. 관리자는 정지할 수 없다(admin · me). */
 export type AdminMember = { id: number; nickname: string; reportCount: number; suspended: boolean; admin: boolean; me: boolean };
-export const adminMembers = () => call<AdminMember[]>('/api/admin/members');
+/** q — 닉네임에 들어 있는 글자(비우면 전체). 신고를 많이 받은 순. */
+export const adminMembers = (page = 0, q = '') =>
+  call<AdminPage<AdminMember>>(`/api/admin/members?page=${page}&size=${PAGE_SIZE}&q=${encodeURIComponent(q)}`);
 export const setMemberSuspended = (id: number, suspended: boolean) =>
-  call<AdminMember[]>(`/api/admin/members/${id}/suspended`, { method: 'PUT', body: JSON.stringify({ suspended }) });
+  call<{ done: boolean }>(`/api/admin/members/${id}/suspended`, { method: 'PUT', body: JSON.stringify({ suspended }) });
 
-/** 처리 기록 (#1128) — 언제 · 누가 · 무엇을 · 바뀐 것 */
 export type AdminLogItem = { id: number; at: string; by: string; what: string; before: string | null; after: string | null };
-export const adminLog = () => call<AdminLogItem[]>('/api/admin/log');
+export const adminLog = (page = 0) => call<AdminPage<AdminLogItem>>(`/api/admin/log?page=${page}&size=${PAGE_SIZE}`);

@@ -2,6 +2,8 @@ package demo.board;
 
 import jakarta.persistence.LockModeType;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -29,6 +31,15 @@ public interface MemberRepository extends JpaRepository<Member, Long> {
     int setSuspended(@Param("id") Long id, @Param("suspended") boolean suspended);
 
     boolean existsByLoginId(String loginId);
+
+    /**
+     * 관리자 화면의 회원 목록 (#1128) — 닉네임에 pattern(소문자 · % 로 감싼 것 · 이스케이프는 !)이 들어간 회원을
+     * 신고를 많이 받은 순으로, 같으면 먼저 가입한 순으로. 받은 신고 수는 정렬에만 쓰고 줄마다 따로 묻지 않는다.
+     */
+    @Query(value = "select m from Member m where lower(m.nickname) like :pattern escape '!' "
+            + "order by (select count(r) from Report r where r.targetAuthorId = m.id) desc, m.id asc",
+            countQuery = "select count(m) from Member m where lower(m.nickname) like :pattern escape '!'")
+    Page<Member> adminList(@Param("pattern") String pattern, Pageable page);
 
     boolean existsByNickname(String nickname);
 

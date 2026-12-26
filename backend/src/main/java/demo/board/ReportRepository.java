@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -24,9 +25,18 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
     @Query("select r from Report r where r.id = :id")
     Optional<Report> lockById(@Param("id") Long id);
 
-    /** 최근 신고부터 (#1128 · 관리자 화면). */
-    @Query("select r from Report r order by r.id desc")
-    List<Report> recent(Pageable page);
+    /** 신고가 가리키는 대상 [종류, 글 번호, 댓글 번호] — 잠그지 않고 읽는다(대상을 먼저 잠그기 위해). 없으면 빈 목록. */
+    @Query("select r.targetKind, r.postId, r.commentId from Report r where r.id = :id")
+    List<Object[]> targetOf(@Param("id") Long id);
+
+    /**
+     * 관리자 화면의 신고 순서 (#1128) — 기다리는 것을 먼저(그 안에서는 오래된 것부터), 처리한 것은 최신순으로 뒤에.
+     * 오래 묵은 「기다림」이 뒤로 밀려 안 보이는 일이 없다.
+     */
+    @Query(value = "select r from Report r order by case when r.status = 'WAIT' then 0 else 1 end, "
+            + "case when r.status = 'WAIT' then r.id end asc, r.id desc",
+            countQuery = "select count(r) from Report r")
+    Page<Report> queue(Pageable page);
 
     /** 처리 기다리는 신고 수. */
     long countByStatus(String status);

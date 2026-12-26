@@ -1,6 +1,7 @@
 package demo.board;
 
-import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -11,8 +12,6 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Component
 public class AdminActions {
-
-    static final int RECENT = 200;
 
     private final AdminActionRepository actions;
     private final MemberRepository members;
@@ -31,7 +30,7 @@ public class AdminActions {
     }
 
     @Transactional(readOnly = true)
-    public List<AdminAction> recent() {
-        return actions.recent(org.springframework.data.domain.PageRequest.of(0, RECENT));
+    public Page<AdminAction> page(Pageable page) {
+        return actions.page(page);
     }
 }

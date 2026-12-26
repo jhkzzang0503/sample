@@ -64,6 +64,7 @@ class AdminModerationTest {
     @Autowired CommentRepository comments;
     @Autowired ReportRepository reports;
     @Autowired AdminActionRepository actions;
+    @Autowired NotificationRepository alerts;
     @Autowired JdbcTemplate jdbc;
 
     Board 자유;
@@ -74,6 +75,7 @@ class AdminModerationTest {
         jdbc.update("update post set hidden = false"); // 숨긴 글은 엔티티로 지워지지 않으니 먼저 푼다
         reports.deleteAll();
         actions.deleteAll();
+        alerts.deleteAll();
         posts.deleteAll();
         members.deleteAll();
         자유 = boards.findAll().stream().filter(b -> b.getName().equals("자유")).findFirst().orElseThrow();
@@ -221,15 +223,15 @@ class AdminModerationTest {
 
         // 처리 기록 — 누가 · 무엇을 · 전후, 글 내용은 없다
         MvcResult log = mvc.perform(읽기(get("/api/admin/log"), admin)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(2)).andReturn();
+                .andExpect(jsonPath("$.content.length()").value(2)).andReturn();
         String body = log.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
         assertThat(body).doesNotContain("본문").doesNotContain("숨길 글");
-        assertThat(JsonPath.<String>read(body, "$[1].by")).isEqualTo("관리인");
-        assertThat(JsonPath.<String>read(body, "$[1].what")).isEqualTo("글 #" + 글.getId() + " (글쓴이)");
-        assertThat(JsonPath.<String>read(body, "$[1].before")).isEqualTo("보임");
-        assertThat(JsonPath.<String>read(body, "$[1].after")).isEqualTo("숨김");
-        assertThat(JsonPath.<String>read(body, "$[0].before")).isEqualTo("숨김");
-        assertThat(JsonPath.<String>read(body, "$[0].after")).isEqualTo("보임");
+        assertThat(JsonPath.<String>read(body, "$.content[1].by")).isEqualTo("관리인");
+        assertThat(JsonPath.<String>read(body, "$.content[1].what")).isEqualTo("글 #" + 글.getId() + " (글쓴이)");
+        assertThat(JsonPath.<String>read(body, "$.content[1].before")).isEqualTo("보임");
+        assertThat(JsonPath.<String>read(body, "$.content[1].after")).isEqualTo("숨김");
+        assertThat(JsonPath.<String>read(body, "$.content[0].before")).isEqualTo("숨김");
+        assertThat(JsonPath.<String>read(body, "$.content[0].after")).isEqualTo("보임");
     }
 
     @Test
@@ -375,6 +377,220 @@ class AdminModerationTest {
         }
     }
 
+    /** 요청 여러 개를 한꺼번에 출발시켜 응답 코드를 차례대로 돌려준다. */
+    private int[] 겹쳐(List<java.util.function.Supplier<MockHttpServletRequestBuilder>> reqs) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(reqs.size());
+        try {
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<Integer>> fs = new ArrayList<>();
+            for (var r : reqs) {
+                fs.add(pool.submit(() -> {
+                    go.await();
+                    return mvc.perform(r.get()).andReturn().getResponse().getStatus();
+                }));
+            }
+            go.countDown();
+            int[] out = new int[reqs.size()];
+            for (int i = 0; i < out.length; i++) {
+                out[i] = fs.get(i).get(30, TimeUnit.SECONDS);
+            }
+            return out;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private java.util.function.Supplier<MockHttpServletRequestBuilder> 처리(Login who, long reportId, String to) {
+        return () -> 쓰기(put("/api/admin/reports/" + reportId + "/status"), who, "{\"status\":\"" + to + "\"}");
+    }
+
+    @Test
+    void 같은_글의_다른_신고_둘을_두_관리자가_동시에_숨기고_풀어도_교착없이_끝난다() throws Exception {
+        Login a = 가입하고_로그인("boss0001", "관리인");
+        Login b = 가입하고_로그인("boss0002", "부관리");
+        가입("rep00001", "신고자");
+        가입("rep00002", "신고자둘");
+        가입("writer01", "글쓴이");
+        for (int i = 0; i < 25; i++) {
+            Post 글 = posts.save(new Post(자유, "글" + i, "본문", 회원("writer01")));
+            Report r1 = 신고(글, 회원("rep00001"));
+            Report r2 = 신고(글, 회원("rep00002"));
+            assertThat(겹쳐(List.of(처리(a, r1.getId(), "HIDE"), 처리(b, r2.getId(), "HIDE")))).as("숨김 %d", i).containsOnly(200);
+            assertThat(posts.findById(글.getId())).isEmpty();
+            assertThat(겹쳐(List.of(처리(a, r1.getId(), "WAIT"), 처리(b, r2.getId(), "WAIT")))).as("풀기 %d", i).containsOnly(200);
+            assertThat(posts.findById(글.getId())).isPresent();
+        }
+    }
+
+    @Test
+    void 숨기는_순간_글쓴이가_글을_지워도_교착없이_한쪽이_이기고_500이_없다() throws Exception {
+        Login a = 가입하고_로그인("boss0001", "관리인");
+        Login 쓴이 = 가입하고_로그인("writer01", "글쓴이");
+        가입("rep00001", "신고자");
+        for (int i = 0; i < 25; i++) {
+            Post 글 = posts.save(new Post(자유, "글" + i, "본문", 회원("writer01")));
+            Report r = 신고(글, 회원("rep00001"));
+            int[] got = 겹쳐(List.of(처리(a, r.getId(), "HIDE"),
+                    () -> 쓰기(delete("/api/posts/" + 글.getId()), 쓴이, "")));
+            assertThat(got[0]).as("숨김 %d", i).isIn(200, 409);
+            assertThat(got[1]).as("삭제 %d", i).isIn(204, 404, 409);
+        }
+    }
+
+    @Test
+    void 댓글을_숨기는_순간_글이_지워져도_교착없이_끝난다() throws Exception {
+        Login a = 가입하고_로그인("boss0001", "관리인");
+        Login 쓴이 = 가입하고_로그인("writer01", "글쓴이");
+        가입("rep00001", "신고자");
+        for (int i = 0; i < 25; i++) {
+            Post 글 = posts.save(new Post(자유, "글" + i, "본문", 회원("writer01")));
+            Comment c = comments.saveAndFlush(new Comment(글.getId(), null, 회원("writer01"), "댓글" + i));
+            Report r = 댓글신고(c, 글, 회원("rep00001"));
+            int[] got = 겹쳐(List.of(처리(a, r.getId(), "HIDE"),
+                    () -> 쓰기(delete("/api/posts/" + 글.getId()), 쓴이, "")));
+            assertThat(got[0]).as("댓글 숨김 %d", i).isIn(200, 409);
+            assertThat(got[1]).as("글 삭제 %d", i).isIn(204, 404, 409);
+        }
+    }
+
+    private String 본문(Login who, String url) throws Exception {
+        return mvc.perform(읽기(get(url), who)).andExpect(status().isOk()).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    // ── 쪽 넘기기 · 찾기 · 링크 ──
+
+    @Test
+    void 신고는_기다림이_먼저_오래된_순이고_처리한_것은_최신순으로_뒤에_쪽을_넘겨_끝까지_볼_수_있다() throws Exception {
+        Login admin = 가입하고_로그인("boss0001", "관리인");
+        가입("rep00001", "신고자");
+        가입("writer01", "글쓴이");
+        List<Report> rs = new ArrayList<>();
+        for (int i = 1; i <= 5; i++) {
+            rs.add(신고(posts.save(new Post(자유, "글" + i, "본문", 회원("writer01"))), 회원("rep00001")));
+        }
+        상태(admin, rs.get(1).getId(), "HIDE", 200); // r2 숨김
+        상태(admin, rs.get(3).getId(), "PASS", 200); // r4 문제없음 — 나중에 처리한 쪽이 r2 보다 앞(최신순)
+        List<Long> seen = new ArrayList<>();
+        for (int p = 0; p < 3; p++) {
+            String body = 본문(admin, "/api/admin/reports?size=2&page=" + p);
+            assertThat(JsonPath.<Integer>read(body, "$.totalElements")).isEqualTo(5);
+            assertThat(JsonPath.<Integer>read(body, "$.totalPages")).isEqualTo(3);
+            assertThat(JsonPath.<Integer>read(body, "$.open")).isEqualTo(3);
+            for (Object id : JsonPath.<List<Object>>read(body, "$.content[*].id")) {
+                seen.add(((Number) id).longValue());
+            }
+        }
+        // 기다림(오래된 것부터) r1 r3 r5 → 처리한 것(최신순) r4 r2
+        assertThat(seen).containsExactly(rs.get(0).getId(), rs.get(2).getId(), rs.get(4).getId(), rs.get(3).getId(), rs.get(1).getId());
+        mvc.perform(읽기(get("/api/admin/reports?size=0"), admin)).andExpect(status().isBadRequest());
+        mvc.perform(읽기(get("/api/admin/reports?page=-1"), admin)).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 회원은_쪽으로_넘기고_닉네임으로_찾고_신고를_많이_받은_순이다_특수문자도_글자로_찾는다() throws Exception {
+        Login admin = 가입하고_로그인("boss0001", "관리인");
+        가입("rep00001", "신고자");
+        가입("writer01", "글쓴이");
+        for (int i = 0; i < 25; i++) {
+            가입(String.format("user%04d", i), "회원" + String.format("%02d", i));
+        }
+        posts.save(new Post(자유, "글", "본문", 회원("user0024")));
+        신고(posts.findAll().get(0), 회원("rep00001"));
+        // 관리인 · 신고자 · 글쓴이 · 25명 = 28명. 한 쪽 10명
+        String p0 = 본문(admin, "/api/admin/members?size=10&page=0");
+        assertThat(JsonPath.<Integer>read(p0, "$.totalElements")).isEqualTo(28);
+        assertThat(JsonPath.<Integer>read(p0, "$.totalPages")).isEqualTo(3);
+        assertThat(JsonPath.<String>read(p0, "$.content[0].nickname")).isEqualTo("회원24"); // 신고를 받은 사람이 먼저
+        assertThat(JsonPath.<Integer>read(p0, "$.content[0].reportCount")).isEqualTo(1);
+        String p2 = 본문(admin, "/api/admin/members?size=10&page=2");
+        assertThat(JsonPath.<List<Object>>read(p2, "$.content")).hasSize(8);
+        // 나중에 가입한 사람도 찾아서 정지할 수 있다
+        String found = 본문(admin, "/api/admin/members?q=" + "회원24");
+        assertThat(JsonPath.<Integer>read(found, "$.totalElements")).isEqualTo(1);
+        long id = ((Number) JsonPath.read(found, "$.content[0].id")).longValue();
+        mvc.perform(쓰기(put("/api/admin/members/" + id + "/suspended"), admin, "{\"suspended\":true}")).andExpect(status().isOk());
+        assertThat(회원("user0024").isSuspended()).isTrue();
+        // 검색어는 글자 그대로 — % 가 모든 것에 맞지 않는다
+        for (String wild : List.of("%", "_", "!")) {
+            String none = 본문(admin, "/api/admin/members?q=" + wild);
+            assertThat(JsonPath.<Integer>read(none, "$.totalElements")).as("검색어 %s", wild).isZero();
+        }
+        String lower = 본문(admin, "/api/admin/members?q=" + "글쓴");
+        assertThat(JsonPath.<Integer>read(lower, "$.totalElements")).isEqualTo(1);
+    }
+
+    @Test
+    void 처리_기록도_쪽으로_넘겨_끝까지_볼_수_있다() throws Exception {
+        Login admin = 가입하고_로그인("boss0001", "관리인");
+        가입("writer01", "글쓴이");
+        long id = 회원("writer01").getId();
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(쓰기(put("/api/admin/members/" + id + "/suspended"), admin, "{\"suspended\":" + (i % 2 == 0) + "}")).andExpect(status().isOk());
+        }
+        String p1 = 본문(admin, "/api/admin/log?size=2&page=2");
+        assertThat(JsonPath.<Integer>read(p1, "$.totalElements")).isEqualTo(5);
+        assertThat(JsonPath.<List<Object>>read(p1, "$.content")).hasSize(1); // 가장 오래된 하나
+        assertThat(JsonPath.<String>read(p1, "$.content[0].after")).isEqualTo("정지");
+    }
+
+    @Test
+    void 글로_가는_링크는_신고_상태가_아니라_글이_실제로_보이는지로_정한다() throws Exception {
+        Login admin = 가입하고_로그인("boss0001", "관리인");
+        가입("rep00001", "신고자");
+        가입("writer01", "글쓴이");
+        Post 보이는글 = posts.save(new Post(자유, "보이는 글", "본문", 회원("writer01")));
+        Post 숨긴글 = posts.save(new Post(자유, "숨긴 글", "본문", 회원("writer01")));
+        Post 숨긴판글;
+        Board 숨김판 = boards.save(new Board("링크판", true, false));
+        try {
+            숨긴판글 = posts.save(new Post(숨김판, "숨긴 게시판의 글", "본문", 회원("writer01")));
+            Comment 보이는댓 = comments.saveAndFlush(new Comment(보이는글.getId(), null, 회원("writer01"), "보이는 댓글"));
+            Comment 숨긴댓 = comments.saveAndFlush(new Comment(보이는글.getId(), null, 회원("writer01"), "숨긴 댓글"));
+            Comment 숨긴글의댓 = comments.saveAndFlush(new Comment(숨긴글.getId(), null, 회원("writer01"), "숨긴 글의 댓글"));
+            Report r1 = 신고(보이는글, 회원("rep00001"));
+            Report r2 = 신고(숨긴글, 회원("rep00001"));
+            Report r3 = 신고(숨긴판글, 회원("rep00001"));
+            Report r4 = 댓글신고(보이는댓, 보이는글, 회원("rep00001"));
+            Report r5 = 댓글신고(숨긴댓, 보이는글, 회원("rep00001"));
+            Report r6 = 댓글신고(숨긴글의댓, 숨긴글, 회원("rep00001"));
+            // 「문제없음」으로 닫은 신고라도 글이 숨겨져 있으면 링크가 없다 — 글을 숨기는 길은 신고 처리만이 아니다
+            상태(admin, r2.getId(), "PASS", 200);
+            jdbc.update("update post set hidden = true where id = ?", 숨긴글.getId());
+            상태(admin, r5.getId(), "HIDE", 200); // 댓글 숨김
+            String body = 본문(admin, "/api/admin/reports?size=50");
+            assertThat(JsonPath.<List<Integer>>read(body, "$.content[?(@.id==" + r1.getId() + ")].postId")).containsExactly(보이는글.getId().intValue());
+            assertThat(JsonPath.<List<Integer>>read(body, "$.content[?(@.id==" + r4.getId() + ")].postId")).containsExactly(보이는글.getId().intValue());
+            for (Report r : List.of(r2, r3, r5, r6)) {
+                assertThat(JsonPath.<List<Object>>read(body, "$.content[?(@.id==" + r.getId() + ")].postId")).containsExactly((Object) null);
+            }
+            assertThat(JsonPath.<Integer>read(body, "$.totalElements")).isEqualTo(6);
+        } finally {
+            jdbc.update("update post set hidden = false");
+            reports.deleteAll();
+            posts.deleteAll();
+            boards.deleteById(숨김판.getId());
+        }
+    }
+
+    @Test
+    void 글을_숨기면_그_글의_알림도_목록과_개수에서_빠지고_풀면_돌아온다() throws Exception {
+        Login admin = 가입하고_로그인("boss0001", "관리인");
+        Login 쓴이 = 가입하고_로그인("writer01", "글쓴이");
+        가입("rep00001", "신고자");
+        가입("neighbor", "이웃");
+        Post 글 = posts.save(new Post(자유, "알림 글", "본문", 회원("writer01")));
+        alerts.save(new Notification(회원("writer01").getId(), 회원("neighbor").getId(), Notification.LIKE, 글.getId(), null, "LIKE:" + 글.getId() + ":x"));
+        Report r = 신고(글, 회원("rep00001"));
+        assertThat(JsonPath.<Integer>read(본문(쓴이, "/api/alerts/count"), "$.unread")).isEqualTo(1);
+        상태(admin, r.getId(), "HIDE", 200);
+        assertThat(JsonPath.<Integer>read(본문(쓴이, "/api/alerts/count"), "$.unread")).isZero();
+        assertThat(JsonPath.<List<Object>>read(본문(쓴이, "/api/alerts"), "$.items")).isEmpty();
+        상태(admin, r.getId(), "WAIT", 200);
+        assertThat(JsonPath.<Integer>read(본문(쓴이, "/api/alerts/count"), "$.unread")).isEqualTo(1);
+        alerts.deleteAll();
+    }
+
     // ── 쓴 사람이 지우거나 고친 뒤에도 남는 신고 ──
 
     @Test
@@ -397,17 +613,17 @@ class AdminModerationTest {
         assertThat(reports.count()).isEqualTo(3); // 글을 지워도 신고는 지워지지 않는다
         MvcResult res = mvc.perform(읽기(get("/api/admin/reports"), admin)).andExpect(status().isOk()).andReturn();
         String body = res.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        // 최근 신고부터: [댓글(r3), 고친 글(r2), 지운 글(r1)]
-        assertThat(JsonPath.<String>read(body, "$.items[2].title")).isEqualTo("지울 글 제목");
-        assertThat(JsonPath.<String>read(body, "$.items[2].content")).isEqualTo("지울 글 내용");
-        assertThat(JsonPath.<String>read(body, "$.items[2].author")).isEqualTo("글쓴이");
-        assertThat(JsonPath.<Boolean>read(body, "$.items[2].available")).isFalse();
-        assertThat(JsonPath.<String>read(body, "$.items[1].title")).isEqualTo("고칠 글 제목"); // 고치기 전 것
-        assertThat(JsonPath.<String>read(body, "$.items[1].content")).isEqualTo("고칠 글 내용");
-        assertThat(JsonPath.<Boolean>read(body, "$.items[1].available")).isTrue();
-        assertThat(JsonPath.<String>read(body, "$.items[0].content")).isEqualTo("지울 댓글 내용"); // 지운 댓글의 내용도
-        assertThat(JsonPath.<String>read(body, "$.items[0].context")).isEqualTo("댓글이 달린 글");
-        assertThat(JsonPath.<Boolean>read(body, "$.items[0].available")).isFalse();
+        // 기다리는 것은 오래된 것부터: [지운 글(r1), 고친 글(r2), 댓글(r3)]
+        assertThat(JsonPath.<String>read(body, "$.content[0].title")).isEqualTo("지울 글 제목");
+        assertThat(JsonPath.<String>read(body, "$.content[0].content")).isEqualTo("지울 글 내용");
+        assertThat(JsonPath.<String>read(body, "$.content[0].author")).isEqualTo("글쓴이");
+        assertThat(JsonPath.<Boolean>read(body, "$.content[0].available")).isFalse();
+        assertThat(JsonPath.<String>read(body, "$.content[1].title")).isEqualTo("고칠 글 제목"); // 고치기 전 것
+        assertThat(JsonPath.<String>read(body, "$.content[1].content")).isEqualTo("고칠 글 내용");
+        assertThat(JsonPath.<Boolean>read(body, "$.content[1].available")).isTrue();
+        assertThat(JsonPath.<String>read(body, "$.content[2].content")).isEqualTo("지울 댓글 내용"); // 지운 댓글의 내용도
+        assertThat(JsonPath.<String>read(body, "$.content[2].context")).isEqualTo("댓글이 달린 글");
+        assertThat(JsonPath.<Boolean>read(body, "$.content[2].available")).isFalse();
         assertThat(body).doesNotContain("rep00001").doesNotContain("신고자"); // 신고자는 싣지 않는다
         // 이미 지워진 것은 숨길 수 없다 — 하지만 문제없음으로 닫을 수는 있다
         상태(admin, r1.getId(), "HIDE", 409);
@@ -426,11 +642,11 @@ class AdminModerationTest {
         jdbc.update("insert into report (reporter_id, post_id, reason, target_kind) values (?, ?, 'ETC', 'POST')", 회원("rep00001").getId(), 글.getId());
         jdbc.update("insert into report (reporter_id, comment_id, reason, target_kind) values (?, null, 'ETC', 'COMMENT')", 회원("rep00001").getId());
         mvc.perform(읽기(get("/api/admin/reports"), admin)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.items.length()").value(2))
-                .andExpect(jsonPath("$.items[0].title").value("(내용을 남기지 않은 신고)"))
-                .andExpect(jsonPath("$.items[0].available").value(false))
-                .andExpect(jsonPath("$.items[1].title").value("(내용을 남기지 않은 신고)"))
-                .andExpect(jsonPath("$.items[1].author").value(""));
+                .andExpect(jsonPath("$.content.length()").value(2))
+                .andExpect(jsonPath("$.content[0].title").value("(내용을 남기지 않은 신고)"))
+                .andExpect(jsonPath("$.content[1].available").value(false)) // 기다림은 오래된 것부터 — [글 신고, 댓글 신고]
+                .andExpect(jsonPath("$.content[1].title").value("(내용을 남기지 않은 신고)"))
+                .andExpect(jsonPath("$.content[1].author").value(""));
         mvc.perform(읽기(get("/api/admin/members"), admin)).andExpect(status().isOk());
     }
 
@@ -465,13 +681,13 @@ class AdminModerationTest {
         Login 다시 = 로그인("target01");
         mvc.perform(읽기(get("/api/posts"), 다시)).andExpect(status().isOk());
 
-        MvcResult log = mvc.perform(읽기(get("/api/admin/log"), admin)).andExpect(jsonPath("$.length()").value(2)).andReturn();
+        MvcResult log = mvc.perform(읽기(get("/api/admin/log"), admin)).andExpect(jsonPath("$.content.length()").value(2)).andReturn();
         String body = log.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        assertThat(JsonPath.<String>read(body, "$[1].by")).isEqualTo("관리인");
-        assertThat(JsonPath.<String>read(body, "$[1].what")).isEqualTo("정지감 회원");
-        assertThat(JsonPath.<String>read(body, "$[1].before")).isEqualTo("이용 중");
-        assertThat(JsonPath.<String>read(body, "$[1].after")).isEqualTo("정지");
-        assertThat(JsonPath.<String>read(body, "$[0].after")).isEqualTo("이용 중");
+        assertThat(JsonPath.<String>read(body, "$.content[1].by")).isEqualTo("관리인");
+        assertThat(JsonPath.<String>read(body, "$.content[1].what")).isEqualTo("정지감 회원");
+        assertThat(JsonPath.<String>read(body, "$.content[1].before")).isEqualTo("이용 중");
+        assertThat(JsonPath.<String>read(body, "$.content[1].after")).isEqualTo("정지");
+        assertThat(JsonPath.<String>read(body, "$.content[0].after")).isEqualTo("이용 중");
         // 같은 요청을 다시 보내도 기록은 겹치지 않는다
         mvc.perform(쓰기(put("/api/admin/members/" + id + "/suspended"), admin, "{\"suspended\":false}")).andExpect(status().isOk());
         assertThat(actions.count()).isEqualTo(2);
@@ -492,8 +708,8 @@ class AdminModerationTest {
         // 목록은 내 줄 · 관리자 줄을 알려 준다
         MvcResult res = mvc.perform(읽기(get("/api/admin/members"), admin)).andExpect(status().isOk()).andReturn();
         String body = res.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        assertThat(JsonPath.<List<Boolean>>read(body, "$[?(@.nickname=='관리인')].me")).containsExactly(true);
-        assertThat(JsonPath.<List<Boolean>>read(body, "$[?(@.nickname=='부관리')].admin")).containsExactly(true);
+        assertThat(JsonPath.<List<Boolean>>read(body, "$.content[?(@.nickname=='관리인')].me")).containsExactly(true);
+        assertThat(JsonPath.<List<Boolean>>read(body, "$.content[?(@.nickname=='부관리')].admin")).containsExactly(true);
         assertThat(body).doesNotContain("boss0001").doesNotContain("boss0002"); // 아이디는 싣지 않는다
     }
 
@@ -509,9 +725,9 @@ class AdminModerationTest {
         신고(글2, 회원("rep00001"));
         MvcResult res = mvc.perform(읽기(get("/api/admin/members"), admin)).andExpect(status().isOk()).andReturn();
         String body = res.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
-        assertThat(JsonPath.<List<Integer>>read(body, "$[?(@.nickname=='글쓴이')].reportCount")).containsExactly(2);
-        assertThat(JsonPath.<List<Integer>>read(body, "$[?(@.nickname=='다른이')].reportCount")).containsExactly(0);
-        assertThat(JsonPath.<String>read(body, "$[0].nickname")).isEqualTo("글쓴이"); // 많이 받은 사람 먼저
+        assertThat(JsonPath.<List<Integer>>read(body, "$.content[?(@.nickname=='글쓴이')].reportCount")).containsExactly(2);
+        assertThat(JsonPath.<List<Integer>>read(body, "$.content[?(@.nickname=='다른이')].reportCount")).containsExactly(0);
+        assertThat(JsonPath.<String>read(body, "$.content[0].nickname")).isEqualTo("글쓴이"); // 많이 받은 사람 먼저
     }
 
     // ── 게시판 처리도 기록에 남는다 ──
@@ -524,9 +740,9 @@ class AdminModerationTest {
         try {
             mvc.perform(쓰기(put("/api/admin/boards/" + id + "/hidden"), admin, "{\"hidden\":true}")).andExpect(status().isOk());
             mvc.perform(쓰기(put("/api/admin/boards/" + id + "/hidden"), admin, "{\"hidden\":true}")).andExpect(status().isOk());
-            mvc.perform(읽기(get("/api/admin/log"), admin)).andExpect(jsonPath("$.length()").value(2))
-                    .andExpect(jsonPath("$[0].what").value("기록판 게시판")).andExpect(jsonPath("$[0].before").value("보임"))
-                    .andExpect(jsonPath("$[0].after").value("숨김")).andExpect(jsonPath("$[1].after").value("새로 만듦"));
+            mvc.perform(읽기(get("/api/admin/log"), admin)).andExpect(jsonPath("$.content.length()").value(2))
+                    .andExpect(jsonPath("$.content[0].what").value("기록판 게시판")).andExpect(jsonPath("$.content[0].before").value("보임"))
+                    .andExpect(jsonPath("$.content[0].after").value("숨김")).andExpect(jsonPath("$.content[1].after").value("새로 만듦"));
         } finally {
             boards.deleteById(id);
         }

@@ -50,6 +50,13 @@ public class AdminModerationService {
      */
     @Transactional
     public void setReportStatus(Long reportId, String to, Long adminId) {
+        // 잠그는 차례는 언제나 글(댓글) → 신고다 — 글을 지우는 쪽(글 → 신고)과 같은 차례여야 교착이 없다.
+        // 그래서 신고는 잠그지 않고 먼저 대상만 알아낸 뒤, 대상을 잠그고 나서 신고를 잠그고 상태를 다시 읽는다.
+        Object[] peek = reports.targetOf(reportId).stream().findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, NO_REPORT));
+        boolean post = "POST".equals(peek[0]);
+        Long targetId = (Long) (post ? peek[1] : peek[2]);
+        Target t = lockTarget(post, targetId);
         Report r = reports.lockById(reportId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, NO_REPORT));
         String from = r.getStatus();
@@ -61,13 +68,13 @@ public class AdminModerationService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, REPORT_BUSY);
         }
         LocalDateTime now = LocalDateTime.now();
-        boolean post = "POST".equals(r.getTargetKind());
-        Long targetId = post ? r.getPostId() : r.getCommentId();
         String label = (post ? "글 #" : "댓글 #") + (targetId != null ? targetId : "(지워짐)")
                 + (r.getTargetAuthor() != null ? " (" + r.getTargetAuthor() + ")" : "");
         if (HIDE.equals(to)) {
-            boolean wasHidden = lockAndHidden(post, targetId); // 지워졌으면 409
-            boolean changed = !wasHidden && setHidden(post, targetId, true);
+            if (!t.exists() || t.deleted()) { // 지워졌으면 409
+                throw new ResponseStatusException(HttpStatus.CONFLICT, post ? POST_GONE : COMMENT_GONE);
+            }
+            boolean changed = !t.hidden() && setHidden(post, targetId, true);
             reports.mark(reportId, HIDE, adminId, now); // PASS 에서 오면 이 줄도 숨김으로
             if (post) {
                 reports.markPost(targetId, WAIT, HIDE, adminId, now);
@@ -83,9 +90,7 @@ public class AdminModerationService {
             reports.mark(reportId, PASS, adminId, now);
             log.record(adminId, "REPORT_PASS", "REPORT", reportId, "신고 #" + reportId + " · " + label, "기다림", "문제없음");
         } else if (HIDE.equals(from)) { // 숨김 풀기 — 글이 이미 지워졌으면 상태만 되돌린다
-            boolean exists = targetId != null && (post ? posts.lockHiddenOf(targetId).isPresent()
-                    : comments.lockById(targetId).isPresent());
-            boolean changed = exists && setHidden(post, targetId, false);
+            boolean changed = t.exists() && setHidden(post, targetId, false);
             reports.mark(reportId, WAIT, null, null);
             if (post && targetId != null) {
                 reports.markPost(targetId, HIDE, WAIT, null, null);
@@ -103,18 +108,20 @@ public class AdminModerationService {
         }
     }
 
-    /** 숨기려는 대상 행을 잠그고 지금 숨겨져 있는지 돌려준다. 대상이 지워졌거나(댓글은 쓴 사람이 지운 것 포함) 없으면 409. */
-    private boolean lockAndHidden(boolean post, Long targetId) {
+    /** 처리 대상의 지금 모습 — 지워졌거나 없으면 exists 가 거짓(댓글은 쓴 사람이 지운 것이 deleted). */
+    private record Target(boolean exists, boolean hidden, boolean deleted) {
+    }
+
+    /** 대상 행을 쓰기 잠금으로 읽는다. 대상이 이미 없어졌으면(신고만 남음) 잠글 것이 없다. */
+    private Target lockTarget(boolean post, Long targetId) {
         if (targetId == null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, post ? POST_GONE : COMMENT_GONE);
+            return new Target(false, false, false);
         }
         if (post) {
-            return posts.lockHiddenOf(targetId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, POST_GONE));
+            return posts.lockHiddenOf(targetId).map(h -> new Target(true, h, false)).orElse(new Target(false, false, false));
         }
-        Comment c = comments.lockById(targetId).filter(x -> !x.isDeleted())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, COMMENT_GONE));
-        return c.isHidden();
+        return comments.lockById(targetId).map(c -> new Target(true, c.isHidden(), c.isDeleted()))
+                .orElse(new Target(false, false, false));
     }
 
     private boolean setHidden(boolean post, Long targetId, boolean hidden) {
