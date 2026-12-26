@@ -13,7 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 /**
  * 글 · 댓글 신고 (#1127). 짧은 트랜잭션에서 글(댓글) 행을 쓰기 잠금으로 읽고 넣는다 — 지우는 요청과 겹쳐도 차례로 일어난다.
  * 없는 글 · 숨긴 게시판의 글 · 지운 댓글은 404, 본인 것은 403, 이미 신고한 것은 409.
- * 같은 사람이 동시에 두 번 보내 유일 키가 겹치면 뒤 요청은 409 로 바꾼다(500 이 나지 않게) — 바꾸는 일은 트랜잭션 밖(conflictOrGone)에서 한다(PostController.save 와 같은 방식).
+ * 같은 사람이 동시에 두 번 보내 유일 키가 겹치면 뒤 요청은 409 로 바꾼다(500 이 나지 않게) — 바꾸는 일은 트랜잭션 밖(conflictOrGone)에서 한다(PostSaveController.save 와 같은 방식).
  */
 @Service
 public class ReportService {

@@ -11,9 +11,7 @@ import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -41,13 +39,12 @@ public class PostController {
     private final PostLikeRepository likes;
     private final PostLikeService likeService;
     private final PostImages postImages;
-    private final PostSaveService saveService;
     private final PostSaveRepository saves;
 
     public PostController(PostRepository posts, MemberRepository members, BoardRepository boards, PostLikeRepository likes,
                           PostLikeService likeService,
                           CommentRepository comments, PostImages postImages,
-                          PostSaveService saveService, PostSaveRepository saves) {
+                          PostSaveRepository saves) {
         this.posts = posts;
         this.members = members;
         this.boards = boards;
@@ -55,7 +52,6 @@ public class PostController {
         this.likeService = likeService;
         this.comments = comments;
         this.postImages = postImages;
-        this.saveService = saveService;
         this.saves = saves;
     }
 
@@ -106,39 +102,6 @@ public class PostController {
             return PostPage.of(posts.findByBoardHiddenFalseOrderByIdDesc(pr));
         }
         return PostPage.of(posts.findByBoard_IdOrderByIdDesc(visibleBoard(board).getId(), pr));
-    }
-
-    /**
-     * 검색 (#1124) — q 를 제목 · 내용 · 작성자(닉네임)에서 찾는다. field 는 all(기본) · title · content · author.
-     * q 는 앞뒤 공백을 뗀 뒤 1~50자(코드포인트) — 비었거나 길면 400. board 를 주면 그 게시판 안에서만, 숨긴 · 없는 게시판은 404.
-     * 숨긴 게시판의 글은 나오지 않는다. 최신 글부터, page 는 0부터, size 는 1~50(기본 10).
-     */
-    @GetMapping("/search")
-    public PostPage search(@RequestParam(required = false) String q,
-                           @RequestParam(required = false) String field,
-                           @RequestParam(required = false) Long board,
-                           @RequestParam(defaultValue = "0") int page,
-                           @RequestParam(defaultValue = "10") int size) {
-        String word = q == null ? "" : q.strip();
-        if (word.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "검색어를 한 글자 이상 적어 주세요");
-        }
-        if (word.codePointCount(0, word.length()) > PostSearch.Q_MAX) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "검색어는 " + PostSearch.Q_MAX + "자 이하로 적어 주세요");
-        }
-        PostSearch.Field f = PostSearch.Field.of(field);
-        if (f == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "field 는 all · title · content · author 중 하나여야 합니다");
-        }
-        if (page < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 는 0 이상이어야 합니다");
-        }
-        if (size < 1 || size > MAX_SIZE) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 는 1~" + MAX_SIZE + " 이어야 합니다");
-        }
-        Long boardId = board == null ? null : visibleBoard(board).getId();
-        return PostPage.of(posts.findAll(PostSearch.of(PostSearch.pattern(word), f, boardId),
-                PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "id"))));
     }
 
     /** 질문 게시판만 받는다 — board 가 없거나 다른 게시판이면 400, 없는 · 숨긴 게시판은 404. */
@@ -198,7 +161,7 @@ public class PostController {
     }
 
     private PostResponse response(Post p, MemberPrincipal me) {
-        LikeResponse r = reactions(p.getId(), me.id());
+        LikeResponse r = likeService.reactions(p.getId(), me.id());
         return PostResponse.of(p, me.id(), posts.countByMember_IdAndBoardHiddenFalse(p.memberId()),
                 r.likeCount(), r.helpfulCount(), r.funnyCount(), r.myReaction(),
                 likes.countReceivedBy(p.memberId()), postImages.of(p.getId()),
@@ -274,76 +237,5 @@ public class PostController {
         }
         postImages.forgetFilesOf(id); // 사진 행은 글과 함께 DB 가 지우고, 파일은 커밋 뒤에 지운다 (#1118)
         posts.delete(p);
-    }
-
-    /** 한 글의 종류별 반응 수와 이 회원의 반응 (#1121). */
-    private LikeResponse reactions(Long postId, Long meId) {
-        long[] n = new long[ReactionKind.values().length];
-        for (Object[] row : likes.countsByKind(postId)) {
-            n[((ReactionKind) row[0]).ordinal()] = (Long) row[1];
-        }
-        String mine = likes.findById(new PostLike.Key(postId, meId)).map(l -> l.getKind().name()).orElse(null);
-        return new LikeResponse(mine, n[ReactionKind.LIKE.ordinal()], n[ReactionKind.HELPFUL.ordinal()], n[ReactionKind.FUNNY.ordinal()]);
-    }
-
-    /**
-     * 반응 고르기 (#1116 · #1121) — 공감 · 도움돼요 · 재밌어요 중 하나. 한 사람이 한 글에 하나만 남고,
-     * 다른 것을 고르면 바뀌며 같은 것을 또 보내도 결과가 같다(여러 번 보내도 같음).
-     * 동시에 두 요청이 들어와 기본 키가 겹치면 이미 있는 것으로 보고 다시 고르며, 그 사이 글이 지워졌으면 404.
-     * 조회 수는 오르지 않는다. 자기 글에도 고를 수 있다.
-     */
-    @PutMapping("/{id}/reaction")
-    public LikeResponse react(@PathVariable Long id, @Valid @RequestBody ReactionRequest req,
-                              @AuthenticationPrincipal MemberPrincipal me) {
-        visiblePost(id);
-        try {
-            likeService.set(id, me.id(), req.kind()); // 글 행을 잠그고 넣거나 바꾼다 — 글이 없으면 404
-        } catch (DataIntegrityViolationException e) {
-            // 기본 키가 겹쳤다면 같은 사람이 동시에 보낸 것 — 트랜잭션 밖에서 다시 한 번 한다. 그래도 안 되면 예상 밖이라 그대로 던진다
-            visiblePost(id);
-            try {
-                likeService.set(id, me.id(), req.kind());
-            } catch (DataIntegrityViolationException again) {
-                if (!likes.existsById(new PostLike.Key(id, me.id()))) {
-                    throw again;
-                }
-            }
-        }
-        return reactions(id, me.id());
-    }
-
-    /** 반응 취소 (#1121) — 반응하지 않은 글이어도 같은 응답이다. */
-    @DeleteMapping("/{id}/reaction")
-    public LikeResponse unreact(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
-        likeService.clear(id, me.id()); // 글 행을 잠그고 지운다 — 바꾸기와 겹쳐도 차례로 일어난다. 글이 없으면 404
-        return reactions(id, me.id());
-    }
-
-    /**
-     * 글 저장 (#1126) — 내 「저장한 글」에 담는다. 같은 글을 또 보내도 결과가 같고 처음 저장한 시각이 그대로다(한 사람 한 글 한 건).
-     * 글 행을 잠그고 넣으므로 글 삭제와 겹쳐도 차례로 일어난다 — 없는 글 · 숨긴 게시판의 글은 404. 조회 수는 오르지 않는다.
-     */
-    @PutMapping("/{id}/save")
-    public PostSaveResponse save(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
-        try {
-            saveService.save(id, me.id());
-        } catch (DataIntegrityViolationException e) {
-            // 기본 키가 겹쳤다면 같은 사람이 동시에 보낸 것 — 트랜잭션 밖에서 다시 한 번 한다. 그래도 안 되면 예상 밖이라 그대로 던진다
-            try {
-                saveService.save(id, me.id());
-            } catch (DataIntegrityViolationException again) {
-                if (!saves.existsById(new PostSave.Key(id, me.id()))) {
-                    throw again;
-                }
-            }
-        }
-        return new PostSaveResponse(true);
-    }
-
-    /** 저장 취소 (#1126) — 저장하지 않은 글 · 이미 지운 글 · 숨긴 게시판의 글이어도 오류가 아니다. */
-    @DeleteMapping("/{id}/save")
-    public PostSaveResponse unsave(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
-        saves.remove(id, me.id());
-        return new PostSaveResponse(false);
     }
 }

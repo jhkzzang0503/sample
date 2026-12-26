@@ -78,4 +78,14 @@ public class PostLikeService {
         return posts.findForUpdate(postId).filter(p -> !p.inHiddenBoard())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "글이 없습니다"));
     }
+
+    /** 한 글의 종류별 반응 수와 이 회원의 반응 (#1121). */
+    public LikeResponse reactions(Long postId, Long meId) {
+        long[] n = new long[ReactionKind.values().length];
+        for (Object[] row : likes.countsByKind(postId)) {
+            n[((ReactionKind) row[0]).ordinal()] = (Long) row[1];
+        }
+        String mine = likes.findById(new PostLike.Key(postId, meId)).map(l -> l.getKind().name()).orElse(null);
+        return new LikeResponse(mine, n[ReactionKind.LIKE.ordinal()], n[ReactionKind.HELPFUL.ordinal()], n[ReactionKind.FUNNY.ordinal()]);
+    }
 }
