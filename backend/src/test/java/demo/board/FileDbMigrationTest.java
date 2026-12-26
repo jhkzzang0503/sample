@@ -49,6 +49,22 @@ class FileDbMigrationTest {
     }
 
     @Test
+    void V8_이_사진_표와_프로필_사진_칸을_만들고_글이_지워지면_사진_행도_지워진다() {
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM image", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'MEMBER' AND column_name = 'PHOTO_NAME'", Integer.class)).isEqualTo(1);
+            jdbc.update("INSERT INTO member (login_id, nickname, password_hash, created_at) VALUES ('mig01', '마이그', 'x', CURRENT_TIMESTAMP)");
+            Long m = jdbc.queryForObject("SELECT id FROM member WHERE login_id = 'mig01'", Long.class);
+            jdbc.update("INSERT INTO post (title, content, member_id, board_id, created_at) VALUES ('t', 'c', ?, (SELECT MIN(id) FROM board), CURRENT_TIMESTAMP)", m);
+            Long p = jdbc.queryForObject("SELECT id FROM post", Long.class);
+            jdbc.update("INSERT INTO image (owner_id, stored_name, content_type, byte_size, kind, post_id, created_at) VALUES (?, 'a.png', 'image/png', 1, 'POST', ?, CURRENT_TIMESTAMP)", m, p);
+            jdbc.update("DELETE FROM post WHERE id = ?", p);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM image", Integer.class)).isZero();
+        }
+    }
+
+    @Test
     void 공지만_관리자만_쓰기로_표시되고_숨긴_게시판은_없다() {
         try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
             List<String> adminOnly = ctx.getBean(JdbcTemplate.class)
@@ -210,6 +226,28 @@ class FileDbMigrationTest {
             assertThat(p.getCommentCount()).isZero();
             assertThat(p.getAnswerCount()).isZero();
             assertThat(ctx.getBean(CommentRepository.class).count()).isZero();
+        }
+    }
+    @Test
+    void 글이_있는_V5_DB_에_V6_V7_V8_이_차례로_적용되어도_글은_그대로다() {
+        // V5 까지 적용해 회원 · 글을 넣고, 이어서 끝까지(V6 공감 · V7 댓글 · V8 사진) 올린다 (#1118)
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소(), "--spring.flyway.target=5",
+                "--spring.jpa.hibernate.ddl-auto=none")) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            jdbc.update("INSERT INTO member (login_id, nickname, password_hash, created_at, bio) VALUES ('v5user', '브이파이브', '해시', CURRENT_TIMESTAMP, '')");
+            jdbc.update("INSERT INTO post (title, content, member_id, board_id, created_at) "
+                    + "SELECT 'V5 끝까지 글', '내용', m.id, b.id, CURRENT_TIMESTAMP FROM member m, board b WHERE b.name = '질문'");
+        }
+        try (ConfigurableApplicationContext ctx = 띄우기(파일_DB_주소())) {
+            JdbcTemplate jdbc = ctx.getBean(JdbcTemplate.class);
+            assertThat(jdbc.queryForList("SELECT \"version\" FROM \"flyway_schema_history\" WHERE \"success\" = TRUE AND \"version\" IS NOT NULL ORDER BY \"installed_rank\"", String.class))
+                    .containsSubsequence("5", "6", "7", "8");
+            Post p = ctx.getBean(PostRepository.class).findAll().stream()
+                    .filter(x -> x.getTitle().equals("V5 끝까지 글")).findFirst().orElseThrow();
+            assertThat(p.getLikeCount()).isZero();
+            assertThat(p.getCommentCount()).isZero();
+            assertThat(p.getImageCount()).isZero();
+            assertThat(p.getAuthorPhoto()).isNull();
         }
     }
 }

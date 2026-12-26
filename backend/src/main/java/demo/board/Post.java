@@ -44,6 +44,9 @@ public class Post {
     @Column(nullable = false, insertable = false, updatable = false)
     private long viewCount;
 
+    /** 붙은 사진 수 (#1118) — 글을 읽는 같은 질의 안에서 센다(저장되는 칸이 아님 · 글마다 따로 묻지 않는다). */
+    @Formula("(select count(*) from image img where img.post_id = id)")
+    private long imageCount;
     /** 질문 게시판의 「해결」 표시 (#1117) — 바꾸는 것은 PostRepository.markSolved 하나뿐이다. */
     @Column(nullable = false, insertable = false, updatable = false)
     private boolean solved;
@@ -80,6 +83,9 @@ public class Post {
     public String getAuthor() { return member.getNickname(); }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public long getViewCount() { return viewCount; }
+    public long getImageCount() { return imageCount; }
+    /** 글쓴이의 프로필 사진 주소 (#1118) — 없으면 null(기본 아이콘). */
+    public String getAuthorPhoto() { return Image.urlOf(member.getPhotoName()); }
     public boolean isSolved() { return solved; }
     public long getCommentCount() { return commentCount; }
     public long getAnswerCount() { return answerCount; }

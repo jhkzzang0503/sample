@@ -1,6 +1,7 @@
 package demo.board;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 글 한 건 응답 (#1115) — 글 상세 · 쓰기 · 고치기. 목록은 Post 를 그대로 쓴다.
@@ -12,12 +13,15 @@ import java.time.LocalDateTime;
 public record PostResponse(Long id, String title, String content, Long boardId, String boardName, String author,
                            LocalDateTime createdAt, long viewCount, boolean mine, long authorPostCount,
                            long likeCount, boolean liked, long authorLikeCount,
-                           boolean solved, long commentCount, long answerCount) {
+                           boolean solved, long commentCount, long answerCount,
+                           List<ImageRef> images, String authorPhoto) {
 
-    static PostResponse of(Post p, Long meId, long authorPostCount, long likeCount, boolean liked, long authorLikeCount) {
+    static PostResponse of(Post p, Long meId, long authorPostCount, long likeCount, boolean liked, long authorLikeCount,
+                           List<ImageRef> images) {
         return new PostResponse(p.getId(), p.getTitle(), p.getContent(), p.getBoardId(), p.getBoardName(),
                 p.getAuthor(), p.getCreatedAt(), p.getViewCount(), p.writtenBy(meId), authorPostCount,
                 likeCount, liked, authorLikeCount,
-                p.isSolved(), p.getCommentCount(), p.getAnswerCount());
+                p.isSolved(), p.getCommentCount(), p.getAnswerCount(),
+                images, p.getAuthorPhoto());
     }
 }

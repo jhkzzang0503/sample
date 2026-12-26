@@ -25,6 +25,10 @@ public class Member {
     @Column(nullable = false, length = 120)
     private String bio = "";
 
+    /** 프로필 사진의 저장 이름 (#1118) — 없으면 기본 아이콘. 바꾸는 것은 내 정보 저장뿐이다. */
+    @Column(length = 60)
+    private String photoName;
+
     @Column(nullable = false, length = 100)
     private String passwordHash;
 
@@ -45,6 +49,8 @@ public class Member {
     public String getLoginId() { return loginId; }
     public String getNickname() { return nickname; }
     public String getBio() { return bio; }
+    public String getPhotoName() { return photoName; }
+    void setPhotoName(String photoName) { this.photoName = photoName; }
 
     /** 내 정보 고치기 (#1112). 아이디 · 비밀번호는 바꾸지 않는다. */
     public void updateProfile(String nickname, String bio) {

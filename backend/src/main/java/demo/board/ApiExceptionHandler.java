@@ -13,6 +13,7 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -65,6 +66,13 @@ public class ApiExceptionHandler {
             return ResponseEntity.status(e.getStatusCode()).build();
         }
         return ResponseEntity.status(e.getStatusCode()).body(Map.of("message", reason));
+    }
+
+    /** 사진이 너무 큼 (#1118) — 서버 설정의 한도(한 장 5MB)를 넘은 요청. */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
+    public Map<String, String> tooBig(MaxUploadSizeExceededException e) {
+        return Map.of("message", ImageRules.TOO_BIG);
     }
 
     /** 요청 본문 형식(Content-Type)이 JSON 이 아닐 때 (#1071). */
