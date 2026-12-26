@@ -77,7 +77,7 @@ bash scripts/check-vuln.sh
 ```
 
 - 서버는 `backend/gradle.lockfile`(실행에 쓰는 라이브러리 · 시험 · 도구 라이브러리는 잠그지 않음), 화면은 `frontend/package-lock.json` 의 실제 버전을 [OSV-Scanner](https://github.com/google/osv-scanner)로 본다.
-- 종료 코드: **0** 취약점 없음 · **1** 취약점 있음(표를 본다) · **2** 검사하지 못함(실행 파일 · 잠금 파일 없음 · 잠금이 `build.gradle` 과 다름 · 인터넷 · 검사 실패 · 검사할 것 없음). **2 는 「문제 없음」이 아니다.**
+- 종료 코드: **0** 취약점 없음 · **1** 취약점 있음(표를 본다) · **2** 검사하지 못함(실행 파일 없음 · 해시가 다름 · 잠금 · 화면 파일이 없거나 비었음 · 잠금이 지금 푼 목록과 다름 · 인터넷 · 검사 실패 · 검사할 것 없음). **2 는 「문제 없음」이 아니다.**
 
 ### 처음 한 번 — 실행 파일 받기
 
@@ -91,7 +91,7 @@ bash scripts/check-vuln.sh --get
 |---|---|---|---|
 | `osv-scanner_windows_amd64.exe` v2.7.1 | `https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_windows_amd64.exe` | 59,462,656 바이트 | `7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800` |
 
-걸린 시간(이 PC · 2026-12-27 · 인터넷 연결): 받기 약 11초 · 검사 약 8초(서버 잠금 확인 약 5초 + OSV-Scanner 약 2초 · 서버 라이브러리 75개 · 화면 172개).
+걸린 시간(이 PC · 2026-12-27 · 인터넷 연결 · 네 번 잼): 받기 약 11초 · 검사 8~34초(서버 잠금 확인 약 5~10초 + OSV-Scanner 가 osv.dev 에 묻는 2~18초 — 인터넷 상태에 따라 · 서버 라이브러리 75개 · 화면 172개).
 
 ### 서버 잠금 파일
 
@@ -101,7 +101,7 @@ bash scripts/check-vuln.sh --get
 cd backend && ./gradlew dependencies --configuration runtimeClasspath --write-locks
 ```
 
-고치지 않으면 `bootJar` · `bootRun` 이 `Did not resolve '<라이브러리>' which has been forced / substituted to a different version` 로 멈추고, `check-vuln.sh` 도 「잠금이 build.gradle 과 다름」으로 멈춘다(옛 버전을 검사하지 않게).
+고치지 않으면 `bootJar` · `bootRun` 이 `Did not resolve '<라이브러리>' which has been forced / substituted to a different version` 로 멈추고, `check-vuln.sh` 도 지금 gradle 이 푼 실행 라이브러리 목록(`./gradlew printRuntimeLibs`)과 잠금 파일을 견줘 다르면 멈춘다(옛 버전을 검사하지 않게 · `build.gradle` 의 잠금 설정이 빠져도 같다). 서버 잠금 · 화면 `package-lock.json` 에 라이브러리가 하나도 없어도 멈추고, 통과하면 「서버 n개 · 화면 n개」를 보인다.
 
 ### 밖으로 보내는 것 · 인터넷 없이 돌리기
 

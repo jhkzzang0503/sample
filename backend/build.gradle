@@ -35,6 +35,16 @@ configurations.runtimeClasspath {
     resolutionStrategy.activateDependencyLocking()
 }
 
+// 지금 gradle 이 푼 실행 라이브러리를 「LIB group:name:version」으로 찍는다 — scripts/check-vuln.sh 가 gradle.lockfile 과 견주는 데 쓴다.
+tasks.register('printRuntimeLibs') {
+    doLast {
+        configurations.runtimeClasspath.incoming.resolutionResult.allComponents.each {
+            def id = it.moduleVersion
+            if (id != null && it.id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier) println "LIB ${id.group}:${id.name}:${id.version}"
+        }
+    }
+}
+
 tasks.named('test') {
     useJUnitPlatform()
 }

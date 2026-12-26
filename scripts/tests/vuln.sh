@@ -1,26 +1,39 @@
 # 시험 묶음 vuln — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh vuln 으로
 # shellcheck shell=bash
 # 묶음순서: 55
-# 설명: check-vuln.sh — 종료 코드 가르기(없음 0 · 있음 1 · 검사 못 함 2) · 실행 파일 없음 · 잠금 파일 없음 · 잠금이 build.gradle 과 다름 · 가짜 실행 파일만 씀(네트워크 없음)
+# 설명: check-vuln.sh — 종료 코드 가르기(없음 0 · 있음 1 · 검사 못 함 2) · 실행 파일 없음 · 해시 · 잠금 · 화면 파일이 비었거나 낡음 · --get(해시 맞음 · 틀림 · 이미 있음 · 받다 만 파일) · 가짜 실행 파일만 씀(네트워크 없음)
 # ============================================================ vuln
 t_vuln() {
   echo "[vuln] 취약점 확인 — 실패를 「문제 없음」으로 읽지 않는다 (가짜 osv-scanner)"
   local R="$W/vuln-repo" FB="$W/fake-osv.sh"; mkdir -p "$R/scripts" "$R/backend" "$R/frontend" || { bad "시험 폴더 준비 실패"; return; }
   git -C "$R" init -q || { bad "시험 레포 준비 실패"; return; }
   cp "$HERE/check-vuln.sh" "$HERE/use-tools.sh" "$R/scripts/"
-  printf '#!/bin/sh\necho gradle "$@"\n[ -z "$FAKE_GRADLE_OUT" ] || echo "$FAKE_GRADLE_OUT"\nexit 0\n' > "$R/backend/gradlew"; chmod +x "$R/backend/gradlew"
-  echo 'x:y:1=runtimeClasspath' > "$R/backend/gradle.lockfile"; echo '{}' > "$R/frontend/package-lock.json"
+  # 가짜 gradlew — printRuntimeLibs 에 FAKE_LIBS(기본: 잠금과 같은 한 개) 를 「LIB …」로 찍고 FAKE_GRADLE_RC 로 끝남
+  printf '#!/bin/sh\n[ "${FAKE_GRADLE_RC:-0}" = 0 ] || { echo "Could not resolve"; exit "$FAKE_GRADLE_RC"; }\nfor l in ${FAKE_LIBS:-x:y:1}; do echo "LIB $l"; done\nexit 0\n' > "$R/backend/gradlew"; chmod +x "$R/backend/gradlew"
+  echo 'x:y:1=runtimeClasspath' > "$R/backend/gradle.lockfile"
+  echo '{"packages":{"":{"name":"x"},"node_modules/a":{"version":"1.0.0"}}}' | sed 's/{"packages"/{\n"packages"/;s/,"node_modules/,\n    "node_modules/' > "$R/frontend/package-lock.json"
   printf '#!/bin/sh\necho "fake osv-scanner $*"\nexit "${FAKE_RC:-0}"\n' > "$FB"; chmod +x "$FB"
+  local FH; FH="$(sha256sum "$FB" | cut -d' ' -f1)"
   export OSV_SCANNER_BIN="$FB"
   local c="$R/scripts/check-vuln.sh"
-  FAKE_RC=0 check "취약점 없음 → 종료 0" 0 "취약점 없음" "" -- bash "$c"
+  FAKE_RC=0 check "취약점 없음 → 종료 0 · 서버 · 화면 개수를 보임" 0 "서버 1개 · 화면 1개" "" -- bash "$c"
   FAKE_RC=1 check "취약점 있음 → 종료 1" 1 "취약점이 있습니다" "취약점 없음" -- bash "$c"
   FAKE_RC=128 check "검사할 것이 없음(128) → 종료 2 · 「없음」으로 끝나지 않음" 2 "검사하지 못함" "✅" -- bash "$c"
   FAKE_RC=129 check "목록을 못 받음(129 · 인터넷) → 종료 2" 2 "검사하지 못함" "✅" -- bash "$c"
   FAKE_RC=127 check "실행 오류(127) → 종료 2" 2 "검사하지 못함" "✅" -- bash "$c"
   FAKE_RC=0 check "--offline 은 실행 파일에 그대로 넘김" 0 "--offline" "" -- bash "$c" --offline
   FAKE_RC=0 check "알 수 없는 인자 → 종료 2" 2 "알 수 없는 인자" "" -- bash "$c" --nope
-  FAKE_RC=0 FAKE_GRADLE_OUT='\--- org.flywaydb:flyway-core:10.10.0 FAILED' check "잠금이 build.gradle 과 다름 → 종료 2 · 고치는 명령 안내" 2 "--write-locks" "✅" -- bash "$c"
+  check "-h 는 설명만(코드 줄이 섞이지 않음)" 0 "종료 코드" "set -u" -- bash "$c" -h
+  # 잠금 · 화면 파일
+  FAKE_RC=0 FAKE_GRADLE_RC=1 check "gradle 이 잠금과 다르다며 실패 → 종료 2 · 고치는 명령 안내" 2 "--write-locks" "✅" -- bash "$c"
+  FAKE_RC=0 FAKE_LIBS="x:y:2" check "잠금과 지금 푼 목록이 다름(잠금을 안 고침 · 설정이 빠짐) → 종료 2" 2 "다름" "✅" -- bash "$c"
+  FAKE_RC=0 FAKE_LIBS="x:y:1 x:z:1" check "푼 목록에 잠금에 없는 것이 더 있음 → 종료 2" 2 "다름" "✅" -- bash "$c"
+  cp "$R/backend/gradle.lockfile" "$W/lock.bak"; echo 'empty=' > "$R/backend/gradle.lockfile"
+  FAKE_RC=0 check "서버 잠금이 비었음(0개) → 종료 2" 2 "하나도 없음" "✅" -- bash "$c"
+  cp "$W/lock.bak" "$R/backend/gradle.lockfile"
+  cp "$R/frontend/package-lock.json" "$W/npm.bak"; echo '{"packages":{"":{"name":"x"}}}' > "$R/frontend/package-lock.json"
+  FAKE_RC=0 check "화면 잠금에 라이브러리 0개 → 종료 2" 2 "하나도 없음" "✅" -- bash "$c"
+  cp "$W/npm.bak" "$R/frontend/package-lock.json"
   mv "$R/backend/gradle.lockfile" "$R/backend/gradle.lockfile.x"
   FAKE_RC=0 check "서버 잠금 파일 없음 → 종료 2" 2 "gradle.lockfile 이 없음" "✅" -- bash "$c"
   mv "$R/backend/gradle.lockfile.x" "$R/backend/gradle.lockfile"
@@ -30,15 +43,25 @@ t_vuln() {
   printf 'FAKE-EXE\n' > "$W/fake-dl.bin"
   local H D="$R/tools/osv-scanner/osv-scanner_windows_amd64.exe"; H="$(sha256sum "$W/fake-dl.bin" | cut -d' ' -f1)"
   CHECK_VULN_TEST_URL="file://$(cd "$W" && pwd)/fake-dl.bin" CHECK_VULN_TEST_SHA256="0000000000000000000000000000000000000000000000000000000000000000" check "--get 해시가 다르면 종료 2 · 파일을 두지 않음" 2 "해시가 다름" "받음" -- bash "$c" --get
-  [ ! -e "$D" ] && [ ! -e "$D.part" ] && ok "해시가 다르면 받은 파일이 남지 않음" || bad "해시가 다른데 파일이 남음"
+  [ ! -e "$D" ] && ls "$R/tools/osv-scanner" 2>/dev/null | grep -q . && bad "해시가 다른데 파일이 남음" || ok "해시가 다르면 받은 파일이 남지 않음"
   CHECK_VULN_TEST_URL="file://$(cd "$W" && pwd)/fake-dl.bin" CHECK_VULN_TEST_SHA256="$H" check "--get 해시가 맞으면 받아서 둠" 0 "해시 일치" "" -- bash "$c" --get
   [ -f "$D" ] && ok "받은 파일이 tools/osv-scanner/ 에 있음" || bad "받은 파일이 없음"
   CHECK_VULN_TEST_URL="file://$W/없는.bin" CHECK_VULN_TEST_SHA256="$H" check "--get 이미 있고 해시가 맞으면 다시 받지 않음(주소가 틀려도 성공)" 0 "이미 있음" "" -- bash "$c" --get
   rm -f "$D"
+  CHECK_VULN_TEST_URL="file://$W/없는.bin" CHECK_VULN_TEST_SHA256="$H" check "--get 받기가 실패하면 종료 2 · 임시 파일을 남기지 않음" 2 "받지 못함" "받음" -- bash "$c" --get
+  ls "$R/tools/osv-scanner/" 2>/dev/null | grep -q . && bad "받기 실패 뒤 파일이 남음" || ok "받기 실패 뒤 tools/osv-scanner/ 가 비어 있음"
+  # 받다 만 파일 · 바뀐 파일은 실행하지 않는다
+  printf 'partial' > "$R/tools/osv-scanner/osv-scanner_windows_amd64.exe.part"; printf 'partial' > "$R/tools/osv-scanner/download.part"
+  FAKE_RC=0 check "받다 만 파일만 있음 → 실행하지 않고 종료 2" 2 "실행 파일이 없음" "fake osv-scanner" -- env -u OSV_SCANNER_BIN PATH="/usr/bin:/bin" bash "$c"
+  rm -f "$R/tools/osv-scanner/"*.part
+  cp "$FB" "$D"
+  GH_LIB_TEST=1 CHECK_VULN_TEST_SHA256="$FH" FAKE_RC=0 check "tools/ 의 파일 해시가 맞으면 실행" 0 "fake osv-scanner scan source" "" -- env -u OSV_SCANNER_BIN bash "$c"
+  printf '#!/bin/sh\necho 바뀐파일\n' > "$D"
+  GH_LIB_TEST=1 CHECK_VULN_TEST_SHA256="$FH" FAKE_RC=0 check "tools/ 의 파일이 바뀜 → 실행하지 않고 종료 2" 2 "해시가 다름" "바뀐파일" -- env -u OSV_SCANNER_BIN bash "$c"
   # 작업 폴더(worktree)에서 돌려도 원래 레포 폴더의 tools/osv-scanner/ 를 찾는다
+  cp "$FB" "$D"
   git -C "$R" add -A && git -C "$R" commit -qm init && git -C "$R" worktree add -q "$W/vuln-wt" -b wt 2>/dev/null || { bad "시험 worktree 준비 실패"; return; }
-  mkdir -p "$R/tools/osv-scanner"; cp "$FB" "$R/tools/osv-scanner/osv-scanner_windows_amd64.exe"
-  FAKE_RC=0 check "작업 폴더에서 돌려도 원래 레포의 tools/osv-scanner/ 를 씀" 0 "fake osv-scanner scan source" "" -- bash "$W/vuln-wt/scripts/check-vuln.sh"
+  GH_LIB_TEST=1 CHECK_VULN_TEST_SHA256="$FH" FAKE_RC=0 check "작업 폴더에서 돌려도 원래 레포의 tools/osv-scanner/ 를 씀" 0 "fake osv-scanner scan source" "" -- env -u OSV_SCANNER_BIN bash "$W/vuln-wt/scripts/check-vuln.sh"
 }
 
 bundle_vuln() { t_vuln; }
