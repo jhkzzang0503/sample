@@ -252,19 +252,30 @@ class ReportControllerTest {
     }
 
     @Test
-    void 지운_글은_404이고_지운_글의_신고는_함께_지워진다_댓글은_행이_남아_신고도_남는다() throws Exception {
+    void 지운_글은_404이고_지운_글의_신고와_내용_사본은_남는다_댓글도_마찬가지다() throws Exception {
         Post 글 = 글(자유, 남);
         Post 지울글 = 글(자유, 남);
         Comment 댓 = 댓글(글, 남);
         보냄(내가, 글주소(지울글), 본문("AD")).andExpect(status().isCreated());
         보냄(내가, 댓글주소(댓), 본문("AD")).andExpect(status().isCreated());
         남이.perform(delete("/api/posts/" + 지울글.getId())).andExpect(status().isNoContent());
-        assertThat(reports.count()).isEqualTo(1); // 글 신고는 글과 함께 사라졌다
+        // 글을 지워도 신고는 지워지지 않는다 (#1128) — 대상 칸만 비고 신고할 때의 제목 · 내용 · 쓴 사람이 남는다
+        assertThat(reports.count()).isEqualTo(2);
+        Report 글신고 = reports.findAll().stream().filter(r -> "POST".equals(r.getTargetKind())).findFirst().orElseThrow();
+        assertThat(글신고.getPostId()).isNull();
+        assertThat(글신고.getTargetTitle()).isEqualTo("글");
+        assertThat(글신고.getTargetContent()).isEqualTo("내용");
+        assertThat(글신고.getTargetAuthor()).isEqualTo("남남");
+        assertThat(글신고.getTargetAuthorId()).isEqualTo(남.getId());
+        assertThat(글신고.getStatus()).isEqualTo("WAIT");
         보냄(내가, 글주소(지울글), 본문("AD")).andExpect(status().isNotFound());
-        // 댓글을 지워도 행이 남으므로 이미 들어온 신고도 남는다 (#1128 이 이어받는다)
+        // 댓글을 지워도 행이 남으므로 신고도 남고, 내용 사본은 지우기 전의 것이다
         남이.perform(delete("/api/comments/" + 댓.getId())).andExpect(status().isNoContent());
-        assertThat(reports.count()).isEqualTo(1);
-        assertThat(reports.findAll().get(0).getCommentId()).isEqualTo(댓.getId());
+        assertThat(reports.count()).isEqualTo(2);
+        Report 댓신고 = reports.findAll().stream().filter(r -> "COMMENT".equals(r.getTargetKind())).findFirst().orElseThrow();
+        assertThat(댓신고.getCommentId()).isEqualTo(댓.getId());
+        assertThat(댓신고.getTargetContent()).isEqualTo("댓글");
+        assertThat(댓신고.getTargetTitle()).isEqualTo("글");
     }
 
     /** 다른 트랜잭션이 글을 지우고 커밋을 미루는 동안 신고를 보낸다 — 신고는 글 행 잠금에서 기다렸다가 커밋 뒤 404 를 받고 신고는 남지 않는다. */

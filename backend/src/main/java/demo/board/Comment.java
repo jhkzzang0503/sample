@@ -38,6 +38,10 @@ public class Comment {
     @Column(nullable = false, insertable = false, updatable = false)
     private boolean deleted;
 
+    /** 관리자가 숨김 (#1128) — 지운 댓글처럼 보이되 내용은 남는다(되살리면 그대로). 숨김 표시는 comment_hidden 표에 있고 바꾸는 것은 CommentRepository.hide · show 뿐이다. */
+    @org.hibernate.annotations.Formula("(exists (select 1 from comment_hidden h where h.comment_id = id))")
+    private boolean hidden;
+
     @Column(nullable = false)
     private LocalDateTime createdAt;
 
@@ -58,5 +62,8 @@ public class Comment {
     public Member getMember() { return member; }
     public String getContent() { return content; }
     public boolean isDeleted() { return deleted; }
+    public boolean isHidden() { return hidden; }
+    /** 보여 줄 수 없는 댓글 — 쓴 사람이 지웠거나 관리자가 숨겼다. 화면 · 반응 · 신고에서는 둘이 같다. */
+    public boolean isGone() { return deleted || hidden; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }

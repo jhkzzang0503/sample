@@ -226,7 +226,7 @@ class PostSearchControllerTest {
         stats.setStatisticsEnabled(true);
         stats.clear();
         mvc.perform(get("/api/posts/search").param("q", "점심")).andExpect(jsonPath("$.content.length()").value(10));
-        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(2); // 글 + 작성자 + 게시판 한 번 · 전체 개수 한 번
+        assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(3); // 글 + 작성자 + 게시판 한 번 · 전체 개수 한 번 + 요청마다 정지 확인 한 번(#1128)
         stats.setStatisticsEnabled(false);
     }
 
