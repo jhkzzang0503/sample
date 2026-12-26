@@ -31,7 +31,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * 인증은 이 공통 필터 체인 한 곳에서 한다 (SEC-004 · 005 · 006 · 009 · 013 · 014 · #1071).
  * 로그인 없이 여는 경로는 가입(POST /api/auth/signup)과 로그인(POST /api/auth/login)뿐이다.
- * 요청 위조(CSRF)는 쿠키(XSRF-TOKEN) + 헤더(X-XSRF-TOKEN) 방식으로 막는다 — 화면 코드는 api.ts 한 곳에서 헤더를 붙인다.
+ * 요청 위조(CSRF)는 쿠키(XSRF-TOKEN) + 헤더(X-XSRF-TOKEN) 방식으로 막는다 — 화면 코드는 api/http.ts 한 곳에서 헤더를 붙인다.
  */
 @Configuration
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)

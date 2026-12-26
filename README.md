@@ -41,13 +41,21 @@
 | `admin/` | 관리자 · 신고 |
 | (최상위) | `BoardApplication` · `ApiExceptionHandler` · `SecurityConfig` 셋뿐 |
 
+화면 `frontend/src/api/`
+
+| 파일 | 넣는 것 |
+|---|---|
+| `http.ts` | 공통 요청 함수 — 시간 제한 · 로그인 만료 · CSRF · 오류 모양 |
+| `post.ts` · `comment.ts` · `member.ts` · `image.ts` · `notify.ts` · `home.ts` · `report.ts` · `admin.ts` | 그 기능의 요청 함수와 타입 |
+
 규칙
 
-1. 새 기능은 새 파일로 — 제 폴더의 새 컨트롤러(필요하면 서비스 · 저장소). 맞는 폴더가 없으면 새 폴더를 만든다.
-2. 함께 쓰는 파일에는 꽂는 한 줄만 — `Post` · `PostResponse` · `PostRepository` · `SecurityConfig` · `App.tsx` · `Layout.tsx`. 파일 끝에 붙이지 않고 같은 종류 옆 제 자리에 꽂는다.
+1. 새 기능은 새 파일로 — 서버는 제 폴더의 새 컨트롤러(필요하면 서비스 · 저장소), 화면은 `api/<기능>.ts`. 맞는 폴더가 없으면 새 폴더를 만든다.
+2. 함께 쓰는 파일에는 꽂는 한 줄만 — `Post` · `PostResponse` · `PostRepository` · `SecurityConfig` · `App.tsx` · `Layout.tsx` · `api/post.ts` 의 `Post` 타입. 파일 끝에 붙이지 않고 같은 종류 옆 제 자리에 꽂는다.
 3. DB 변경 시험도 새 파일로 — `FileDbMigrationTest` 에 줄을 더하지 않는다(본보기 `admin/AdminMigrationTest`).
 4. 다른 폴더가 쓰는 것만 `public` — 폴더 안에서만 쓰는 것은 붙이지 않는다.
 5. `@Query` 문자열에 클래스 전체 이름을 적었으면 파일을 옮길 때 함께 고친다.
+6. 화면: `frontend/src/api.ts` 는 옛 이름을 다시 내보내기만 하고 줄을 더하지 않는다 — 기능 파일을 `api/http.ts` 가 가져오지 않고, 화면 파일은 요청 함수(`call`)를 직접 쓰지 않고, `api/` 에는 화면 코드(React)를 넣지 않는다.
 
 ## 실행
 
