@@ -29,6 +29,12 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// 실행에 쓰는 라이브러리(runtimeClasspath)의 버전을 gradle.lockfile 에 고정한다 — 취약점 확인(scripts/check-vuln.sh)이 이 파일을 읽는다.
+// 시험 · 도구 라이브러리는 잠그지 않는다. 버전을 바꾸면 잠금도 고친다: ./gradlew dependencies --configuration runtimeClasspath --write-locks
+configurations.runtimeClasspath {
+    resolutionStrategy.activateDependencyLocking()
+}
+
 tasks.named('test') {
     useJUnitPlatform()
 }

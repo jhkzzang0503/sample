@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# 라이브러리 취약점 확인 (#1254 · SEC-020 · 보안 개발 지침 3장) — OSV-Scanner 로 서버 · 화면의 실제 라이브러리 버전을 한 번에 본다.
+# 검수 릴리스 전에 사람이 요청할 때 한 번 돌린다. PR · 머지 · 릴리스 스크립트에는 걸지 않는다.
+#
+#   bash scripts/check-vuln.sh [--offline]
+#       서버: backend/gradle.lockfile(실행에 쓰는 라이브러리 · runtimeClasspath) · 화면: frontend/package-lock.json
+#       --offline : 인터넷을 쓰지 않고 미리 받아 둔 취약점 목록으로만 본다(README 「취약점 확인」)
+#   실행 파일: 레포 최상위 tools/ 의 osv-scanner*(git 에 올리지 않음) · 다른 것을 쓰려면 OSV_SCANNER_BIN=<경로>
+# 종료 코드: 0 취약점 없음 · 1 취약점 있음(결과 표를 본다) · 2 검사하지 못함 — 「문제 없음」이 아니다
+#   (실행 파일 없음 · 잠금 파일 없음 · 잠금이 build.gradle 과 다름 · 인터넷 · 검사 실패 · 검사할 것이 없음)
+set -u
+HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || exit 2
+fail() { echo "❌ 검사하지 못함 — $*" >&2; echo "   이 결과는 「취약점 없음」이 아닙니다." >&2; exit 2; }
+
+OFFLINE=""
+for a in "$@"; do
+  case "$a" in
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --offline) OFFLINE="--offline" ;;
+    *) echo "알 수 없는 인자: $a (-h)" >&2; exit 2 ;;
+  esac
+done
+
+ROOT="$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)" || fail "레포 폴더를 찾지 못함"
+# 실행 파일 — 이 폴더의 tools/ 에 없으면 원래 레포 폴더의 tools/ (작업 폴더에서 돌려도 찾도록 · use-tools.sh 와 같은 방식)
+BIN="${OSV_SCANNER_BIN:-}"
+if [ -z "$BIN" ]; then
+  tdirs="$ROOT/tools"
+  common="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+    && tdirs="$tdirs $(cd "$(dirname "$common")" 2>/dev/null && pwd)/tools"
+  for d in $tdirs; do
+    for f in "$d"/osv-scanner*; do [ -f "$f" ] && { BIN="$f"; break 2; }; done
+  done
+fi
+[ -n "$BIN" ] && [ -f "$BIN" ] || fail "tools/ 에 osv-scanner 실행 파일이 없음 (README 「취약점 확인」 — 받기 · 해시 확인)"
+
+[ -f "$ROOT/backend/gradle.lockfile" ] || fail "backend/gradle.lockfile 이 없음 (README 「취약점 확인」의 잠금 만들기)"
+[ -f "$ROOT/frontend/package-lock.json" ] || fail "frontend/package-lock.json 이 없음"
+
+# 잠금이 지금 build.gradle 과 같은지 — 다르면 옛 버전을 검사하게 되므로 멈춘다
+# shellcheck disable=SC1091
+. "$HERE/use-tools.sh" "$ROOT" >/dev/null 2>&1 || true
+LOCKOUT="$(cd "$ROOT/backend" && ./gradlew dependencies --configuration runtimeClasspath -q --console=plain 2>&1)" \
+  || fail "서버 의존성을 읽지 못함 (./gradlew dependencies): $(printf '%s' "$LOCKOUT" | tail -3 | tr '\n' ' ')"
+if grep -q ' FAILED' <<< "$LOCKOUT"; then
+  fail "backend/gradle.lockfile 이 build.gradle 과 다름 — 고치려면: cd backend && ./gradlew dependencies --configuration runtimeClasspath --write-locks"
+fi
+
+echo "서버: backend/gradle.lockfile · 화면: frontend/package-lock.json — $([ -n "$OFFLINE" ] && echo '인터넷 없이(--offline)' || echo 'osv.dev 에 라이브러리 이름 · 버전을 물음')"
+START=$SECONDS
+cd "$ROOT" || fail "레포 폴더로 가지 못함"
+# --no-resolve : 잠금 파일에 적힌 버전만 본다 — 버전을 따로 풀려고 다른 서비스에 묻지 않게
+# shellcheck disable=SC2086
+"$BIN" scan source --no-resolve $OFFLINE -L backend/gradle.lockfile -L frontend/package-lock.json
+rc=$?
+echo "걸린 시간: $((SECONDS - START))초"
+case "$rc" in
+  0) echo "✅ 취약점 없음 (서버 · 화면)"; exit 0 ;;
+  1) echo "⚠️ 취약점이 있습니다 — 위 표를 확인하세요 (고치는 일은 이 이슈가 아님)"; exit 1 ;;
+  *) fail "osv-scanner 종료 코드 $rc (128 검사할 것이 없음 · 129 취약점 목록을 못 받음(인터넷) · 그 밖은 실행 오류)" ;;
+esac

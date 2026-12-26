@@ -68,6 +68,44 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 
 빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
 
+## 취약점 확인
+
+검수 릴리스 전(보안 개발 지침 3장 · SEC-020)에 **사람이 요청할 때 한 번** 돌린다. PR · 머지 · 릴리스 스크립트가 자동으로 돌리지 않는다. 찾은 취약점을 고치는 일은 이 명령이 하지 않는다(서버 버전은 별도 이슈).
+
+```bash
+bash scripts/check-vuln.sh
+```
+
+- 서버는 `backend/gradle.lockfile`(실행에 쓰는 라이브러리 · 시험 · 도구 라이브러리는 잠그지 않음), 화면은 `frontend/package-lock.json` 의 실제 버전을 [OSV-Scanner](https://github.com/google/osv-scanner)로 본다.
+- 종료 코드: **0** 취약점 없음 · **1** 취약점 있음(표를 본다) · **2** 검사하지 못함(실행 파일 · 잠금 파일 없음 · 잠금이 `build.gradle` 과 다름 · 인터넷 · 검사 실패 · 검사할 것 없음). **2 는 「문제 없음」이 아니다.**
+
+### 처음 한 번 — 실행 파일 받기
+
+`tools/`(git 에 올리지 않음)에 둔다. 받기 전에 아래 이름 · 출처 · 크기를 사람이 확인하고, 받은 뒤 해시를 비교한다.
+
+| 이름 | 출처 | 크기 | SHA-256 (공식 릴리스 `osv-scanner_SHA256SUMS`) |
+|---|---|---|---|
+| `osv-scanner_windows_amd64.exe` v2.7.1 | `https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_windows_amd64.exe` | 59,462,656 바이트 | `7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800` |
+
+```bash
+sha256sum tools/osv-scanner_windows_amd64.exe   # 위 SHA-256 과 같아야 한다
+```
+
+### 서버 잠금 파일
+
+`backend/build.gradle` 의 의존성 잠금이 실행 라이브러리 버전을 `backend/gradle.lockfile` 에 고정한다. **라이브러리 버전을 바꾸면 잠금 파일도 함께 고친다**:
+
+```bash
+cd backend && ./gradlew dependencies --configuration runtimeClasspath --write-locks
+```
+
+고치지 않으면 `bootJar` · `bootRun` 이 `Did not resolve '<라이브러리>' which has been forced / substituted to a different version` 로 멈추고, `check-vuln.sh` 도 「잠금이 build.gradle 과 다름」으로 멈춘다(옛 버전을 검사하지 않게).
+
+### 밖으로 보내는 것 · 인터넷 없이 돌리기
+
+- 공식 안내(OSV-Scanner README 「Data Sources and Privacy」)로 인터넷을 쓰는 검사가 osv.dev 에 보내는 것은 **패키지 이름 · 버전 · 생태계**(와 C/C++ 소스 폴더를 볼 때의 파일 해시)다. 소스 코드는 보내지 않는다. 이 명령은 잠금 파일만 읽고 `--no-resolve` 로 의존성 풀이를 꺼 둔다.
+- 인터넷 없이: 인터넷이 되는 PC 에서 취약점 목록을 한 번 받아 두고(`OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY` 폴더 · 공식 「Offline Mode」), 이 명령에 `--offline` 을 준다. `--offline` 은 목록을 받지도 어디로 보내지도 않으며, 목록이 없으면 오류로 끝난다(종료 2).
+
 ## Windows 에서 실행
 
 스크립트(`scripts/*.sh`)는 **Git Bash 의 `bash`** 로 실행한다. PowerShell · cmd 에서 `bash` 가 WSL 로 잡히면 스크립트가 멈추고 안내한다. 셋 중 하나로 한다.
