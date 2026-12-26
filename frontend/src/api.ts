@@ -62,8 +62,8 @@ export type NewPost = Pick<Post, 'title' | 'content' | 'boardId'> & {
   imageIds?: number[];
 };
 
-/** 로그인한 회원 (#1071). */
-export type Member = { loginId: string; nickname: string; bio: string; /** 프로필 사진 주소 (#1118) — 없으면 기본 아이콘 */ photo?: string };
+/** 로그인한 회원 (#1071). admin — 관리자 화면 · 메뉴를 보일지(읽기용 · 막는 것은 서버 · #1114). */
+export type Member = { loginId: string; nickname: string; bio: string; admin?: boolean; /** 프로필 사진 주소 (#1118) — 없으면 기본 아이콘 */ photo?: string };
 
 const OFFLINE = '서버에 연결할 수 없습니다';
 
@@ -249,3 +249,12 @@ export type Home = {
 };
 export const getHome = () => call<Home>('/api/home');
 export const getHomePosts = (sort: HomeSort) => call<{ sort: HomeSort; posts: HomeCard[] }>(`/api/home/posts?sort=${sort}`);
+
+/** 관리자 게시판 관리 (#1114) — 숨긴 게시판도 오고, postCount 는 숨긴 것도 센다. */
+export type AdminBoard = { id: number; name: string; postCount: number; hidden: boolean; adminOnly: boolean };
+export const adminBoards = () => call<AdminBoard[]>('/api/admin/boards');
+export const addAdminBoard = (name: string) =>
+  call<AdminBoard>('/api/admin/boards', { method: 'POST', body: JSON.stringify({ name }) });
+/** 숨김 여부를 정해서 보낸다(켜고 끄기가 아님) — 빠르게 두 번 눌러도 같은 결과. */
+export const setBoardHidden = (id: number, hidden: boolean) =>
+  call<AdminBoard>(`/api/admin/boards/${id}/hidden`, { method: 'PUT', body: JSON.stringify({ hidden }) });

@@ -16,4 +16,6 @@ public interface BoardRepository extends JpaRepository<Board, Long> {
     @org.springframework.data.jpa.repository.Query("select b.id, b.name, count(p.id) from Board b left join Post p on p.board = b "
             + "where b.hidden = false group by b.id, b.name order by b.id")
     List<Object[]> countsOfVisible();
+
+    boolean existsByName(String name);
 }
