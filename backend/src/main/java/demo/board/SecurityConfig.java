@@ -16,6 +16,10 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
+import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
@@ -31,12 +35,14 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class SecurityConfig {
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, CsrfTokenRepository csrfRepo) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, CsrfTokenRepository csrfRepo, MemberRepository members) throws Exception {
         http
                 .csrf(csrf -> csrf
                         .csrfTokenRepository(csrfRepo)
                         .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler()))
                 .addFilterAfter(new CsrfCookieFilter(csrfRepo), BasicAuthenticationFilter.class)
+                // 로그인 상태를 읽은 바로 뒤 · 권한 확인 앞 — 정지된 회원은 이미 로그인한 세션이어도 여기서 막힌다 (#1128)
+                .addFilterAfter(new SuspendedFilter(members), SecurityContextHolderFilter.class)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
@@ -45,12 +51,16 @@ public class SecurityConfig {
                         // 오류 전달(ERROR dispatch)은 이미 인증을 거친 요청의 오류를 그대로 보여 주기 위한 것 — /error 직접 요청은 여전히 로그인이 필요하다
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
+                        // 관리자 주소는 컨트롤러의 확인에 더해 여기서도 관리자만 — 메서드 확인이 빠진 주소가 생겨도 열리지 않는다 (SEC-007 · 008 · #1128)
+                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint((req, res, ex) ->
                                 json(res, HttpServletResponse.SC_UNAUTHORIZED, "로그인이 필요합니다"))
                         .accessDeniedHandler((req, res, ex) ->
-                                json(res, HttpServletResponse.SC_FORBIDDEN, "요청을 확인할 수 없습니다. 새로 고친 뒤 다시 시도하세요")))
+                                json(res, HttpServletResponse.SC_FORBIDDEN, !(ex instanceof CsrfException) && req.getRequestURI().startsWith("/api/admin")
+                                        ? AdminBoardController.ADMIN_ONLY
+                                        : "요청을 확인할 수 없습니다. 새로 고친 뒤 다시 시도하세요")))
                 .headers(Customizer.withDefaults());
         return http.build();
     }
@@ -59,6 +69,42 @@ public class SecurityConfig {
         res.setStatus(status);
         res.setContentType(MediaType.APPLICATION_JSON_VALUE + ";charset=UTF-8");
         res.getWriter().write("{\"message\":\"" + message + "\"}");
+    }
+
+    /**
+     * 이용 정지된 회원의 요청을 막는다 (#1128) — 로그인한 요청마다 회원의 정지 여부를 한 번 확인한다(기본 키로 칸 하나).
+     * 정지면 세션을 끝내고 401 로 답한다 — 화면은 로그인 화면으로 옮겨 가고, 로그인은 정지 안내로 막힌다.
+     * 로그인 없는 요청 · 가입 · 로그인은 그대로 지나간다.
+     */
+    static class SuspendedFilter extends OncePerRequestFilter {
+        static final String MESSAGE = "이용이 정지된 계정입니다";
+
+        private final MemberRepository members;
+
+        SuspendedFilter(MemberRepository members) {
+            this.members = members;
+        }
+
+        @Override
+        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                throws ServletException, IOException {
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth != null && auth.isAuthenticated() && auth.getPrincipal() instanceof MemberPrincipal me
+                    && members.suspendedOf(me.id()).orElse(false)) {
+                var session = request.getSession(false);
+                if (session != null) {
+                    try {
+                        session.invalidate();
+                    } catch (IllegalStateException e) {
+                        // 그 사이 세션이 끝났다 — 같은 결과
+                    }
+                }
+                SecurityContextHolder.clearContext();
+                json(response, HttpServletResponse.SC_UNAUTHORIZED, MESSAGE);
+                return;
+            }
+            chain.doFilter(request, response);
+        }
     }
 
     /** 요청에 CSRF 쿠키가 없으면 내려보낸다 — 로그인 전 화면도 첫 응답(401 이어도)에서 토큰을 받는다. */

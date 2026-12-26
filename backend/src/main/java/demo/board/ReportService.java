@@ -38,15 +38,19 @@ public class ReportService {
         if (reports.existsByReporterIdAndPostId(me, postId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, DUPLICATE);
         }
-        insert(new Report(me, postId, null, req.reason(), req.cleanDetail()));
+        insert(new Report(me, postId, null, req.reason(), req.cleanDetail(),
+                p.getTitle(), p.getContent(), p.memberId(), p.getAuthor()));
     }
 
     @Transactional
     public void reportComment(Long commentId, Long me, ReportRequest req) {
-        Comment c = comments.lockById(commentId).filter(x -> !x.isDeleted())
+        Comment c = comments.lockById(commentId).filter(x -> !x.isGone())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, NO_COMMENT));
+        if (comments.hiddenNow(commentId)) { // 잠금을 기다리는 사이 관리자가 숨겼으면 숨긴 댓글과 같다 — 처리할 수 없는 「기다림」이 남지 않게
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, NO_COMMENT);
+        }
         // 숨긴 게시판의 글에 달린 댓글은 없는 것과 같다
-        posts.findById(c.getPostId()).filter(p -> !p.inHiddenBoard())
+        Post post = posts.findById(c.getPostId()).filter(p -> !p.inHiddenBoard())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, NO_COMMENT));
         if (c.getMember().getId().equals(me)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "본인이 쓴 댓글은 신고할 수 없습니다");
@@ -54,7 +58,8 @@ public class ReportService {
         if (reports.existsByReporterIdAndCommentId(me, commentId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, DUPLICATE);
         }
-        insert(new Report(me, null, commentId, req.reason(), req.cleanDetail()));
+        insert(new Report(me, null, commentId, req.reason(), req.cleanDetail(),
+                post.getTitle(), c.getContent(), c.getMember().getId(), c.getMember().getNickname()));
     }
 
     private void insert(Report r) {

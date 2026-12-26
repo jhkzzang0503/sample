@@ -35,6 +35,10 @@ public class Member {
     @Column(nullable = false)
     private LocalDateTime createdAt;
 
+    /** 이용 정지 (#1128) — 기간 없이 켜고 끈다. 바꾸는 것은 MemberRepository.setSuspended 뿐이다. */
+    @Column(nullable = false, insertable = false, updatable = false)
+    private boolean suspended;
+
     protected Member() {
     }
 
@@ -58,6 +62,7 @@ public class Member {
         this.bio = bio;
     }
 
+    public boolean isSuspended() { return suspended; }
     public String getPasswordHash() { return passwordHash; }
     public LocalDateTime getCreatedAt() { return createdAt; }
 }
