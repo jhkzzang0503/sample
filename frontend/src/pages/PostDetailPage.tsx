@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ChevronLeft, Link2 } from 'lucide-react';
-import { ApiError, deletePost, getPost, listPosts, Post, setSolved } from '@/api';
+import { ChevronLeft, Flag, Link2 } from 'lucide-react';
+import { ApiError, deletePost, getPost, listPosts, Post, reportPost, setSolved } from '@/api';
 import { formatLong } from '@/formatDate';
 import { parseCount } from '@/lib/author';
 import { boardTone, QUESTION_BOARD, questionStatus } from '@/lib/board';
@@ -12,11 +12,12 @@ import { LikeButton } from '@/components/LikeButton';
 import { LikeScope } from '@/components/LikeScope';
 import { SaveButton } from '@/components/SaveButton';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ReportDialog } from '@/components/ReportDialog';
 import { Notice } from '@/components/Notice';
 
 type State = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing' } | { kind: 'error'; message: string };
 
-/** 글 상세 — 확정 시안의 글 상세 (#1115) · 댓글 · 질문 글의 해결 표시 (#1117). 저장 (#1126). 신고 등은 뒤 이슈. */
+/** 글 상세 — 확정 시안의 글 상세 (#1115) · 댓글 · 질문 글의 해결 표시 (#1117). 저장 (#1126) · 신고 (#1127). */
 export default function PostDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -27,6 +28,8 @@ export default function PostDetailPage() {
   const [related, setRelated] = useState<Post[]>([]);
   const [error, setError] = useState('');
   const [asking, setAsking] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const [reported, setReported] = useState<number[]>([]); // 이 화면에서 신고했거나 이미 신고한 것으로 확인된 글 — 다시 누르면 창 없이 안내만
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [toast, setToast] = useState('');
@@ -52,6 +55,7 @@ export default function PostDetailPage() {
     setRelated([]);
     setError('');
     setAsking(false);
+    setReporting(false);
     const n = parseCount(id);
     if (n === null || n <= 0) {
       setState({ kind: 'missing' });
@@ -174,9 +178,19 @@ export default function PostDetailPage() {
             {post.boardName} 게시판
           </Link>
         </span>
-        {/* 시안: 머리 오른쪽에 저장 · (신고) · 링크 복사 — 저장은 #1126 */}
+        {/* 시안: 머리 오른쪽에 저장 · 신고(남의 글만) · 링크 복사 */}
         <div className="ml-auto flex gap-2">
           <SaveButton key={post.id} postId={post.id} initial={post.saved ?? false} onNotice={say} />
+          {!post.mine && (
+            <button
+              type="button"
+              aria-label="이 글 신고"
+              onClick={() => (reported.includes(post.id) ? say('이미 신고했어요') : setReporting(true))}
+              className={iconBtn}
+            >
+              <Flag size={20} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          )}
           <button type="button" onClick={copyLink} aria-label="링크 복사" className={iconBtn}>
             <Link2 size={20} strokeWidth={2.2} aria-hidden="true" />
           </button>
@@ -308,6 +322,21 @@ export default function PostDetailPage() {
           busy={busy}
           onCancel={() => setAsking(false)}
           onOk={remove}
+        />
+      )}
+      {reporting && (
+        <ReportDialog
+          target={`${post.author}님의 글`}
+          onSend={async (reason, detail) => {
+            await reportPost(post.id, reason, detail);
+          }}
+          onClose={() => setReporting(false)}
+          onDone={(r) => {
+            if (!mounted.current || currentId.current !== id) return;
+            setReporting(false);
+            setReported((l) => (l.includes(post.id) ? l : [...l, post.id]));
+            say(r === 'sent' ? '신고를 보냈어요' : '이미 신고했어요');
+          }}
         />
       )}
       {toast && (

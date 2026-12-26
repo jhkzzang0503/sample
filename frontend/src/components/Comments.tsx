@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Send } from 'lucide-react';
-import { ApiError, COMMENT_MAX, Comment, CommentLikeState, createComment, deleteComment, listComments } from '@/api';
+import { ApiError, COMMENT_MAX, Comment, CommentLikeState, createComment, deleteComment, listComments, reportComment } from '@/api';
 import { formatAgo, formatDate } from '@/formatDate';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ReportDialog } from '@/components/ReportDialog';
 import { LikeButton } from '@/components/LikeButton';
 import { CommentLikeButton } from '@/components/CommentLikeButton';
 
@@ -57,7 +58,7 @@ export function placeRows(list: Comment[], layout: Layout): { rows: Comment[]; b
 /**
  * 글 상세의 댓글 (#1117) — 확정 시안의 「글 상세의 댓글」. 댓글 · 대댓글(한 단계) · 본인 삭제.
  * 글마다 key 로 새로 만들어져, 다른 글로 옮기면 쓰던 글 · 열린 답글 칸 · 진행 중이던 요청의 결과가 남지 않는다.
- * 댓글 공감 · 베스트 · 인기순 · 정렬 단추는 #1119 — 공감을 눌러도 줄은 움직이지 않고, 차례는 처음 불러올 때 · 정렬 단추를 누를 때 · 최상위 댓글을 새로 쓸 때만 다시 정한다(시안과 일부러 다르게). 뒤 이슈에서 넣는다: 신고(#1127) · 관리자 삭제(#1128).
+ * 댓글 공감 · 베스트 · 인기순 · 정렬 단추는 #1119 — 공감을 눌러도 줄은 움직이지 않고, 차례는 처음 불러올 때 · 정렬 단추를 누를 때 · 최상위 댓글을 새로 쓸 때만 다시 정한다(시안과 일부러 다르게). 신고는 #1127 — 남의 댓글(답글 포함)에 「신고」가 보이고 창은 글 상세와 같다. 뒤 이슈에서 넣는다: 관리자 삭제(#1128).
  */
 export function Comments({ postId, say, onChanged }: { postId: number; say: (text: string) => void; onChanged: () => void }) {
   const { member } = useAuth();
@@ -71,6 +72,8 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const [replyError, setReplyError] = useState('');
   const [sending, setSending] = useState(false);
   const [asking, setAsking] = useState<Comment | null>(null);
+  const [reporting, setReporting] = useState<Comment | null>(null);
+  const [reported, setReported] = useState<number[]>([]); // 이 화면에서 신고했거나 이미 신고한 것으로 확인된 댓글 — 다시 누르면 창 없이 안내만
   const [deleting, setDeleting] = useState(false);
   const [fresh, setFresh] = useState<number | null>(null);
   const [sort, setSort] = useState<Sort>('인기');
@@ -338,9 +341,18 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                           답글
                         </button>
                       )}
-                      {c.mine && (
+                      {c.mine ? (
                         <button type="button" className={cn(textBtn, 'hover:text-[#b4232f]')} onClick={() => setAsking(c)}>
                           삭제
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className={textBtn}
+                          aria-label={`${c.author}님의 댓글 신고`}
+                          onClick={() => (reported.includes(c.id) ? say('이미 신고했어요') : setReporting(c))}
+                        >
+                          신고
                         </button>
                       )}
                     </div>
@@ -403,6 +415,22 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         </button>
       </div>
 
+      {reporting && (
+        <ReportDialog
+          target={`${reporting.author}님의 댓글`}
+          onSend={async (reason, detail) => {
+            await reportComment(reporting.id, reason, detail);
+          }}
+          onClose={() => setReporting(null)}
+          onDone={(r) => {
+            if (!alive.current) return;
+            const id = reporting.id;
+            setReporting(null);
+            setReported((l) => (l.includes(id) ? l : [...l, id]));
+            say(r === 'sent' ? '신고를 보냈어요' : '이미 신고했어요');
+          }}
+        />
+      )}
       {asking && (
         <ConfirmDialog
           title="이 댓글을 지울까요?"
