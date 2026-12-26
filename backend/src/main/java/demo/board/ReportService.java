@@ -46,6 +46,9 @@ public class ReportService {
     public void reportComment(Long commentId, Long me, ReportRequest req) {
         Comment c = comments.lockById(commentId).filter(x -> !x.isGone())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, NO_COMMENT));
+        if (comments.hiddenNow(commentId)) { // 잠금을 기다리는 사이 관리자가 숨겼으면 숨긴 댓글과 같다 — 처리할 수 없는 「기다림」이 남지 않게
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, NO_COMMENT);
+        }
         // 숨긴 게시판의 글에 달린 댓글은 없는 것과 같다
         Post post = posts.findById(c.getPostId()).filter(p -> !p.inHiddenBoard())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, NO_COMMENT));

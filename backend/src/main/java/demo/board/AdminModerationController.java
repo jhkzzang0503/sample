@@ -111,6 +111,9 @@ public class AdminModerationController {
         if (size < 1 || size > PostController.MAX_SIZE) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 는 1~" + PostController.MAX_SIZE + " 이어야 합니다");
         }
+        if ((long) page * size > Integer.MAX_VALUE) { // 시작 위치가 int 를 넘으면 DB 질의가 500 으로 깨진다
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 가 너무 큽니다");
+        }
         return PageRequest.of(page, size);
     }
 

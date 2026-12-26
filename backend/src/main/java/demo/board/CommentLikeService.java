@@ -34,6 +34,9 @@ public class CommentLikeService {
     private Comment lockVisible(Long commentId) {
         Comment c = comments.lockById(commentId).filter(x -> !x.isGone())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, CommentController.NO_COMMENT));
+        if (comments.hiddenNow(commentId)) { // 잠금을 기다리는 사이 숨겼으면 숨긴 댓글에는 공감할 수 없다
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, CommentController.NO_COMMENT);
+        }
         posts.findById(c.getPostId()).filter(p -> !p.inHiddenBoard())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, CommentController.NO_COMMENT));
         return c;

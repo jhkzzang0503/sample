@@ -591,6 +591,37 @@ class AdminModerationTest {
         alerts.deleteAll();
     }
 
+    @Test
+    void 댓글을_숨기는_순간_들어온_신고는_기다림으로_남지_않는다() throws Exception {
+        Login admin = 가입하고_로그인("boss0001", "관리인");
+        Login 신고자 = 가입하고_로그인("rep00001", "신고자");
+        가입("rep00002", "신고자둘");
+        가입("writer01", "글쓴이");
+        for (int i = 0; i < 40; i++) {
+            Post 글 = posts.save(new Post(자유, "글" + i, "본문", 회원("writer01")));
+            Comment c = comments.saveAndFlush(new Comment(글.getId(), null, 회원("writer01"), "댓글" + i));
+            Report 먼저 = 댓글신고(c, 글, 회원("rep00002"));
+            int[] got = 겹쳐(List.of(처리(admin, 먼저.getId(), "HIDE"),
+                    () -> 쓰기(post("/api/comments/" + c.getId() + "/report"), 신고자, "{\"reason\":\"AD\"}")));
+            assertThat(got[0]).as("숨김 %d", i).isEqualTo(200);
+            assertThat(got[1]).as("신고 %d", i).isIn(200, 201, 204, 404);
+            assertThat(jdbc.queryForObject("select count(*) from comment_hidden where comment_id = ?", Long.class, c.getId())).isEqualTo(1L);
+            // 댓글이 숨겨졌으면 그 댓글의 신고가 「기다림」으로 남으면 안 된다 — 처리할 수 없는 신고가 영영 남는다
+            assertThat(jdbc.queryForObject("select count(*) from report where comment_id = ? and status = 'WAIT'", Long.class, c.getId()))
+                    .as("기다림으로 남은 신고 %d", i).isZero();
+        }
+    }
+
+    @Test
+    void 아주_큰_쪽_번호는_관리자_목록에서_500이_아니라_400이다() throws Exception {
+        Login admin = 가입하고_로그인("boss0001", "관리인");
+        for (String url : List.of("/api/admin/reports", "/api/admin/members", "/api/admin/log")) {
+            mvc.perform(읽기(get(url + "?page=2147483647"), admin)).andExpect(status().isBadRequest());
+            mvc.perform(읽기(get(url + "?page=2147483647&size=50"), admin)).andExpect(status().isBadRequest());
+            mvc.perform(읽기(get(url + "?page=1000&size=10"), admin)).andExpect(status().isOk()); // 끝을 넘은 쪽은 빈 목록
+        }
+    }
+
     // ── 쓴 사람이 지우거나 고친 뒤에도 남는 신고 ──
 
     @Test

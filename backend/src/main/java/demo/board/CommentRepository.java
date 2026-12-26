@@ -25,6 +25,17 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
     Optional<Comment> lockById(@Param("id") Long id);
 
     /**
+     * 지금 숨겨져 있는가 (#1128) — 댓글을 잠근 뒤 **별도 질의**로 묻는다. 잠금을 기다리는 사이 숨김이 커밋됐어도 엔티티의 숨김 식(@Formula)은
+     * 기다리기 전 시점으로 읽혀 옛 값일 수 있어서, 신고 · 공감처럼 숨긴 댓글에 붙으면 안 되는 쓰기는 이 값으로 다시 확인한다.
+     */
+    @Query(value = "select count(*) from comment_hidden where comment_id = :id", nativeQuery = true)
+    long hiddenCount(@Param("id") Long id);
+
+    default boolean hiddenNow(Long id) {
+        return hiddenCount(id) > 0;
+    }
+
+    /**
      * 지운 표시 — 지워지지 않은 것만 바꾸고 바꾼 행 수를 돌려준다(0 이면 이미 지웠거나 없다).
      * 행을 없애지 않으므로 매달린 대댓글이 사라지지 않는다. 내용은 비운다.
      */

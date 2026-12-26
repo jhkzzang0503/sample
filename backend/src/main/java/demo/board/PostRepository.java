@@ -80,11 +80,11 @@ public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificat
     @Query(value = "select hidden from post where id = :id for update", nativeQuery = true)
     Optional<Boolean> lockHiddenOf(@Param("id") Long id);
 
-    /** 게시판마다 글 수 — [게시판 번호, 개수]. 글이 없는 게시판은 나오지 않는다 (#1114). */
     /** 이 중 지금 누구나 볼 수 있는 글의 번호 (#1128) — 숨긴 글(@SQLRestriction)과 숨긴 게시판의 글은 빠진다. 한 번에 묻는다. */
     @Query("select p.id from Post p where p.id in :ids and p.board.hidden = false")
     List<Long> visibleIds(@Param("ids") java.util.Collection<Long> ids);
 
+    /** 게시판마다 글 수 — [게시판 번호, 개수]. 글이 없는 게시판은 나오지 않는다 (#1114). */
     @Query("select p.board.id, count(p) from Post p group by p.board.id")
     List<Object[]> countByBoard();
 
