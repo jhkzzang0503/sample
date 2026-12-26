@@ -356,7 +356,7 @@ _diff_lines() {   # 표준입력 = git diff -U0 → 「<+|->\t<파일>\t<줄>」
 }
 issue_reverted_in_prod() {
   local n="$1" from="${2:-}" to="${3:-origin/prod}" rng="${2:+$2..}${3:-origin/prod}" base c fs=() cs=() own dif
-  git log --no-merges --format='%s' "$rng" 2>/dev/null | grep -E "(^|[^0-9])#$n([^0-9]|$)" | grep -q '되돌' || return 1
+  base="$(git log --no-merges --format='%s' "$rng" 2>/dev/null | grep -E "(^|[^0-9])#$n([^0-9]|$)")"; grep -q '되돌' <<< "$base" || return 1   # 변수에 받은 뒤 판정 — | grep -q 는 pipefail 에서 SIGPIPE 로 거짓(#469 · #1245)
   while IFS= read -r c; do [ -n "$c" ] && cs+=("$c"); done < <(git log --no-merges --format='%H %s' "$rng" 2>/dev/null | awk -v p="#$n " 'index($0, " " p) == 41 { print $1 }')
   [ "${#cs[@]}" -gt 0 ] || return 1
   while IFS= read -r c; do [ -n "$c" ] && fs+=("$c"); done < <(for c in "${cs[@]}"; do git show --no-renames --name-only --format= "$c"; done | sort -u)
@@ -521,19 +521,32 @@ script_comment() {
 # 마지막 댓글 「id 날짜」 (없으면 빈 값)
 raw_last() { raw_rows "$1" | tail -1 | cut -f1,2 | tr '\t' ' '; }
 raw_seen_line() { local l; l="$(raw_last "$1")"; printf '%s' "${l:-- $(date -u +%Y-%m-%dT%H:%M:%SZ)}"; }   # 기록할 1째 줄 — 댓글이 없으면 「- 지금 시각」
-# comments_new <raw> <기준 id> <기준 날짜> — 기준 뒤의 사람 댓글을 「날짜 탭 작성자 탭 첫 줄」로. id 를 못 찾으면(지워짐) 날짜가 더 늦은 것.
+# comments_new <raw> <기준 id> <기준 날짜> [내 로그인] — 기준 뒤의 사람 댓글을 「날짜 탭 작성자 탭 첫 줄」로 (판정은 comments_pick 한 곳 · #1245)
 comments_new() {
   local id d lg b txt first
-  raw_rows "$1" | awk -F'\t' -v sid="$2" -v sd="$3" '{ r[NR] = $0; i[NR] = $1; t[NR] = $2 }
-    END { s = 0; if (sid != "" && sid != "-") for (k = 1; k <= NR; k++) if (i[k] == sid) s = k
-          if (s > 0) { for (k = s + 1; k <= NR; k++) print r[k] } else { for (k = 1; k <= NR; k++) if (t[k] > sd) print r[k] } }' |
-  while IFS=$'\t' read -r id d lg b; do
+  raw_rows "$1" | while IFS=$'\t' read -r id d lg b; do
     [ -n "$id" ] || continue
     txt="$(printf '%s' "$b" | base64 -d 2>/dev/null | tr -d '\r')" || txt=""
-    script_comment "$txt" && continue
-    first="$(printf '%s\n' "$txt" | awk 'NF { print; exit }' | cut -c1-120)"
-    printf '%s\t%s\t%s\n' "${d:0:10}" "$lg" "$first"
-  done
+    first="$(printf '%s\n' "$txt" | awk 'NF { print; exit }' | tr '\t' ' ')"
+    printf '%s\t%s\t%s\t%s\n' "$id" "$d" "$lg" "$first"
+  done | comments_pick "$2" "$3" "${4:-}"
+}
+# comments_pick <기준 id> <기준 날짜> [내 로그인] — 표준입력 「id 탭 날짜 탭 작성자 탭 첫 줄」 중 새 사람 댓글만 「날짜 탭 작성자 탭 첫 줄」로.
+#   기준 id 가 있으면 그 뒤 · 없으면(지워짐) 기준 날짜보다 이르지 않은 것(같은 때 단 것을 놓치지 않음) · 마지막 「YYYY-MM-DD 댓글 확인」 앞은 본 것 · 스크립트 댓글 · 내 댓글은 뺌
+comments_pick() {
+  local sid="$1" sd="$2" me="${3:-}" id d lg first out="" byid=0 NL=$'\n' TAB=$'\t' rows
+  rows="$(cat)"
+  case "$sid" in ""|-) ;; *) case "$NL$rows" in *"$NL$sid$TAB"*) byid=1 ;; esac ;; esac
+  while IFS=$TAB read -r id d lg first; do
+    [ -n "$id" ] || continue
+    if [ "$byid" = 1 ]; then [ "$id" != "$sid" ] || { out=""; continue; }   # 기준 댓글까지는 본 것
+    else [[ "$d" < "$sd" ]] && continue; fi                                  # 기준 id 를 못 찾으면(지워짐) 날짜가 더 이른 것만 뺌
+    if [[ "$first" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ 댓글\ 확인 ]]; then out=""; continue; fi   # 「댓글 확인」 앞은 본 것
+    script_comment "$first" && continue
+    [ -z "$me" ] || [ "$lg" != "$me" ] || continue
+    out="${out:+$out$NL}${d:0:10}$TAB$lg$TAB${first:0:120}"
+  done <<<"$rows"
+  [ -z "$out" ] || printf '%s\n' "$out"
 }
 # comments_show <머리 말> <새 댓글 줄들> — 「🟡 새 댓글 N건 …」 + 댓글마다 날짜 · 작성자 · 첫 줄 (5건을 넘으면 「외 n건」)
 comments_show() {
@@ -555,20 +568,10 @@ comments_alert() {
 #   댓글 줄 = 「id 탭 날짜 탭 작성자 탭 첫 줄(글자 그대로)」 — 여러 이슈를 한 번에 읽는 조회(issues.sh)가 만든다. 프로세스를 거의 띄우지 않는다(이슈가 많아도 느려지지 않게).
 #   기준 = issue-seen 과 마지막 「YYYY-MM-DD 댓글 확인」 댓글 중 늦은 것 · 내 댓글 · 스크립트 댓글은 뺌 · 기준 기록이 없는 이슈는 알리지 않음.
 comments_watch() {
-  local n="$1" rows="$2" me="$3" l sid="" sd="" id d lg first out="" byid=0 NL=$'\n' TAB=$'\t'
+  local n="$1" rows="$2" me="$3" l sid="" sd=""
   l="$(issue_seen_line "$n" 1)"; [ -n "$l" ] || return 0
   read -r sid sd <<<"$l"
-  case "$sid" in ""|-) ;; *) case "$NL$rows" in *"$NL$sid$TAB"*) byid=1 ;; esac ;; esac
-  while IFS=$TAB read -r id d lg first; do
-    [ -n "$id" ] || continue
-    if [ "$byid" = 1 ]; then [ "$id" != "$sid" ] || { out=""; continue; }   # 기준 댓글까지는 본 것
-    else [[ "$d" > "$sd" ]] || continue; fi                                  # 기준 id 를 못 찾으면(지워짐) 날짜가 더 늦은 것
-    if [[ "$first" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ 댓글\ 확인 ]]; then out=""; continue; fi   # 「댓글 확인」 앞은 본 것
-    script_comment "$first" && continue
-    [ "$lg" != "$me" ] || continue
-    out="${out:+$out$NL}${d:0:10}$TAB$lg$TAB${first:0:120}"
-  done <<<"$rows"
-  [ -z "$out" ] || printf '%s\n' "$out"
+  comments_pick "$sid" "$sd" "$me" <<<"$rows"
 }
 # comments_next <번호> <raw> — start.sh next 용: 알릴 글을 전역 CMT_OUT 에 두고 기준을 옮긴다(원래 세션이 봤다). 그 이슈의 에픽에 달린 새 댓글도 같이.
 #   기준이 없으면(이 기능 전에 연 이슈) 「댓글 기준 없음 — 지금부터 봄」 으로 기록만 · 에픽 기준이 없으면 이슈 기준의 날짜 뒤 것만 · 조회가 실패하면 기준을 그대로 두고 「댓글 확인 못 함」.
