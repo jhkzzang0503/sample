@@ -39,7 +39,7 @@
 | `image/` | 사진 올리기 · 보관 · 정리 |
 | `notify/` | 알림 |
 | `admin/` | 관리자 · 신고 |
-| (최상위) | `BoardApplication` · `ApiExceptionHandler` · `SecurityConfig` 셋뿐 |
+| (최상위) | `BoardApplication` · `ApiExceptionHandler` · `SecurityConfig` 셋뿐 — 시험 최상위에는 여러 폴더가 함께 쓰는 공용 시험(`TestAuth` · `FileDbMigrationTest` · `ApiExceptionHandlerTest` · `SeoulTimeZoneTest`)이 남는다 |
 
 화면 `frontend/src/api/`
 
