@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, REPORT_DETAIL_MAX, REPORT_REASONS, ReportReason } from '@/api';
 import { cn } from '@/lib/utils';
 import { cutChars } from '@/lib/text';
+import { addRescue } from '@/lib/draft';
 
 /**
  * 신고 창 (#1127) — 확정 시안의 「신고하기」. 사유 넷 중 하나를 고르기 전에는 「신고」가 잠겨 있고, 자세한 내용은 선택(200자).
@@ -17,28 +18,38 @@ export function ReportDialog(props: {
   target: string;
   onSend: (reason: ReportReason, detail: string) => Promise<void>;
   onClose: () => void;
+  /** 로그인이 끊겨(401) 맡겨 둔 내용으로 열 때 — 사유와 자세한 내용을 되살린다 (#1243) */
+  saved?: { why: ReportReason; text: string };
+  /** 로그인이 끊겨(401) 못 보냈다 — 쓰던 내용을 맡긴다. 다시 로그인하면 같은 자리에서 되살아난다 (#1243) */
+  onLost?: (why: ReportReason, text: string) => void;
   /** 신고가 접수됐다 · 이미 신고한 것이었다 */
   onDone: (result: 'sent' | 'duplicate' | 'missing', message?: string) => void;
 }) {
-  const { target, onSend, onClose, onDone } = props;
-  const [why, setWhy] = useState<ReportReason | null>(null);
-  const [text, setText] = useState('');
+  const { target, onSend, onClose, onDone, saved, onLost } = props;
+  const [why, setWhy] = useState<ReportReason | null>(saved?.why ?? null);
+  const [text, setText] = useState(saved?.text ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const dialogRef = useRef<HTMLDivElement>(null);
   const firstRef = useRef<HTMLButtonElement>(null);
   const sending = useRef(false);
   const alive = useRef(true);
-  const latest = useRef({ onClose, onDone });
-  latest.current = { onClose, onDone };
+  const latest = useRef({ onClose, onDone, onLost, why, text });
+  latest.current = { onClose, onDone, onLost, why, text };
 
   useEffect(() => {
     alive.current = true;
+    // 로그인이 풀리면(어떤 요청의 401 이든) 쓰던 사유 · 내용을 맡긴다 (#1243)
+    const unrescue = addRescue(() => {
+      const l = latest.current;
+      if (l.why) l.onLost?.(l.why, l.text);
+    });
     const before = document.activeElement as HTMLElement | null;
     firstRef.current?.focus();
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden'; // 뒤 화면이 같이 움직이지 않게
     return () => {
+      unrescue();
       alive.current = false;
       document.body.style.overflow = overflow;
       before?.focus?.();

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bookmark } from 'lucide-react';
-import { savePost, unsavePost } from '@/api';
+import { getPost, savePost, TimeoutError, unsavePost } from '@/api';
 import { cn } from '@/lib/utils';
 
 /**
@@ -36,6 +36,14 @@ export function SaveButton({ postId, initial, className, onNotice }: { postId: n
           confirmed.current = target;
           if (want.current === target && mounted.current) notice.current(target ? '저장한 글에 담았어요' : '저장을 취소했어요');
         } catch (e) {
+          // 시간 안에 응답이 없었다 — 저장됐는지 모른다. 서버의 지금 상태를 다시 읽어 맞춘다 (#1243)
+          if (e instanceof TimeoutError) {
+            try {
+              confirmed.current = (await getPost(postId, false)).saved ?? confirmed.current;
+            } catch {
+              // 다시 읽지도 못했다 — 아는 마지막 상태로 되돌린다
+            }
+          }
           want.current = confirmed.current;
           if (mounted.current) {
             setSaved(confirmed.current);

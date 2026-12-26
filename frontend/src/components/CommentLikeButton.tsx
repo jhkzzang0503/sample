@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Heart } from 'lucide-react';
-import { CommentLikeState, likeComment, unlikeComment } from '@/api';
+import { CommentLikeState, TimeoutError, likeComment, unlikeComment } from '@/api';
 import { cn } from '@/lib/utils';
 
 type Props = {
@@ -14,6 +14,8 @@ type Props = {
   onNotice?: (text: string) => void;
   /** 누르거나 서버 응답이 올 때 부른다 — 응답이면 서버가 알려 준 상태. 늦게 온 목록이 이 값을 덮지 않게 부르는 쪽이 기억한다. */
   onTouch?: (commentId: number, confirmed?: CommentLikeState) => void;
+  /** 시간 안에 응답이 없었다 — 반영됐는지 모르니 부르는 쪽이 목록을 다시 받아 맞춘다 (#1243) */
+  onTimeout?: () => void;
 };
 
 /**
@@ -21,7 +23,7 @@ type Props = {
  * 누르면 바로 바뀌어 보이고, 요청은 한 번에 하나만 보낸다 — 요청 중에 또 누르면 마지막에 원하는 상태만 기억했다가 끝난 뒤 맞춘다.
  * 화면을 떠나도 그 마지막 요청은 끝까지 보낸다(떠난 뒤에는 화면 갱신 · 안내만 막는다). 실패하면 서버가 마지막으로 알려 준 상태로 되돌린다.
  */
-export function CommentLikeButton({ commentId, liked, count, source, onNotice, onTouch }: Props) {
+export function CommentLikeButton({ commentId, liked, count, source, onNotice, onTouch, onTimeout }: Props) {
   const [view, setView] = useState({ liked, count });
   const [burst, setBurst] = useState(false);
   const server = useRef({ liked, likeCount: count }); // 서버가 마지막으로 알려 준 상태
@@ -33,6 +35,8 @@ export function CommentLikeButton({ commentId, liked, count, source, onNotice, o
   notice.current = onNotice;
   const touch = useRef(onTouch);
   touch.current = onTouch;
+  const timeout = useRef(onTimeout);
+  timeout.current = onTimeout;
 
   useEffect(() => {
     mounted.current = true;
@@ -66,6 +70,7 @@ export function CommentLikeButton({ commentId, liked, count, source, onNotice, o
         setView({ liked: server.current.liked, count: server.current.likeCount });
         notice.current?.((e as Error).message || '공감하지 못했어요');
       }
+      if (e instanceof TimeoutError) timeout.current?.(); // 서버에 반영됐는지 모른다 — 지금 상태를 다시 읽어 맞춘다
     } finally {
       sending.current = false;
     }

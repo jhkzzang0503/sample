@@ -9,6 +9,7 @@ import { boardTone } from '@/lib/board';
 import { clampQuery, excerpt, FIELDS, highlight, parseField, SEARCH_MAX, tooLong } from '@/lib/search';
 import { pageItems } from '@/lib/text';
 import { cn } from '@/lib/utils';
+import { useScrollMemory } from '@/lib/scroll';
 import { Button } from '@/components/ui/button';
 
 // 쪽 번호가 너무 크면 서버 · 계산이 못 다루니 여기서 자른다 (글 목록과 같다)
@@ -200,6 +201,7 @@ export default function SearchPage() {
   const shown = searchable && data !== null && data.base === base ? data : null;
   const loading = searchable && !error && !missing && (shown === null || shown.page !== page);
   const from = location.pathname + location.search;
+  useScrollMemory(shown !== null && !loading); // 글을 보고 뒤로 오면 보던 자리에서 이어진다 (#1243)
   const inTitle = field === 'all' || field === 'title';
   const inContent = field === 'all' || field === 'content';
   const inAuthor = field === 'all' || field === 'author';

@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell } from 'lucide-react';
 import { ApiError, listAlerts, readAlert, readAllAlerts, type Alert } from '@/api';
-import { formatAgo, formatDate, formatLong } from '@/formatDate';
+import { formatAgo, formatDate, formatLong, seoulDay } from '@/formatDate';
 import { countLabel, useAlerts } from '@/lib/alerts';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { useScrollMemory } from '@/lib/scroll';
 
 // 시안 「알림」의 하트 · 말풍선 모양
 const HEART = 'M12 20s-7-4.4-9-8.6C1.6 8.3 3.6 5 7 5c2 0 3.6 1 5 2.6C13.4 6 15 5 17 5c3.4 0 5.4 3.3 4 6.4C19 15.6 12 20 12 20z';
@@ -28,8 +29,7 @@ function alertTime(iso: string): string {
 }
 
 function isToday(iso: string, now = new Date()): boolean {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return iso.slice(0, 10) === `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+  return iso.slice(0, 10) === seoulDay(now);
 }
 
 type Filter = '전체' | '안 읽음';
@@ -88,6 +88,7 @@ export default function AlertsPage() {
     { name: '이전', items: shown.filter((a) => !isToday(a.createdAt)) },
   ].filter((g) => g.items.length > 0);
   const hasUnread = unread > 0;
+  useScrollMemory(items !== null); // 글을 보고 뒤로 오면 보던 자리에서 이어진다 (#1243)
 
   const open = async (a: Alert) => {
     if (busy) return;
@@ -105,7 +106,7 @@ export default function AlertsPage() {
       if (!alive.current) return;
       setBusy(false);
     }
-    nav(`/posts/${a.postId}`);
+    nav(`/posts/${a.postId}`, { state: { from: '/alerts' } }); // 글의 「목록」이 알림으로 돌아온다 (#1243)
   };
 
   const readAll = async () => {
