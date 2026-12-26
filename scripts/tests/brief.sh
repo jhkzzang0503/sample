@@ -360,6 +360,8 @@ STUBEOF
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
     check "정상 — 충돌 없는 prod PR 은 prod 충돌 줄이 없고 승인 권장" 0 "🟢 승인 권장" "prod 충돌" -- bash scripts/review.sh brief prod pr:51 --dialog questions
+    check "(#1246) 표 브리핑 끝에 걸린 시간 한 줄" 0 "⏱ 브리핑에 걸린 시간" "" -- bash scripts/review.sh brief prod pr:51
+    check "(#1246) 선택 창 출력(stdout)에는 걸린 시간 줄을 넣지 않음" 0 "승인 권장" "⏱" -- bash -c 'bash scripts/review.sh brief prod pr:51 --dialog questions 2>/dev/null'
     check "예외 — 충돌하는 prod PR: ⚠ prod 충돌 · 승인 권장 아님" 0 "⚠ prod 충돌" "승인 권장" -- bash scripts/review.sh brief prod pr:50 --dialog questions
     grep -qF "3.15-5" <<< "$OUT" && grep -qF "🔴 보류" <<< "$OUT" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
     check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog questions
