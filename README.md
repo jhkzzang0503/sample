@@ -27,6 +27,28 @@
 | `scripts/` | 작업 시작 · PR · 브리핑 · 승인 · 릴리스 · 빌드 · 혼입 · 보안 검사 |
 | `docs/` | AI 작업 지침 · PM 지침 · sample 운영 · 보안 개발 지침 (정본) |
 
+## 폴더 구조
+
+서버 `backend/src/main/java/demo/board/` — 시험은 `src/test` 의 같은 이름 폴더
+
+| 폴더 | 넣는 것 |
+|---|---|
+| `post/` | 글 · 게시판 · 공감 · 저장 · 검색 · 홈 |
+| `comment/` | 댓글 · 댓글 공감 |
+| `member/` | 가입 · 로그인 · 내 정보 · 내 활동 |
+| `image/` | 사진 올리기 · 보관 · 정리 |
+| `notify/` | 알림 |
+| `admin/` | 관리자 · 신고 |
+| (최상위) | `BoardApplication` · `ApiExceptionHandler` · `SecurityConfig` 셋뿐 |
+
+규칙
+
+1. 새 기능은 새 파일로 — 제 폴더의 새 컨트롤러(필요하면 서비스 · 저장소). 맞는 폴더가 없으면 새 폴더를 만든다.
+2. 함께 쓰는 파일에는 꽂는 한 줄만 — `Post` · `PostResponse` · `PostRepository` · `SecurityConfig` · `App.tsx` · `Layout.tsx`. 파일 끝에 붙이지 않고 같은 종류 옆 제 자리에 꽂는다.
+3. DB 변경 시험도 새 파일로 — `FileDbMigrationTest` 에 줄을 더하지 않는다(본보기 `admin/AdminMigrationTest`).
+4. 다른 폴더가 쓰는 것만 `public` — 폴더 안에서만 쓰는 것은 붙이지 않는다.
+5. `@Query` 문자열에 클래스 전체 이름을 적었으면 파일을 옮길 때 함께 고친다.
+
 ## 실행
 
 ```bash
