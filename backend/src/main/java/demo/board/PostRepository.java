@@ -63,4 +63,16 @@ public interface PostRepository extends JpaRepository<Post, Long> {
     List<Object[]> countByBoard();
 
     long countByBoard_Id(Long boardId);
+
+    /** 내가 쓴 글의 최신 글부터 한 쪽 (#1125) — 숨긴 게시판의 글은 뺀다. */
+    @EntityGraph(attributePaths = {"member", "board"})
+    Page<Post> findByMember_IdAndBoardHiddenFalseOrderByIdDesc(Long memberId, Pageable pageable);
+
+    /** 내가 반응한(공감 · 도움돼요 · 재밌어요) 글의 최신 글부터 한 쪽 (#1125) — 숨긴 게시판의 글은 뺀다. 글이 지워지면 반응도 같이 지워진다. */
+    @EntityGraph(attributePaths = {"member", "board"})
+    @Query(value = "select p from Post p where p.board.hidden = false and exists "
+            + "(select 1 from PostLike l where l.id.postId = p.id and l.id.memberId = :memberId) order by p.id desc",
+            countQuery = "select count(p) from Post p where p.board.hidden = false and exists "
+                    + "(select 1 from PostLike l where l.id.postId = p.id and l.id.memberId = :memberId)")
+    Page<Post> reactedBy(@Param("memberId") Long memberId, Pageable pageable);
 }
