@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { Avatar } from '@/components/Avatar';
 import { AlertBell } from '@/components/AlertBell';
+import { HeaderSearchBox, SearchButton } from '@/components/HeaderSearch';
 import { AlertsProvider } from '@/lib/alerts';
 import { Button } from '@/components/ui/button';
 
@@ -97,7 +98,9 @@ function Frame() {
             </span>
             우리끼리
           </Link>
+          <HeaderSearchBox />
           <div className="ml-auto flex min-w-0 items-center gap-2">
+            <SearchButton />
             <AlertBell />
             {member && (
               <span className="flex min-w-0 items-center gap-2 text-sm font-bold" title={`@${member.loginId}`}>
@@ -105,9 +108,10 @@ function Frame() {
                 <span className="hidden max-w-[140px] truncate xs:inline">{member.nickname}</span>
               </span>
             )}
-            <Button variant="outline" size="sm" onClick={out} disabled={outBusy}>
+            {/* 휴대폰(560px 미만)에서는 검색 단추가 늘어난 만큼 글자를 줄여 아이콘만 — 머리가 넘치지 않게 (#1124) */}
+            <Button variant="outline" size="sm" onClick={out} disabled={outBusy} aria-label="로그아웃" className="max-xs:px-2.5">
               <LogOut size={15} aria-hidden="true" />
-              로그아웃
+              <span className="hidden xs:inline">로그아웃</span>
             </Button>
           </div>
         </div>
