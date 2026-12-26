@@ -764,63 +764,236 @@ pre_numbers() {   # 표준입력 = 이슈 본문 → 「선행:」 줄의 번호
   # 「선행:」 바로 뒤에 이어지는 번호들만 읽는다 — 뒤의 설명(「#20 (설명)」 · 「#20 — 설명」 · 「#20.」)은 무시 · 「없음 (참고 #n)」 처럼 번호로 시작하지 않으면 선언이 아님
   printf '%s\n' "$rest" | { grep -oE '^[[:space:]]*(#[0-9]+([[:space:]]*(,|·)[[:space:]]*|[[:space:]]+)?)+' || true; } | { grep -oE '#[0-9]+' || true; } | tr -d '#' | sort -un
 }
-stack_reset() { declare -gA STACK_SEEN=() STACK_CNT=(); STACK_TIPS="" STACK_INFO="" STACK_ERR="" STACK_PRE=""; }
+# ---- 한 번에 받아 계산하기 (#1246) ----
+# 앞 이슈 확인은 git 을 커밋마다 묻지 않는다. 한 명령에서 (a) 이슈 브랜치 목록 (b) 기준 뒤의 커밋 관계(커밋 · 부모 · 제목)를 한 번씩만 받고(g_use), 조상 · 받은 앞 이슈 · 다른 이슈 커밋 · 시작점은 셸 안에서 계산한다.
+# 표(G_*)에 없는 커밋 = 기준 안이다(이슈 브랜치에서 닿는 커밋은 기준 안이거나 표에 있다). 기준이 다르면(핫픽스) 그 기준으로 다시 받고, 브랜치 끝이 아닌 커밋(PR HEAD)은 표에 없을 때 그 커밋만 더 받는다(g_need). 하나씩 묻는 길은 남기지 않는다 — 두 벌이 되면 결과가 갈린다.
+# 한 명령 안에서 나눠 쓰는 것은 받은 원자료(브랜치 목록 · 커밋 관계 · 이슈 본문)와 앞 이슈 확인 결과(stack_allow)뿐이다. 하위 셸끼리는 STACK_MEMO_DIR(명령의 임시 폴더) 파일로 나누고, 다 쓴 파일의 이름을 바꿔 두므로 쓰다 만 것은 읽히지 않는다.
+# 실패(git · 본문 읽기)는 저장하지 않고 「확인 못 함」으로 끝낸다. 빈 목록은 git 이 성공했을 때만 「없음」이다(#1236).
+declare -gA STACK_MEMO=() STACK_REVS=() G_PAR=() G_P1=() G_P2=() G_P3=() G_S=() G_IN=() G_LOADED=() G_REFSHA=() G_REACH=() STACK_BULK=()
+declare -ga G_LIST=()
+G_BASE="" G_REFS="" G_FPH="" G_FPOK=0 STACK_MEMO_VAL="" STACK_BULK_TRIED=0 G_SHA="" G_BR="" STACK_REV="" STACK_PREV=""
+stack_memo_file() { local k="${1//[^A-Za-z0-9._-]/_}"; printf '%s/%s' "${STACK_MEMO_DIR:-}" "${k:0:200}"; }
+stack_memo_get() {   # stack_memo_get <키> → STACK_MEMO_VAL · 0 있음 · 1 없음
+  local f
+  if [ -n "${STACK_MEMO[$1]+x}" ]; then STACK_MEMO_VAL="${STACK_MEMO[$1]}"; return 0; fi
+  if [ -n "${STACK_MEMO_DIR:-}" ] && [ -d "$STACK_MEMO_DIR" ]; then
+    f="$(stack_memo_file "$1")"
+    if [ -f "$f.ok" ]; then STACK_MEMO_VAL="$(cat "$f.ok")" && { STACK_MEMO[$1]="$STACK_MEMO_VAL"; return 0; }; fi
+  fi
+  return 1
+}
+stack_memo_put() {   # stack_memo_put <키> <값> — 임시 파일에 다 쓴 뒤 이름을 바꾼다(쓰다 만 것이 읽히지 않게) · 쓰기가 실패하면 조용히 넘어간다(다음에 다시 계산할 뿐)
+  local f
+  STACK_MEMO[$1]="$2"
+  if [ -n "${STACK_MEMO_DIR:-}" ] && [ -d "$STACK_MEMO_DIR" ]; then
+    f="$(stack_memo_file "$1")"
+    { printf '%s' "$2" > "$f.tmp$BASHPID" && mv -f "$f.tmp$BASHPID" "$f.ok"; } 2>/dev/null || rm -f "$f.tmp$BASHPID" 2>/dev/null || true
+  fi
+  return 0
+}
+stack_rev() {   # stack_rev <ref> → STACK_REV(커밋 해시) · 0 · 읽지 못하면 1. 같은 프로세스 안에서 한 번만 읽는다
+  local r
+  if [[ "$1" =~ ^[0-9a-f]{40}$ ]]; then STACK_REV="$1"; return 0; fi
+  if [ -n "${STACK_REVS[$1]+x}" ]; then STACK_REV="${STACK_REVS[$1]}"; return 0; fi
+  r="$(git rev-parse --verify --quiet "$1^{commit}" 2>/dev/null)" || return 1
+  [ -n "$r" ] || return 1
+  STACK_REVS[$1]="$r"; STACK_REV="$r"
+}
+g_reset() { G_PAR=() G_P1=() G_P2=() G_P3=() G_S=() G_IN=() G_LOADED=() G_REFSHA=() G_REACH=(); G_LIST=(); G_BASE="" G_REFS=""; }
+stack_data_reset() { g_reset; STACK_REVS=(); G_FPH="" G_FPOK=0; }   # 머지 · fetch 로 브랜치 · 기준이 바뀐 뒤에는 원자료를 다시 받는다(여러 장을 잇달아 승인할 때)
+g_parse() {   # g_parse <커밋 관계 줄들: 해시|부모들|제목> — 표에 더한다
+  local l c ps subj p1 p2 p3
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    IFS='|' read -r c ps subj <<< "$l"
+    [ -n "$c" ] || continue
+    [ -z "${G_IN[$c]+x}" ] || continue
+    p1="" p2="" p3=""; read -r p1 p2 p3 <<< "$ps"
+    G_IN[$c]=1; G_P1[$c]="$p1"; G_P2[$c]="${p2:-}"; G_P3[$c]="${p3:-}"; G_S[$c]="$subj"; G_LIST+=("$c")
+    for p1 in $ps; do G_PAR[$p1]=1; done   # 표에 있는 커밋의 부모 — 표에 없으면 기준 안이라고 읽어도 되는 커밋
+  done <<< "$1"
+}
+g_use() {   # g_use <기준> — 기준 뒤의 커밋 관계를 받는다(이미 받았으면 그대로) · 0 · 읽지 못하면 1
+  [ "$G_BASE" != "$1" ] || return 0
+  local refs lines="" have=0 sha name k rs=()
+  g_reset
+  refs="$(git for-each-ref --format='%(objectname) %(refname:short)' 'refs/remotes/origin/issue/' 2>/dev/null)" || return 1
+  stack_rev "$1" || return 1
+  k="tbl|$STACK_REV"
+  # 끝 표시(END)가 없으면 쓰다 만 것이라 쓰지 않고 다시 받는다
+  if stack_memo_get "$k" && [ "${STACK_MEMO_VAL%%$'\x1e'*}" = "$refs" ] && [[ "$STACK_MEMO_VAL" == *$'\x1e'END ]]; then lines="${STACK_MEMO_VAL#*$'\x1e'}"; lines="${lines%$'\x1e'END}"; have=1; fi
+  if [ "$have" = 0 ]; then
+    # 브랜치 목록을 읽은 뒤 브랜치가 바뀌어도 목록과 같은 끝으로 읽도록 끝 커밋을 직접 넘긴다
+    rs=(); while read -r sha name; do [ -z "$sha" ] || rs+=("$sha"); done <<< "$refs"
+    if [ "${#rs[@]}" -gt 0 ]; then lines="$(git log --topo-order --format='%H|%P|%s' "${rs[@]}" "^$1" 2>/dev/null)" || return 1; else lines=""; fi
+    stack_memo_put "$k" "$refs"$'\x1e'"$lines"$'\x1e'END
+  fi
+  g_parse "$lines"
+  while read -r sha name; do
+    [ -n "$sha" ] || continue
+    G_REFSHA[$name]="$sha"; G_LOADED[$sha]=1
+  done <<< "$refs"
+  G_REFS="$refs"; G_BASE="$1"
+}
+g_sha() {   # g_sha <ref> → G_SHA(커밋 해시) · 브랜치 목록에 있으면 거기서, 아니면 한 번 읽는다 · 읽지 못하면 1
+  if [ -n "${G_REFSHA[$1]+x}" ]; then G_SHA="${G_REFSHA[$1]}"; return 0; fi
+  stack_rev "$1" || return 1
+  G_SHA="$STACK_REV"
+}
+g_need() {   # g_need <커밋> — 표에 그 커밋의 조상이 다 있게 한다(브랜치 끝이 아닌 커밋 · PR HEAD 는 그 커밋만 더 받음) · 읽지 못하면 1
+  local lines
+  [ -z "${G_IN[$1]+x}" ] || return 0
+  [ -z "${G_LOADED[$1]+x}" ] || return 0
+  lines="$(git log --topo-order --format='%H|%P|%s' "$1" "^$G_BASE" 2>/dev/null)" || return 1
+  g_parse "$lines"
+  G_LOADED[$1]=1
+}
+stack_load_branch() {   # stack_load_branch <기준> <ref> — 검사할 브랜치 끝까지 받는다(브랜치 목록 밖의 브랜치 · 핫픽스도) · 읽지 못하면 1
+  g_use "$1" && g_sha "$2" && g_need "$G_SHA"
+}
+g_reach() {   # g_reach <커밋> — 그 커밋에서 닿는 기준 밖 커밋(자기 포함)을 G_REACH[<커밋>] 에 줄마다 담는다 · 읽지 못하면 1
+  local s="$1" c p r="" stk=()
+  [ -z "${G_REACH[$s]+x}" ] || return 0
+  g_need "$s" || return 1
+  declare -A seen=()
+  stk=("$s")
+  while [ "${#stk[@]}" -gt 0 ]; do
+    c="${stk[${#stk[@]}-1]}"; unset 'stk[${#stk[@]}-1]'
+    [ -n "${G_IN[$c]+x}" ] || continue
+    [ -z "${seen[$c]+x}" ] || continue
+    seen[$c]=1; r="$r$c"$'\n'
+    for p in "${G_P1[$c]}" "${G_P2[$c]}" ${G_P3[$c]}; do [ -z "$p" ] || stk+=("$p"); done
+  done
+  G_REACH[$s]=$'\n'"$r"
+}
+g_has() { [[ "${G_REACH[$1]}" == *$'\n'"$2"$'\n'* ]]; }   # g_has <끝 커밋> <커밋> — g_reach 한 뒤에 부름
+g_branches() {   # g_branches <번호> → G_BR(그 이슈의 원격 브랜치 · 한 줄에 하나) — g_use 한 뒤에 부름
+  local sha name
+  G_BR=""
+  while read -r sha name; do
+    case "$name" in "origin/issue/$1-"*) G_BR="$G_BR${G_BR:+$'\n'}$name" ;; esac
+  done <<< "$G_REFS"
+}
+anc_in() {   # anc_in <커밋> <기준> [허용 끝 커밋…] — 그 커밋이 기준 또는 끝 커밋 중 하나의 조상(같은 것 포함)이면 0 · 아니면 1(이력을 읽지 못해도 1) · 받은 이력으로 알 수 없는 커밋이면 2
+  local c="$1" base="$2" t; shift 2
+  [ -n "$c" ] || return 2
+  g_use "$base" || return 1
+  if [ -z "${G_IN[$c]+x}" ]; then
+    # 「표에 없음 = 기준 안」은 그 커밋이 받은 커밋의 부모일 때(= 그 끝을 받았을 때)만 맞다. 받지 않은 끝의 커밋이면 알 수 없어 2 로 멈춘다 — 부르는 쪽이 끝을 받는 것을 잊어도 통과로 새지 않게
+    [ -n "${G_PAR[$c]+x}" ] || [ -n "${G_LOADED[$c]+x}" ] || return 2
+    return 0
+  fi
+  for t in "$@"; do
+    g_sha "$t" || return 1; t="$G_SHA"   # 끝 커밋이 브랜치 이름이어도 된다
+    g_reach "$t" || return 1
+    g_has "$t" "$c" && return 0
+  done
+  return 1
+}
+pre_numbers_line() {   # pre_numbers_line <「선행:」 줄> <제외할 번호> → STACK_PREV — pre_numbers 와 같은 읽기를 프로세스를 띄우지 않고(셸 안에서) 한다. 번호는 중복 없이 숫자 순서
+  local rest="${1//$'\r'/}" m n out="" i j x arr=()
+  STACK_PREV=""
+  [[ "$rest" =~ ^[[:space:]]*선행[[:space:]]*: ]] || return 0
+  rest="${rest#*:}"
+  [[ "$rest" =~ ^[[:space:]]*(#[0-9]+([[:space:]]*(,|·)[[:space:]]*|[[:space:]]+)?)+ ]] || return 0
+  m="${BASH_REMATCH[0]}"
+  while [[ "$m" =~ \#([0-9]+) ]]; do
+    n="${BASH_REMATCH[1]}"; m="${m#*"#$n"}"
+    [ "$n" != "$2" ] || continue
+    x=1; for i in "${arr[@]}"; do [ "$i" != "$n" ] || x=0; done
+    [ "$x" = 0 ] || arr+=("$n")
+  done
+  for ((i=0; i<${#arr[@]}; i++)); do for ((j=i+1; j<${#arr[@]}; j++)); do if [ "${arr[j]}" -lt "${arr[i]}" ]; then x="${arr[i]}"; arr[i]="${arr[j]}"; arr[j]="$x"; fi; done; done
+  for i in "${arr[@]}"; do out="$out${out:+$'\n'}$i"; done
+  STACK_PREV="$out"
+}
+stack_pre_get() {   # stack_pre_get <번호> [bulk] → STACK_PREV(본문 「선행:」 의 번호 · 자기 제외 · 줄바꿈 구분). 본문을 못 읽으면 1(실패는 저장하지 않음). bulk 면 이슈 본문의 「선행:」 줄을 한 번에 받아 쓴다(없으면 그 이슈만 읽음)
+  local body line out l n
+  # 저장한 본문 결과는 끝 표시(END)가 있을 때만 쓴다 — 빈 파일 · 쓰다 만 것은 「선행 없음」으로 읽지 않고 다시 받는다
+  if stack_memo_get "pre|$1" && [[ "$STACK_MEMO_VAL" == *$'\x1e'END ]]; then STACK_PREV="${STACK_MEMO_VAL%$'\x1e'END}"; return 0; fi
+  if [ "${2:-}" = bulk ] && [ "$STACK_BULK_TRIED" = 0 ]; then
+    STACK_BULK_TRIED=1
+    if stack_memo_get "bulk" && [[ "$STACK_MEMO_VAL" == *$'\n'END ]]; then out="${STACK_MEMO_VAL%$'\n'END}"
+    else
+      out="$(gh_ issue list --state all --limit 3000 --json number,body --jq '.[] | "\(.number)\t" + ((first((.body // "") | split("\n")[] | select(test("^\\s*선행\\s*:")))) // "")' 2>/dev/null)" || out=""
+      [ -z "$out" ] || stack_memo_put "bulk" "$out"$'\n'END
+    fi
+    while IFS=$'\t' read -r n l; do [[ "$n" =~ ^[0-9]+$ ]] && STACK_BULK[$n]="$l"; done <<< "$out"
+  fi
+  if [ "${2:-}" = bulk ] && [ -n "${STACK_BULK[$1]+x}" ]; then
+    pre_numbers_line "${STACK_BULK[$1]}" "$1"
+  else
+    body="$(gh_ issue view "$1" --json body --jq '.body // ""')" || return 1
+    STACK_PREV="$(printf '%s\n' "$body" | pre_numbers | { grep -vx "$1" || true; })"
+  fi
+  stack_memo_put "pre|$1" "$STACK_PREV"$'\x1e'END
+}
 stack_pre_of() {   # stack_pre_of <번호> → 본문 「선행:」 의 번호(자기 제외). 본문을 못 읽으면 1
   local body
   body="$(gh_ issue view "$1" --json body --jq '.body // ""')" || return 1
   printf '%s\n' "$body" | pre_numbers | { grep -vx "$1" || true; }
 }
+stack_reset() { declare -gA STACK_SEEN=() STACK_CNT=(); STACK_TIPS="" STACK_INFO="" STACK_ERR="" STACK_PRE=""; }
 stack_branches_of() {   # 그 이슈의 원격 브랜치(한 줄에 하나 · origin/ 붙음) · git 이 실패하면 1(브랜치 없음 0 · 빈 출력과 섞지 않음 · #1236)
   local o
   o="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$1-*" 2>/dev/null)" || return 1
   [ -z "$o" ] || printf '%s\n' "$o"
 }
 stack_foreign() {   # stack_foreign <ref> <기준> <번호> — 기준 뒤 커밋 가운데 다른 이슈 번호 커밋이 있으면 0 · 없으면 1 · 커밋 목록을 읽지 못하면 2(없음과 섞지 않음 · 부르는 곳은 2 를 「확인 못 함」으로 받는다 · #1236)
-  local subj
-  subj="$(git log --no-merges --format=%s "$1" "^$2" 2>/dev/null)" || return 2
-  [ -n "$subj" ] || return 1
-  grep -qvE "^#$3([^0-9]|$)" <<< "$subj"
-}
-stack_in() {   # stack_in <커밋> [허용 끝 커밋…] — 그 끝 커밋 중 하나의 조상이면 0
-  local c="$1" t; shift
-  for t in "$@"; do git merge-base --is-ancestor "$c" "$t" 2>/dev/null && return 0; done
+  local c re="^#$3([^0-9]|\$)"
+  g_use "$2" || return 2
+  g_sha "$1" || return 2
+  g_reach "$G_SHA" || return 2
+  for c in ${G_REACH[$G_SHA]}; do
+    [ -z "${G_P2[$c]}" ] || continue
+    [[ "${G_S[$c]}" =~ $re ]] || return 0
+  done
   return 1
 }
 stack_start_ok() {   # stack_start_ok <커밋> <기준> [허용 끝 커밋…] — 시작점 판정(#1160): 그 커밋이 기준 · 허용한 선행 끝 안이면 0. 아니면 부모가 정확히 둘인 머지이고 들여온 쪽(둘째 부모)이 기준 · 허용한 선행 안일 때만 첫째 부모로 거슬러 올라가 다시 본다(첫 커밋 전에 선행을 다시 받은 모양). 단 건너갈 머지가 origin/dev · origin/qa 의 첫째 부모 이력(PR 머지 커밋)이면 dev · qa 에서 시작한 것이라 실패 — 그 이력은 건너갈 일이 있을 때만 한 번 읽는다. 그 밖(dev · qa · 선언하지 않은 이슈 · 부모 셋 · 부모 없음)은 1
-  local c="$1" base="$2" ps p1 p2 p3 fp="" fpread=0 r fl; shift 2
+  local c="$1" base="$2" p1 p2 p3 fp="" fpread=0 r fl; shift 2
+  g_use "$base" || return 1
+  [[ "$c" =~ ^[0-9a-f]{40}$ ]] || { c="$(git rev-parse --verify --quiet "$c^{commit}" 2>/dev/null)" || return 1; }   # 「<커밋>^」 같은 식만 해시로 풀어 읽는다
   while :; do
-    c="$(git rev-parse --verify --quiet "$c^{commit}" 2>/dev/null)" || return 1   # 「<커밋>^」 같은 식도 해시로
-    { git merge-base --is-ancestor "$c" "$base" 2>/dev/null || stack_in "$c" "$@"; } && return 0
-    ps="$(git log -1 --format=%P "$c" 2>/dev/null)" || return 1
-    read -r p1 p2 p3 <<< "$ps"
-    [ -n "${p2:-}" ] && [ -z "${p3:-}" ] || return 1
-    { git merge-base --is-ancestor "$p2" "$base" 2>/dev/null || stack_in "$p2" "$@"; } || return 1
-    if [ "$fpread" = 0 ]; then   # dev · qa 원격이 없으면 이 확인만 건너뜀 · 목록을 다 받은 뒤 찾는다(SIGPIPE · #469)
+    anc_in "$c" "$base" "$@" && return 0
+    p1="${G_P1[$c]:-}" p2="${G_P2[$c]:-}" p3="${G_P3[$c]:-}"
+    [ -n "$p2" ] && [ -z "$p3" ] || return 1
+    anc_in "$p2" "$base" "$@" || return 1
+    if [ "$fpread" = 0 ]; then   # dev · qa 원격이 없으면 이 확인만 건너뜀 · 목록을 다 받은 뒤 찾는다(SIGPIPE · #469) · 한 프로세스에서 한 번만 읽는다
       fpread=1
-      for r in origin/dev origin/qa; do
-        git rev-parse --verify --quiet "$r^{commit}" >/dev/null 2>&1 || continue
-        fl="$(git rev-list --first-parent "$r" 2>/dev/null)" || return 1   # 이력을 읽지 못하면 dev · qa 확인을 건너뛰지 않고 실패(#1236)
-        fp="$fp$fl"$'\n'
-      done
+      if [ "$G_FPOK" = 1 ]; then fp="$G_FPH"
+      else
+        for r in origin/dev origin/qa; do
+          git rev-parse --verify --quiet "$r^{commit}" >/dev/null 2>&1 || continue
+          fl="$(git rev-list --first-parent "$r" 2>/dev/null)" || return 1   # 이력을 읽지 못하면 dev · qa 확인을 건너뛰지 않고 실패(#1236)
+          fp="$fp$fl"$'\n'
+        done
+        G_FPH="$fp" G_FPOK=1
+      fi
     fi
     [ -z "$fp" ] || ! grep -qxF "$c" <<< "$fp" || return 1
     c="$p1"
+    [ -n "$c" ] || return 1
   done
 }
-stack_taken() {   # stack_taken <선행 번호> <선행 브랜치> <이 브랜치 ref> <기준> — 이 브랜치에 그 선행 이슈 자신의 커밋(#n …)이 하나라도 들어 있으면 0 · 없으면 1 · git 이 실패해 알 수 없으면 2(받지 않음과 섞지 않는다 · #1236)
-  local cs c r
-  cs="$(git log --no-merges --format=%H -E --grep="^#$1( |\$)" "$2" "^$4" 2>/dev/null)" || return 2
-  for c in $cs; do
-    r=0; git merge-base --is-ancestor "$c" "$3" 2>/dev/null || r=$?
-    case "$r" in 0) return 0 ;; 1) ;; *) return 2 ;; esac
+stack_taken() {   # stack_taken <선행 번호> <선행 브랜치> <이 브랜치 ref> <기준> — 이 브랜치에 그 선행 이슈 자신의 커밋(#n …)이 하나라도 들어 있으면 0 · 없으면 1 · 읽지 못해 알 수 없으면 2(받지 않음과 섞지 않는다 · #1236)
+  local bs c re="^#$1( |\$)"
+  g_use "$4" || return 2
+  g_sha "$2" || return 2; bs="$G_SHA"; g_reach "$bs" || return 2
+  g_sha "$3" || return 2; g_reach "$G_SHA" || return 2
+  for c in ${G_REACH[$bs]}; do
+    [ -z "${G_P2[$c]}" ] || continue
+    [[ "${G_S[$c]}" =~ $re ]] || continue
+    g_has "$G_SHA" "$c" && return 0
   done
   return 1
 }
 stack_each() {   # stack_each <선행 번호들> <이 브랜치 ref> <기준> <지나온 번호들> — 받은 선행만 확인하고 STACK_ALL(허용 끝 커밋)을 모은다. 실패 1
   local q brs acc="" b tk tn trc t
   STACK_ALL=""
+  g_use "$3" || { STACK_ERR="선행의 브랜치 목록 · 커밋 목록을 읽지 못함(git 실패)"; return 1; }
   for q in $1; do
-    brs="$(stack_branches_of "$q")" || { STACK_ERR="선행 #$q 의 브랜치 목록을 읽지 못함(git 실패)"; return 1; }
+    g_branches "$q"; brs="$G_BR"
     [ -n "$brs" ] || continue   # 시작 전 · 이미 prod 에 들어가 지워진 선행 — 허용할 것이 없음
     # 이 브랜치가 받은 선행만 본다 — 받지 않은 선행은 브랜치가 여럿이어도 막지 않고, 받았는데 브랜치가 여럿이면 어느 것인지 고를 수 없어 실패
     tk=""; tn=0
@@ -838,38 +1011,81 @@ stack_each() {   # stack_each <선행 번호들> <이 브랜치 ref> <기준> <�
   return 0
 }
 stack_verify() {   # stack_verify <선행 번호> <기준> <지나온 번호들> [받은 브랜치] — 0 허용 · 1 실패(STACK_ERR)
-  local p="$1" base="$2" path="$3" br tip pre all ex=() t c p1 p2 rest F lines mlist rl cnt
+  local p="$1" base="$2" path="$3" br tip pre all t c re F="" cnt=0 in p1 nm=()
+  local -A inS=()
   case " $path " in *" $p "*) STACK_ERR="선행이 서로를 가리킴(고리): $path → #$p"; return 1 ;; esac
   [ -z "${STACK_SEEN[$p]+x}" ] || return 0
-  if [ -n "${4:-}" ]; then br="$4"; else br="$(stack_branches_of "$p")" || { STACK_ERR="선행 #$p 의 브랜치 목록을 읽지 못함(git 실패)"; return 1; }; fi
+  g_use "$base" || { STACK_ERR="선행 #$p 브랜치의 커밋 목록을 읽지 못함(git 실패)"; return 1; }
+  if [ -n "${4:-}" ]; then br="$4"; else g_branches "$p"; br="$G_BR"; fi
   [ -n "$br" ] || { STACK_ERR="선행 #$p 의 브랜치(origin/issue/$p-…)가 없음"; return 1; }
   case "$br" in *$'\n'*) STACK_ERR="선행 #$p 의 브랜치가 여럿이라 고를 수 없음: $(printf '%s' "$br" | tr '\n' ' ')"; return 1 ;; esac
-  tip="$(git rev-parse "$br")" || { STACK_ERR="선행 #$p 브랜치를 읽지 못함"; return 1; }
-  pre="$(stack_pre_of "$p")" || { STACK_ERR="선행 #$p 의 이슈 본문을 읽지 못함"; return 1; }
+  g_sha "$br" || { STACK_ERR="선행 #$p 브랜치를 읽지 못함"; return 1; }; tip="$G_SHA"
+  stack_pre_get "$p" bulk || { STACK_ERR="선행 #$p 의 이슈 본문을 읽지 못함"; return 1; }
+  pre="$STACK_PREV"
   stack_each "$pre" "$tip" "$base" "$path $p" || return 1
   all="$STACK_ALL"
-  for t in $all; do ex+=("^$t"); done
-  # ① 이 이슈 번호가 아닌 커밋 · ② 머지 커밋은 기준 · 허용한 선행 끝을 받은 것만 · ③ 시작점
-  # 판정에 쓰는 git 이 실패하면 빈 출력을 「문제 없음」으로 읽지 않고 실패로 끝낸다(#1236)
-  lines="$(git log --format='%h %s' --no-merges "$br" "^$base" "${ex[@]}")" || { STACK_ERR="선행 #$p 브랜치의 커밋 목록을 읽지 못함(git 실패)"; return 1; }
-  lines="$(printf '%s\n' "$lines" | { grep -vE "#$p([^0-9]|$)" || true; })"
-  [ -z "$lines" ] || { STACK_ERR="선행 #$p 브랜치에 #$p 가 아닌 커밋이 있음(dev · qa · 다른 이슈가 섞임): ${lines%%$'\n'*}"; return 1; }
-  mlist="$(git log --merges --format='%H %P' "$br" "^$base" "${ex[@]}")" || { STACK_ERR="선행 #$p 브랜치의 머지 목록을 읽지 못함(git 실패)"; return 1; }
-  while read -r c p1 p2 rest; do
-    [ -n "${c:-}" ] || continue
-    if [ -n "${rest:-}" ] || ! { git merge-base --is-ancestor "$p2" "$base" 2>/dev/null || stack_in "$p2" $all; }; then STACK_ERR="선행 #$p 브랜치에 기준 · 허용한 선행이 아닌 머지가 있음: $(git log -1 --format='%h %s' "$c")"; return 1; fi
-  done <<< "$mlist"
-  rl="$(git rev-list --reverse --no-merges "$br" "^$base" "${ex[@]}")" || { STACK_ERR="선행 #$p 브랜치의 시작점을 읽지 못함(git 실패)"; return 1; }
-  F="${rl%%$'\n'*}"
-  if [ -n "$F" ] && ! stack_start_ok "$F^" "$base" $all; then STACK_ERR="선행 #$p 브랜치의 시작점이 기준 · 허용한 선행 밖"; return 1; fi
-  cnt="$(git rev-list --no-merges --count "$br" "^$base" "${ex[@]}")" || { STACK_ERR="선행 #$p 브랜치의 커밋 수를 읽지 못함(git 실패)"; return 1; }
-  STACK_SEEN[$p]="$tip$all"; STACK_CNT[$p]="$cnt"
+  g_reach "$tip" || { STACK_ERR="선행 #$p 브랜치의 커밋 목록을 읽지 못함(git 실패)"; return 1; }
+  for t in $all; do g_reach "$t" || { STACK_ERR="선행 #$p 브랜치의 커밋 목록을 읽지 못함(git 실패)"; return 1; }; done
+  # ① 이 이슈 번호가 아닌 커밋 · ② 머지 커밋은 기준 · 허용한 선행 끝을 받은 것만 · ③ 시작점 — 이 브랜치에만 있는 커밋(허용한 선행 끝에서 닿는 커밋은 뺌)을 보고, 판정은 표에서 계산한다
+  re="#$p([^0-9]|\$)"
+  for c in "${G_LIST[@]}"; do
+    g_has "$tip" "$c" || continue
+    in=0; for t in $all; do if g_has "$t" "$c"; then in=1; break; fi; done
+    [ "$in" = 0 ] || continue
+    if [ -n "${G_P2[$c]}" ]; then
+      if [ -n "${G_P3[$c]}" ] || ! anc_in "${G_P2[$c]}" "$base" $all; then STACK_ERR="선행 #$p 브랜치에 기준 · 허용한 선행이 아닌 머지가 있음: ${c:0:7} ${G_S[$c]}"; return 1; fi
+    else
+      [[ "${G_S[$c]}" =~ $re ]] || { STACK_ERR="선행 #$p 브랜치에 #$p 가 아닌 커밋이 있음(dev · qa · 다른 이슈가 섞임): ${c:0:7} ${G_S[$c]}"; return 1; }
+      cnt=$((cnt+1)); nm+=("$c")
+    fi
+    inS[$c]=1
+  done
+  # 이 브랜치의 첫 커밋 — 목록 순서(날짜)가 아니라 부모 관계로 구한다: 첫째 부모가 이 브랜치의 커밋이 아니거나(기준 · 선행 쪽) 머지 커밋인(선행을 받은 머지) 커밋. 여럿이면 목록(위상 순서)에서 가장 뒤
+  for c in "${nm[@]}"; do
+    p1="${G_P1[$c]}"
+    if [ -z "$p1" ] || [ -z "${inS[$p1]+x}" ] || [ -n "${G_P2[$p1]}" ]; then F="$c"; fi
+  done
+  if [ -n "$F" ]; then
+    [ -n "${G_P1[$F]}" ] || { STACK_ERR="선행 #$p 브랜치의 시작점이 기준 · 허용한 선행 밖"; return 1; }
+    stack_start_ok "${G_P1[$F]}" "$base" $all || { STACK_ERR="선행 #$p 브랜치의 시작점이 기준 · 허용한 선행 밖"; return 1; }
+  fi
+  in="$tip"; for t in $all; do in="$in $t"; done
+  STACK_SEEN[$p]="$in"; STACK_CNT[$p]="$cnt"
   return 0
 }
-stack_allow() {   # stack_allow <번호> <기준> <이 브랜치 ref> — 0 허용 집합을 구함(STACK_TIPS) · 1 실패(STACK_ERR) · 3 쌓지 않음(선행 선언이 없거나 받은 선행이 없음)
+stack_allow() {   # stack_allow <번호> <기준> <이 브랜치 ref> — 0 허용 집합을 구함(STACK_TIPS) · 1 실패(STACK_ERR) · 3 쌓지 않음(선행 선언이 없거나 받은 선행이 없음). 같은 번호 · 같은 기준 커밋 · 같은 끝 커밋(브랜치 목록도 같을 때)이면 앞에서 구한 결과를 나눠 쓴다(0 · 3 만 저장 — 실패는 저장하지 않음)
+  local mk="" rc l k2 head
+  if g_use "$2" && stack_rev "$2" && mk="allow|$1|$STACK_REV" && g_sha "$3"; then
+    mk="$mk|$G_SHA"
+    if stack_memo_get "$mk" && [ "${STACK_MEMO_VAL%%$'\x1e'*}" = "$G_REFS" ] && [[ "$STACK_MEMO_VAL" == *$'\x1e'R\ [0-9]*$'\n'END ]] && [[ "${STACK_MEMO_VAL#*$'\x1e'}" =~ ^R\ ([03])$'\n' ]]; then
+      stack_reset
+      while IFS= read -r l; do
+        case "$l" in
+          "R "*) rc="${l#R }" ;;
+          "T "*) STACK_TIPS="${l#T }" ;;
+          "I "*) STACK_INFO="${l#I }" ;;
+          "P "*) STACK_PRE="${l#P }" ;;
+          "S "*) k2="${l#S }"; STACK_SEEN[${k2%% *}]="${k2#* }" ;;
+          "C "*) k2="${l#C }"; STACK_CNT[${k2%% *}]="${k2#* }" ;;
+        esac
+      done <<< "${STACK_MEMO_VAL#*$'\x1e'}"
+      [[ "$rc" =~ ^[03]$ ]] || { stack_reset; rc=""; }   # 읽다 만 것이면 쓰지 않고 아래에서 다시 계산
+      [ -z "$rc" ] || return "$rc"
+    fi
+  else mk=""; fi
+  rc=0; stack_allow_run "$@" || rc=$?
+  if [ -n "$mk" ] && { [ "$rc" = 0 ] || [ "$rc" = 3 ]; }; then
+    l="$G_REFS"$'\x1e'"R $rc"$'\n'"T $STACK_TIPS"$'\n'"I $STACK_INFO"$'\n'"P $STACK_PRE"
+    for k2 in "${!STACK_SEEN[@]}"; do l="$l"$'\n'"S $k2 ${STACK_SEEN[$k2]}"$'\n'"C $k2 ${STACK_CNT[$k2]:-0}"; done
+    stack_memo_put "$mk" "$l"$'\n'END
+  fi
+  return "$rc"
+}
+stack_allow_run() {   # stack_allow 의 본체(저장 없이 구함)
   local n="$1" base="$2" ref="$3" pre p t seen=" "
   stack_reset
-  pre="$(stack_pre_of "$n")" || { STACK_ERR="이슈 #$n 의 본문을 읽지 못함(선행 확인 불가)"; return 1; }
+  stack_pre_get "$n" || { STACK_ERR="이슈 #$n 의 본문을 읽지 못함(선행 확인 불가)"; return 1; }
+  pre="$STACK_PREV"
   [ -n "$pre" ] || return 3
   stack_each "$pre" "$ref" "$base" "$n" || return 1
   for t in $STACK_ALL; do case "$seen" in *" $t "*) ;; *) seen="$seen$t "; STACK_TIPS="$STACK_TIPS $t" ;; esac; done
@@ -887,18 +1103,24 @@ stack_tips() {   # stack_tips <ref> <번호> [기준=origin/prod] — 허용한 
   printf '%s\n' $STACK_TIPS
 }
 stack_pending() {   # stack_pending <이슈 브랜치> <번호> <대상: dev|qa|prod> — 이 브랜치가 받은 선행 이슈의 커밋이 대상에 아직 없으면 그 이슈 번호를 한 줄에 하나 출력하고 1 · 읽지 못하면 2(통과시키지 않음) · 쌓지 않았으면 4 · 모두 있으면 0
-  local b="$1" n="$2" tgt="$3" rc p tip mine theirs miss any=0
+  local b="$1" n="$2" tgt="$3" rc p tip ms tset c any=0 miss
   stack_allow "$n" origin/prod "origin/$b"; rc=$?
   case "$rc" in 3) return 4 ;; 0) ;; *) printf '%s\n' "$STACK_ERR" >&2; return 2 ;; esac
   git rev-parse --verify --quiet "origin/$tgt^{commit}" >/dev/null || { printf 'origin/%s 를 찾을 수 없음\n' "$tgt" >&2; return 2; }
-  mine="$(git rev-list "origin/$b" ^origin/prod "^origin/$tgt")" || { printf '커밋 목록을 읽지 못함\n' >&2; return 2; }
+  # 대상에 있는 커밋은 매번 새로 읽는다(여러 장을 잇달아 승인할 때 앞 장이 방금 들어간 것이 보이게 — 저장하지 않음)
+  tset="$(git rev-list "origin/$tgt" ^origin/prod)" || { printf '커밋 목록을 읽지 못함\n' >&2; return 2; }
+  tset=$'\n'"$tset"$'\n'
+  g_use origin/prod && g_sha "origin/$b" && ms="$G_SHA" && g_reach "$ms" || { printf '커밋 목록을 읽지 못함\n' >&2; return 2; }
   for p in $STACK_PRE; do
     # 이 브랜치가 그 선행 끝과 함께 가진 커밋이 모두 대상의 조상이어야 한다 — 제목(#n)이 아니라 조상 관계로(Revert · 본문 줄의 #n 에 속지 않음)
     tip="${STACK_SEEN[$p]%% *}"
-    # 프로세스 치환 안의 git 실패는 가려지므로 변수에 받아 실패를 잡는다(#1236)
-    theirs="$(git rev-list "$tip" ^origin/prod "^origin/$tgt")" || { printf '커밋 목록을 읽지 못함\n' >&2; return 2; }
-    miss="$(comm -12 <(printf '%s\n' "$theirs" | sort) <(printf '%s\n' "$mine" | sort))" || { printf '커밋 목록을 읽지 못함\n' >&2; return 2; }
-    [ -z "$miss" ] || { printf '%s\n' "$p"; any=1; }
+    g_reach "$tip" || { printf '커밋 목록을 읽지 못함\n' >&2; return 2; }
+    miss=0
+    for c in ${G_REACH[$tip]}; do
+      g_has "$ms" "$c" || continue
+      [[ "$tset" == *$'\n'"$c"$'\n'* ]] || { miss=1; break; }
+    done
+    [ "$miss" = 0 ] || { printf '%s\n' "$p"; any=1; }
   done
   [ "$any" = 0 ]
 }
@@ -933,14 +1155,12 @@ stack_own_files() {   # stack_own_files <ref> <번호> — 한 줄에 「F<TAB>�
   [ -z "$mf" ] || printf '%s\n' "$mf" | sed 's/^/M\t/'
 }
 stack_is_revert() {   # stack_is_revert <ref> <번호> — 되돌림(지침 3.19): 이어 쌓은 이슈(맨 위 선행 끝이 하나 — 세 단 이상도 됨)가 이 이슈의 커밋은 있는데 선행 끝과 내용이 같음. 선행이 갈래로 둘 이상이면 알아보지 않음(1)
-  local tips
-  local all t u keep=() k
+  local tips all indep keep=()
   all="$(stack_tips "$1" "$2" 2>/dev/null)" || return 1
   # 세 단 이상(#22 → #21 → #20)이면 허용 끝이 여럿이다 — 다른 끝의 조상인 끝(앞 단)은 빼고 세어 맨 위 하나만 남아야 한다
-  for t in $all; do
-    k=0; for u in $all; do [ "$u" != "$t" ] && git merge-base --is-ancestor "$t" "$u" 2>/dev/null && { k=1; break; }; done
-    [ "$k" = 1 ] || keep+=("$t")
-  done
+  # 끝 커밋끼리 서로 조상인지 짝마다 묻지 않고 git 에게 한 번에 묻는다(merge-base --independent — 다른 끝의 조상이 아닌 끝만 돌려줌 · #1246). 읽지 못하면 맨 위 하나로 줄이지 못한 것이라 되돌림으로 알아보지 않음(1)
+  indep="$(git merge-base --independent $all 2>/dev/null)" || return 1
+  keep=($indep)
   [ "${#keep[@]}" = 1 ] || return 1
   tips="${keep[0]}"
   [ -n "$(git rev-list --no-merges "$1" "^$tips" 2>/dev/null)" ] && git diff --quiet "$tips" "$1" 2>/dev/null
