@@ -25,6 +25,7 @@
 #               이슈 → prod 머지는 이슈 브랜치 · 작업 폴더를 건드리지 않음(#243) — 그 폴더에 미커밋 변경이 있으면 경고만 하고 머지.
 #               이슈 작업 폴더 · 브랜치 정리는 배포 완료 처리(issues.sh milestone close --yes · 지침 3.14)
 #   --dry-run   GitHub 을 바꾸지 않음 — 할 일만 출력
+#   카드(#1205): 앞 장만 기다리는 쌓은 이슈의 qa PR 은 ❌ 가 아니라 「앞 장 #n 다음에 들어감」으로 앞 장 순서대로 나옴 · approve 는 앞 장이 qa 에 든 뒤에만 · 본문에 통과한 빌드 확인 줄이 없는 쌓은 이슈 qa PR 은 머지 직전에 그때의 qa 와 합친 결과로 빌드 확인
 #   approve 는 승인 직전에 다시 확인(#502) — head 브랜치 모양 · 혼입 · 보안 검사(origin/prod 판) · prod 는 최신 QAS 포함 · 하나라도 실패하거나 확인하지 못하면 승인하지 않음
 #   예) bash scripts/review.sh list
 #       bash scripts/review.sh approve qa pr:43 --head <브리핑의 전체 SHA> --merge --reason "검수 확인"
@@ -41,7 +42,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 TGTS=() NUMS=() MERGE=0 DRY=0 REASON="" DIALOG=0 DFMT=questions EXPECTED_HEAD="" PAIR=0 HEADS=()
@@ -101,7 +102,7 @@ OWN_STACKED=0
 # 이어 쌓기 판정 함수는 origin/prod 판 gh-lib.sh 로 하위 셸에서 부른다 — 이슈 브랜치가 고친 판정으로 자기를 통과시키지 않는다. 그 판에 함수가 없으면 2
 stack_call() { prod_tools || return 2; ( . "$TMP/prod-tools/gh-lib.sh" >/dev/null 2>&1 || exit 2; type "$1" >/dev/null 2>&1 || exit 2; "$@" ); }
 own_summary() {
-  local inum
+  local inum fr=1
   OWN_STACKED=0
   [[ "$3" =~ ^(issue|hotfix)/([0-9]+)- ]] || return 1
   inum="${BASH_REMATCH[2]}"
@@ -111,7 +112,9 @@ own_summary() {
     && git -c core.quotePath=false diff --numstat "origin/prod...$2" > "$TMP/own-stat" 2>/dev/null || return 2
   # 이어 쌓은 이슈(#1141) — 앞 이슈의 변경은 빼고 이 이슈의 커밋이 바꾼 파일 + 선행을 받은 머지가 자동 머지와 다르게 만든 파일(+/− 는 이 이슈 첫 커밋 이후 그 파일들의 변화 — 앞 이슈를 다시 받은 머지가 있으면 근사값).
   # 판정은 origin/prod 판 gh-lib.sh 로(stack_call) — 그 판에 함수가 없거나 선행을 확인하지 못하면 2(확인 못 함)
-  if [[ "$3" == issue/* ]] && stack_foreign "$2" origin/prod "$inum"; then
+  if [[ "$3" == issue/* ]]; then fr=0; stack_foreign "$2" origin/prod "$inum" || fr=$?; fi
+  [ "$fr" != 2 ] || return 2   # 커밋 목록을 읽지 못함 — 이어 쌓았는지 알 수 없어 확인 못 함(#1236)
+  if [ "$fr" = 0 ]; then
     local tips tiprc ofl fo ex=() t p
     tips="$(stack_call stack_tips "$2" "$inum" 2>/dev/null)"; tiprc=$?
     if [ "$tiprc" = 0 ] && [ -n "$tips" ]; then
@@ -237,6 +240,66 @@ merge_retry() {
     return 1
   done
 }
+# 쌓은 이슈 qa PR 의 빌드 확인 (#1205) — 앞 장이 qa 에 들기 전에 올린 PR 은 pr.sh 가 빌드 확인을 건너뛰었다(앞 장이 빠진 qa 로는 헛결과). 머지 직전에 그때의 qa 와 합친 결과로 돌린다.
+# 돌리는 때(qa · issue/ 브랜치): git 으로 봐서 쌓은 이슈(이 브랜치의 커밋 가운데 다른 이슈 번호가 있음)면 본문과 관계없이 늘 돌린다 — 본문의 「통과」 글을 읽어 건너뛰지 않는다.
+#   쌓은 것으로 안 보여도(앞 장이 prod 까지 들어감) 본문 빌드 줄이 「빌드 확인: 승인 때 확인」 이거나 「빌드 확인: qa 머지 결과 실패」면 돌린다. 그 밖(쌓지 않은 이슈)은 돌리지 않는다. git · 본문을 읽지 못하면 통과가 아니라 멈춤.
+# 0 통과(돌릴 필요 없음 포함 · 돌렸으면 GATE_PASSLINE 에 본문에 쓸 통과 줄 — 머지가 끝난 뒤에만 쓴다) · 1 머지하지 않고 멈춤 — GATE_KIND: fail(check-build.sh 가 「검사 결과: 실패」 — 본문 줄을 「실패」로) · retry(머지 결과가 옛 qa 로 계산됨 · 빌드 중 qa 가 바뀜 — 같은 명령을 다시) · stop(판정 못 함 — 종료 코드 2 · 네트워크 · 검사 폴더 오류 · git · 본문 읽기 실패 · 본문은 그대로).
+# 머지 결과(refs/pull/N/merge)는 앞 장이 방금 머지된 직후엔 옛 qa 로 계산돼 있을 수 있어 첫째 부모 = 지금 origin/qa · 둘째 부모 = 승인한 HEAD 일 때만 쓴다(아니면 GATE_TRIES 번 기다려 다시 읽고 끝내 안 맞으면 retry).
+GATE_WHY="" GATE_KIND="" GATE_PASSLINE=""
+gate_body_line() {   # gate_body_line <PR> <새 빌드 줄(「- 」 없이)> — 본문의 「- 빌드 확인:」 줄을 바꿔 씀 · 줄이 없으면 「## 검사 결과」 절 맨 끝에 넣음 · 절도 없으면 쓰지 않고 2 · 읽기 · 쓰기 실패는 1
+  local old
+  old="$(gh_ pr view "$1" --json body --jq '.body // ""' 2>/dev/null)" || return 1
+  printf '%s\n' "$old" | awk -v nl="- $2" '
+    { l = $0; sub(/\r$/, "", l); line[++n] = $0 }
+    END {
+      for (i = 1; i <= n; i++) { l = line[i]; sub(/\r$/, "", l); if (index(l, "- 빌드 확인:") == 1) { hit = i; break } }
+      if (!hit) {
+        for (i = 1; i <= n; i++) { l = line[i]; sub(/\r$/, "", l); if (l == "## 검사 결과") { sec = i; break } }
+        if (!sec) exit 2
+        hit = sec; for (i = sec + 1; i <= n; i++) { l = line[i]; sub(/\r$/, "", l); if (index(l, "## ") == 1) break; if (l ~ /^- /) hit = i }
+        ins = 1
+      }
+      for (i = 1; i <= n; i++) { if (i == hit && !ins) print nl; else print line[i]; if (i == hit && ins) print nl }
+    }' > "$TMP/gate-body.md"; local rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  gh_ pr edit "$1" --body-file "$TMP/gate-body.md" >/dev/null 2>&1
+}
+stack_build_gate() {   # stack_build_gate <PR> <머리 브랜치> <승인한 HEAD> <이슈>
+  local n="$1" hr="$2" sha="$3" iss="$4" body subj foreign=0 mc="" p1 p2 qa i out rc line
+  GATE_WHY="" GATE_KIND="" GATE_PASSLINE=""
+  [[ "$hr" == issue/* ]] && [ -n "$iss" ] || return 0
+  subj="$(git log --no-merges --format=%s "origin/$hr" "^origin/prod" 2>/dev/null)" || { GATE_WHY="이슈 브랜치의 커밋을 읽지 못해 쌓은 이슈인지 알 수 없음"; GATE_KIND=stop; return 1; }
+  if [ -n "$subj" ] && grep -qvE "^#$iss([^0-9]|\$)" <<< "$subj"; then foreign=1; fi
+  body="$(gh_ pr view "$n" --json body --jq "$JQ_REP"'nr' 2>/dev/null)" || { GATE_WHY="PR 본문을 읽지 못해 빌드 확인 여부를 알 수 없음"; GATE_KIND=stop; return 1; }
+  if [ "$foreign" = 0 ] && ! grep -qE -- '^- 빌드 확인: (승인 때 확인|qa 머지 결과 실패)' <<< "$body"; then return 0; fi
+  for i in $(seq 1 "${GATE_TRIES:-10}"); do
+    git update-ref -d refs/review-gate/merge 2>/dev/null || true   # 앞 번 · 앞 장에서 가져온 것이 남아 있으면 안 된다 — 이번에 가져온 것만 쓴다
+    git fetch --quiet origin qa "+refs/pull/$n/merge:refs/review-gate/merge" 2>/dev/null || true
+    mc="$(git rev-parse --verify --quiet 'refs/review-gate/merge^{commit}')" || mc=""
+    qa="$(git rev-parse --verify --quiet origin/qa)" || qa=""
+    if [ -n "$mc" ] && [ -n "$qa" ]; then
+      p1="$(git rev-parse --verify --quiet "$mc^1")" || p1=""; p2="$(git rev-parse --verify --quiet "$mc^2")" || p2=""
+      [ "$p1" = "$qa" ] && [ "$p2" = "$sha" ] && break
+    fi
+    mc=""; [ "$i" = "${GATE_TRIES:-10}" ] || sleep "${GATE_SLEEP:-6}"
+  done
+  [ -n "$mc" ] || { GATE_KIND=retry; GATE_WHY="PR 의 머지 결과(refs/pull/$n/merge)가 아직 지금의 qa 와 승인한 HEAD 로 계산되지 않음(앞 장이 방금 머지돼 옛 qa 로 계산돼 있을 수 있음) — 실패가 아님 · 잠시 뒤 같은 명령을 다시"; return 1; }
+  echo "#$iss 승인 때 빌드 확인 (PR #$n): 지금의 qa(${qa:0:7})와 승인한 HEAD(${sha:0:7})를 합친 결과(${mc:0:7})"
+  out="$(bash "$HERE/check-build.sh" "$mc" origin/qa 2>&1)"; rc=$?
+  if [ "$rc" != 0 ]; then
+    printf '%s\n' "$out" | tail -30 >&2
+    if [ "$rc" = 1 ] && grep -qF '검사 결과: 실패' <<< "$out"; then   # 정말 깨졌을 때만 「실패」 — 본문 줄을 바꿔 다음 카드가 🔴
+      GATE_KIND=fail; GATE_WHY="승인 때 빌드 확인 실패 — 앞 장이 든 qa 와 합친 결과가 깨짐"
+      gate_body_line "$n" "빌드 확인: qa 머지 결과 실패 (승인 때 확인 · 앞 장이 든 qa 와 합친 결과 — 고친 뒤 pr.sh 를 다시 실행하면 풀림)"; [ "$?" = 0 ] || echo "주의: PR #$n 본문의 빌드 줄을 「실패」로 바꾸지 못함" >&2
+    else GATE_KIND=stop; GATE_WHY="빌드 확인을 판정하지 못함(종료 코드 $rc · 검사 폴더 · 네트워크 · 인자 오류일 수 있음 — 깨졌다는 뜻이 아님)"; fi
+    return 1
+  fi
+  line="$(printf '%s\n' "$out" | tail -1)"; printf '%s\n' "$line"
+  git fetch --quiet origin qa 2>/dev/null || { GATE_KIND=stop; GATE_WHY="빌드 뒤 origin/qa 를 다시 읽지 못함"; return 1; }
+  [ "$(git rev-parse --verify --quiet origin/qa)" = "$qa" ] || { GATE_KIND=retry; GATE_WHY="빌드하는 동안 qa 가 바뀜 — 실패가 아님 · 합친 결과가 달라져 머지하지 않음 · 잠시 뒤 같은 명령을 다시"; return 1; }
+  GATE_PASSLINE="빌드 확인: qa 머지 결과 · ${line#검사 결과: } (승인 때 합쳐 돌림 · qa ${qa:0:7})"   # 본문에는 머지가 끝난 뒤에만 쓴다
+  return 0
+}
 recheck() {
   local n="$1" base="$2" hr="$3" sha="$4" cached=0 ckey res line iss="" ib="" bsha m mbase=origin/prod refs lastq rc out tmpa=()
   RECHECK_WHY=""
@@ -285,7 +348,9 @@ recheck() {
   # 이어 쌓기 (#1141) — 다른 이슈 커밋이 든 브랜치(앞 이슈 위에 쌓은 것)는 선행 이슈 커밋이 대상(qa · prod)에 먼저 있어야 승인한다. 승인 직전에 다시 보므로
   # 같은 명령으로 여러 장을 승인할 때 앞 장이 방금 머지된 것이 반영된다(PR 마다 fetch). 이어 쌓지 않은 이슈는 본문을 읽지 않는다. 판정은 origin/prod 판 gh-lib.sh(없으면 통과시키지 않음).
   # --dry-run 은 앞 장이 아직 머지 전이라 알리기만 한다
-  if stack_foreign "origin/$ib" "$mbase" "$iss"; then
+  local sfr=0; stack_foreign "origin/$ib" "$mbase" "$iss" || sfr=$?
+  [ "$sfr" != 2 ] || { RECHECK_WHY="이어 쌓기 확인 못 함 — 커밋 목록을 읽지 못함(git 실패)"; return 1; }
+  if [ "$sfr" = 0 ]; then
     pend="$(stack_call stack_pending "$ib" "$iss" "$base" 2>"$TMP/stack.err")"; rc=$?
     case "$rc" in
       0|4) ;;
@@ -327,7 +392,10 @@ is_revert_head() {
   if [ -n "$(git rev-list --no-merges "origin/prod..$r" 2>/dev/null)" ] && git diff --quiet "origin/prod...$r" 2>/dev/null; then return 0; fi
   # 이어 쌓은 이슈(#1141 · 선행 끝이 하나) — 이 이슈의 커밋만 되돌렸으면 선행 끝과 내용이 같다(origin/prod 판 gh-lib.sh)
   local inum; [[ "$1" =~ ^(issue|conflict)/([0-9]+)- ]] || return 1; inum="${BASH_REMATCH[2]}"
-  stack_foreign "$r" origin/prod "$inum" && stack_call stack_is_revert "$r" "$inum"
+  local fr=0; stack_foreign "$r" origin/prod "$inum" || fr=$?
+  [ "$fr" != 2 ] || return 2   # 커밋 목록을 읽지 못함 — 되돌림인지 알 수 없음(#1236 · 부르는 곳이 확인 못 함으로 받음)
+  [ "$fr" = 0 ] || return 1
+  stack_call stack_is_revert "$r" "$inum"
 }
 fetch_pr_commit() { git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true; }   # <PR> <SHA>
 
@@ -736,6 +804,53 @@ if [ "$CMD" = brief ]; then
     # 함께 열린 PR 끼리 차례 머지 충돌 (시연용 제외 · prod · qa) — 커밋이 없으면 가져온다
     for n in $nums; do git cat-file -e "${SHA[$n]}^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null; done
     n_t="$(printf '%s\n' "$nums" | grep -c '[0-9]')"
+    # 쌓은 이슈의 qa 카드 (#1205) — 앞 장이 qa 에 없어 기다리는 PR 을 미리 가려 앞 장 뒤에 놓는다(앞 장 → 뒤 장 순서 · 번호가 거꾸로여도).
+    # WAITPRE[PR]=qa 에 아직 없는 선행 이슈들 · PRED[PR]=그 가운데 이번 카드에 있는 앞 장 PR · WDEPTH=차례(앞 장보다 항상 큼) · COMP=선행으로 이어진 줄(한 묶음) · WROOT=묶음의 맨 앞 PR
+    # WOP = 카드 의견(앞 장 🔴 이 뒤 장에 전해지게 — 위상 순서로 계산) · PROFISS = 이번 카드의 PR · PRALL = 번호를 주기 전의 열린 qa PR 전부(거른 앞 장도 찾으려고)
+    declare -A WAITPRE=() WROOT=() WDEPTH=() WOP=() WKEY=() PROFISS=() PRALL=() PRED=() COMP=() CYC=() REPD=() REPN=()
+    if [ "$t" = qa ] && [ "$n_t" -gt 0 ]; then
+      kvh() { local l; while IFS= read -r l; do case "$l" in head=*) printf '%s' "${l#head=}"; return ;; esac; done < "$TMP/pr-$1.kv"; }
+      for n in $(sort -n "$TMP/nums-$t" 2>/dev/null); do [ -s "$TMP/pr-$n.kv" ] || continue; h="$(kvh "$n")"; [[ "$h" =~ ^(issue|conflict)/([0-9]+)- ]] && PRALL[${BASH_REMATCH[2]}]="$n"; done
+      for n in $nums; do h="$(kvh "$n")"; [[ "$h" =~ ^(issue|conflict)/([0-9]+)- ]] && PROFISS[${BASH_REMATCH[2]}]="$n"; done
+      for n in $nums; do
+        h="$(kvh "$n")"; [[ "$h" =~ ^issue/([0-9]+)- ]] || continue; wi="${BASH_REMATCH[1]}"
+        stack_foreign "origin/$h" origin/prod "$wi" || continue   # 읽지 못함(2)이면 건너뛰고 아래 카드 줄이 「❔ 확인 못 함」으로 보임(#1236)
+        wp="$(stack_call stack_pending "$h" "$wi" qa 2>/dev/null)"; wrc=$?
+        [ "$wrc" != 1 ] || WAITPRE[$n]="$(printf '%s' "$wp" | tr '\n' ' ' | sed 's/ $//')"
+      done
+      for n in $nums; do for wi in ${WAITPRE[$n]:-}; do m="${PROFISS[$wi]:-}"; { [ -n "$m" ] && [ "$m" != "$n" ]; } && PRED[$n]="${PRED[$n]:-} $m"; done; done
+      order=""; left="$nums"; guard=0
+      while [ -n "$left" ] && [ "$guard" -le "$n_t" ]; do   # 위상 순서 — 앞 장이 모두 놓인 PR 부터
+        guard=$((guard+1)); nleft=""
+        for n in $left; do
+          blocked=0; wd=0
+          for m in ${PRED[$n]:-}; do
+            [ -n "${WDEPTH[$m]:-}" ] || { blocked=1; break; }
+            [ "${WDEPTH[$m]}" -lt "$wd" ] || wd=$((WDEPTH[$m]+1))
+          done
+          if [ "$blocked" = 1 ]; then nleft="$nleft${nleft:+$'\n'}$n"; continue; fi
+          WDEPTH[$n]="$wd"; order="$order${order:+$'\n'}$n"
+        done
+        left="$nleft"
+      done
+      for n in $left; do CYC[$n]=1; WDEPTH[$n]=0; done   # 서로 기다리는 고리(와 그 뒤 장)는 멈추지 않고 번호순으로 그냥 둠
+      for n in $order; do COMP[$n]="$n"; done
+      ch=1; while [ "$ch" = 1 ]; do   # 선행으로 이어진 줄은 한 묶음 — 묶음 번호 = 가장 작은 PR 번호
+        ch=0
+        for n in $order; do for m in ${PRED[$n]:-}; do
+          a="${COMP[$n]}"; b="${COMP[$m]:-}"; { [ -n "$b" ] && [ "$a" != "$b" ]; } || continue
+          lo="$a"; [ "$b" -ge "$a" ] || lo="$b"; COMP[$n]="$lo"; COMP[$m]="$lo"; ch=1
+        done; done
+      done
+      for n in $order; do   # 묶음의 맨 앞 = 차례가 가장 작은 PR(같으면 번호가 작은 것)
+        c="${COMP[$n]}"
+        if [ -z "${REPN[$c]:-}" ] || [ "${WDEPTH[$n]}" -lt "${REPD[$c]}" ] || { [ "${WDEPTH[$n]}" = "${REPD[$c]}" ] && [ "$n" -lt "${REPN[$c]}" ]; }; then REPD[$c]="${WDEPTH[$n]}"; REPN[$c]="$n"; fi
+      done
+      for n in $order; do WROOT[$n]="${REPN[${COMP[$n]}]}"; done
+      for n in $left; do COMP[$n]="$n"; WROOT[$n]="$n"; order="$order${order:+$'\n'}$n"; done
+      # 묶음끼리는 묶음 번호순 · 묶음 안은 위상 순서 — 쌓지 않은 PR 은 자기 자신이 묶음이라 지금처럼 PR 번호순
+      nums="$(for n in $order; do printf '%s %s %s\n' "${COMP[$n]}" "${WDEPTH[$n]}" "$n"; done | sort -k1,1n -k2,2n -k3,3n | cut -d' ' -f3)"
+    fi
     summary_t="$summary_t${summary_t:+ · }$t ${n_t}건"
     if [ "$t" = qa ]; then { echo "### 🟡 qa · 검수 반영 (${n_t}건)"; echo; } >> "$TMP/md"
     else { echo "### 🔴 prod · 운영 범위 지정 (${n_t}건${LASTQ:+, 최신 검수 \`$LASTQ\`})"; echo; } >> "$TMP/md"; fi
@@ -805,7 +920,7 @@ if [ "$CMD" = brief ]; then
       case "$mix" in *생략*) ck="➖ 혼입 생략" ;; *통과*) ck="✅ 혼입" ;; *실패*) ck="❌ 혼입"; bad=1 ;; *) ck="❔ 혼입"; warn=1 ;; esac
       case "$sec" in *생략*) ck="$ck ➖ 보안 생략" ;; *실패\ 0건*확인\ 0건*|*통과*확인\ 0건*) ck="$ck ✅ 보안" ;; *실패\ [1-9]*|*보안\ 검사:\ 실패*) ck="$ck ❌ 보안"; bad=1 ;;
         *확인\ [1-9]*) ck="$ck ⚠ 보안"; warn=1 ;; *통과*) ck="$ck ✅ 보안" ;; *) ck="$ck ❔ 보안"; warn=1 ;; esac
-      case "$build" in *성공*) ck="$ck ✅ 빌드" ;; *생략*) ck="$ck ➖ 빌드 생략" ;; *실패*) ck="$ck ❌ 빌드"; bad=1 ;; esac
+      case "$build" in "빌드 확인: 승인 때 확인"*) ck="$ck ⏳ 빌드 승인 때 확인" ;; *성공*) ck="$ck ✅ 빌드" ;; *생략*) ck="$ck ➖ 빌드 생략" ;; *실패*) ck="$ck ❌ 빌드"; bad=1 ;; esac
       # 확인할 점 (규칙으로만)
       chk=""
       add_chk() { chk="$chk${chk:+ / }$1"; card_gate "${iss:-}" "$1"; }
@@ -818,7 +933,9 @@ if [ "$CMD" = brief ]; then
       if [[ "$mix" =~ $re ]]; then ck="${ck/✅ 혼입/⚠ 혼입}"; add_chk "⚠ 머지 커밋이 충돌 없던 파일을 바꿈 ${BASH_REMATCH[1]}건: ${BASH_REMATCH[2]} — 직접 확인"; warn=1; fi
       re2='선행 머지 ([0-9]+)\(🟡 확인: ([^)]*)\)'
       if [[ "$mix" =~ $re2 ]]; then add_chk "⚠ 선행을 받은 머지 커밋이 자동 머지와 다르게 만든 파일 ${BASH_REMATCH[1]}건: ${BASH_REMATCH[2]} — 직접 확인"; warn=1; fi
-      case "$mg" in CONFLICTING) if [ "$t" = prod ]; then add_chk "❌ 충돌 — 이슈 브랜치에 origin/prod 머지로 (3.15-5)"; else add_chk "❌ 충돌 — conflict/ 임시 브랜치로"; fi; bad=1 ;; UNKNOWN) add_chk "머지 가능 여부 계산 중(GitHub) — 머지할 때 다시 확인" ;; esac
+      case "$mg" in CONFLICTING) if [ "$t" = qa ] && [ -n "${WAITPRE[$n]:-}" ]; then add_chk "ℹ 충돌 여부는 앞 장 #${WAITPRE[$n]// / #} 이 qa 에 든 뒤 다시 확인 (지금 표시는 앞 장이 빠진 qa 와 견준 것)"
+        elif [ "$t" = prod ]; then add_chk "❌ 충돌 — 이슈 브랜치에 origin/prod 머지로 (3.15-5)"; bad=1
+        else add_chk "❌ 충돌 — conflict/ 임시 브랜치로"; bad=1; fi ;; UNKNOWN) add_chk "머지 가능 여부 계산 중(GitHub) — 머지할 때 다시 확인" ;; esac
       case "$sec" in *확인\ [1-9]*) add_chk "⚠ 보안 「확인」 항목 — PR 본문의 판단 확인" ;; esac
       [[ "$head" =~ ^conflict/ ]] && [ -n "$iss" ] && [ -n "${ORIG[$iss]:-}" ] && add_chk "원 PR #${ORIG[$iss]} 은 이 PR 머지로 함께 머지됨"
       if [ "$demo" != true ]; then
@@ -859,7 +976,7 @@ if [ "$CMD" = brief ]; then
             for i in "${!DBP_CONT_P[@]}"; do
               [[ "$f" =~ ${DBP_CONT_P[$i]} ]] || continue
               git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true
-              git show "$sha:$f" 2>/dev/null | grep -qE -- "${DBP_CONT_C[$i]}" && { hit=1; break; }
+              fc="$(git show "$sha:$f" 2>/dev/null)"; grep -qE -- "${DBP_CONT_C[$i]}" <<<"$fc" && { hit=1; break; }   # 변수에 받은 뒤 판정 — | grep -q 는 pipefail 에서 SIGPIPE 로 거짓(#1245)
             done
           fi
           [ "$hit" = 0 ] || dbf="$dbf${dbf:+, }$f"
@@ -869,23 +986,39 @@ if [ "$CMD" = brief ]; then
       # 새 댓글 (#727) — 시작 때 기록한 기준 뒤에 사람이 단 댓글이 있으면 한 줄. 알리기만 하고 판정(🟡 확인 후)은 바꾸지 않는다
       if [ -n "$iss" ] && [ -s "$TMP/isc-$iss.txt" ] && cl="$(issue_seen_line "$iss" 1)" && [ -n "$cl" ]; then
         read -r csid csd <<<"$cl"
-        cn="$(comments_new "$CMT_MARK"$'\n'"$(cat "$TMP/isc-$iss.txt")" "$csid" "$csd" | grep -c .)" || true
+        cn="$(comments_new "$CMT_MARK"$'\n'"$(cat "$TMP/isc-$iss.txt")" "$csid" "$csd" "$ME" 1 | grep -c .)" || true   # 「댓글 확인」 뒤 · 카드를 만든 사람의 댓글은 뺌(#1245)
         [ "${cn:-0}" -eq 0 ] || add_chk "🟡 새 댓글 ${cn}건 — 승인 전에 확인 (gh issue view $iss --comments)"
+      elif [ -n "$iss" ] && [ -e "$TMP/iss-$iss.txt" ] && [ ! -e "$TMP/isc-$iss.txt" ] && [ -n "$(issue_seen_line "$iss" 1)" ]; then
+        add_chk "❔ 새 댓글 확인 못 함 — 댓글 조회 실패 (gh issue view $iss --comments)"; warn=1   # 조회 실패를 「새 댓글 없음」으로 읽지 않음(#1245)
       fi
       # 선행 이슈 (#637) — 이슈 본문 「선행: #n」 이 이 대상(origin/<대상>)에 아직 없으면 알림 (막지 않음)
       if [ -n "$iss" ] && [ -e "$TMP/iss-$iss.txt" ]; then
         pre="$(sed -n '/^@@$/,$p' "$TMP/iss-$iss.txt" | pre_numbers | grep -vx "$iss" | paste -sd' ' -)"
         for m in $pre; do
           if ! git rev-parse --verify --quiet "origin/$t" >/dev/null; then add_chk "❔ 선행 #$m 반영 확인 못 함 (origin/$t 없음)"; warn=1
-          elif [ -z "$(git log --no-merges -1 --format=%h -E --grep="^#$m( |\$)" "origin/$t" 2>/dev/null)" ]; then add_chk "⚠ 선행 #$m 이 $t 에 아직 없음 — 먼저 반영돼야 하는지 확인"; warn=1; fi
+          elif [ -z "$(git log --no-merges -1 --format=%h -E --grep="^#$m( |\$)" "origin/$t" 2>/dev/null)" ]; then
+            case " ${WAITPRE[$n]:-} " in *" $m "*) ;; *) add_chk "⚠ 선행 #$m 이 $t 에 아직 없음 — 먼저 반영돼야 하는지 확인"; warn=1 ;; esac   # 쌓아서 기다리는 카드는 아래 ℹ 줄이 대신함(#1205)
+          fi
         done
         # 이어 쌓은 이슈(#1141) — 선행 이슈 커밋이 대상에 없으면 승인 · 머지가 막힌다(approve 재확인과 같은 판정 · origin/prod 판 gh-lib.sh)
-        if [ "${head#issue/}" != "$head" ] && stack_foreign "origin/$head" origin/prod "$iss"; then
+        # 판정은 이 PR 의 커밋($sha)으로 — brief 는 origin/prod · qa 만 받아 이 PC 에 이슈 브랜치 ref 가 없을 수 있다(없으면 「읽지 못함」으로 오인 · #1236)
+        sfr=1; if [ "${head#issue/}" != "$head" ]; then fetch_pr_commit "$n" "$sha"; sfr=0; stack_foreign "$sha" origin/prod "$iss" || sfr=$?; fi
+        if [ "$sfr" = 2 ]; then add_chk "❔ 이어 쌓기 확인 못 함 — 커밋 목록을 읽지 못함 (승인 막힘)"; warn=1
+        elif [ "$sfr" = 0 ]; then
           sp="$(stack_call stack_pending "$head" "$iss" "$t" 2>/dev/null)"; spr=$?
           case "$spr" in
             0) add_chk "ℹ 앞 이슈 위에 이어 쌓음 — 선행 이슈 커밋은 $t 에 이미 있음" ;;
             4) ;;
-            1) add_chk "❌ 이어 쌓음 — 선행 #$(printf '%s' "$sp" | tr '\n' ' ')의 커밋이 $t 에 아직 없음 (승인 · 머지 막힘 — 그 이슈를 먼저)"; bad=1 ;;
+            1) if [ "$t" = qa ] && [ -n "${WAITPRE[$n]:-}" ]; then   # 앞 장만 기다리는 qa 카드(#1205) — 고를 수 있다 · 머지는 approve 가 앞 장이 qa 에 든 뒤에만(승인 직전 재확인은 그대로)
+                 add_chk "ℹ 앞 장 #${WAITPRE[$n]// / #} 다음에 들어감 — 앞 장이 qa 에 든 뒤에만 승인 · 머지됨(그 전에는 멈춤)"
+                 add_chk "ℹ 충돌이 나면 임시 PR 이 같은 승인으로 들어감 — 충돌 없던 파일을 손대면 다시 카드"
+                 for wi in ${WAITPRE[$n]}; do
+                   if [ -n "${PROFISS[$wi]:-}" ]; then
+                     case "${WOP[${PROFISS[$wi]}]:-}" in 🔴*) add_chk "⏸ 앞 장 #$wi 보류 — 함께 멈춤"; bad=1 ;; esac
+                   elif [ -n "${PRALL[$wi]:-}" ]; then add_chk "ℹ 앞 장 #$wi 은 이번 카드에 없음(열린 qa PR #${PRALL[$wi]}) — 카드를 고른 범위에 넣지 않았음"   # 번호를 주어 거른 것 — 이 이유만으로 🟡 이 되지 않음
+                   else add_chk "⚠ 앞 장 #$wi 은 qa 에 없고 열린 qa PR 도 없음 — 그 장을 먼저 올려야 이 장이 머지됨"; warn=1; fi
+                 done
+               else add_chk "❌ 이어 쌓음 — 선행 #$(printf '%s' "$sp" | tr '\n' ' ')의 커밋이 $t 에 아직 없음 (승인 · 머지 막힘 — 그 이슈를 먼저)"; bad=1; fi ;;
             *) add_chk "❔ 이어 쌓기 선행 확인 못 함 (승인 막힘)"; warn=1 ;;
           esac
         fi
@@ -954,7 +1087,8 @@ if [ "$CMD" = brief ]; then
       fi
       if [ "$t" = qa ] && [ "$local_ok" = 1 ]; then
         fetch_pr_commit "$n" "$sha"
-        ! is_revert_head "$head" "$sha" || add_chk "되돌림 — 승인해도 prod 로 안 감"
+        irh=0; is_revert_head "$head" "$sha" || irh=$?
+        case "$irh" in 0) add_chk "되돌림 — 승인해도 prod 로 안 감" ;; 2) add_chk "❔ 되돌림인지 확인 못 함 — 커밋 목록을 읽지 못함"; warn=1 ;; esac
       fi
       if [ "$t" = prod ] || [ -n "$PP" ]; then add_chk "🔁 qa · dev 동기화 함께"; fi   # 승인하면 prod 머지 뒤 prod → qa · dev 동기화 PR 까지 머지 (#667)
       [ -n "$chk" ] || chk="없음 — 검사 통과 · 규칙상 확인할 항목 없음"
@@ -1006,23 +1140,26 @@ if [ "$CMD" = brief ]; then
       card="${card//\`/}"   # 코드 표시(`)는 선택 창에서 간격을 깨므로 뺀다
       jesc_v c "$card"
       case "$op" in "🟢"*) key=1 ;; "🟡"*) key=2 ;; "🔴 보류 (시연용)") key=4 ;; *) key=3 ;; esac
+      # 쌓은 줄은 선행 순서가 의견 색보다 먼저(#1205) — 줄의 맨 앞 PR 의 색 · 번호로 묶고 줄 안에서는 차례대로. 쌓지 않은 PR 은 자기 자신이 줄이라 지금과 같은 순서
+      WOP[$n]="$op"; WKEY[$n]="$key"; wroot="${WROOT[$n]:-$n}"; wdep="${WDEPTH[$n]:-0}"
+      gk="${WKEY[$wroot]:-$key}"
       sp="\"${t}_${iss:-pr$n}\":{\"type\":\"string\",\"title\":\"$(jesc "$tl · #${iss:-?} ${ititle:-$title}")\",\"description\":\"$c\",\"enum\":[\"승인 · 머지\",\"취소\",\"보류\",\"건너뜀\"]},\"${t}_${iss:-pr$n}_reason\":{\"type\":\"string\",\"title\":\"#$n 사유\",\"description\":\"취소 · 보류는 필수 · 승인은 선택\"}"
-      printf '%s\t%05d\t%s\t%s\n' "$key" "$n" "$sp" "${t}_${iss:-pr$n}" >> "$TMP/s-$t"
+      printf '%s\t%05d\t%02d\t%05d\t%s\t%s\n' "$gk" "$wroot" "$wdep" "$n" "$sp" "${t}_${iss:-pr$n}" >> "$TMP/s-$t"
       q="{\"question\":\"$(jesc "$ico $tl · 이슈 #${iss:-?} · ${ititle:-$title} (사유는 메모)")\",\"header\":\"$tl · #${iss:-?}\",\"multiSelect\":false,\"options\":[{\"label\":\"✅ 승인 · 머지\",\"description\":\"$(jesc "$op")\",\"preview\":\"$c\"},{\"label\":\"❌ 취소\",\"description\":\"PR 닫기 · 사유는 메모\"},{\"label\":\"⏸ 보류\",\"description\":\"열어 둠 · 사유는 메모\"}]}"
-      printf '%s\t%05d\t%s\n' "$key" "$n" "$q" >> "$TMP/q-$t"
+      printf '%s\t%05d\t%02d\t%05d\t%s\n' "$gk" "$wroot" "$wdep" "$n" "$q" >> "$TMP/q-$t"
     done
     if [ -s "$TMP/q-$t" ]; then
-      sort -t$'\t' -k1,1n -k2,2n "$TMP/q-$t" | cut -f3- | while IFS= read -r q; do
+      sort -t$'\t' -k1,1n -k2,2n -k3,3n -k4,4n "$TMP/q-$t" | cut -f5- | while IFS= read -r q; do
         qs="$qs${qs:+,}$q"; nq=$((nq+1))
         if [ "$nq" = 4 ]; then echo "{\"questions\":[$qs]}" >> "$TMP/dlg"; qs=""; nq=0; fi
       done
       # while 이 subshell 이라 남은 것은 다시 계산
       tot="$(wc -l < "$TMP/q-$t")"; rest=$(( tot % 4 ))
-      [ "$rest" = 0 ] || { qs="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/q-$t" | cut -f3- | tail -n "$rest" | paste -sd, -)"; echo "{\"questions\":[$qs]}" >> "$TMP/dlg"; }
+      [ "$rest" = 0 ] || { qs="$(sort -t$'\t' -k1,1n -k2,2n -k3,3n -k4,4n "$TMP/q-$t" | cut -f5- | tail -n "$rest" | paste -sd, -)"; echo "{\"questions\":[$qs]}" >> "$TMP/dlg"; }
     fi
     if [ -s "$TMP/s-$t" ]; then   # requestedSchema 형식 — 대상 하나 = 창 하나
-      props="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/s-$t" | cut -f3 | paste -sd, -)"
-      req="$(sort -t$'\t' -k1,1n -k2,2n "$TMP/s-$t" | cut -f4 | sed 's/.*/"&"/' | paste -sd, -)"
+      props="$(sort -t$'\t' -k1,1n -k2,2n -k3,3n -k4,4n "$TMP/s-$t" | cut -f5 | paste -sd, -)"
+      req="$(sort -t$'\t' -k1,1n -k2,2n -k3,3n -k4,4n "$TMP/s-$t" | cut -f6 | sed 's/.*/"&"/' | paste -sd, -)"
       echo "{\"message\":\"$(jesc "$ico $t · ${n_t}건 — 이슈마다 승인 · 머지 / 취소 / 보류 / 건너뜀을 고르고 사유를 적으세요")\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{$props},\"required\":[$req]}}" >> "$TMP/dlg-schema"
     fi
   done
@@ -1154,7 +1291,8 @@ for ((k = 0; k < ${#PRS[@]}; k++)); do
       p1="$(git rev-parse --verify --quiet "$sha^1")" && temp_pair_ok "$sha" "$p1" && is_tool_only_ref "$p1" origin/prod && TOOLCHG=1 ;;
     esac
     if [ "$base" = qa ]; then
-      fetch_pr_commit "$n" "$sha"; fetch_all && is_revert_head "$hr" "$sha" && REVERT=1
+      fetch_pr_commit "$n" "$sha"; irh=1; if fetch_all; then irh=0; is_revert_head "$hr" "$sha" || irh=$?; fi
+      case "$irh" in 0) REVERT=1 ;; 2) echo "#${iss:-?} → $base (PR #$n): 되돌림인지 확인하지 못함(커밋 목록을 읽지 못함) — 승인하지 않음" >&2; fail=1; continue ;; esac
     fi
   fi
   # scripts/ 를 바꾼 AI 도구 변경은 바꾼 묶음 시험 통과가 prod 머지 조건 (지침 3.18) — PR 본문의 「스크립트 시험: …」 줄
@@ -1239,6 +1377,12 @@ for ((k = 0; k < ${#PRS[@]}; k++)); do
     [ "$mg" = MERGEABLE ] || { echo "#${iss:-?} → $base (PR #$n): 머지할 수 없는 상태($mg) — 보고하고 멈춤 (충돌이면 $([ "$base" = prod ] && echo '이슈 브랜치에 origin/prod 머지 — 3.15-5' || echo 'conflict/ 임시 브랜치로'))" >&2; fail=1; continue; }
     [ "$WTG" = 0 ] || gh_wt_guard check "$hr" "$IB" \
       || { echo "#${iss:-?} → $base (PR #$n): 작업 폴더 확인 — 머지하지 않고 멈춤 (위 안내대로 정리 후 다시)" >&2; fail=1; continue; }
+    if [ "$base" = qa ] && ! stack_build_gate "$n" "$hr" "$sha" "$iss"; then
+      [ "$GATE_KIND" = retry ] || rlog "승인 때 빌드 확인" "${iss:-}" 막음 "$GATE_WHY"
+      if [ "$GATE_KIND" = retry ]; then echo "#${iss:-?} → $base (PR #$n): $GATE_WHY — 머지하지 않고 멈춤 (본문은 그대로 · 뒤 장도 이 장 뒤에)" >&2
+      else echo "#${iss:-?} → $base (PR #$n): $GATE_WHY — 머지하지 않고 멈춤 (이 장과 그 위에 쌓인 뒤 장은 다시 카드로)" >&2; fi
+      fail=1; continue
+    fi
     gh_merge_msg "$n" "$base" "$iss"
     PRE_IN_BASE=0; git merge-base --is-ancestor "$sha" "origin/$base" 2>/dev/null; [ $? = 1 ] && PRE_IN_BASE=1   # 승인 전에 대상에 없었음 — 머지 응답이 끊겨 API 로 못 읽을 때 git 으로 확인하는 근거 (#1093)
     merge_retry "$n" "$EXPECTED_HEAD"; mrc=$?
@@ -1250,6 +1394,10 @@ for ((k = 0; k < ${#PRS[@]}; k++)); do
         echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤${MERGE_WHY:+ ($MERGE_WHY)}" >&2; MERGE_NOTE[$n]="$MERGE_WHY"
       fi
       fail=1; continue
+    fi
+    if [ "$base" = qa ] && [ -n "$GATE_PASSLINE" ]; then   # 승인 때 돌린 빌드 확인의 통과 줄은 머지가 끝난 뒤에만 본문에 쓴다(머지가 안 됐으면 「승인 때 확인」 줄 그대로) · 쓰지 못해도 머지는 끝났으므로 알림만
+      gate_body_line "$n" "$GATE_PASSLINE"; grc=$?
+      case "$grc" in 0) ;; 2) echo "알림: PR #$n 본문에 「## 검사 결과」 절이 없어 통과 줄을 쓰지 않음" >&2 ;; *) echo "알림: PR #$n 본문의 빌드 줄을 통과로 바꾸지 못함(머지는 끝남)" >&2 ;; esac
     fi
     [ -z "$iss" ] || gh_ issue comment "$iss" --body "#$iss → $base 머지 (PR #$n · $hr) — 릴리스 담당 승인 ($ME · $NOW)$WHY$([ "$base" = prod ] && echo ' · 다음: 운영 릴리스(release.sh PROD)')" >/dev/null \
       || echo "주의: #$iss 댓글 실패" >&2
