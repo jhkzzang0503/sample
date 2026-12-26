@@ -6,7 +6,7 @@
 #        연결된 보드가 둘 이상이면 고르지 않고 멈춘다 — --board <번호> 로 고른다.
 #   bash scripts/init.sh pc [--use <RELEASE|BOARD|WIKI|TOOLS>=<0|1> …] [--yes]   사람마다 자기 PC 에서 한 번
 #        인자 없이: pc-check.sh 결과를 그대로 보이고 「정할 것」이 있으면 종료 4. --use … --yes: <작업 폴더 자리>/local.env 에 그 USE_* 줄만 더하거나 바꾼다(전 · 후 한 줄씩).
-#        스크립트는 사람에게 묻지 않는다(묻는 것은 AI 가 질문 창으로). 설치 · 로그인 · 범위 더하기 · 역할 요청 · 훅 설치 · 도구 설정 연결은 pc-check 안내대로 사람이 한다.
+#        스크립트는 사람에게 묻지 않는다(묻는 것은 AI 가 AGENTS 11 대로 창 또는 글로). 설치 · 로그인 · 범위 더하기 · 역할 요청 · 훅 설치 · 도구 설정 연결은 pc-check 안내대로 사람이 한다.
 # 종료 코드(issues.sh 와 같음): 0 성공 · 모두 있음 · 1 사용법 · 입력 오류 · 준비 안 됨(사람이 할 일 한 줄) · 2 GitHub 연결 · 조회 · 만들기 실패 · 3 권한 없음 · 4 확인 필요(미리보기만 함)
 set -uo pipefail
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
