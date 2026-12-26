@@ -10,10 +10,12 @@ export function ConfirmDialog(props: {
   cancelLabel: string;
   okLabel: string;
   busy?: boolean;
+  /** 처리가 안 됐을 때의 안내 — 창 안에 보이고 창은 닫을 수 있다 (#1243 · 서버가 응답하지 않을 때) */
+  error?: string;
   onCancel: () => void;
   onOk: () => void;
 }) {
-  const { title, text, cancelLabel, okLabel, busy = false, onCancel, onOk } = props;
+  const { title, text, cancelLabel, okLabel, busy = false, error = '', onCancel, onOk } = props;
   const cancelRef = useRef<HTMLButtonElement>(null);
   const okRef = useRef<HTMLButtonElement>(null);
   const latest = useRef({ busy, onCancel });
@@ -55,6 +57,7 @@ export function ConfirmDialog(props: {
       >
         <h2 id="confirm-title" className="text-xl font-black">{title}</h2>
         <p id="confirm-text" className="text-[15px] leading-relaxed text-ink-sub">{text}</p>
+        {error && <p role="alert" className="break-words text-sm text-danger">{error}</p>}
         <div className="mt-2.5 flex gap-2.5">
           <button
             ref={cancelRef}

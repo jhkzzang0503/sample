@@ -4,6 +4,7 @@ import { Bell, FileText, Home, Lock, LogOut, MessageCircle, PenLine, Plus, User 
 import { useEffect, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
+import { useFlash } from '@/lib/flash';
 import { Avatar } from '@/components/Avatar';
 import { AlertBell } from '@/components/AlertBell';
 import { HeaderSearchBox, SearchButton } from '@/components/HeaderSearch';
@@ -105,12 +106,15 @@ function Frame() {
   const viewing = pathname === '/boards' ? parseCount(new URLSearchParams(search).get('board')) : null;
   const writeTo = viewing !== null ? `/write?board=${viewing}` : undefined;
   const { member, logout } = useAuth();
+  const flash = useFlash(); // 화면을 옮긴 뒤의 짧은 안내 (#1243)
   const glow = GLOWS[glowIdFor(pathname)];
-  // 휴대폰에서 화면(주소의 경로)이 바뀌면 앞 화면의 스크롤 자리가 남지 않게 맨 위에서 시작한다(로그인 직후의 REPLACE 도). 뒤로 · 앞으로 가기(POP)는 건드리지 않는다.
+  // 새 화면으로 옮기거나(경로가 바뀜) 쪽을 넘기면(?page= 가 바뀜) 앞 화면의 스크롤 자리가 남지 않게 맨 위에서 시작한다 — 폭과 상관없이(#1243).
+  // 같은 화면에서 탭 · 정렬만 바꾸는 것은 건드리지 않는다. 뒤로 · 앞으로 가기(POP)도 건드리지 않는다 — 목록은 자료가 온 뒤 보던 자리로 되돌린다(lib/scroll.ts).
+  const pageParam = new URLSearchParams(search).get('page') ?? '';
   useEffect(() => {
-    if (navType !== 'POP' && window.matchMedia('(max-width: 559.98px)').matches) window.scrollTo(0, 0);
+    if (navType !== 'POP') window.scrollTo(0, 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname]);
+  }, [pathname, pageParam]);
   // 글쓰기 · 고치기 화면에서는 떠 있는 글쓰기 단추를 숨기고, 글 상세에서도 숨긴다(아래 댓글 입력줄을 가린다). 관리자 화면에서도 숨긴다(표의 처리 단추를 가린다 · #1128)
   const showFab = pathname !== '/write' && pathname !== '/admin' && !/^\/posts\/[^/]+(\/edit)?$/.test(pathname);
   const menu = member?.admin ? [...MENU, ADMIN_ITEM] : MENU;
@@ -208,6 +212,11 @@ function Frame() {
           <DockItem key={it.label} item={it} path={pathname} />
         ))}
       </nav>
+      {flash && (
+        <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-[calc(6rem+var(--dock))] z-30 flex justify-center fold:bottom-9">
+          <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{flash}</span>
+        </div>
+      )}
     </div>
   );
 }
