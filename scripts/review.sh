@@ -102,7 +102,7 @@ OWN_STACKED=0
 # 이어 쌓기 판정 함수는 origin/prod 판 gh-lib.sh 로 하위 셸에서 부른다 — 이슈 브랜치가 고친 판정으로 자기를 통과시키지 않는다. 그 판에 함수가 없으면 2
 stack_call() { prod_tools || return 2; ( . "$TMP/prod-tools/gh-lib.sh" >/dev/null 2>&1 || exit 2; type "$1" >/dev/null 2>&1 || exit 2; "$@" ); }
 own_summary() {
-  local inum
+  local inum fr=1
   OWN_STACKED=0
   [[ "$3" =~ ^(issue|hotfix)/([0-9]+)- ]] || return 1
   inum="${BASH_REMATCH[2]}"
@@ -112,7 +112,9 @@ own_summary() {
     && git -c core.quotePath=false diff --numstat "origin/prod...$2" > "$TMP/own-stat" 2>/dev/null || return 2
   # 이어 쌓은 이슈(#1141) — 앞 이슈의 변경은 빼고 이 이슈의 커밋이 바꾼 파일 + 선행을 받은 머지가 자동 머지와 다르게 만든 파일(+/− 는 이 이슈 첫 커밋 이후 그 파일들의 변화 — 앞 이슈를 다시 받은 머지가 있으면 근사값).
   # 판정은 origin/prod 판 gh-lib.sh 로(stack_call) — 그 판에 함수가 없거나 선행을 확인하지 못하면 2(확인 못 함)
-  if [[ "$3" == issue/* ]] && stack_foreign "$2" origin/prod "$inum"; then
+  if [[ "$3" == issue/* ]]; then fr=0; stack_foreign "$2" origin/prod "$inum" || fr=$?; fi
+  [ "$fr" != 2 ] || return 2   # 커밋 목록을 읽지 못함 — 이어 쌓았는지 알 수 없어 확인 못 함(#1236)
+  if [ "$fr" = 0 ]; then
     local tips tiprc ofl fo ex=() t p
     tips="$(stack_call stack_tips "$2" "$inum" 2>/dev/null)"; tiprc=$?
     if [ "$tiprc" = 0 ] && [ -n "$tips" ]; then
@@ -346,7 +348,9 @@ recheck() {
   # 이어 쌓기 (#1141) — 다른 이슈 커밋이 든 브랜치(앞 이슈 위에 쌓은 것)는 선행 이슈 커밋이 대상(qa · prod)에 먼저 있어야 승인한다. 승인 직전에 다시 보므로
   # 같은 명령으로 여러 장을 승인할 때 앞 장이 방금 머지된 것이 반영된다(PR 마다 fetch). 이어 쌓지 않은 이슈는 본문을 읽지 않는다. 판정은 origin/prod 판 gh-lib.sh(없으면 통과시키지 않음).
   # --dry-run 은 앞 장이 아직 머지 전이라 알리기만 한다
-  if stack_foreign "origin/$ib" "$mbase" "$iss"; then
+  local sfr=0; stack_foreign "origin/$ib" "$mbase" "$iss" || sfr=$?
+  [ "$sfr" != 2 ] || { RECHECK_WHY="이어 쌓기 확인 못 함 — 커밋 목록을 읽지 못함(git 실패)"; return 1; }
+  if [ "$sfr" = 0 ]; then
     pend="$(stack_call stack_pending "$ib" "$iss" "$base" 2>"$TMP/stack.err")"; rc=$?
     case "$rc" in
       0|4) ;;
@@ -388,7 +392,10 @@ is_revert_head() {
   if [ -n "$(git rev-list --no-merges "origin/prod..$r" 2>/dev/null)" ] && git diff --quiet "origin/prod...$r" 2>/dev/null; then return 0; fi
   # 이어 쌓은 이슈(#1141 · 선행 끝이 하나) — 이 이슈의 커밋만 되돌렸으면 선행 끝과 내용이 같다(origin/prod 판 gh-lib.sh)
   local inum; [[ "$1" =~ ^(issue|conflict)/([0-9]+)- ]] || return 1; inum="${BASH_REMATCH[2]}"
-  stack_foreign "$r" origin/prod "$inum" && stack_call stack_is_revert "$r" "$inum"
+  local fr=0; stack_foreign "$r" origin/prod "$inum" || fr=$?
+  [ "$fr" != 2 ] || return 2   # 커밋 목록을 읽지 못함 — 되돌림인지 알 수 없음(#1236 · 부르는 곳이 확인 못 함으로 받음)
+  [ "$fr" = 0 ] || return 1
+  stack_call stack_is_revert "$r" "$inum"
 }
 fetch_pr_commit() { git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true; }   # <PR> <SHA>
 
@@ -807,7 +814,7 @@ if [ "$CMD" = brief ]; then
       for n in $nums; do h="$(kvh "$n")"; [[ "$h" =~ ^(issue|conflict)/([0-9]+)- ]] && PROFISS[${BASH_REMATCH[2]}]="$n"; done
       for n in $nums; do
         h="$(kvh "$n")"; [[ "$h" =~ ^issue/([0-9]+)- ]] || continue; wi="${BASH_REMATCH[1]}"
-        stack_foreign "origin/$h" origin/prod "$wi" || continue
+        stack_foreign "origin/$h" origin/prod "$wi" || continue   # 읽지 못함(2)이면 건너뛰고 아래 카드 줄이 「❔ 확인 못 함」으로 보임(#1236)
         wp="$(stack_call stack_pending "$h" "$wi" qa 2>/dev/null)"; wrc=$?
         [ "$wrc" != 1 ] || WAITPRE[$n]="$(printf '%s' "$wp" | tr '\n' ' ' | sed 's/ $//')"
       done
@@ -992,7 +999,10 @@ if [ "$CMD" = brief ]; then
           fi
         done
         # 이어 쌓은 이슈(#1141) — 선행 이슈 커밋이 대상에 없으면 승인 · 머지가 막힌다(approve 재확인과 같은 판정 · origin/prod 판 gh-lib.sh)
-        if [ "${head#issue/}" != "$head" ] && stack_foreign "origin/$head" origin/prod "$iss"; then
+        # 판정은 이 PR 의 커밋($sha)으로 — brief 는 origin/prod · qa 만 받아 이 PC 에 이슈 브랜치 ref 가 없을 수 있다(없으면 「읽지 못함」으로 오인 · #1236)
+        sfr=1; if [ "${head#issue/}" != "$head" ]; then fetch_pr_commit "$n" "$sha"; sfr=0; stack_foreign "$sha" origin/prod "$iss" || sfr=$?; fi
+        if [ "$sfr" = 2 ]; then add_chk "❔ 이어 쌓기 확인 못 함 — 커밋 목록을 읽지 못함 (승인 막힘)"; warn=1
+        elif [ "$sfr" = 0 ]; then
           sp="$(stack_call stack_pending "$head" "$iss" "$t" 2>/dev/null)"; spr=$?
           case "$spr" in
             0) add_chk "ℹ 앞 이슈 위에 이어 쌓음 — 선행 이슈 커밋은 $t 에 이미 있음" ;;
@@ -1075,7 +1085,8 @@ if [ "$CMD" = brief ]; then
       fi
       if [ "$t" = qa ] && [ "$local_ok" = 1 ]; then
         fetch_pr_commit "$n" "$sha"
-        ! is_revert_head "$head" "$sha" || add_chk "되돌림 — 승인해도 prod 로 안 감"
+        irh=0; is_revert_head "$head" "$sha" || irh=$?
+        case "$irh" in 0) add_chk "되돌림 — 승인해도 prod 로 안 감" ;; 2) add_chk "❔ 되돌림인지 확인 못 함 — 커밋 목록을 읽지 못함"; warn=1 ;; esac
       fi
       if [ "$t" = prod ] || [ -n "$PP" ]; then add_chk "🔁 qa · dev 동기화 함께"; fi   # 승인하면 prod 머지 뒤 prod → qa · dev 동기화 PR 까지 머지 (#667)
       [ -n "$chk" ] || chk="없음 — 검사 통과 · 규칙상 확인할 항목 없음"
@@ -1278,7 +1289,8 @@ for ((k = 0; k < ${#PRS[@]}; k++)); do
       p1="$(git rev-parse --verify --quiet "$sha^1")" && temp_pair_ok "$sha" "$p1" && is_tool_only_ref "$p1" origin/prod && TOOLCHG=1 ;;
     esac
     if [ "$base" = qa ]; then
-      fetch_pr_commit "$n" "$sha"; fetch_all && is_revert_head "$hr" "$sha" && REVERT=1
+      fetch_pr_commit "$n" "$sha"; irh=1; if fetch_all; then irh=0; is_revert_head "$hr" "$sha" || irh=$?; fi
+      case "$irh" in 0) REVERT=1 ;; 2) echo "#${iss:-?} → $base (PR #$n): 되돌림인지 확인하지 못함(커밋 목록을 읽지 못함) — 승인하지 않음" >&2; fail=1; continue ;; esac
     fi
   fi
   # scripts/ 를 바꾼 AI 도구 변경은 바꾼 묶음 시험 통과가 prod 머지 조건 (지침 3.18) — PR 본문의 「스크립트 시험: …」 줄
