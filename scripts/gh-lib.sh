@@ -527,7 +527,7 @@ comments_new() {
   local dec
   dec="$(printf '%s\n' "$1" | LC_ALL=C awk -F'\t' -v sid="$2" -v sd="$3" '
     BEGIN { c = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; for (i = 1; i <= 64; i++) v[substr(c, i, 1)] = i - 1 }
-    function first_line(s,   n, i, a, b, d, e, x, t, out, cur) {   # base64 → 첫 글자 있는 줄(앞 1000자만 풂)
+    function first_line(s,   n, i, a, b, d, e, x, t, out, cur, p, ln) {   # base64 → 첫 글자 있는 줄(앞 1000자만 풂)
       s = substr(s, 1, 1000); n = length(s); out = ""; cur = ""
       for (i = 1; i <= n; i += 4) {
         a = v[substr(s, i, 1)] + 0; b = v[substr(s, i + 1, 1)] + 0
@@ -535,7 +535,8 @@ comments_new() {
         t = a * 4 + int(b / 16); cur = cur chr(t)
         if (d != "" && d != "=") { t = (b % 16) * 16 + int(v[d] / 4); cur = cur chr(t) }
         if (e != "" && e != "=" && d != "=") { t = (v[d] % 4) * 64 + v[e]; cur = cur chr(t) }
-        if (index(cur, "\n") > 0) { split(cur, x, "\n"); if (x[1] ~ /[^ \t\r]/) { out = x[1]; break } cur = substr(cur, length(x[1]) + 2) }
+        while ((p = index(cur, "\n")) > 0) { ln = substr(cur, 1, p - 1); cur = substr(cur, p + 1); if (ln ~ /[^ \t\r]/) { out = ln; break } }
+        if (out != "") break
       }
       if (out == "" && cur ~ /[^ \t\r\n]/) { split(cur, x, "\n"); out = x[1] }
       gsub(/[\r\t]/, " ", out); return out
@@ -553,7 +554,7 @@ comments_new() {
   comments_pick "-" "" "${4:-}" "${5:-}" <<<"$dec"
 }
 # comments_pick <기준 id> <기준 날짜> [내 로그인] [확인 줄로 비우려면 1] — 표준입력 「id 탭 날짜 탭 작성자 탭 첫 줄」 중 새 사람 댓글만 「날짜 탭 작성자 탭 첫 줄」로.
-#   기준 id 가 있으면 그 뒤 · 없으면(지워짐) 기준 날짜보다 이르지 않은 것 · 마지막 「YYYY-MM-DD 댓글 확인」 앞은 본 것— 넷째 인자가 1 일 때만(카드 · 상황판). 단 확인 줄과 같은 초의 것은 남김. 새 댓글 알림(pr.sh · start.sh next)과 에픽 댓글은 확인 줄로 비우지 않음 — 확인 줄은 이슈 세션이 쓰고 에픽은 여럿이 봄
+#   기준 id 가 있으면 그 뒤 · 없으면(지워짐) 기준 날짜보다 이르지 않은 것 · 마지막 「YYYY-MM-DD 댓글 확인」 앞은 본 것 — 넷째 인자가 1 일 때만(카드 · 상황판) · 단 확인 줄과 같은 초의 것은 남김. 에픽 댓글은 여럿이 보므로 비우지 않고, pr.sh · start.sh next 알림은 전과 같게 둠
 #   스크립트 댓글 · 내 댓글은 뺌. 프로세스를 띄우지 않는다(read -d '' · 입력은 한 번에 받음).
 comments_pick() {
   local sid="$1" sd="$2" me="${3:-}" reset="${4:-}" id d lg first out="" res="" byid=0 NL=$'\n' TAB=$'\t' rows e k
