@@ -3,6 +3,13 @@ package demo.board;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import demo.board.comment.CommentRepository;
+import demo.board.member.Member;
+import demo.board.member.MemberRepository;
+import demo.board.post.BoardRepository;
+import demo.board.post.Post;
+import demo.board.post.PostLikeRepository;
+import demo.board.post.PostRepository;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
