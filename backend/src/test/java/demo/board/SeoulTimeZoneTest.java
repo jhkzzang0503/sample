@@ -2,6 +2,8 @@ package demo.board;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import demo.board.member.Member;
+import demo.board.member.MemberRepository;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
