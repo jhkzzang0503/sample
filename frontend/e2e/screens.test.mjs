@@ -1,8 +1,9 @@
 // 화면 자동 시험 (#1242) — 핵심 길 · 가로 넘침 · 로그인 우회. 실행은 `npm run e2e` (run.mjs 가 서버를 띄운다).
 // 요소는 글자 · 역할로 잡는다 — 화면 문구가 바뀌면 여기를 같이 고친다.
-import { test, before, after } from 'node:test';
+// 시험마다 따로 돌 수 있다: 계정 A · 글은 before 에서 API 로 준비하고, 화면으로 누르는 시험은 자기 계정을 새로 만든다.
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright-core';
+import { chromium, request } from 'playwright-core';
 import { expect } from './expect.mjs';
 
 const base = process.env.E2E_BASE_URL;
@@ -11,18 +12,38 @@ if (!base) throw new Error('E2E_BASE_URL 이 없다 — `npm run e2e` 로 실행
 const rid = () => Math.random().toString(36).slice(2, 8);
 // 시험용 계정 — 매번 새로 가입하는 임시 DB 안에서만 쓰는 값
 const mkUser = () => ({ loginId: `e2e_${rid()}`, nick: `이이${rid()}`.slice(0, 12), pw: `Pw${rid()}${rid()}9` });
-const A = mkUser();
-const B = mkUser();
+const A = mkUser(); // before 에서 API 로 만든 계정 — 글 하나를 가졌다
 const title = `자동시험 글 ${rid()}`;
 const body = `자동시험 본문 ${rid()}`;
-const comment = `자동시험 댓글 ${rid()}`;
-const reply = `자동시험 답글 ${rid()}`;
 let postPath = '';
 
 let browser;
-before(async () => {
+let ready = null;
+/** 처음 쓰는 시험이 한 번만 준비한다 — 이 파일의 시험이 하나도 안 골라졌으면 브라우저도 안 띄운다 */
+const setup = () => (ready ??= init());
+async function init() {
   browser = await chromium.launch({ executablePath: process.env.E2E_BROWSER_PATH, headless: true });
-});
+  // 계정 A 와 글 하나 — 화면이 아니라 API 로(쿠키 · XSRF 는 playwright 의 요청 문맥이 들고 간다)
+  const api = await request.newContext({ baseURL: base, timeout: 60_000 });
+  try {
+    const send = async (url, data) => {
+      const jar = (await api.storageState()).cookies.find((c) => c.name === 'XSRF-TOKEN');
+      const r = await api.post(url, { data, headers: { 'X-XSRF-TOKEN': jar ? decodeURIComponent(jar.value) : '' } });
+      assert.ok(r.ok(), `${url} → ${r.status()} ${await r.text()}`);
+      return r.json().catch(() => null);
+    };
+    await api.get('/api/auth/me'); // XSRF 쿠키를 받는다
+    await send('/api/auth/signup', { loginId: A.loginId, nickname: A.nick, password: A.pw });
+    await send('/api/auth/login', { loginId: A.loginId, password: A.pw });
+    const boards = await (await api.get('/api/boards')).json();
+    const board = boards.find((b) => b.writable);
+    assert.ok(board, '글을 쓸 수 있는 게시판이 없다');
+    const post = await send('/api/posts', { title, content: body, boardId: board.id });
+    postPath = `/posts/${post.id}`;
+  } finally {
+    await api.dispose();
+  }
+}
 after(async () => {
   await browser?.close();
 });
@@ -35,6 +56,7 @@ async function dump(page, e) {
 }
 
 async function newPage(width = 1280, height = 900) {
+  await setup();
   const ctx = await browser.newContext({ viewport: { width, height }, locale: 'ko-KR' });
   const page = await ctx.newPage();
   page.setDefaultTimeout(20_000);
@@ -68,36 +90,41 @@ async function logout(page) {
 }
 
 test('핵심 길 — 가입 → 로그인 → 글쓰기 → 상세 → 댓글 · 답글 → 공감 · 저장 → 검색 → 내 활동 → 로그아웃', async () => {
+  const U = mkUser(); // 이 시험만의 계정
+  const t = `자동시험 내 글 ${rid()}`;
+  const b = `자동시험 내 본문 ${rid()}`;
+  const comment = `자동시험 댓글 ${rid()}`;
+  const reply = `자동시험 답글 ${rid()}`;
   const { ctx, page } = await newPage();
   try {
-    await signup(page, A);
+    await signup(page, U);
     await page.getByRole('link', { name: '로그인하러 가기' }).click();
-    await login(page, A);
+    await login(page, U);
     await page.waitForURL(`${base}/`);
 
     // 글쓰기
     await page.getByRole('link', { name: '글쓰기' }).filter({ visible: true }).first().click();
     await page.waitForURL(/\/write/);
-    await page.getByRole('group', { name: '어디에 쓸까요?' }).getByRole('button').filter({ hasNot: page.locator('[disabled]') }).first().click();
-    await page.getByLabel('제목').fill(title);
-    await page.getByLabel('내용').fill(body);
+    await page.getByRole('group', { name: '어디에 쓸까요?' }).locator('button:not([disabled])').first().click();
+    await page.getByLabel('제목').fill(t);
+    await page.getByLabel('내용').fill(b);
     await page.getByRole('button', { name: '올리기' }).click();
 
     // 올리면 「글을 올렸어요」 화면이 뜬다 — 「내 글 보기」로 상세로
     await page.getByRole('link', { name: '내 글 보기' }).click();
     await page.waitForURL(/\/posts\/\d+$/);
-    postPath = new URL(page.url()).pathname;
-    await expect(page.getByRole('heading', { name: title })).toBeVisible();
-    await expect(page.getByText(body)).toBeVisible();
+    await expect(page.getByRole('heading', { name: t })).toBeVisible();
+    await expect(page.getByText(b)).toBeVisible();
 
-    // 댓글 · 답글
+    // 댓글 · 답글 — 등록됐는지는 댓글 줄(글 칸이 아니라 목록의 한 줄)에서 본다
+    const rows = page.getByRole('region', { name: '댓글' }).locator('p');
     await page.getByLabel('댓글 쓰기', { exact: true }).fill(comment);
     await page.getByRole('button', { name: '등록', exact: true }).click();
-    await expect(page.getByText(comment)).toBeVisible();
+    await expect(rows.filter({ hasText: comment })).toBeVisible();
     await page.getByRole('button', { name: '답글', exact: true }).click();
     await page.getByLabel('답글 쓰기').fill(reply);
     await page.getByLabel('답글 쓰기').press('Enter');
-    await expect(page.getByText(reply)).toBeVisible();
+    await expect(rows.filter({ hasText: reply })).toBeVisible();
 
     // 공감 · 저장
     const like = page.getByRole('button', { name: /^공감 \d+$/ }).filter({ visible: true }).first();
@@ -108,15 +135,15 @@ test('핵심 길 — 가입 → 로그인 → 글쓰기 → 상세 → 댓글 ·
 
     // 검색
     await page.goto(`${base}/search`);
-    await page.getByLabel('검색어').fill(title);
-    await expect(page.getByRole('link', { name: new RegExp(title) }).first()).toBeVisible();
+    await page.getByLabel('검색어').fill(t);
+    await expect(page.getByRole('link', { name: new RegExp(t) })).toBeVisible();
 
     // 내 활동 — 쓴 글 · 저장한 글
     await page.getByRole('link', { name: '내 정보' }).filter({ visible: true }).first().click();
     await expect(page.getByRole('heading', { name: '내 활동' })).toBeVisible();
-    await expect(page.getByRole('link', { name: new RegExp(title) })).toBeVisible();
+    await expect(page.getByRole('link', { name: new RegExp(t) })).toBeVisible();
     await page.getByRole('button', { name: '저장한 글', exact: true }).click();
-    await expect(page.getByRole('link', { name: new RegExp(title) })).toBeVisible();
+    await expect(page.getByRole('link', { name: new RegExp(t) })).toBeVisible();
 
     await logout(page);
   } catch (e) {
@@ -127,6 +154,7 @@ test('핵심 길 — 가입 → 로그인 → 글쓰기 → 상세 → 댓글 ·
 });
 
 test('남의 글 신고 → 로그아웃', async () => {
+  const B = mkUser();
   const { ctx, page } = await newPage();
   try {
     await signup(page, B);
@@ -167,24 +195,38 @@ for (const width of [390, 1280]) {
   test(`폭 ${width}px — 주요 화면이 가로로 넘치지 않는다`, async () => {
     const { ctx, page } = await newPage(width, 800);
     const over = [];
-    const check = async (label) => {
+    // 화면마다 「그 화면이 맞게 떴다」는 것(주소 · 보여야 할 것)을 기다린 뒤에 잰다
+    const seen = async (label, pathRe, shown) => {
+      assert.match(new URL(page.url()).pathname, pathRe, `${label}: 주소가 다르다`);
+      await expect(shown).toBeVisible();
       await page.waitForLoadState('networkidle');
       const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
       if (sw > cw) over.push(`${label}: 내용 ${sw}px > 화면 ${cw}px`);
     };
     try {
-      for (const p of ['/login', '/signup']) {
-        await page.goto(`${base}${p}`);
-        await check(p);
-      }
+      await page.goto(`${base}/login`);
+      await seen('/login', /^\/login$/, page.getByRole('button', { name: '로그인', exact: true }));
+      await page.goto(`${base}/signup`);
+      await seen('/signup', /^\/signup$/, page.getByRole('button', { name: '가입하기' }));
       await page.goto(`${base}/login`);
       await login(page, A);
       await page.waitForURL(`${base}/`);
-      await check('/ (홈)');
-      for (const p of ['/boards', postPath, '/write', '/profile', '/alerts', `/search?q=${encodeURIComponent(title)}`]) {
-        await page.goto(`${base}${p}`);
-        await check(p === postPath ? '/posts/:id' : p.startsWith('/search') ? '/search' : p);
-      }
+      await page.goto(`${base}/`); // 로그인 직후가 아니라 자료가 온 홈을 다시 연다
+      await seen('/ (홈)', /^\/$/, page.getByText(title));
+      await page.goto(`${base}/boards`);
+      await seen('/boards', /^\/boards$/, page.getByText(title));
+      await page.goto(`${base}${postPath}`);
+      await seen('/posts/:id', /^\/posts\/\d+$/, page.getByRole('heading', { name: title }));
+      await page.goto(`${base}/write`);
+      await seen('/write', /^\/write$/, page.getByRole('button', { name: '올리기' }));
+      await page.goto(`${base}/profile`);
+      await seen('/profile', /^\/profile$/, page.getByRole('heading', { name: '내 활동' }));
+      await page.goto(`${base}/alerts`);
+      await seen('/alerts', /^\/alerts$/, page.getByRole('heading', { name: '알림' }));
+      await page.goto(`${base}/search?q=${encodeURIComponent(title)}`);
+      await seen('/search', /^\/search$/, page.getByRole('link', { name: new RegExp(title) }));
+    } catch (e) {
+      await dump(page, e);
     } finally {
       await ctx.close();
     }

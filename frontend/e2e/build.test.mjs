@@ -40,3 +40,15 @@ test('npm run build 의 산출물에 시험 코드 · 시험 도구가 없다', 
     fs.rmSync(out, { recursive: true, force: true });
   }
 });
+
+test('화면 소스(src)가 e2e 폴더를 가져오지 않는다', () => {
+  // e2e/expect.mjs 처럼 playwright 글자가 없는 파일만 섞여 들어오는 경우는 위 글자 검사로 못 잡는다
+  const bad = [];
+  for (const f of walk(path.join(front, 'src'))) {
+    if (!/\.(tsx?|jsx?|mjs|css)$/.test(f)) continue;
+    const text = fs.readFileSync(f, 'utf8');
+    if (/(from\s*|import\s*\(?\s*|require\s*\(\s*|@import\s+)['"](?:[^'"]*\/)?e2e(?:\/|['"])/.test(text)) bad.push(path.relative(front, f));
+    if (/[\\/]e2e[\\/]/.test(path.relative(path.join(front, 'src'), f))) bad.push(path.relative(front, f));
+  }
+  assert.deepEqual(bad, [], `src 가 e2e 를 가져온다: ${bad.join(' · ')}`);
+});

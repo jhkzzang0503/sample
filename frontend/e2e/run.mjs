@@ -50,6 +50,7 @@ function cleanup() {
         spawnSync(process.execPath, ['-e', 'setTimeout(()=>{},300)']); // Windows 는 프로세스가 놓을 때까지 잠깐
       }
     }
+    if (fs.existsSync(tmp)) console.error(`[e2e] 임시 폴더를 지우지 못했다 — 직접 지운다: ${tmp}`);
   }
 }
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
@@ -70,6 +71,16 @@ function freePort() {
       s.close(() => resolve(port));
     });
   });
+}
+
+async function waitLog(lines, re, label, child, ms = 120_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (re.test(lines.join('').replace(/\x1b\[[0-9;]*m/g, ''))) return; // 색 표시 글자는 뺀다
+    if (child.exitCode !== null) throw new Error(`${label} 이(가) 먼저 끝났다 (종료 코드 ${child.exitCode}) — 포트를 뺏겼을 수 있다`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error(`${label} 이(가) 자기 포트로 떴다는 출력이 ${ms / 1000}초 안에 없다`);
 }
 
 async function waitHttp(url, label, child, ms = 120_000) {
@@ -113,15 +124,18 @@ async function main() {
 
   const javaHome = toolsJavaHome();
   const env = { ...process.env };
+  // 개발자의 설정이 임시 DB 대신 쓰이지 않게 지운다(대소문자 구분 없이 — Windows 는 Path 일 수 있다)
+  for (const k of Object.keys(env)) if (/^(SPRING_DATASOURCE_.*|SPRING_APPLICATION_JSON|SERVER_PORT|BOARD_.*)$/i.test(k)) delete env[k];
   if (javaHome) {
+    const pk = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH'; // 실제 키에 붙인다
     env.JAVA_HOME = javaHome;
-    env.PATH = `${path.join(javaHome, 'bin')}${path.delimiter}${env.PATH}`;
+    env[pk] = `${path.join(javaHome, 'bin')}${path.delimiter}${env[pk] || ''}`;
   }
 
   // 1. 백엔드 jar — 이미 있으면(E2E_BACKEND_JAR) 쓰고, 없으면 bootJar
   let jar = process.env.E2E_BACKEND_JAR;
   if (!jar) {
-    run(win ? `"${path.join(back, 'gradlew.bat')}"` : path.join(back, 'gradlew'), ['bootJar', '-q'], { cwd: back, env, shell: win });
+    run(win ? `"${path.join(back, 'gradlew.bat')}"` : path.join(back, 'gradlew'), ['bootJar', '-q', '--no-daemon'], { cwd: back, env, shell: win });
     const libs = path.join(back, 'build', 'libs');
     const jars = fs.readdirSync(libs).filter((f) => f.endsWith('.jar') && !f.endsWith('-plain.jar'));
     if (jars.length !== 1) throw new Error(`backend/build/libs 에서 실행 jar 를 하나로 고르지 못함: ${jars.join(', ') || '없음'}`);
@@ -147,6 +161,8 @@ async function main() {
   be.on('exit', (code) => {
     if (code) console.error(beLog.slice(-40).join(''));
   });
+  // 포트를 뺏겨 남의 서버가 대답하는 것을 막는다 — 자기 자바가 그 포트로 떴다고 출력한 것을 먼저 본다
+  await waitLog(beLog, new RegExp(`started on port[^\\n]*\\b${bport}\\b`, 'i'), '백엔드', be);
   await waitHttp(`${backendUrl}/api/auth/me`, '백엔드', be);
   mark(`백엔드 뜸 (${bport})`);
 
@@ -163,6 +179,7 @@ async function main() {
   fe.on('exit', (code) => {
     if (code) console.error(feLog.slice(-40).join(''));
   });
+  await waitLog(feLog, new RegExp(`127\\.0\\.0\\.1:${fport}`), '화면 서버', fe);
   await waitHttp(`${baseUrl}/api/auth/me`, '화면 서버(백엔드로 이어지는지까지)', fe);
   // 처음 열 때 vite 가 소스를 한꺼번에 변환해 느리다 — 시험 전에 한 번 미리 열어 둔다
   await fetch(`${baseUrl}/`).then((r) => r.text());
@@ -172,10 +189,20 @@ async function main() {
   // 4. 시험
   const files = fs.readdirSync(here).filter((f) => f.endsWith('.test.mjs')).map((f) => path.join(here, f));
   const t = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...(process.env.E2E_ONLY ? ['--test-name-pattern', process.env.E2E_ONLY] : []), ...files], {
-    stdio: 'inherit',
+    stdio: ['ignore', 'pipe', 'inherit'],
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
     env: { ...env, E2E_BASE_URL: baseUrl, E2E_BROWSER_PATH: browser },
   });
+  process.stdout.write(t.stdout || '');
   mark(`시험 끝 (종료 코드 ${t.status})`);
+  // 고른 이름에 맞는 시험이 없어 0개를 돌리고 통과하는 것을 막는다
+  // 이름이 안 맞으면 파일 단위로만 「통과」가 찍힌다 — 파일 이름이 아닌 시험(건너뜀 제외)만 센다
+  const ran = (t.stdout || '').split(/\r?\n/).filter((l) => /^ok \d+ - /.test(l) && !/\.test\.mjs\s*$/.test(l) && !/# (SKIP|TODO)/i.test(l)).length;
+  if (t.status === 0 && ran === 0) {
+    console.error(`[e2e] 돌린 시험이 0개다${process.env.E2E_ONLY ? ` — E2E_ONLY=${process.env.E2E_ONLY} 에 맞는 시험이 없다` : ''}`);
+    return 1;
+  }
   return t.status ?? 1;
 }
 
