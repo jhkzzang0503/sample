@@ -232,7 +232,7 @@ STUBEOF
     mkdir -p "$W/sa/gitbin"
     printf '#!/usr/bin/env bash\nif [ -n "${FAKE_GIT_FAIL:-}" ] && [[ "$*" == *"$FAKE_GIT_FAIL"* ]]; then echo "fatal: fake git failure" >&2; exit 128; fi\nexec "$REAL_GIT" "$@"\n' > "$W/sa/gitbin/git"; chmod +x "$W/sa/gitbin/git"
     : > "$STUB_LOG"
-    check "승인 직전 재확인 — 이슈 브랜치의 커밋 목록을 읽는 git 이 실패 → 이어 쌓기 확인 못 함으로 멈춤" 1 "이어 쌓기 확인 못 함" "머지 완료" -- env REAL_GIT="$(command -v git)" PATH="$W/sa/gitbin:$PATH" FAKE_GIT_FAIL="--format=%s origin/issue/21-b" bash -c 's="$(git rev-parse origin/issue/21-b)"; STUB_BASE=qa STUB_HR=issue/21-b STUB_SHA="$s" bash scripts/review.sh approve qa pr:43 --head "$s" --merge'
+    check "승인 직전 재확인 — 이슈 브랜치의 커밋 목록을 읽는 git 이 실패 → 확인 못 함으로 멈춤(되돌림 판정이 같은 목록을 먼저 읽으므로 그 줄로 멈춤)" 1 "커밋 목록을 읽지 못함" "머지 완료" -- env REAL_GIT="$(command -v git)" PATH="$W/sa/gitbin:$PATH" FAKE_GIT_FAIL="--format=%H|%P|%s" bash -c 's="$(git rev-parse origin/issue/21-b)"; STUB_BASE=qa STUB_HR=issue/21-b STUB_SHA="$s" bash scripts/review.sh approve qa pr:43 --head "$s" --merge'
     [ ! -s "$STUB_LOG" ] && ok "커밋 목록 읽기 실패 — 머지 호출 없음" || bad "읽지 못했는데 머지됨" "$(cat "$STUB_LOG")"
     check "--dry-run 은 알리기만 함(앞 장이 머지 전일 수 있음) · 머지 호출 없음" 0 "사전 확인이라 알리기만 함" "머지 완료" -- ap qa issue/21-b --merge --dry-run
     git push -q origin issue/21-b:refs/heads/conflict/21-qa 2>/dev/null
@@ -516,7 +516,7 @@ STUBEOF
     git rev-parse --verify --quiet origin/issue/21-solo >/dev/null && exit 1
     check "카드 — 로컬에 이슈 브랜치 ref 가 없고 PR 커밋만 있는 쌓지 않은 PR 은 이어 쌓기 확인 못 함 줄이 없음" 0 "" "이어 쌓기 확인 못 함" -- env STUB_HEAD=issue/21-solo STUB_SHA="$solo" bash scripts/review.sh brief qa
     mkdir -p "$d/gitbin"; printf '#!/usr/bin/env bash\nif [ -n "${FAKE_GIT_FAIL:-}" ] && [[ "$*" == *"$FAKE_GIT_FAIL"* ]]; then echo "fatal: fake git failure" >&2; exit 128; fi\nexec "$REAL_GIT" "$@"\n' > "$d/gitbin/git"; chmod +x "$d/gitbin/git"
-    check "카드 — PR 커밋의 커밋 목록을 읽는 git 이 실패하면 ❔ 이어 쌓기 확인 못 함" 0 "❔ 이어 쌓기 확인 못 함" "ℹ 앞 이슈 위에 이어 쌓음" -- env REAL_GIT="$(command -v git)" PATH="$d/gitbin:$PATH" FAKE_GIT_FAIL="--format=%s $solo" STUB_HEAD=issue/21-solo STUB_SHA="$solo" bash scripts/review.sh brief qa
+    check "카드 — PR 커밋의 커밋 목록을 읽는 git 이 실패하면 ❔ 이어 쌓기 확인 못 함" 0 "❔ 이어 쌓기 확인 못 함" "ℹ 앞 이슈 위에 이어 쌓음" -- env REAL_GIT="$(command -v git)" PATH="$d/gitbin:$PATH" FAKE_GIT_FAIL="--format=%H|%P|%s" STUB_HEAD=issue/21-solo STUB_SHA="$solo" bash scripts/review.sh brief qa
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "카드 시험"; return; }
   PASS="$(cat "$d/pass")"
@@ -732,7 +732,7 @@ GITEOF
     git checkout -q prod
     check "git 정상 — 선행 #20 위의 #21 은 통과(기준)" 0 "이어 쌓기 허용 #20(커밋 1)" "혼입 검사: 실패" -- bash scripts/check-mix.sh issue/21-b 21
     local pat name
-    for pat in "--no-merges origin/issue/20-a|선행 커밋 목록" "log --merges --format=%H %P origin/issue/20-a|선행 머지 목록" "rev-list --reverse --no-merges origin/issue/20-a|선행 시작점" "rev-list --no-merges --count origin/issue/20-a|선행 커밋 수" "--grep=^#20|선행을 받았는지"; do
+    for pat in "--remotes|선행 커밋 관계(커밋 · 부모 · 제목) 목록" "for-each-ref|선행 브랜치 목록"; do
       name="${pat#*|}"; pat="${pat%%|*}"
       check "stack_verify 의 $name 을 읽는 git 이 실패 → 이어 쌓기를 허용하지 않고 이유를 보임(종료 1)" 1 "이어 쌓기 확인 실패" "이어 쌓기 허용" -- env PATH="$GP" FAKE_GIT_FAIL="$pat" bash scripts/check-mix.sh issue/21-b 21
     done
@@ -768,8 +768,8 @@ GITEOF
     # ---- 예외: stack_pending — 대상(qa)에 아직 없는 선행은 1 · 읽지 못하면 2 · 실패가 「빠진 것 없음」으로 읽히지 않음
     local t20; t20="$(git rev-parse origin/issue/20-a)"
     check "stack_pending 정상 — 선행 #20 이 qa 에 없으면 1 (번호를 보임)" 0 "rc=1" "" -- bash -c "$fn" _ stack_pending issue/21-b 21 qa
-    check "stack_pending — 선행 끝의 커밋 목록을 읽는 git 실패 → 2 (고치기 전에는 0 또는 1 로 읽힘)" 0 "rc=2" "" -- env PATH="$GP" FAKE_GIT_FAIL="rev-list $t20" bash -c "$fn" _ stack_pending issue/21-b 21 qa
-    check "stack_pending — 받았는지 보는 git 실패 → 2 (쌓지 않음 4 로 읽지 않음)" 0 "rc=2" "" -- env PATH="$GP" FAKE_GIT_FAIL="--grep=^#20" bash -c "$fn" _ stack_pending issue/21-b 21 qa
+    check "stack_pending — 선행 끝의 커밋 목록을 읽는 git 실패 → 2 (고치기 전에는 0 또는 1 로 읽힘)" 0 "rc=2" "" -- env PATH="$GP" FAKE_GIT_FAIL="rev-list origin/qa" bash -c "$fn" _ stack_pending issue/21-b 21 qa
+    check "stack_pending — 받았는지 보는 git 실패 → 2 (쌓지 않음 4 로 읽지 않음)" 0 "rc=2" "" -- env PATH="$GP" FAKE_GIT_FAIL="--format=%H|%P|%s" bash -c "$fn" _ stack_pending issue/21-b 21 qa
     # ---- 예외: 브랜치 목록 · 커밋 목록을 읽는 git 실패 — 「시작 전 · 지워진 선행」 · 「다른 이슈 커밋 없음」으로 읽지 않음 (두 번째 눈 1회차)
     check "stack_branches_of 정상 — 브랜치를 보임 · 종료 0" 0 "origin/issue/20-a" "" -- bash -c '. scripts/gh-lib.sh; stack_branches_of 20; echo "rc=$?"'
     check "stack_branches_of — 브랜치 없는 이슈는 빈 출력 · 종료 0 (실패와 구분)" 0 "rc=0" "origin/" -- bash -c '. scripts/gh-lib.sh; stack_branches_of 9999; echo "rc=$?"'
@@ -779,10 +779,100 @@ GITEOF
     check "check-mix — 선행 브랜치 목록을 읽는 git 실패 → 이어 쌓기 확인 실패(종료 1)" 1 "이어 쌓기 확인 실패" "혼입 검사: 통과" -- env PATH="$GP" FAKE_GIT_FAIL="for-each-ref" bash scripts/check-mix.sh issue/21-b 21
     check "stack_foreign 정상 — 선행 #20 커밋이 든 #21 은 0" 0 "rc=0" "" -- bash -c "$fn" _ stack_foreign origin/issue/21-b origin/prod 21
     check "stack_foreign 정상 — 선행 없는 #80 은 1" 0 "rc=1" "" -- bash -c "$fn" _ stack_foreign origin/issue/80-solo origin/prod 80
-    check "stack_foreign — 커밋 목록을 읽는 git 실패 → 2 (고치기 전에는 1=다른 이슈 커밋 없음)" 0 "rc=2" "" -- env PATH="$GP" FAKE_GIT_FAIL="--format=%s origin/issue/21-b" bash -c "$fn" _ stack_foreign origin/issue/21-b origin/prod 21
+    check "stack_foreign — 커밋 목록을 읽는 git 실패 → 2 (고치기 전에는 1=다른 이슈 커밋 없음)" 0 "rc=2" "" -- env PATH="$GP" FAKE_GIT_FAIL="--format=%H|%P|%s" bash -c "$fn" _ stack_foreign origin/issue/21-b origin/prod 21
     echo "$PASS $FAIL" > "$W/sg/pass"
   ) || { bad "확인하지 못하면 멈춤 시험"; return; }
   read -r PASS FAIL < "$W/sg/pass"
 }
 
-bundle_stack() { t_stackgit; before=$FAIL; t_stack; before=$FAIL; t_stackconf; before=$FAIL; t_stackmulti; before=$FAIL; t_stackcard; before=$FAIL; t_stackwait; before=$FAIL; t_stackapprove; before=$FAIL; t_stackgate; before=$FAIL; t_stackpipe; }
+# ============================================================ 쌓인 이슈가 늘어도 확인이 느려지지 않음 (#1246)
+t_stackcount() {
+  echo "[stack] 이어 쌓기 확인 — 쌓인 수가 늘어도 한 단당 git 호출이 늘지 않음 · 같은 명령에서 본문 · 확인을 나눠 씀 · 실패는 나눠 쓰지 않음 (#1246)"
+  mkrepo sc || { bad "시험 레포 준비 실패"; return; }
+  local work="$W/sc/work" stub="$W/sc/stub" gb="$W/sc/gitbin" BD="$W/sc/bodies"
+  mkdir -p "$stub" "$BD" "$gb"
+  # 가짜 gh — 본문 파일이 없으면 실패 · 부를 때마다 한 줄 기록. 가짜 git — 부를 때마다 한 줄 기록 · FAKE_GIT_FAIL 이 인자에 들면 실패
+  printf '#!/usr/bin/env bash\necho x >> "$GH_COUNT"\nif [ "$2" = list ]; then for f in "$FAKE_BODY_DIR"/*; do printf "%%s\\t%%s\\n" "$(basename "$f")" "$(grep -m1 선행 "$f")"; done; exit 0; fi\nf="$FAKE_BODY_DIR/$3"; [ -f "$f" ] && cat "$f" || exit 1\n' > "$stub/gh"; chmod +x "$stub/gh"
+  cat > "$gb/git" <<'GITEOF'
+#!/usr/bin/env bash
+echo x >> "$GIT_COUNT"
+if [ -n "${FAKE_GIT_FAIL:-}" ] && [[ "$*" == *"$FAKE_GIT_FAIL"* ]]; then echo "fatal: fake git failure" >&2; exit 128; fi
+exec "$REAL_GIT" "$@"
+GITEOF
+  chmod +x "$gb/git"
+  (
+    cd "$work" || exit 1
+    export PATH="$stub:$PATH" FAKE_BODY_DIR="$BD" NO_FETCH=1 REAL_GIT="$(command -v git)" GH_COUNT="$W/sc/gh.cnt" GIT_COUNT="$W/sc/git.cnt"
+    local GP="$gb:$PATH" i k
+    # 사슬 — #301 은 prod 에서, 뒤 이슈는 prod 에서 시작해 앞 이슈를 먼저 머지 커밋으로 받고(선행 #앞 받음) 그 뒤에 커밋한다 — 시작점이 머지 커밋이라 매 단 건너가 봐야 한다
+    printf '목적\n' > "$BD/301"
+    for i in $(seq 302 321); do printf '선행: #%d\n' $((i-1)) > "$BD/$i"; done
+    git checkout -q -b issue/301-c prod && echo "// 301" > docs/c301.md && git add -A && git commit -q -m "#301 c" && git push -q origin issue/301-c 2>/dev/null || exit 1
+    for i in $(seq 302 321); do
+      git checkout -q -b "issue/$i-c" prod && git merge -q --no-ff "origin/issue/$((i-1))-c" -m "#$i 선행 #$((i-1)) 받음" \
+        && echo "// $i" > "docs/c$i.md" && git add -A && git commit -q -m "#$i c" && git push -q origin "issue/$i-c" 2>/dev/null || exit 1
+    done
+    git checkout -q prod
+    local calls=() ca
+    for k in 4 21; do
+      : > "$GIT_COUNT"; env PATH="$GP" bash -c ". scripts/gh-lib.sh; stack_allow $((300+k)) origin/prod origin/issue/$((300+k))-c; echo \"rc=\$? \$STACK_INFO\"" > "$W/sc/out$k" 2>&1
+      calls[$k]="$(wc -l < "$GIT_COUNT" | tr -d ' ')"
+    done
+    if grep -q "^rc=0 #301" "$W/sc/out21"; then ok "21단 사슬 — 앞 이슈 20개를 모두 허용"; else bad "21단 사슬 확인 실패" "$(cat "$W/sc/out21")"; fi
+    if [ "${calls[4]}" = "${calls[21]}" ] && [ "${calls[21]}" -le 10 ]; then ok "앞 이슈 3개일 때와 20개일 때 앞 이슈 확인의 git 호출 수가 같음 (둘 다 ${calls[21]}번)"
+    else bad "앞 이슈 수에 따라 git 호출이 늘어남 (3개 ${calls[4]}번 · 20개 ${calls[21]}번)"; fi
+
+    # 같은 명령(= 같은 STACK_MEMO_DIR)의 하위 셸끼리 이슈 본문을 한 번만 받음 — review.sh 가 카드 하나에 stack_tips · stack_own_files · stack_pending 을 따로 부른다
+    local md="$W/sc/memo" j; mkdir -p "$md"; : > "$GH_COUNT"
+    for j in "stack_tips origin/issue/305-c 305" "stack_own_files origin/issue/305-c 305" "stack_pending issue/305-c 305 qa"; do
+      env PATH="$GP" STACK_MEMO_DIR="$md" bash -c ". scripts/gh-lib.sh; $j" > /dev/null 2>&1 || true
+    done
+    ca="$(wc -l < "$GH_COUNT" | tr -d ' ')"
+    if [ "$ca" -le 2 ]; then ok "하위 셸 세 번(tips · own_files · pending)에도 이슈 본문은 한 번에 받음 (gh ${ca}번 · 이슈 5개)"; else bad "같은 이슈 본문을 다시 받음 (gh ${ca}번 · 이슈는 5개)"; fi
+    # 같은 결과 — 저장 결과를 쓴 판과 쓰지 않은 판이 같은 선행 · 커밋 수를 보임
+    local o1 o2
+    o1="$(env PATH="$GP" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$? $STACK_INFO | $STACK_TIPS"' 2>&1)"
+    o2="$(env PATH="$GP" STACK_MEMO_DIR="$md" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$? $STACK_INFO | $STACK_TIPS"' 2>&1)"
+    if [ "$o1" = "$o2" ] && [[ "$o1" == rc=0\ \#301* ]]; then ok "저장 결과를 나눠 써도 허용 선행 · 끝 커밋이 같음"; else bad "저장 결과를 쓴 판과 다름" "$o1 /// $o2"; fi
+
+    # 예외: 나눠 쓰는 결과 파일이 비었거나 쓰다 만 것이면 「쌓지 않음」으로 읽지 않고 다시 계산한다
+    local f o3 mdx="$W/sc/memox"; mkdir -p "$mdx"
+    env PATH="$GP" STACK_MEMO_DIR="$mdx" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c' > /dev/null 2>&1
+    for f in "$mdx"/allow*.ok; do : > "$f"; done
+    o3="$(env PATH="$GP" STACK_MEMO_DIR="$mdx" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$? $STACK_INFO | $STACK_TIPS"' 2>&1)"
+    if [ "$o3" = "$o1" ]; then ok "결과 파일이 비어 있으면 쓰지 않고 다시 계산해 같은 결과"; else bad "빈 결과 파일을 그대로 읽음" "$o3 /// $o1"; fi
+    for f in "$mdx"/allow*.ok; do head -c 40 "$f" > "$f.cut" 2>/dev/null; printf "%s" "$(cat "$f.cut")" > "$f"; rm -f "$f.cut"; done
+    o3="$(env PATH="$GP" STACK_MEMO_DIR="$mdx" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$? $STACK_INFO | $STACK_TIPS"' 2>&1)"
+    if [ "$o3" = "$o1" ]; then ok "결과 파일이 쓰다 만 것이면 쓰지 않고 다시 계산해 같은 결과"; else bad "쓰다 만 결과 파일을 그대로 읽음" "$o3 /// $o1"; fi
+    for f in "$mdx"/tbl*.ok; do printf "%s" "$(head -c 60 "$f")" > "$f"; done
+    o3="$(env PATH="$GP" STACK_MEMO_DIR="$mdx" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$? $STACK_INFO | $STACK_TIPS"' 2>&1)"
+    if [ "$o3" = "$o1" ]; then ok "커밋 관계 파일이 쓰다 만 것이면 쓰지 않고 다시 받아 같은 결과"; else bad "쓰다 만 커밋 관계 파일을 그대로 읽음" "$o3 /// $o1"; fi
+
+    # 예외: 실패는 나눠 쓰지 않는다 — 본문을 못 읽은 뒤 다시 하면 다시 읽어 통과 · git 이 실패한 뒤 다시 하면 다시 읽어 통과
+    local md2="$W/sc/memo2" bk; mkdir -p "$md2"; bk="$(cat "$BD/303")"; rm -f "$BD/303"
+    check "본문을 못 읽으면 확인 못 함(실패 · 종료 1)" 0 "rc=1" "rc=0" -- env PATH="$GP" STACK_MEMO_DIR="$md2" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$?"'
+    printf '%s\n' "$bk" > "$BD/303"
+    check "본문을 다시 읽을 수 있으면 앞의 실패를 쓰지 않고 통과" 0 "rc=0" "rc=1" -- env PATH="$GP" STACK_MEMO_DIR="$md2" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$?"'
+    local md3="$W/sc/memo3"; mkdir -p "$md3"
+    check "git 이 실패하면 확인 못 함(종료 1)" 0 "rc=1" "rc=0" -- env PATH="$GP" STACK_MEMO_DIR="$md3" FAKE_GIT_FAIL="--remotes" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$?"'
+    check "git 이 다시 되면 앞의 실패를 쓰지 않고 통과" 0 "rc=0" "rc=1" -- env PATH="$GP" STACK_MEMO_DIR="$md3" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$?"'
+
+    # 예외: qa 가 섞인 브랜치는 저장 결과를 쓰는 판에서도 지금처럼 실패 — 두 번 불러도 같음
+    local md4="$W/sc/memo4"; mkdir -p "$md4"
+    printf '선행: #301\n' > "$BD/351"
+    git checkout -q qa && echo "// qa" > docs/qa-only.md && git add -A && git commit -q -m "qa 쪽 커밋" && git push -q origin qa 2>/dev/null \
+      && git checkout -q -b issue/351-m prod && echo "// 321" > docs/c351.md && git add -A && git commit -q -m "#351 m" \
+      && git merge -q --no-ff origin/issue/301-c -m "#351 선행 #301 받음" && git merge -q --no-ff origin/qa -m "qa 머지" && git push -q origin issue/351-m 2>/dev/null || exit 1
+    printf '선행: #351\n' > "$BD/352"
+    git checkout -q -b issue/352-n prod && echo "// 322" > docs/c352.md && git add -A && git commit -q -m "#352 n" \
+      && git merge -q --no-ff origin/issue/351-m -m "#352 선행 #351 받음" && git push -q origin issue/352-n 2>/dev/null || exit 1
+    git checkout -q prod
+    for j in 1 2; do
+      check "qa 가 섞인 선행 위에 쌓으면 저장 결과가 있어도 실패($j 번째)" 0 "rc=1" "rc=0" -- env PATH="$GP" STACK_MEMO_DIR="$md4" bash -c '. scripts/gh-lib.sh; stack_allow 352 origin/prod origin/issue/352-n; echo "rc=$?"'
+    done
+    echo "$PASS $FAIL" > "$W/sc/pass"
+  ) || { bad "쌓인 수 시험"; return; }
+  read -r PASS FAIL < "$W/sc/pass"
+}
+
+bundle_stack() { t_stackcount; before=$FAIL; t_stackgit; before=$FAIL; t_stack; before=$FAIL; t_stackconf; before=$FAIL; t_stackmulti; before=$FAIL; t_stackcard; before=$FAIL; t_stackwait; before=$FAIL; t_stackapprove; before=$FAIL; t_stackgate; before=$FAIL; t_stackpipe; }

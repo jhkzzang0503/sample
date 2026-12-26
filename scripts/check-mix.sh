@@ -75,7 +75,7 @@ mixeval() {
   M2="$(git log --merges --format='%H %P' "origin/$B" "^$BASE" "${EX[@]}")" || die "머지 목록을 읽지 못했습니다(git 오류): origin/$B"
   while read -r c p1 p2 rest; do
     [ -n "${c:-}" ] || continue
-    if [ -n "${rest:-}" ] || ! { git merge-base --is-ancestor "$p2" "$BASE" || stack_in "$p2" "${TIPS[@]}"; }; then O2="$O2$(git log -1 --format='%h %s' "$c")"$'\n'; fi
+    if [ -n "${rest:-}" ] || ! anc_in "$p2" "$BASE" "${TIPS[@]}"; then O2="$O2$(git log -1 --format='%h %s' "$c")"$'\n'; fi
   done <<< "$M2"
   O2="${O2%$'\n'}"
   C2=0; [ -z "$O2" ] || C2="$(printf '%s\n' "$O2" | wc -l | tr -d ' ')"
