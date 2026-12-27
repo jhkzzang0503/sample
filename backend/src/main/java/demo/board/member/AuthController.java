@@ -69,7 +69,9 @@ public class AuthController {
     @PostMapping("/signup")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> signup(@Valid @RequestBody SignupRequest req) {
-        if (members.existsByLoginId(req.loginId())) {
+        // 관리자 목록의 아이디는 가입으로 차지할 수 없다 — 쓰는 아이디와 같은 답이라 목록이 드러나지 않는다 (#1285).
+        // 목록과는 가입이 저장하는 글자 그대로 견준다(로그인 때 역할을 주는 것과 같은 비교 · 아이디 형식 검증을 지난 값).
+        if (admins.isAdmin(req.loginId()) || members.existsByLoginId(req.loginId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 아이디입니다");
         }
         if (members.existsByNickname(req.nickname())) {
@@ -129,7 +131,11 @@ public class AuthController {
     public void logout(HttpServletRequest request, HttpServletResponse response) {
         HttpSession session = request.getSession(false);
         if (session != null) {
-            session.invalidate();
+            try {
+                session.invalidate();
+            } catch (IllegalStateException e) {
+                // 겹친 다른 로그아웃이 먼저 끝냈다 — 같은 결과 (#1285)
+            }
         }
         SecurityContextHolder.clearContext();
         // CSRF 토큰은 지우지 않고 새로 발급한다 — 새로 고침 없이 바로 다시 로그인할 수 있게

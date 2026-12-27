@@ -400,4 +400,97 @@ class CommentControllerTest {
             }
         }
     }
+
+    // ── 목록 조립 (#1285) ──
+
+    private static Comment 댓글(long id, Long parentId, boolean gone, Member m) {
+        Comment c = new Comment(1L, parentId, m, "내용" + id);
+        org.springframework.test.util.ReflectionTestUtils.setField(c, "id", id);
+        org.springframework.test.util.ReflectionTestUtils.setField(c, "deleted", gone);
+        return c;
+    }
+
+    /** 고치기 전의 조립(댓글마다 전체를 다시 훑음) — 새 조립이 같은 순서 · 같은 모양을 내는지 견주는 기준. */
+    private static List<Comment> 옛_조립(List<Comment> all) {
+        java.util.Set<Long> liveParents = new java.util.HashSet<>();
+        for (Comment c : all) {
+            if (c.getParentId() != null && !c.isGone()) {
+                liveParents.add(c.getParentId());
+            }
+        }
+        List<Comment> out = new java.util.ArrayList<>();
+        for (int i = all.size() - 1; i >= 0; i--) {
+            Comment top = all.get(i);
+            if (top.getParentId() != null || (top.isGone() && !liveParents.contains(top.getId()))) {
+                continue;
+            }
+            out.add(top);
+            for (Comment r : all) {
+                if (top.getId().equals(r.getParentId()) && !r.isGone()) {
+                    out.add(r);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 댓글 n 개 — 셋에 하나는 댓글, 나머지는 앞선 댓글의 대댓글. 일부는 지운 것(대댓글이 남은 지운 댓글 · 대댓글 없는 지운 댓글 · 지운 대댓글). */
+    private List<Comment> 섞은_댓글(int n) {
+        java.util.Random rnd = new java.util.Random(1285);
+        List<Comment> all = new java.util.ArrayList<>();
+        List<Long> tops = new java.util.ArrayList<>();
+        for (long id = 1; id <= n; id++) {
+            boolean top = tops.isEmpty() || id % 3 == 1;
+            Long parent = top ? null : tops.get(rnd.nextInt(tops.size()));
+            all.add(댓글(id, parent, rnd.nextInt(5) == 0, 글쓴이));
+            if (top) {
+                tops.add(id);
+            }
+        }
+        return all;
+    }
+
+    @Test
+    void 댓글_목록의_순서와_모양은_고치기_전과_같다() {
+        List<Comment> all = 섞은_댓글(600);
+        List<Comment> got = CommentController.arrange(all);
+        assertThat(got).containsExactlyElementsOf(옛_조립(all));
+        assertThat(got).isNotEmpty().anyMatch(Comment::isGone); // 대댓글이 남은 지운 댓글도 들어 있다
+        assertThat(CommentController.arrange(List.of())).isEmpty();
+    }
+
+    /** 원소를 꺼낸 횟수를 세는 목록. */
+    private static final class Counting extends java.util.AbstractList<Comment> {
+        final List<Comment> inner;
+        long reads;
+
+        Counting(List<Comment> inner) {
+            this.inner = inner;
+        }
+
+        @Override
+        public Comment get(int i) {
+            reads++;
+            return inner.get(i);
+        }
+
+        @Override
+        public int size() {
+            return inner.size();
+        }
+    }
+
+    @Test
+    void 댓글_수천_개에서도_목록_조립이_댓글을_꺼내는_횟수는_수에_비례한다() {
+        Counting small = new Counting(섞은_댓글(2000));
+        Counting big = new Counting(섞은_댓글(8000));
+        CommentController.arrange(small);
+        CommentController.arrange(big);
+        // 한 번씩만 꺼낸다 — 고치기 전에는 댓글마다 전체를 다시 훑어 수의 제곱으로 늘었다(8000개면 2천만 번 넘게)
+        assertThat(small.reads).isLessThanOrEqualTo(2L * 2000);
+        assertThat(big.reads).isLessThanOrEqualTo(2L * 8000);
+        Counting old = new Counting(섞은_댓글(2000));
+        옛_조립(old);
+        assertThat(old.reads).as("기준: 옛 조립은 제곱").isGreaterThan(100L * 2000);
+    }
 }

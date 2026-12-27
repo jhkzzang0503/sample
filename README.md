@@ -66,6 +66,8 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 
 화면마다 주소가 있다(`/`(홈) · `/boards`(게시판 목록 · `?board=<번호>`) · `/posts/<번호>` · `/posts/<번호>/edit`(글 고치기) · `/write` · `/profile` · `/alerts` · `/login` · `/signup`). 화면 파일을 내보내는 웹 서버(`npm run dev` 포함)는 없는 경로 요청을 `index.html` 로 돌려줘야 글 주소를 바로 열거나 새로 고칠 수 있다.
 
+처음 관리자 만들기: ① 화면에서 관리자가 쓸 아이디로 먼저 가입한다 → ② 그 아이디를 환경변수 `BOARD_ADMIN_LOGIN_IDS`(쉼표로 여럿)에 넣고 서버를 다시 띄운다 → ③ 다시 로그인하면 관리자다. 목록에 넣은 아이디는 그 뒤로 가입할 수 없으므로(쓰는 아이디와 같은 답) 차례를 바꿔 목록에 먼저 넣으면 그 아이디로는 가입하지 못한다 — 목록에서 빼고 다시 띄운 뒤 ① 부터 한다.
+
 빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
 
 ## Windows 에서 실행

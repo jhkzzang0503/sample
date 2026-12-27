@@ -264,6 +264,81 @@ class ImageUploadTest {
         올리기(s, "post", "ok.png", "image/png", exact).andExpect(status().isCreated());
     }
 
+    // ── 가로 · 세로 한도 (#1285) ──
+
+    private static byte[] be32(long v) {
+        return bytes((int) (v >> 24), (int) (v >> 16), (int) (v >> 8), (int) v);
+    }
+
+    private static byte[] png(long w, long h) {
+        return TestImages.cat(TestImages.PNG_SIG, TestImages.chunk("IHDR", TestImages.cat(be32(w), be32(h), bytes(8, 0, 0, 0, 0))),
+                TestImages.IDAT, TestImages.IEND);
+    }
+
+    private static byte[] jpg(int w, int h) {
+        return TestImages.cat(TestImages.SOI, TestImages.JFIF, TestImages.seg(0xC0, bytes(8, h >> 8, h, w >> 8, w, 1, 1, 0x11, 0)),
+                TestImages.SOS, TestImages.SCAN, TestImages.EOI);
+    }
+
+    /** 확장 머리(VP8X)에 캔버스 크기를 적은 webp. */
+    private static byte[] webpCanvas(int w, int h) {
+        int a = w - 1;
+        int b = h - 1;
+        return TestImages.riff(TestImages.cat(TestImages.wchunk("VP8X", bytes(0, 0, 0, 0, a, a >> 8, a >> 16, b, b >> 8, b >> 16)),
+                TestImages.wchunk("VP8 ", bytes(1, 2, 3, 4))));
+    }
+
+    /** 무손실(VP8L) webp — 머리 5바이트에 가로 · 세로(각 14비트, 1 을 뺀 값). */
+    private static byte[] webpLossless(int w, int h) {
+        long bits = (w - 1) | ((long) (h - 1) << 14);
+        return TestImages.riff(TestImages.wchunk("VP8L", bytes(0x2F, (int) bits, (int) (bits >> 8), (int) (bits >> 16), (int) (bits >> 24), 0, 0, 0, 0, 0)));
+    }
+
+    @Test
+    void 가로_세로가_한도를_넘는_사진은_400과_안내로_거절하고_요즘_휴대폰_사진은_된다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        // 되는 것 — 5천만 화소 휴대폰(8160×6120) · 넓은 파노라마(16384×3000) · 흔한 1200만 화소
+        올리기(s, "post", "phone.png", "image/png", png(8160, 6120)).andExpect(status().isCreated());
+        올리기(s, "post", "pano.jpg", "image/jpeg", jpg(16384, 3000)).andExpect(status().isCreated());
+        올리기(s, "post", "p.webp", "image/webp", webpCanvas(4032, 3024)).andExpect(status().isCreated());
+        올리기(s, "post", "l.webp", "image/webp", webpLossless(4032, 3024)).andExpect(status().isCreated());
+        long before = images.count();
+        // 안 되는 것 — 한 변이 16384 를 넘거나 화소 수가 5천만을 넘는다
+        byte[][] tooWide = {png(16385, 1), png(1, 16385), png(8000, 8000), png(4_000_000_000L, 4_000_000_000L),
+                jpg(9000, 9000), jpg(65535, 65535)};
+        for (byte[] big : tooWide) {
+            boolean p = big[0] == (byte) 0x89;
+            올리기(s, "post", p ? "big.png" : "big.jpg", p ? "image/png" : "image/jpeg", big).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value(ImageRules.TOO_WIDE));
+        }
+        올리기(s, "post", "big.webp", "image/webp", webpCanvas(16384, 16384)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(ImageRules.TOO_WIDE));
+        올리기(s, "post", "big.webp", "image/webp", webpLossless(16384, 16384)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(ImageRules.TOO_WIDE));
+        assertThat(images.count()).isEqualTo(before);
+    }
+
+    @Test
+    void 머리에서_크기를_읽지_못하는_사진은_깨진_사진과_같이_거절한다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        byte[] noFrameHead = TestImages.riff(TestImages.wchunk("VP8 ", bytes(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))); // 시작 표시가 없는 손실 webp
+        byte[] noSof = TestImages.cat(TestImages.SOI, TestImages.JFIF, TestImages.SOS, TestImages.SCAN, TestImages.EOI); // 크기 조각이 없는 jpg
+        byte[] zero = png(0, 10);
+        byte[] shortPng = TestImages.cat(TestImages.PNG_SIG, bytes(0, 0, 0, 0)); // 머리가 잘린 png
+        올리기(s, "post", "a.webp", "image/webp", noFrameHead).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(ImageScrubber.UNREADABLE));
+        올리기(s, "post", "a.jpg", "image/jpeg", noSof).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(ImageScrubber.UNREADABLE));
+        올리기(s, "post", "a.png", "image/png", zero).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(ImageScrubber.UNREADABLE));
+        올리기(s, "post", "a.png", "image/png", shortPng).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(ImageScrubber.UNREADABLE));
+        assertThat(images.count()).isZero();
+        // 손실 webp 의 첫 프레임 머리에서 읽는 크기(14비트)
+        assertThat(ImageRules.sizeOf(ImageRules.Type.WEBP,
+                TestImages.riff(TestImages.wchunk("VP8 ", bytes(0x10, 0, 0, 0x9D, 0x01, 0x2A, 0xC0, 0x0F, 0xD0, 0x0B))))).containsExactly(4032L, 3024L);
+    }
+
     // ── 위치 정보 지우기 (#1220) ──
 
     private byte[] 저장된_파일(JsonNode up) throws Exception {

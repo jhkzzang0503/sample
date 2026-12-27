@@ -176,7 +176,8 @@ final class TestImages {
     }
 
     static byte[] webp() {
-        return riff(wchunk("VP8 ", hex(1, 2, 3, 4)));
+        // 손실 그림의 첫 프레임 머리 — 표시 3바이트 · 시작 표시(9D 01 2A) · 가로 1 · 세로 1 (#1285: 서버가 머리에서 크기를 읽는다)
+        return riff(wchunk("VP8 ", hex(0x10, 0, 0, 0x9D, 0x01, 0x2A, 1, 0, 1, 0)));
     }
 
     /** VP8X(flags 에 Exif · XMP 비트) + 그림 + EXIF + XMP 가 든 webp. */
