@@ -1016,30 +1016,39 @@ t_turn() {
   (
     cd "$work" || exit 1
     base="$W/tn/ax"; mkdir -p "$base"
-    T=1800000000   # 지시 시각
+    T=1800000000   # 지시 시각 = 2027-01-15T08:00:00Z
     row() { printf '%s\t%s\tdev1\tdev1\t\t\t1\t1\t\t2027-01-15\t\t일 %s\t\n' "$1" "$2" "$1" >> "$stub/issues.tsv"; }
     cm() { GIT_COMMITTER_DATE="@$2 +0900" git -C "$1" commit -q --allow-empty -m "$3"; }
     wt() { git worktree add -q -b "issue/$1-x" "$base/$1" "${2:-prod}" || exit 1; row "$1" "${3:-open}"; }
     pf() { printf '#%s 이슈 세션 지시 — %s\n' "$1" "$2" > "$base/prompt-$1.txt"; touch -d "@$T" "$base/prompt-$1.txt"; }
+    is() { wt "$1"; cm "$base/$1" $((T-60)) "#$1 일"; pf "$1" "$2"; }   # 지시 앞에 커밋 하나
+    pr() { printf '%s\tqa\tissue/%s-x\tfalse\tMERGEABLE\tfalse\t2027-01-15T%s:00:00Z\n' "$1" "$1" "$2" >> "$stub/prs.tsv"; }
     wt 11; cm "$base/11" $((T+60)) "#11 뒤"; pf 11 "계획 승인 — 수정"
-    wt 12; cm "$base/12" $((T-60)) "#12 앞"; pf 12 "계획 승인 — 수정"
+    is 12 "계획 승인 — 수정"
     wt 13; cm "$base/13" "$T" "#13 같은 때"; pf 13 "계획 승인 — 수정"
     wt 14
-    wt 15; cm "$base/15" $((T-60)) "#15 앞"; pf 15 "dev 반영 — dev PR"
-    wt 16; cm "$base/16" $((T-60)) "#16 앞"; printf '원래 세션 확인: x\r\n#16 이슈 세션 지시 — 재작업\r\n' > "$base/prompt-16.txt"; touch -d "@$T" "$base/prompt-16.txt"
+    is 15 "dev 반영 — dev PR"; pr 15 09
+    wt 16; cm "$base/16" $((T-60)) "#16 앞"; printf '원래 세션 확인: x\r\n#16 이슈 세션 지시 — 재작업\r\n' > "$base/prompt-16.txt"; touch -d "@$T" "$base/prompt-16.txt"; pr 16 09
     wt 17 issue/11-x; pf 17 "계획 승인 — 수정"                         # 이어 쌓음 — 끝 커밋이 선행(#11)의 것
     wt 18; git -C "$base/18" checkout -q --detach                      # 브랜치 없음
     wt 19; : > "$base/prompt-19.txt"                                   # 빈 지시 파일
     wt 20; echo "엉뚱한 글" > "$base/prompt-20.txt"
     wt 21; rm -f "$base/21/.git"
     wt 22 prod closed; pf 22 "재작업"
-    wt 23; cm "$base/23" $((T-60)) "#23 운영"; pf 23 "마무리 — prod 머지 뒤"
-    wt 24; cm "$base/24" $((T-60)) "#24 검수"; pf 24 "dev 반영 — dev PR"
-    wt 25; cm "$base/25" $((T-60)) "#25 운영 뒤 재작업"; pf 25 "재작업"
+    is 23 "마무리 — prod 머지 뒤"
+    is 24 "dev 반영 — dev PR"
+    is 25 "재작업"                                                     # 운영에 든 뒤 재작업
     wt 26; echo "첫 지시" > "$base/first-26.txt"; touch -d "@$T" "$base/first-26.txt"
-    git update-ref refs/remotes/origin/prod "$(git commit-tree 'prod^{tree}' -p prod -p issue/23-x -p issue/25-x -m m)"
-    git update-ref refs/remotes/origin/qa "$(git commit-tree 'prod^{tree}' -p prod -p issue/24-x -m m)"
-    printf '7\tqa\tissue/15-x\tfalse\tMERGEABLE\tfalse\t2027-01-15T00:00:00Z\n8\tqa\tissue/16-x\tfalse\tMERGEABLE\tfalse\t2027-01-15T00:00:00Z\n' > "$stub/prs.tsv"
+    wt 27; git update-ref -d refs/heads/issue/27-x                     # HEAD 가 0
+    is 28 "dev 반영 — dev PR"                                          # 운영에 듦 · 마무리 전
+    is 29 "dev 반영 — dev PR"; pr 29 07                                # PR 이 지시보다 먼저 것
+    is 30 "계획 승인 — 수정"                                           # qa 에 든 뒤에 새 지시
+    is 31 "재작업"                                                     # 재작업 뒤 임시 브랜치로 qa 에 듦
+    q=prod p=prod
+    mg() { GIT_COMMITTER_DATE="@$4 +0900" git commit-tree 'prod^{tree}' -p "$1" -p "issue/$3-x" -m "Merge PR #1 → $2" -m "연결 이슈: #$3"; }
+    p="$(mg "$p" prod 23 $((T-30)))"; p="$(mg "$p" prod 28 $((T+30)))"; p="$(mg "$p" prod 25 $((T-30)))"
+    q="$(mg "$q" qa 24 $((T+30)))"; q="$(mg "$q" qa 30 $((T-30)))"; q="$(mg "$q" qa 31 $((T+30)))"
+    git update-ref refs/remotes/origin/prod "$p"; git update-ref refs/remotes/origin/qa "$q"
     git config ax.worktreeDir "$base"
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
@@ -1048,17 +1057,28 @@ t_turn() {
     : > "$stub/calls"; run
     has '^  #11 .*지시 계획 승인 .*지시 뒤 커밋 [0-9-]+ [0-9:]+ · PR 없음' && has '^  #12 .*지시 뒤 커밋 없음 · PR 없음' && has '^  #13 .*지시 뒤 커밋 없음' && has '^  #14 .*지시 없음 · 커밋 없음' && has '^  #26 .*지시 첫 지시' \
       && ok "status --turn — 커밋 있음 · 없음 · 같은 시각 · 지시 없음이 다르게" || bad "네 상태가 다름" "$(cat "$stub/out")"
-    has '^  PR 올라옴: #15\(qa\)$' && has '^  #16 .*지시 재작업 .*커밋 없음 · PR 열림\(qa\)' && has '^  운영에 들어감.*: #23$' && has '^  qa 에 들어감.*: #24$' && has '^  #25 .*지시 재작업' && ! has '#22' \
-      && ok "status --turn — 기다리는 것은 묶고, 새로 시킨 일이 남은 것은 한 줄 · 닫힌 이슈 뺌" || bad "묶음이 다름" "$(cat "$stub/out")"
+    has '^  PR 올라옴: #15\(qa\)$' && has '^  #16 .*지시 재작업 .*PR 열림\(qa\)' && has '^  #29 .*PR 열림\(qa\)' \
+      && ok "status --turn — PR 묶음은 dev · 운영 PR 지시 뒤에 바뀐 PR 만" || bad "PR 묶음이 다름" "$(cat "$stub/out")"
+    has '^  qa 에 들어감 · PR 없음: #24 #31$' && has '^  #30 .*지시 계획 승인' && ! has '#22' \
+      && ok "status --turn — qa 묶음은 지시 뒤에 든 것만(임시 브랜치 머지 시각) · 닫힌 이슈 뺌" || bad "qa 묶음이 다름" "$(cat "$stub/out")"
+    has '^  운영에 들어감 · 마무리 지시 전: #28$' && has '^  운영에 들어감 · 마무리 지시함.*: #23$' && has '^  #25 .*지시 재작업' \
+      && [ "$(grep -n '마무리 지시 전' "$stub/out" | cut -d: -f1)" -lt "$(grep -n '마무리 지시함' "$stub/out" | cut -d: -f1)" ] \
+      && ok "status --turn — 운영은 마무리 전이 먼저 · 든 뒤의 재작업은 한 줄" || bad "운영 묶음이 다름" "$(cat "$stub/out")"
     has '^  #17 .*지시 뒤 커밋 없음' && ok "status --turn — 이어 쌓은 이슈는 선행 커밋을 세지 않음" || bad "선행 커밋을 셈" "$(cat "$stub/out")"
-    has '^  #18 .*확인 못 함' && has '^  #19 .*확인 못 함' && has '^  #20 .*확인 못 함' && has '^  #21 .*확인 못 함' && ! has '보고 없음' \
-      && ok "status --turn — 브랜치 없음 · 빈/엉뚱한 지시 · 깨진 폴더는 그 줄만 「확인 못 함」 · 「보고 없음」 없음" || bad "깨진 것 처리가 다름" "$(cat "$stub/out")"
+    has '^  #18 .*확인 못 함' && has '^  #19 .*확인 못 함' && has '^  #20 .*확인 못 함' && has '^  #21 .*확인 못 함' && has '^  #27 .*확인 못 함' && ! has '보고 없음' \
+      && ok "status --turn — 브랜치 없음 · HEAD 0 · 빈/엉뚱한 지시 · 깨진 폴더는 그 줄만 「확인 못 함」" || bad "깨진 것 처리가 다름" "$(cat "$stub/out")"
     [ "$(grep -cE '^(api|auth) ' "$stub/calls")" = 2 ] && ok "status --turn — GitHub 조회 2번" || bad "조회 수가 다름" "$(cat "$stub/calls")"
     local a; a="$(sed -n '/^\[누구 차례/,$p' "$stub/out")"
     env STUB_PERM=maintain STUB_ME=rel RELEASE_SH="$stub/rel.sh" BUSY_PROCS_FILE=/dev/null bash scripts/issues.sh status > "$stub/full" 2>&1
     [ -n "$a" ] && [ "$a" = "$(sed -n '/^\[누구 차례/,/^\[열린 PR\]/p' "$stub/full" | sed '/^\[열린 PR\]/,$d' | sed -e :x -e '/^\n*$/{$d;N;bx' -e '}')" ] && ok "status — 같은 구역" || bad "status 의 구역이 다름" "$(cat "$stub/full")"
     env STUB_PRS_FAIL=1 STUB_ME=rel bash scripts/issues.sh status --turn > "$stub/out" 2>&1
-    has '^  #11 .*PR 확인 못 함' && has '^  #15 .*PR 확인 못 함' && ok "status --turn — PR 조회 실패는 PR 칸만" || bad "PR 조회 실패 처리" "$(cat "$stub/out")"
+    has '^  #11 .*PR 확인 못 함' && has '^  #15 .*PR 확인 못 함' && has '^  qa 에 들어감 · PR 확인 못 함:' && ! has 'PR 없음' \
+      && ok "status --turn — PR 조회 실패면 어디에도 「PR 없음」이 없음" || bad "PR 조회 실패 처리" "$(cat "$stub/out")"
+    mkdir -p "$stub/g"; local real; real="$(command -v git)"
+    printf '#!/bin/bash\ncase "$*" in *"--not origin/prod"*) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" > "$stub/g/git"; chmod +x "$stub/g/git"
+    env PATH="$stub/g:$PATH" STUB_ME=rel bash scripts/issues.sh status --turn > "$stub/out" 2>&1
+    has '^  #12 .*지시 계획 승인 .*커밋 확인 못 함' && has '^  #19 .*확인 못 함' && has '^  PR 올라옴: #15' && ! has '들어감' \
+      && ok "status --turn — git log 하나가 실패해도 줄은 나옴 · 묶지 않음" || bad "git log 실패 처리" "$(cat "$stub/out")"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tn/pass"
   ) || { bad "turn 시험"; return; }
   PASS="$(cat "$W/tn/pass")"
