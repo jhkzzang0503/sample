@@ -34,3 +34,6 @@ docs/requests/inbox/
 *.mv.db
 *.trace.db
 frontend/stats.html
+
+# 띄워 보기의 화면 그림 (#1293 · npm run app -- --shot)
+frontend/shots/
