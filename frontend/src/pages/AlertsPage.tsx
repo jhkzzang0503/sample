@@ -90,21 +90,18 @@ export default function AlertsPage() {
   const hasUnread = unread > 0;
   useScrollMemory(items !== null); // 글을 보고 뒤로 오면 보던 자리에서 이어진다 (#1243)
 
-  const open = async (a: Alert) => {
+  const open = (a: Alert) => {
     if (busy) return;
     if (!a.read) {
-      setBusy(true);
       setItems((cur) => cur && cur.map((x) => (x.id === a.id ? { ...x, read: true } : x)));
       if (unread < 100) setUnread(unread - 1); // 100 은 「100 이상」이라 줄이지 않고 서버 개수를 다시 받는다
-      try {
-        await readAlert(a.id);
-      } catch {
-        // 못 읽음으로 바꿔도 글로는 간다 — 개수는 서버 값으로 다시 맞춰진다
-      }
-      seq.current++; // 읽음이 끝난 뒤에 번호를 올려, 그 사이 떠난 옛 목록이 읽음 표시를 되돌리지 못하게
-      refresh();
-      if (!alive.current) return;
-      setBusy(false);
+      // 읽음 요청은 기다리지 않고 바로 글로 간다 (#1287). 실패해도 안내를 띄우지 않고, 개수는 서버 값으로 다시 맞춘다
+      void readAlert(a.id)
+        .catch(() => undefined)
+        .finally(() => {
+          seq.current++; // 읽음이 끝난 뒤에 번호를 올려, 그 사이 떠난 옛 목록이 읽음 표시를 되돌리지 못하게
+          refresh();
+        });
     }
     nav(`/posts/${a.postId}`, { state: { from: '/alerts' } }); // 글의 「목록」이 알림으로 돌아온다 (#1243)
   };
