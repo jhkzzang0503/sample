@@ -1,7 +1,7 @@
 # 시험 묶음 vuln — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh vuln 으로
 # shellcheck shell=bash
 # 묶음순서: 55
-# 설명: check-vuln.sh — 종료 코드 가르기(없음 0 · 있음 1 · 검사 못 함 2) · 실행 파일 없음 · 해시 · 잠금 · 화면 파일이 비었거나 낡음 · --get(tools.sh 호출 · 해시 맞음 · 틀림 · 받다 만 파일) · --offline 자료 없음 · 자료 날짜 · 가짜 실행 파일만 씀(네트워크 없음)
+# 설명: check-vuln.sh — 종료 코드 가르기(없음 0 · 있음 1 · 검사 못 함 2) · 실행 파일 없음 · 해시 · 잠금 · 화면 파일이 비었거나 낡음 · 받다 만 파일 · 받기 사례는 tools 묶음 · --offline 자료 없음 · 자료 날짜 · 가짜 실행 파일만 씀(네트워크 없음)
 # ============================================================ vuln
 t_vuln() {
   echo "[vuln] 취약점 확인 — 실패를 「문제 없음」으로 읽지 않는다 (가짜 osv-scanner)"
@@ -38,7 +38,7 @@ t_vuln() {
   mv "$R/backend/gradle.lockfile.x" "$R/backend/gradle.lockfile"
   OSV_SCANNER_BIN="$W/없는-파일" FAKE_RC=0 check "실행 파일 없음 → 종료 2" 2 "실행 파일이 없음" "✅" -- bash "$c"
   unset OSV_SCANNER_BIN
-  # 실행 파일 받기 — 받는 코드는 tools.sh 한 곳이라 --get 은 그것을 부른다(받기 사례 전체는 tools 묶음) · 시험 모드에서만 가짜 목록을 쓸 수 있음
+  # 실행 파일 자리 · 해시는 tools.list 에서 — 시험 모드에서만 가짜 목록을 쓸 수 있음(받기 사례는 tools 묶음)
   printf 'FAKE-EXE\n' > "$W/fake-dl.bin"
   local WD U; WD="$(cd "$W" && { cygpath -m "$PWD" 2>/dev/null || pwd; })"; case "$WD" in /*) U="file://$WD" ;; *) U="file:///$WD" ;; esac   # Git Bash 의 curl 은 C:/… 모양이 필요
   local H D="$R/tools/osv-scanner/osv-scanner_windows_amd64.exe" LST="$W/vuln-tools.list"; H="$(sha256sum "$W/fake-dl.bin" | cut -d' ' -f1)"
@@ -46,13 +46,7 @@ t_vuln() {
     printf 'osv-scanner | file | v1 | %s/fake-dl.bin | %s | %s | osv-scanner/osv-scanner_windows_amd64.exe | MIT | -\nosv-db-maven | data | - | %s/fake-dl.bin | - | - | vulndb/osv-scalibr/Maven/all.zip | x | -\n' "$U" "$(wc -c < "${2:-$W/fake-dl.bin}" | tr -d ' ')" "$1" "$U" > "$LST"
   }
   export TOOLS_TEST_LIST="$LST"
-  mklist "0000000000000000000000000000000000000000000000000000000000000000"
-  check "--get 해시가 다르면 종료 2 · 파일을 두지 않음" 2 "해시가 다름" "✅" -- bash "$c" --get
-  [ -z "$(find "$R/tools" -type f 2>/dev/null)" ] && ok "해시가 다르면 tools/ 에 아무것도 남지 않음" || bad "해시가 다른데 파일이 남음: $(find "$R/tools" -type f)"
   mklist "$H"
-  check "--get 해시가 맞으면 tools.sh 가 받아서 둠" 0 "해시 일치" "" -- bash "$c" --get
-  [ -f "$D" ] && ok "받은 파일이 tools/osv-scanner/ 에 있음" || bad "받은 파일이 없음"
-  rm -f "$D"
   # 받다 만 파일 · 바뀐 파일은 실행하지 않는다
   mkdir -p "$R/tools/osv-scanner"; printf 'partial' > "$R/tools/osv-scanner/osv-scanner_windows_amd64.exe.part"; printf 'partial' > "$R/tools/osv-scanner/.get-osv-scanner.part"
   FAKE_RC=0 check "받다 만 파일만 있음 → 실행하지 않고 종료 2 · 받는 명령과 내부망 할 일을 알림" 2 "내부망" "fake osv-scanner" -- env -u OSV_SCANNER_BIN PATH="$(dirname "$(command -v git)"):/usr/bin:/bin" "$BASH" "$c"

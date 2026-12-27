@@ -18,7 +18,8 @@ LIST="$HERE/tools.list"
 [ "${GH_LIB_TEST:-}" = 1 ] && LIST="${TOOLS_TEST_LIST:-$LIST}"   # 시험 모드(tests/common.sh)에서만 가짜 목록 — 실제 실행에서는 환경 변수로 바꿀 수 없다
 die() { echo "❌ $*" >&2; exit 2; }
 TD="$(tools_dir "$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null || echo "$HERE/..")")" || die "tools/ 자리를 찾지 못함"
-TMPS=(); trap 'rm -rf "${TMPS[@]:-/nonexistent-tools-tmp}"' EXIT INT TERM HUP
+TMPS=(); trap 'rm -rf "${TMPS[@]:-/nonexistent-tools-tmp}"' EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM   # 끊으면 바로 끝낸다(정리는 EXIT 에서) — 다음 도구를 이어서 받지 않는다
 trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; TRIMMED="${s%"${s##*[![:space:]]}"}"; }   # 하위 셸 없이(Windows 에서 하위 셸이 느림) — 결과는 $TRIMMED
 sha_of() { sha256sum "$1" | cut -d' ' -f1; }
 size_of() { stat -c %s "$1" 2>/dev/null || { local n; n="$(wc -c < "$1")"; echo "${n//[[:space:]]/}"; }; }
@@ -101,7 +102,9 @@ get_one() {   # get_one <줄 번호> <바꾸기 0|1> — 0 · 2
     [ "$repl" = 1 ] || { echo "❌ 덮어쓰지 않음 — 바꾸려면 --replace (받아서 해시가 맞을 때만 바꿈)" >&2; return 2; }
   fi
   mkdir -p "$TD" || { echo "❌ 폴더를 만들지 못함: $TD" >&2; return 2; }
-  tmp="$TD/.get-$name.part"; dir="$TD/.get-$name.dir"; TMPS+=("$tmp" "$dir"); rm -rf "$tmp" "$dir"
+  # 임시 이름은 실행마다 다르게 — 두 창이 겹쳐도 남의 반쪽 파일을 「해시 일치」로 두지 않는다
+  tmp="$(mktemp "$TD/.get-$name.XXXXXX")" && dir="$(mktemp -d "$TD/.get-$name.XXXXXX")" || { echo "❌ 임시 파일을 만들지 못함: $TD" >&2; return 2; }
+  TMPS+=("$tmp" "$dir")
   echo "받는 중: ${U[$i]} → $dest"
   fetch "${U[$i]}" "$tmp" || { echo "❌ $name: 받지 못함(인터넷 · 주소) — 제자리에 두지 않음" >&2; HOWTO "$name" >&2; return 2; }
   want="${S[$i]}"; got="$(size_of "$tmp")"
@@ -109,22 +112,23 @@ get_one() {   # get_one <줄 번호> <바꾸기 0|1> — 0 · 2
   got="$(sha_of "$tmp")"
   [ "$got" = "${H[$i]}" ] || { rm -f "$tmp"; echo "❌ $name: 해시가 다름(받은 것 $got · 목록 ${H[$i]}) — 받은 파일을 지웠고 제자리에 두지 않음" >&2; return 2; }
   if [ "${K[$i]}" = zip ]; then
-    member="${X[$i]%%=*}"; mkdir -p "$dir"
+    member="${X[$i]%%=*}"
     unzip_member "$tmp" "$dir" "$member" >/dev/null 2>&1 && [ -f "$dir/$member" ] || { rm -rf "$tmp" "$dir"; echo "❌ $name: zip 에서 $member 를 꺼내지 못함 — 제자리에 두지 않음" >&2; return 2; }
     got="$(sha_of "$dir/$member")"
     [ "$got" = "$fin" ] || { rm -rf "$tmp" "$dir"; echo "❌ $name: 꺼낸 $member 의 해시가 다름(꺼낸 것 $got · 목록 $fin) — 제자리에 두지 않음" >&2; return 2; }
     tmp="$dir/$member"
   fi
-  mkdir -p "$(dirname "$dest")" && chmod +x "$tmp" 2>/dev/null; mv -f "$tmp" "$dest" || { echo "❌ $name: 제자리에 두지 못함: $dest" >&2; return 2; }
-  rm -rf "$dir" "$TD/.get-$name.part"
+  mkdir -p "$(dirname "$dest")" && chmod 755 "$tmp" 2>/dev/null; mv -f "$tmp" "$dest" || { echo "❌ $name: 제자리에 두지 못함: $dest" >&2; return 2; }
+  rm -rf "$tmp" "$dir"
   rec_set "$name" "${V[$i]}"
   echo "✅ 받음 · 해시 일치: $name ${V[$i]} (sha256 ${fin:0:12}…): $dest"
 }
 INFO="$TD/vulndb/INFO.tsv"   # 취약점 자료 기록: 이름 · 받은 날(UTC) · 자료 시각(서버가 알려 준 것 · 없으면 -) · 크기 · sha256
 get_data() {   # get_data <줄 번호>
   local i="$1" name="${N[$1]}" dest="$TD/${P[$1]}" tmp hdr cl lm got t
-  mkdir -p "$(dirname "$dest")" || { echo "❌ 폴더를 만들지 못함" >&2; return 2; }
-  tmp="$dest.part"; hdr="$TD/.get-$name.hdr"; TMPS+=("$tmp" "$hdr"); rm -f "$tmp" "$hdr"
+  mkdir -p "$(dirname "$dest")" "$TD/vulndb" || { echo "❌ 폴더를 만들지 못함" >&2; return 2; }
+  tmp="$(mktemp "$TD/vulndb/.get-$name.XXXXXX")" && hdr="$(mktemp "$TD/vulndb/.get-$name.XXXXXX")" || { echo "❌ 임시 파일을 만들지 못함" >&2; return 2; }
+  TMPS+=("$tmp" "$hdr")
   echo "받는 중(취약점 자료 · 클 수 있음): ${U[$i]}"
   fetch "${U[$i]}" "$tmp" "$hdr" || { echo "❌ $name: 받지 못함 — 제자리에 두지 않음" >&2; return 2; }
   cl="$(tr -d '\r' < "$hdr" 2>/dev/null | awk 'tolower($1)=="content-length:"{v=$2} END{print v}')"
@@ -132,7 +136,7 @@ get_data() {   # get_data <줄 번호>
   got="$(size_of "$tmp")"
   [ -z "$cl" ] || [ "$cl" = "$got" ] || { rm -f "$tmp"; echo "❌ $name: 크기가 다름(받은 것 $got · 서버가 알린 것 $cl) — 제자리에 두지 않음" >&2; return 2; }
   zip_ok "$tmp" || { rm -f "$tmp"; echo "❌ $name: 온전한 zip 이 아님 — 제자리에 두지 않음" >&2; return 2; }
-  mv -f "$tmp" "$dest" || { echo "❌ $name: 제자리에 두지 못함" >&2; return 2; }
+  chmod 644 "$tmp" 2>/dev/null; mv -f "$tmp" "$dest" || { echo "❌ $name: 제자리에 두지 못함" >&2; return 2; }
   t="$(mktemp "$TD/vulndb/.info.XXXXXX")" || return 2
   { [ -f "$INFO" ] && awk -F'\t' -v n="$name" '$1!=n' "$INFO"; printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$(date -u +%Y-%m-%d)" "${lm:--}" "$got" "$(sha_of "$dest")"; } > "$t" && mv -f "$t" "$INFO" || { rm -f "$t"; return 2; }
   echo "✅ 받음: $name ($got 바이트 · 자료 시각 ${lm:-서버가 알리지 않음})"
@@ -161,7 +165,7 @@ check_one() {   # check_one <줄 번호> <전체 0|1> — 0 이상 없음 · 1 �
       rec="$(rec_get "$name")"
       if [ -n "$rec" ] && [ "$rec" != "${V[$i]}" ]; then echo "❌ $name — 버전이 다름: 있는 것 $rec · 목록 ${V[$i]} (바꾸려면 bash scripts/tools.sh get --replace $name)"; return 1; fi
       if [ "${K[$i]}" = file ] && [ "$(size_of "$dest")" != "${S[$i]}" ]; then echo "❌ $name — 크기가 다름: 있는 것 $(size_of "$dest") · 목록 ${S[$i]} (바뀌었거나 받다 만 파일 · 다시: bash scripts/tools.sh get --replace $name)"; return 1; fi
-      if [ "$full" = 1 ]; then
+      if [ "$full" = 1 ] || [ "${K[$i]}" = zip ]; then   # zip 에서 꺼낸 것은 작고 목록에 크기가 없어 빠른 확인도 해시를 본다
         got="$(sha_of "$dest")"
         [ "$got" = "$(want_final_sha "$i")" ] || { echo "❌ $name — 해시가 다름(있는 것 ${got:0:12}… · 목록 $(want_final_sha "$i" | cut -c1-12)…): $dest"; return 1; }
         echo "✅ $name ${V[$i]} — 있음 · 해시 맞음"
@@ -176,6 +180,19 @@ check_one() {   # check_one <줄 번호> <전체 0|1> — 0 이상 없음 · 1 �
       else echo "✅ ${N[$i]} — 있음 ($d)$([ "$full" = 1 ] && echo ' · 해시 기록 없음(손으로 둔 것)')"; fi ;;
   esac
 }
+check_data() {   # check_data <줄 번호> <전체 0|1> <이름을 줬나 0|1> — 0 이상 없음(이름 없이 본 「받은 적 없음」 포함) · 1 없거나 다름
+  local i="$1" name="${N[$1]}" dest="$TD/${P[$1]}" row day size sha
+  row="$([ -f "$INFO" ] && awk -F'\t' -v n="$name" '$1==n{v=$2 "\t" $4 "\t" $5} END{print v}' "$INFO")"
+  if [ ! -f "$dest" ] && [ -z "$row" ]; then
+    [ "$3" = 0 ] && return 0
+    echo "❌ $name — 취약점 자료 없음 (받기: bash scripts/tools.sh get --vuln-db · 내부망: bundle --vuln-db 로 만든 묶음을 unpack)"; return 1
+  fi
+  [ -f "$dest" ] && [ -n "$row" ] || { echo "❌ $name — 자료 파일 또는 받은 기록(INFO.tsv)이 없음: $dest"; return 1; }
+  IFS=$'\t' read -r day size sha <<< "$row"
+  if [ "$2" = 1 ]; then [ "$(sha_of "$dest")" = "$sha" ] || { echo "❌ $name — 해시가 다름(받은 기록과): $dest"; return 1; }
+  else [ "$(size_of "$dest")" = "$size" ] || { echo "❌ $name — 크기가 다름(받은 기록과): $dest"; return 1; }; fi
+  echo "✅ $name — 있음 · 받은 날 $day$([ "$2" = 1 ] && echo ' · 해시 맞음')"
+}
 vuln_info() {   # 취약점 자료 한 줄씩(없으면 안내)
   if [ -f "$INFO" ]; then awk -F'\t' '{printf "취약점 자료: %s · 받은 날 %s · 자료 시각 %s · %s 바이트\n", $1,$2,$3,$4}' "$INFO"
   else echo "— 취약점 자료: 없음 (내부망 취약점 확인에 필요 · bash scripts/tools.sh get --vuln-db 또는 bundle --vuln-db)"; fi
@@ -184,14 +201,19 @@ cmd_check() {
   local full=0 names=() a i rc=0
   for a in "$@"; do case "$a" in --full) full=1 ;; -*) die "알 수 없는 옵션: $a (-h)" ;; *) names+=("$a") ;; esac; done
   load_list; select_names all "${names[@]}"
-  for i in "${SEL[@]}"; do [ "${K[$i]}" = data ] && continue; check_one "$i" "$full" || rc=1; done
-  [ "${#names[@]}" -gt 0 ] || vuln_info
+  for i in "${SEL[@]}"; do
+    if [ "${K[$i]}" = data ]; then check_data "$i" "$full" 1 || rc=1; else check_one "$i" "$full" || rc=1; fi
+  done
+  if [ "${#names[@]}" -eq 0 ]; then   # 이름 없이: --full 은 받아 둔 자료도 견준다(받은 적이 없으면 막지 않음)
+    if [ "$full" = 1 ]; then for i in "${!N[@]}"; do [ "${K[$i]}" != data ] || check_data "$i" 1 0 || rc=1; done; fi
+    vuln_info
+  fi
   exit "$rc"
 }
 
 # ---- bundle ----
 cmd_bundle() {
-  local out="" db=0 names=() a i f d t flist mf rc=0 line sp tool n
+  local out="" db=0 names=() a i f d t flist mf line sp
   for a in "$@"; do case "$a" in --vuln-db) db=1 ;; -*) die "알 수 없는 옵션: $a (-h)" ;; *) if [ -z "$out" ]; then out="$a"; else names+=("$a"); fi ;; esac; done
   [ -n "$out" ] || die "사용: bash scripts/tools.sh bundle <묶음 파일.tar.gz> [--vuln-db] [<이름>…]"
   [ ! -e "$out" ] || die "이미 있는 파일이라 덮어쓰지 않음: $out"
@@ -225,7 +247,7 @@ cmd_bundle() {
   awk -F'\t' '!/^#/ && !s[$1]++ {printf "  - %s %s\n", $1, $2}' "$mf"
   [ "$db" = 1 ] && vuln_info || echo "  취약점 자료는 넣지 않음(--vuln-db 로 넣음)"
   echo "다음: 이 파일을 내부망 PC 로 옮겨 — bash scripts/tools.sh unpack $(basename "$out")"
-  return "$rc"
+  return 0
 }
 
 # ---- unpack ----
@@ -250,6 +272,12 @@ cmd_unpack() {
   grep -v '^#' "$mf" | awk -F'\t' '{print $4 "  " $3}' > "$st/.sums"
   ( cd "$st" && sha256sum -c --quiet .sums >/dev/null 2>&1 ) || die "묶음 안 파일의 해시가 장부와 다름(옮기다 깨졌거나 바뀜) — 제자리에 두지 않음"
   [ "$( (cd "$st" && find . -type f ! -name MANIFEST.tsv ! -name .sums | sed 's,^\./,,' | LC_ALL=C sort) | md5sum)" = "$(grep -v '^#' "$mf" | cut -f3 | LC_ALL=C sort | md5sum)" ] || die "묶음에 장부에 없는 파일이 섞였음 — 제자리에 두지 않음"
+  # 2-1) 받는 도구(file · zip)는 두기 전에 지금 목록과 견준다 — 다르면 아무것도 두지 않는다(--overwrite 여도)
+  load_list
+  for i in "${!N[@]}"; do case "${K[$i]}" in file|zip) ;; *) continue ;; esac
+    line="$(awk -F'\t' -v n="${N[$i]}" -v p="${P[$i]}" -v s="$(want_final_sha "$i")" '!/^#/ && ($1==n || $3==p) && ($3!=p || $4!=s) {print $1 " " $2; exit}' "$mf")"
+    [ -z "$line" ] || die "묶음의 $line 이(가) 지금 목록(${N[$i]} ${V[$i]})의 해시 · 자리와 다름 — 아무것도 두지 않음. 같은 판의 레포(scripts/tools.list)에서 묶었는지 확인하세요"
+  done
   # 3) 이미 있는 것이 다르면 알리고 멈춤 — 이미 있는 파일만 모아 sha256sum 한 번으로 견준다
   : > "$st/.have"
   while IFS=$'\t' read -r name ver p sha; do [ -f "$TD/$p" ] && printf '%s  %s\n' "$sha" "$p" >> "$st/.have"; done < <(grep -v '^#' "$mf")
@@ -261,7 +289,7 @@ cmd_unpack() {
     echo "   덮어쓰려면 --overwrite (tools/ 의 해당 파일이 묶음의 것으로 바뀜)" >&2; exit 2; fi
   # 4) 제자리로 + 기록
   mv "$mf" "$st.manifest"; TMPS+=("$st.manifest"); mf="$st.manifest"; rm -f "$st/.sums" "$st/.have"
-  cp -Rpf "$st/." "$TD/" || die "제자리에 두지 못함: $TD"
+  cp -Rf "$st/." "$TD/" || die "제자리에 두다가 실패 — 일부만 바뀌었을 수 있음 · 원인(권한 · 디스크 · 같은 이름의 폴더)을 고친 뒤 같은 명령을 다시 실행하세요: $TD"
   mkdir -p "$TD/.manifest"
   for name in $(grep -v '^#' "$mf" | cut -f1 | sort -u); do
     [ "$name" = vulndb ] && continue
@@ -270,7 +298,7 @@ cmd_unpack() {
   done
   echo "✅ 풀었음: $TD (파일 $(grep -vc '^#' "$mf")개)"
   # 5) 푼 직후 해시까지 견줌 — 목록의 도구는 목록(이름 · 버전 · 해시)과도 맞춰 본다
-  load_list; names="$(grep -v '^#' "$mf" | cut -f1 | sort -u)"   # 묶음에 든 도구 이름
+  names="$(grep -v '^#' "$mf" | cut -f1 | sort -u)"   # 묶음에 든 도구 이름
   for i in "${!N[@]}"; do case "${K[$i]}" in data) continue ;; esac
     grep -qx "${N[$i]}" <<< "$names" || continue
     check_one "$i" 1 || rc=1

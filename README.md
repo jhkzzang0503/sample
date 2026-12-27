@@ -85,7 +85,7 @@ bash scripts/check-vuln.sh
 bash scripts/tools.sh get osv-scanner
 ```
 
-아래 「무설치 도구」의 받기 명령이다(`bash scripts/check-vuln.sh --get` 도 같은 일). 주소 · 크기 · 해시는 `scripts/tools.list` 에 있다. 평소 검사는 실행 파일이 없어도 저절로 받지 않고 받는 명령과 내부망에서 할 일만 알린다(종료 2). `tools/` 에서는 Windows 파일(`osv-scanner_windows_amd64.exe`)만 찾는다 — 다른 운영체제는 [공식 릴리스](https://github.com/google/osv-scanner/releases/tag/v2.7.1)에서 받아 **해시를 직접 확인한 뒤** `OSV_SCANNER_BIN=<경로>` 로 주거나 `PATH` 에 둔다(직접 준 것은 스크립트가 해시를 보지 않는다).
+아래 「무설치 도구」의 받기 명령이다. 주소 · 크기 · 해시는 `scripts/tools.list` 에 있다. 평소 검사는 실행 파일이 없어도 저절로 받지 않고 받는 명령과 내부망에서 할 일만 알린다(종료 2). `tools/` 에서는 Windows 파일(`osv-scanner_windows_amd64.exe`)만 찾는다 — 다른 운영체제는 [공식 릴리스](https://github.com/google/osv-scanner/releases/tag/v2.7.1)에서 받아 **해시를 직접 확인한 뒤** `OSV_SCANNER_BIN=<경로>` 로 주거나 `PATH` 에 둔다(직접 준 것은 스크립트가 해시를 보지 않는다).
 
 걸린 시간(이 PC · 2026-12-27 · 인터넷 연결 · 네 번 잼): 받기 약 11초 · 검사 8~34초(서버 잠금 확인 약 5~10초 + OSV-Scanner 가 osv.dev 에 묻는 2~18초 — 인터넷 상태에 따라 · 서버 라이브러리 75개 · 화면 172개).
 

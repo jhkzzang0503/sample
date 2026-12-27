@@ -5,10 +5,9 @@
 #   bash scripts/check-vuln.sh [--offline]
 #       서버: backend/gradle.lockfile(실행에 쓰는 라이브러리 · runtimeClasspath) · 화면: frontend/package-lock.json
 #       --offline : 인터넷을 쓰지 않고 미리 받아 둔 취약점 목록으로만 본다 — tools/vulndb 에 자료가 있으면 그것을 쓰고 자료가 언제 것인지 결과에 보인다(README 「취약점 확인」)
-#   bash scripts/check-vuln.sh --get      실행 파일 받기 — 받는 코드는 scripts/tools.sh 한 곳이다: bash scripts/tools.sh get osv-scanner 를 부른다(주소 · 해시는 scripts/tools.list)
 #   실행 파일: 레포 최상위 tools/osv-scanner/ 의 osv-scanner_windows_amd64.exe(git 에 올리지 않음 · 작업 폴더에서 돌리면 원래 레포 폴더의 tools/) → 없으면 PATH · 다른 것을 쓰려면 OSV_SCANNER_BIN=<경로>
 # 종료 코드: 0 취약점 없음 · 1 취약점 있음(결과 표를 본다) · 2 검사하지 못함 — 「문제 없음」이 아니다
-#   (실행 파일 없음(--get 으로 받기) · 실행 파일 해시가 다름 · 잠금 · 화면 파일이 없거나 비었음 · 잠금이 지금 푼 목록과 다름 · 인터넷 · 검사 실패 · 검사할 것이 없음)
+#   (실행 파일 없음(bash scripts/tools.sh get osv-scanner 로 받기) · 실행 파일 해시가 다름 · 잠금 · 화면 파일이 없거나 비었음 · 잠금이 지금 푼 목록과 다름 · 인터넷 · 검사 실패 · 검사할 것이 없음)
 set -u
 HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || exit 2
 fail() { echo "❌ 검사하지 못함 — $*" >&2; echo "   이 결과는 「취약점 없음」이 아닙니다." >&2; exit 2; }
@@ -18,7 +17,6 @@ OFFLINE=""
 for a in "$@"; do
   case "$a" in
     -h|--help) awk 'NR>1 { if ($0 !~ /^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
-    --get) exec bash "$TOOLS" get osv-scanner ;;
     --offline) OFFLINE="--offline" ;;
     *) echo "알 수 없는 인자: $a (-h)" >&2; exit 2 ;;
   esac

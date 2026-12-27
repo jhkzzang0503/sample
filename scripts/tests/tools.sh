@@ -90,7 +90,7 @@ EOF
   grep -qF "넣지 않음" <<< "$OUT" && ok "취약점 자료를 안 넣었다고 알림" || bad "안 넣은 것을 알리지 않음" "$OUT"
   grep -q vulndb <<< "$(tar -tzf - < "$B")" && bad "--vuln-db 없이 만든 묶음에 취약점 자료가 들어 있음" || ok "--vuln-db 없이는 묶음에 취약점 자료가 없음"
   check "bundle 은 이미 있는 파일을 덮어쓰지 않음" 2 "이미 있는 파일" "" -- tl bundle "$B"
-  mklist 없는.bin "$SA"; sed -i "s/^fakea | file | v1/fakea | file | v1/" "$LST"   # 받는 주소를 모두 끊고 풀기만으로 되는지 본다
+  mklist 없는.bin "$SA"   # 받는 주소를 모두 끊고 풀기만으로 되는지 본다
   check "unpack 은 인터넷 없이(받는 주소가 모두 틀려도) 빈 tools/ 에 풀고 해시까지 확인 · 종료 0" 0 "풀었음" "❌" -- tl2 unpack "$B"
   [ "$(cat "$R2/tools/fl/lib/y z.dll")" = "Y" ] && [ "$(sha256sum "$R2/tools/fz/inner.exe" | cut -d' ' -f1)" = "$SI" ] && ok "풀린 파일 내용이 같음(공백 든 이름 포함)" || bad "풀린 것이 다름"
   check "unpack 뒤 check --full 통과" 0 "fakez v1 — 있음 · 해시 맞음" "❌" -- tl2 check --full fakea fakez fakel
@@ -125,6 +125,29 @@ EOF
   check "bundle --vuln-db 는 취약점 자료와 날짜를 보임" 0 "취약점 자료: fakedb · 받은 날" "넣지 않음" -- tl bundle "$W/tools-db.tar.gz" --vuln-db fakea
   check "unpack 은 취약점 자료의 날짜를 다시 보임" 0 "취약점 자료: fakedb · 받은 날" "" -- tl3 unpack "$W/tools-db.tar.gz"
   [ -f "$R3/tools/vulndb/osv-scalibr/Maven/all.zip" ] && ok "풀린 곳에 취약점 자료가 있음" || bad "취약점 자료가 풀리지 않음"
+  # 두 번째 눈 1회차 (#1290) — 임시 이름 · 끊기 · 목록과 다른 묶음 · 0바이트 · 자료 확인 · 덜 바뀐 풀기
+  local ST="$W/tools-stub" LOG="$W/curl.log"; mkdir -p "$ST"
+  printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo "$2" >> "%s"; shift; done\n[ -z "${STUB_KILL:-}" ] || kill -TERM $PPID\nexit 1\n' "$LOG" > "$ST/curl"; chmod +x "$ST/curl"
+  rm -rf "$R/tools"; : > "$LOG"
+  PATH="$ST:$PATH" tl get fakea >/dev/null 2>&1; PATH="$ST:$PATH" tl get fakea >/dev/null 2>&1
+  [ "$(wc -l < "$LOG" | tr -d ' ')" = 2 ] && [ "$(sort -u "$LOG" | wc -l | tr -d ' ')" = 2 ] && ok "get 받는 임시 이름은 실행마다 다름(두 창이 겹쳐도 남의 반쪽 파일을 두지 않음)" || bad "임시 이름이 같음" "$(cat "$LOG")"
+  : > "$LOG"
+  STUB_KILL=1 PATH="$ST:$PATH" check "get 은 TERM 을 받으면 바로 끝냄(종료 143)" 143 "" "" -- tl get fakea fakez
+  [ "$(wc -l < "$LOG" | tr -d ' ')" = 1 ] && ok "끊긴 뒤 다음 도구를 이어 받지 않음" || bad "끊긴 뒤에도 이어 받음" "$(cat "$LOG")"
+  mklist a.bin "$SA"; tl get >/dev/null 2>&1
+  : > "$R/tools/fz/inner.exe"
+  check "check 는 빠른 확인에서도 0바이트 zip 도구를 잡음" 1 "해시가 다름" "" -- tl check fakez
+  tl get --replace fakez >/dev/null 2>&1
+  check "check 자료 이름을 주면 없을 때 말하고 종료 1" 1 "취약점 자료 없음" "" -- tl check fakedb
+  tl get --vuln-db fakedb >/dev/null 2>&1; printf 'x' >> "$R/tools/vulndb/osv-scalibr/Maven/all.zip"
+  check "check --full 은 취약점 자료가 받은 기록의 해시와 다르면 종료 1" 1 "해시가 다름" "" -- tl check --full
+  rm -rf "$R2/tools"; cp "$LST" "$W/tools.list.keep"; mklist a.bin "0000000000000000000000000000000000000000000000000000000000000000"
+  check "unpack 은 지금 목록과 다른 묶음이면 --overwrite 여도 두지 않음(종료 2)" 2 "아무것도 두지 않음" "풀었음" -- tl2 unpack --overwrite "$B"
+  [ -z "$(find "$R2/tools" -type f 2>/dev/null)" ] && ok "목록과 다른 묶음에서 tools/ 에 파일이 생기지 않음" || bad "파일이 생김" "$(find "$R2/tools" -type f)"
+  cp "$W/tools.list.keep" "$LST"; rm -rf "$R2/tools"; mkdir -p "$R2/tools/fa/a.bin"   # 둘 자리에 폴더가 있어 두기가 실패
+  check "unpack 이 두다 실패하면 일부만 바뀌었을 수 있다고 알림" 2 "일부만 바뀌었을 수 있음" "풀었음" -- tl2 unpack "$B"
+  rm -rf "$R2/tools"
+  check "실제 tools.list 가 읽힘 — path osv-scanner 종료 0(목록 모양이 틀리면 잡힘)" 0 "osv-scanner/osv-scanner_windows_amd64.exe" "" -- bash -c "cd '$R' && TOOLS_TEST_LIST='$HERE/tools.list' bash scripts/tools.sh path osv-scanner"
   # 실제 목록의 자료 자리 — OSV-Scanner 2.7.1 은 <자료 폴더>/osv-scalibr/<생태계>/all.zip 만 읽는다(osv-scanner/ 로 두면 「자료 없음」 · 실제로 겪음)
   check "실제 tools.list 의 취약점 자료 자리는 모두 vulndb/osv-scalibr/<생태계>/all.zip" 0 "2" "" -- bash -c 'awk -F"|" "/^[^#]/ && \$2 ~ /data/ {gsub(/ /,\"\",\$7); if (\$7 !~ /^vulndb\/osv-scalibr\/(Maven|npm)\/all\.zip$/) bad=1; n++} END {print n; exit bad}" "$1"' _ "$HERE/tools.list"
   # 작업 폴더(worktree)에서 돌려도 원래 레포의 tools/ 하나를 함께 씀
