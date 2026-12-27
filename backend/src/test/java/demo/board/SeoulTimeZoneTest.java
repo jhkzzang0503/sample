@@ -2,6 +2,8 @@ package demo.board;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import demo.board.member.Member;
+import demo.board.member.MemberRepository;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -23,7 +25,7 @@ class SeoulTimeZoneTest {
         ConfigurableApplicationContext ctx = null;
         try {
             LocalDateTime utcNow = LocalDateTime.now();
-            ctx = BoardApplication.start("--server.port=0", "--spring.datasource.url=jdbc:h2:mem:seoultz;DB_CLOSE_DELAY=-1",
+            ctx = BoardApplication.start("--server.port=0", "--spring.datasource.url=" + PgTestServer.get().newDatabase(),
                     "--board.upload-dir=build/test-uploads-tz", "--spring.main.banner-mode=off");
             assertThat(TimeZone.getDefault().getID()).isEqualTo("Asia/Seoul");
 
