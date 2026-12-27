@@ -39,7 +39,7 @@
 | `image/` | 사진 올리기 · 보관 · 정리 |
 | `notify/` | 알림 |
 | `admin/` | 관리자 · 신고 |
-| (최상위) | `BoardApplication` · `ApiExceptionHandler` · `SecurityConfig` 셋뿐 — 시험 최상위에는 여러 폴더가 함께 쓰는 공용 시험(`TestAuth` · `FileDbMigrationTest` · `ApiExceptionHandlerTest` · `UtcTimeTest`)이 남는다 |
+| (최상위) | 앱 전체가 함께 쓰는 것만 — 시작(`BoardApplication`) · 오류 응답 · 보안 설정 · 요청 크기 · 글자 규칙 · 시각(`Times`)처럼 기능 폴더 어디에도 속하지 않는 것. 시험 최상위에도 여러 폴더가 함께 쓰는 공용 시험 · 시험 바탕만 남는다 |
 
 화면 `frontend/src/api/`
 

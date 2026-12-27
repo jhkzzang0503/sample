@@ -306,11 +306,13 @@ class FileDbMigrationTest {
             st.executeUpdate("INSERT INTO comment_hidden (comment_id) SELECT id FROM post_comment");
             st.executeUpdate("INSERT INTO report (reporter_id, post_id, reason, target_kind) SELECT p.member_id, p.id, 'SPAM', 'POST' FROM post p");
             st.executeUpdate("INSERT INTO admin_action (actor_id, actor_name, action, target_type, target_label) VALUES (1, '관리자', 'HIDE', 'POST', '글 #1')");
+            // V16 을 올리는 접속의 시간대는 서울이 아닌 곳으로 둔다 — 서울이면 V16 이 시간대를 밝히지 않아도(USING 을 빼도) 값이 맞게 옮겨져 이 시험이 아무것도 증명하지 못한다
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"));
+            올리기(null);
         } finally {
             TimeZone.setDefault(before);
         }
 
-        올리기(null);
         assertThat(순간("post", "created_at")).isEqualTo(Instant.parse("2026-12-26T15:30:00Z"));
         assertThat(순간("member", "created_at")).isEqualTo(Instant.parse("2026-12-31T23:59:00Z"));
         assertThat(순간("post_comment", "created_at")).isEqualTo(Instant.parse("2026-12-27T14:59:59Z"));
@@ -320,5 +322,9 @@ class FileDbMigrationTest {
         for (String[] t : new String[][] {{"post_save", "created_at"}, {"comment_hidden", "hidden_at"}, {"report", "created_at"}, {"admin_action", "created_at"}}) {
             assertThat(java.time.Duration.between(t0, 순간(t[0], t[1])).abs()).as(t[0]).isLessThan(java.time.Duration.ofMinutes(1));
         }
+        // 칸의 형을 바꿔도 시각 칸에 걸린 색인은 남는다
+        assertThat(jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN "
+                + "('ix_post_created', 'idx_post_save_member', 'ix_notification_unread', 'idx_admin_action_created') ORDER BY 1", String.class))
+                .containsExactly("idx_admin_action_created", "idx_post_save_member", "ix_notification_unread", "ix_post_created");
     }
 }
