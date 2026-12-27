@@ -1,5 +1,5 @@
 // 화면 자동 시험 실행기 (#1242) — `npm run e2e`
-// 임시 DB 폴더 · 운영체제가 주는 빈 포트로 백엔드와 화면 서버를 띄우고, 시험한 뒤 자기가 띄운 것만 끈다.
+// 임시 PostgreSQL(pg.mjs · #1299) · 운영체제가 주는 빈 포트로 백엔드와 화면 서버를 띄우고, 시험한 뒤 자기가 띄운 것만 끈다.
 // 5173 · 8080 에 떠 있는 서버는 쓰지도 끄지도 않는다. 개발용이며 `npm run build` 산출물에는 들어가지 않는다.
 //
 // 환경변수(모두 선택): E2E_BROWSER_PATH(브라우저 실행 파일) · E2E_BACKEND_JAR(이미 빌드한 jar — 없으면 gradlew bootJar) · E2E_KEEP=1(임시 폴더 유지) · E2E_ONLY=<시험 이름 일부>
@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findBrowser } from './browser.mjs';
+import { startTempPg } from './pg.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const front = path.resolve(here, '..');
@@ -25,6 +26,7 @@ const mark = (what) => {
 
 const children = []; // 자기가 띄운 것만
 let tmp = '';
+let pg = null; // 자기가 띄운 임시 PostgreSQL
 
 function kill(child) {
   if (!child || child.exitCode !== null || !child.pid) return;
@@ -41,6 +43,7 @@ function cleanup() {
   if (cleaned) return;
   cleaned = true;
   for (const c of children) kill(c);
+  if (pg) pg.stop(); // 백엔드를 끈 뒤에 · 임시 폴더를 지우기 전에
   if (tmp && process.env.E2E_KEEP !== '1') {
     for (let i = 0; i < 20; i++) {
       try {
@@ -143,15 +146,17 @@ async function main() {
   }
   mark('백엔드 jar 준비');
 
-  // 2. 임시 DB · 사진 폴더(레포 밖) · 빈 포트
+  // 2. 임시 PostgreSQL · 사진 폴더(레포 밖) · 빈 포트
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'board-e2e-'));
+  pg = startTempPg({ dir: path.join(tmp, 'pg'), port: await freePort(), env });
+  mark('임시 PostgreSQL 뜸');
   const bport = await freePort();
   const fport = await freePort();
   const backendUrl = `http://127.0.0.1:${bport}`;
   const baseUrl = `http://127.0.0.1:${fport}`;
 
   const be = spawn('java', ['-jar', jar, `--server.port=${bport}`, '--server.address=127.0.0.1'], {
-    env: { ...env, BOARD_DB_PATH: path.join(tmp, 'db', 'board'), BOARD_UPLOAD_PATH: path.join(tmp, 'img'), BOARD_ADMIN_LOGIN_IDS: '' },
+    env: { ...env, BOARD_DB_URL: pg.url, BOARD_DB_USER: pg.user, BOARD_UPLOAD_PATH: path.join(tmp, 'img'), BOARD_ADMIN_LOGIN_IDS: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: !win,
   });
