@@ -46,6 +46,19 @@ class SessionActivityFilterTest {
     }
 
     @Test
+    void 홈의_새_글_확인도_때를_고치지_않고_그_주소의_GET만이다() throws Exception {
+        long t = 분_전(10);
+        MockHttpSession s = 세션(t);
+        요청(s, "GET", "/api/home/new", true);
+        assertThat(s.getAttribute(SessionActivityFilter.LAST_HUMAN)).isEqualTo(t);
+        for (String[] r : new String[][] {{"GET", "/api/home/posts"}, {"GET", "/api/home"}, {"GET", "/api/home/newer"}, {"POST", "/api/home/new"}}) {
+            MockHttpSession human = 세션(t);
+            요청(human, r[0], r[1], true);
+            assertThat((Long) human.getAttribute(SessionActivityFilter.LAST_HUMAN)).as(r[0] + " " + r[1]).isGreaterThan(t);
+        }
+    }
+
+    @Test
     void 사람이_누른_요청은_때를_새로_적는다() throws Exception {
         MockHttpSession s = 세션(분_전(10));
         요청(s, "GET", "/api/alerts/count", false); // 화면을 열 때의 확인은 사람 요청
