@@ -19,6 +19,7 @@ import demo.board.post.PostRepository;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -175,6 +176,7 @@ class LockOrderTest {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try (Connection 글잠금 = dataSource.getConnection()) {
             잠근다(글잠금, "post", 글.getId());
+            long 시작 = System.nanoTime();
             Future<MockHttpServletResponse> 공감 = pool.submit(() -> 다른회원으로.perform(put(likeUrl(댓글))).andReturn().getResponse());
             Future<MockHttpServletResponse> 댓글쓰기 = pool.submit(() -> 다른회원으로.perform(
                     post("/api/posts/" + 글.getId() + "/comments").contentType(MediaType.APPLICATION_JSON)
@@ -182,6 +184,8 @@ class LockOrderTest {
             for (Future<MockHttpServletResponse> f : List.of(공감, 댓글쓰기)) {
                 MockHttpServletResponse r = f.get(30, TimeUnit.SECONDS); // 잠금은 계속 쥐고 있다 — 요청이 스스로 끊겨야 한다
                 assertThat(r.getStatus()).isEqualTo(409);
+                // 잠금 대기는 5초에서 끊긴다 (#1299 · lock_timeout) — 바로 실패하지도, 끝없이 기다리지도 않는다
+                assertThat(Duration.ofNanos(System.nanoTime() - 시작)).isBetween(Duration.ofMillis(4500), Duration.ofSeconds(20));
                 assertThat(JsonPath.<String>read(r.getContentAsString(StandardCharsets.UTF_8), "$.message"))
                         .isEqualTo(ApiExceptionHandler.COLLIDED);
             }
