@@ -9,6 +9,8 @@ import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import { LikeButton } from '@/components/LikeButton';
 import { LikeScope, whenReactionsSettled } from '@/components/LikeScope';
+import { NewPostsNotice } from '@/components/NewPostsNotice';
+import { useNewPosts } from '@/lib/newPosts';
 
 const GRAD = 'bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)]';
 const SORTS: { key: HomeSort; label: string }[] = [
@@ -51,7 +53,7 @@ function useCountUp(active: boolean): number {
   return k;
 }
 
-type Feed = { sort: HomeSort; posts: HomeCard[] };
+type Feed = { sort: HomeSort; posts: HomeCard[]; latestId: number };
 
 /**
  * 홈 — 확정 시안의 홈 (#1122). 인사 카드 · 글쓰기 상자 · 정렬(인기 · 최신 · 댓글 많은) · 글 카드 · 게시판 바로가기 · 이번 주 내 활동 · 공지.
@@ -100,7 +102,7 @@ export default function HomePage() {
     setFeed(null);
     whenReactionsSettled()
       .then(() => (alive ? getHomePosts(sort) : null))
-      .then((r) => alive && r && setFeed({ sort, posts: r.posts }))
+      .then((r) => alive && r && setFeed({ sort, posts: r.posts, latestId: r.latestId }))
       .catch((e) => alive && setFeedError(e.message));
     return () => {
       alive = false;
@@ -109,6 +111,19 @@ export default function HomePage() {
 
   const shown = feed !== null && feed.sort === sort ? feed : null;
   const from = location.pathname + location.search;
+  // 새 글 알림 (#1123) — 누르면 지금 목록 맨 위에 더하고 「오늘 새 글」도 그만큼 올린다
+  const news = useNewPosts(shown, `${sort}-${feedTick}`, (added) => {
+    setFeed((f) => f && { ...f, posts: [...added, ...f.posts] });
+    // 「오늘 새 글」과 게시판 바로가기의 글 수(전체는 게시판 합)도 더한 만큼 올린다 — 서버를 다시 부르지 않는다
+    setHome(
+      (h) =>
+        h && {
+          ...h,
+          today: { ...h.today, posts: h.today.posts + added.length },
+          boards: h.boards.map((b) => ({ ...b, count: b.count + added.filter((p) => p.boardId === b.id).length })),
+        },
+    );
+  });
   const k = useCountUp(home !== null);
   const n = (v: number) => Math.round(v * k).toLocaleString('ko-KR');
   const total = home?.boards.reduce((s, b) => s + b.count, 0) ?? 0;
@@ -228,7 +243,8 @@ export default function HomePage() {
             </Link>
           </section>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 px-1 pt-1">
+          <NewPostsNotice news={news} />
+          <div ref={news.topRef} tabIndex={-1} className="flex scroll-mt-32 flex-wrap items-center justify-between gap-3 px-1 pt-1 outline-none">
             <h2 className="m-0 text-xl font-black tracking-[-0.03em] xs:text-[21px]">지금 뜨는 글</h2>
             <div role="group" aria-label="정렬" className="inline-flex rounded-xl border border-ink/[0.08] bg-ink/[0.045] p-[3px]">
               {SORTS.map((s) => (
@@ -300,7 +316,10 @@ export default function HomePage() {
                     initial={{ my: p.myReaction, LIKE: p.likeCount, HELPFUL: 0, FUNNY: 0 }}
                     onFailed={say} // 이 카드가 사라진 뒤에 실패해도 알린다
                   >
-                    <article style={{ animationDelay: `${i * 70}ms` }} className={cn(glass, 'lift rise flex flex-col gap-2 px-[18px] py-4 xs:gap-3 xs:px-6 xs:py-[22px]')}>
+                    <article
+                      style={{ animationDelay: `${i * 70}ms` }}
+                      className={cn(glass, 'lift flex flex-col gap-2 px-[18px] py-4 xs:gap-3 xs:px-6 xs:py-[22px]', news.cardClass(p.id))}
+                    >
                       <div className="flex items-center gap-2 xs:gap-2.5">
                         <Avatar name={p.author} photo={p.authorPhoto} className="size-8 text-[13px] xs:size-[38px] xs:text-[15px]" />
                         <span className="flex min-w-0 flex-col">
