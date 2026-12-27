@@ -1,6 +1,6 @@
 // 접근성 검사 (#1253) — 홈 · 글 보기 · 글쓰기 · 로그인 화면에 axe 를 돌린다. 실행은 `npm run e2e` (run.mjs 가 서버를 띄운다).
 // 걸린 것은 고치지 않고 목록으로 보여 줄 뿐 시험을 실패시키지 않는다(목록은 사람이 보고 이슈로 정한다). 검사가 돌지 못하면(브라우저 · 화면 오류) 실패한다.
-// 예외: 글자 대비는 밝은 · 어두운 테마 모두 걸리면 실패다 (#1129). 화면을 연 채 테마만 바꿔 잰다. 눌린 반응 단추는 어두운 테마만 잰다(밝은 테마의 눌린 색은 시안 색).
+// 예외: 글자 대비는 밝은 · 어두운 테마 모두 걸리면 실패다 (#1129). 화면을 연 채 테마만 바꿔 잰다. 반응 단추를 누른 상태도 두 테마에서 잰다.
 // axe 가 판단하지 못한 곳(incomplete)은 수만 알리고 실패시키지 않는다.
 // 나머지 화면(가입 · 게시판 · 내 정보 · 알림 · 검색 · 없는 주소)까지 보려면 환경변수 `E2E_A11Y_ALL=1` — 시간이 더 걸려 늘 돌리지는 않는다. 관리자 화면은 여기서 열 수 없다.
 // 이 파일만 돌리려면 `E2E_ONLY=접근성 npm run e2e` (Windows PowerShell 은 `$env:E2E_ONLY='접근성'; npm run e2e`).
@@ -62,6 +62,15 @@ async function scanDark(t, page, name) {
   darkMs += Date.now() - t0;
 }
 
+/** 열려 있는 화면을 밝은 테마로 되돌려 글자 대비만 잰다 */
+async function scanLight(t, page, name) {
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light' && !document.documentElement.classList.contains('theme-switching'));
+  const { violations, incomplete } = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
+  addContrast(`${name}(밝은)`, violations);
+  noteIncomplete(t, `${name}(밝은)`, incomplete);
+}
+
 /** ready — 그 화면이 맞게 떴을 때만 있는 요소(하나 또는 여러 개 · 홈은 제목만으로는 자료를 못 받아도 보이니 만든 글의 제목도)(주소만으로는 로그인으로 튕기거나 「글이 없습니다」가 떠도 모른다) */
 async function scan(ctx, t, name, path, ready) {
   const page = await ctx.newPage();
@@ -90,13 +99,16 @@ async function scanPressed(ctx, t, post) {
   page.setDefaultNavigationTimeout(90_000);
   await page.goto(`${base}${post.path}`);
   await expect(page.getByRole('heading', { name: post.title })).toBeVisible();
-  for (const label of ['공감', '도움돼요']) {
+  const t0 = Date.now();
+  for (const label of ['공감', '도움돼요', '재밌어요']) {
     const button = page.getByRole('button', { name: new RegExp(`^${label} `) }).first();
     await button.click();
     await expect(button).toHaveAttribute('aria-pressed', 'true');
     await page.waitForLoadState('networkidle');
+    await scanLight(t, page, `글 보기 · 누른 ${label}`);
     await scanDark(t, page, `글 보기 · 누른 ${label}`);
   }
+  t.diagnostic(`[axe] 누른 반응 단추에 든 시간 ${Date.now() - t0}ms`);
   await page.close();
 }
 
