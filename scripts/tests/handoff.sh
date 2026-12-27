@@ -149,7 +149,7 @@ FAKE
     local M1356; M1356="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" && pwd)"; M1356="$(cygpath -m "$M1356" 2>/dev/null || printf '%s' "$M1356")"
     grep -qF "\`bash $M1356/scripts/pr.sh issue/5-validate 5 dev --merge\`" <<< "$OUT" && grep -qF "\`bash $M1356/scripts/pr.sh issue/5-validate 5 qa\`" <<< "$OUT" && grep -qF "\`bash $M1356/scripts/conflict-merge.sh\`" <<< "$OUT" && grep -qF "작업 폴더의 scripts/ 는 갈라진 때의 옛 판일 수 있다" <<< "$OUT" \
       && ok "(경계 #1356) next dev — scripts/ 를 고치지 않은 이슈는 원래 레포 폴더의 pr.sh · conflict-merge.sh 로 적음" || bad "(#1356) next dev 의 명령이 원래 레포 폴더 경로가 아님" "$OUT"
-    git branch -q issue/55-tool origin/issue/5-validate && git checkout -q issue/55-tool && echo '# x' > scripts/zz1356.sh && git add scripts/zz1356.sh && git commit -qm "#55 tool" && git push -q origin issue/55-tool 2>/dev/null; git checkout -q prod
+    git branch -q issue/55-tool origin/issue/5-validate && git checkout -q issue/55-tool && echo '# x' > scripts/zz1356.sh && git add scripts/zz1356.sh && git commit -qm "#5 tool" && git push -q origin issue/55-tool 2>/dev/null; git checkout -q prod
     sed -i 's#^- 브랜치: issue/5-validate #- 브랜치: issue/55-tool #' "$HF5"
     OUT="$(nextf 5 dev 2>&1)"
     grep -qF "\`bash scripts/pr.sh issue/55-tool 5 dev --merge\`" <<< "$OUT" && ! grep -qF "$M1356/scripts/pr.sh" <<< "$OUT" && ok "(예외 #1356) next dev — scripts/ 를 고친 이슈는 작업 폴더의 것(bash scripts/pr.sh) 그대로" || bad "(#1356) scripts/ 를 고친 이슈의 명령 경로 이상" "$OUT"

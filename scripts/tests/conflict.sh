@@ -212,7 +212,8 @@ t_toolver() {
   (
     cd "$work" || exit 1
     export CONFLICT_DIR="$W/toolver/cw"
-    local main="$W/toolver/main" tmpd="$W/toolver/tmp" stub="$W/toolver/stub" psha
+    local main="$W/toolver/main" tmpd="$W/toolver/tmp" stub="$W/toolver/stub" psha M
+    M="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" && pwd)"; M="$(cygpath -m "$M" 2>/dev/null || printf '%s' "$M")"   # 안내에 적히는 원래 레포 폴더
     mkdir -p "$tmpd" "$stub"
     git checkout -q prod && echo "line=base" > docs/c.md && git add -A && git commit -qm "base" && git push -q origin prod 2>/dev/null || exit 1
     cp scripts/pr.sh "$W/toolver/pr.new"; cp scripts/conflict-merge.sh "$W/toolver/cm.new"
@@ -271,19 +272,26 @@ GHEOF
     git checkout -q -b issue/23-tool origin/prod && sed -i 's/^# ---- \/도구 판 맞춤 ----$/&\necho MY-TOOL/' scripts/pr.sh && git commit -qam "#23 tool" && git push -q origin issue/23-tool 2>/dev/null
     check "(예외 #1356) scripts/ 를 고친 이슈 — 자기 판이 돌고 어느 판인지 한 줄" 0 "도구 판: 실행한 폴더의 것 그대로" "판으로 다시 실행" -- bash scripts/pr.sh issue/23-tool 23 dev --dry-run
     grep -qx "MY-TOOL" <<< "$OUT" && grep -qF "scripts/ 를 고침" <<< "$OUT" && ok "(#1356) 고친 판의 본문이 돎" || bad "(#1356) 고친 판이 돌지 않음" "$OUT"
-    # scripts/ 를 고친 앞 이슈 위에 쌓은 이슈 — 앞 이슈가 prod 에 들기 전에는 자기 판 · 든 뒤에는 prod 판
+    # scripts/ 를 고친 앞 이슈 위에 쌓은 이슈 — 자기 커밋이 scripts/ 를 안 고쳤으면 앞 이슈가 prod 에 들기 전에도 · 든 뒤에도 prod 판 (앞 이슈의 도구 변경은 승인 전)
     git checkout -q -b issue/25-on issue/23-tool && echo d25 > docs/d25.md && git add -A && git commit -qm "#25 on" && git push -q origin issue/25-on 2>/dev/null
     OUT="$(bash scripts/pr.sh issue/25-on 25 dev --dry-run 2>&1)"
-    grep -qF "도구 판: 실행한 폴더의 것 그대로" <<< "$OUT" && grep -qx "MY-TOOL" <<< "$OUT" && ok "(경계 #1356) 앞 이슈가 scripts/ 를 고쳤고 아직 prod 에 없으면 — 자기 판" || bad "(#1356) 쌓은 이슈가 자기 판으로 돌지 않음" "$OUT"
+    grep -qF "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행" <<< "$OUT" && ! grep -qx "MY-TOOL" <<< "$OUT" && ok "(경계 #1356) 앞 이슈만 scripts/ 를 고쳤고 아직 prod 에 없어도 — 쌓은 이슈는 prod 판" || bad "(#1356) 앞 이슈만 고친 쌓은 이슈가 prod 판으로 돌지 않음" "$OUT"
+    # prod 를 받은 뒤 prod 가 더 나아간 이슈 — prod 를 받은 머지 커밋은 「고침」으로 세지 않는다
+    git checkout -q -b issue/27-app issue/26-app~1 && echo d27 > docs/d27.md && git add -A && git commit -qm "#27 app" && git merge -q --no-ff --no-commit origin/prod && echo '# m27' >> scripts/conflict-merge.sh && git add -A && git commit -qm "Merge remote-tracking branch 'origin/prod' into issue/27-app" && git push -q origin issue/27-app 2>/dev/null
     git checkout -q prod && git merge -q --no-ff --no-edit origin/issue/23-tool && sed -i 's/^echo MY-TOOL$/echo NEWER-PROD/' scripts/pr.sh && git commit -qam "prod 가 더 나아감" && git push -q origin prod 2>/dev/null; git checkout -q issue/25-on
     psha="$(git rev-parse origin/prod)"
-    check "(경계 #1356) 앞 이슈가 prod 에 든 뒤에는 쌓은 이슈도 prod 판으로" 0 "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행" "MY-TOOL" -- bash scripts/pr.sh issue/25-on 25 dev --dry-run
+    check "(경계 #1356) 앞 이슈가 prod 에 든 뒤에도 쌓은 이슈는 prod 판으로" 0 "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행" "MY-TOOL" -- bash scripts/pr.sh issue/25-on 25 dev --dry-run
     grep -qx "NEWER-PROD" <<< "$OUT" && ok "(#1356) 지금의 prod 판 본문이 돎" || bad "(#1356) prod 판 본문이 아님" "$OUT"
+    git checkout -q issue/27-app
+    [ -n "$(git log --format=%h -1 origin/prod..origin/issue/27-app -- :/scripts)" ] && ok "(#1356) 시험 준비 — prod 를 받은 머지 커밋이 scripts/ 로 걸리는 브랜치" || bad "(#1356) 시험 준비 실패 — 머지 커밋이 걸리지 않음"
+    check "(경계 #1356) prod 를 받은 뒤 prod 가 더 나아간 이슈 — 머지 커밋 탓에 「고침」이 되지 않고 prod 판으로" 0 "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행" "실행한 폴더의 것 그대로" -- bash scripts/pr.sh issue/27-app 27 dev --dry-run
+    grep -qx "NEWER-PROD" <<< "$OUT" && ok "(#1356) prod 를 받은 이슈 — 지금의 prod 판 본문이 돎" || bad "(#1356) prod 를 받은 이슈가 prod 판이 아님" "$OUT"
     git -C "$main" checkout -q --detach origin/prod
     # ---- conflict-merge.sh ----
     git checkout -q issue/22-app
     check "(정상 #1356) 옛 conflict-merge.sh 를 돌려도 prod 판으로 — 종료 코드 3 이 그대로" 3 "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행" "OLD-BODY" -- env "TMPDIR=$tmpd" bash scripts/conflict-merge.sh 22 qa
     grep -qF "직접 풀 파일:" <<< "$OUT" && [ -d "$CONFLICT_DIR/22-qa" ] && [ -z "$(ls -A "$tmpd")" ] && ok "(#1356) 해결 폴더가 만들어지고 임시 폴더는 남지 않음" || bad "(#1356) conflict-merge 다시 실행 결과 이상" "$OUT"
+    grep -qF "bash $M/scripts/conflict-merge.sh 22 qa --finish" <<< "$OUT" && ! grep -qF "$tmpd" <<< "$OUT" && ok "(#1356) 다음 명령은 원래 레포 폴더의 것 · 임시 폴더 경로가 안내에 없음" || bad "(#1356) 안내의 명령 자리 이상" "$OUT"
     echo "line=resolved22" > "$CONFLICT_DIR/22-qa/docs/c.md"
     check "(정상 #1356) --finish 도 prod 판으로 끝남 — push · 정리" 0 "push: conflict/22-qa" "OLD-BODY" -- bash scripts/conflict-merge.sh 22 qa --finish --no-pr
     # 옛 판으로 시작한 해결 폴더를 prod 판이 이어받는다
@@ -292,6 +300,14 @@ GHEOF
     echo "line=resolved21" > "$CONFLICT_DIR/21-dev/docs/c.md"
     check "(경계 #1356) 옛 판으로 시작한 것을 prod 판(원래 레포 폴더)이 --finish 로 이어받음" 0 "push: conflict/21-dev" "OLD-NOALIGN" -- bash "$main/scripts/conflict-merge.sh" 21 dev --finish --no-pr
     grep -qx "line=resolved21" <<< "$(git show origin/conflict/21-dev:docs/c.md)" && ok "(#1356) 이어받은 머지 커밋에 해결 내용" || bad "(#1356) 이어받은 결과 이상"
+    # pr.sh 의 안내도 같은 자리 · conflict-merge 가 안에서 부르는 pr.sh 도 prod 판
+    git checkout -q issue/22-app
+    OUT="$(TMPDIR="$tmpd" bash scripts/pr.sh issue/22-app 22 dev --dry-run 2>&1)"
+    grep -qF "bash $M/scripts/conflict-merge.sh 22 dev" <<< "$OUT" && ! grep -qF "bash scripts/conflict-merge.sh" <<< "$OUT" && ! grep -qF "$tmpd" <<< "$OUT" && ok "(정상 #1356) pr.sh 의 충돌 안내 — 고치지 않은 이슈는 원래 레포 폴더의 conflict-merge.sh · 임시 폴더 경로 없음" || bad "(#1356) pr.sh 충돌 안내의 명령 자리 이상" "$OUT"
+    git checkout -q issue/26-app
+    check "(정상 #1356) conflict-merge 가 안에서 부르는 pr.sh 도 prod 판 — 임시 브랜치 PR 까지" 0 "PR #77 생성: conflict/26-dev → dev" "OLD-BODY" -- env "PATH=$stub:$PATH" PR_JUDGE_TRIES=1 PR_JUDGE_SLEEP=0 "TMPDIR=$tmpd" bash scripts/conflict-merge.sh 26 dev
+    [ "$(grep -c '^도구 판: origin/prod' <<< "$OUT")" = 1 ] && [ -z "$(ls -A "$tmpd")" ] && ok "(#1356) 다시 실행은 한 번뿐 · 임시 폴더 없음" || bad "(#1356) 다시 실행이 한 번이 아님" "$OUT"
+    git push -q origin --delete conflict/26-dev 2>/dev/null; git branch -q -D conflict/26-dev 2>/dev/null; git fetch -q --prune origin
     # prod 판을 읽지 못하면 옛 판으로 넘어가지 않고 멈춘다 — tar 대역이 실패
     printf '#!/bin/sh\nexit 1\n' > "$stub/tar"; chmod +x "$stub/tar"
     git checkout -q issue/26-app
@@ -299,6 +315,10 @@ GHEOF
     [ -z "$(git ls-remote --heads origin conflict/26-dev)" ] && ! git rev-parse --verify --quiet refs/heads/conflict/26-dev >/dev/null && [ -z "$(ls -A "$tmpd")" ] && ok "(#1356) 멈춘 뒤 임시 브랜치 · 임시 폴더 없음" || bad "(#1356) 멈췄는데 무언가 남음"
     check "(예외 #1356) pr.sh — prod 판을 못 읽으면 멈춤 (종료 2) · 옛 판으로 진행하지 않음" 2 "origin/prod 의 scripts/ 를 내려받지 못했습니다" "OLD-BODY" -- env "PATH=$stub:$PATH" bash scripts/pr.sh issue/26-app 26 dev --dry-run
     rm -f "$stub/tar"
+    # 커밋했지만 push 전 — 로컬 이슈 브랜치의 커밋도 본다 (push 전이라고 「고치지 않음」이 되지 않음)
+    echo '# 26' >> scripts/pr.sh && git commit -qam "#26 tool (push 전)"
+    check "(예외 #1356) scripts/ 를 고친 커밋이 push 전이어도 — 자기 판 그대로" 0 "도구 판: 실행한 폴더의 것 그대로" "판으로 다시 실행" -- bash scripts/pr.sh issue/26-app 26 dev --dry-run
+    grep -qx "OLD-BODY" <<< "$OUT" && ok "(#1356) push 전 커밋 — 실행한 판의 본문이 돎" || bad "(#1356) push 전 커밋인데 prod 판으로 감" "$OUT"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/toolver/pass"
   ) || { bad "도구 판 맞춤"; return; }
   PASS="$(cat "$W/toolver/pass")"
@@ -313,7 +333,8 @@ t_predict() {
   (
     cd "$work" || exit 1
     export CONFLICT_DIR="$W/predict/cw"
-    local stub="$W/predict/stub"; mkdir -p "$stub"
+    local stub="$W/predict/stub" M; mkdir -p "$stub"
+    M="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" && pwd)"; M="$(cygpath -m "$M" 2>/dev/null || printf '%s' "$M")"   # 안내에 적히는 원래 레포 폴더
     git checkout -q prod && echo v0 > docs/f.md && echo g0 > docs/g.md && git add -A && git commit -qm "base" && git push -q origin prod 2>/dev/null || exit 1
     git checkout -q qa && git merge -q prod && git push -q origin qa 2>/dev/null; git checkout -q -b dev qa && git push -q origin dev 2>/dev/null
     # #31 · #32 가 먼저 dev 에 들어가고, prod 가 f.md 를 v1 으로 바꾼 뒤 dev 로 동기화 → dev 와 이슈 브랜치의 공통 조상이 둘(이슈의 첫 커밋 · prod 의 v1)
@@ -321,7 +342,7 @@ t_predict() {
     git checkout -q -b issue/32-y prod && echo k > docs/k32.md && git add -A && git commit -qm "#32 k" && git push -q origin issue/32-y 2>/dev/null
     git checkout -q dev && git merge -q --no-ff --no-edit issue/31-x && git merge -q --no-ff --no-edit issue/32-y
     git checkout -q prod && echo v1 > docs/f.md && git commit -qam "prod v1" && git push -q origin prod 2>/dev/null
-    git checkout -q dev && git merge -q --no-ff --no-edit prod && git push -q origin dev 2>/dev/null
+    git checkout -q dev && git merge -q --no-ff --no-edit prod && git push -q origin dev 2>/dev/null && git push -q origin dev:qa 2>/dev/null
     # #31 은 prod 를 받은 뒤 같은 줄을 v2 로 — dev 와 자동 머지는 깨끗(v2)하지만 첫 커밋만 기준으로 하면 v1 대 v2 충돌
     git checkout -q issue/31-x && git merge -q --no-ff --no-edit origin/prod && echo v2 > docs/f.md && git commit -qam "#31 v2" && git push -q origin issue/31-x 2>/dev/null
     # #32 는 prod 를 받은 뒤 다른 파일만 — 공통 조상은 둘이지만 어느 것으로 합쳐도 깨끗
@@ -330,9 +351,12 @@ t_predict() {
     [ "$(git merge-base --all origin/dev origin/issue/31-x | grep -c .)" = 2 ] && git merge-tree --write-tree origin/dev origin/issue/31-x >/dev/null 2>&1 && [ "$(git merge-base --all origin/dev origin/issue/32-y | grep -c .)" = 2 ] \
       && ok "(#1356) 시험 준비 — 공통 조상 둘 · 자동 머지는 깨끗" || bad "(#1356) 시험 준비 실패 — 공통 조상 · 자동 머지 상태가 다름"
     check "(정상 #1356) GitHub 예상 충돌 — 이슈 브랜치 PR 을 만들지 않고 임시 브랜치로 안내 (종료 1)" 1 "GitHub 가 충돌로 볼 것으로 예상 — 공통 조상이 여럿(2개)" "[--dry-run] PR:" -- bash scripts/pr.sh issue/31-x 31 dev --dry-run
-    grep -qF "bash scripts/conflict-merge.sh 31 dev" <<< "$OUT" && grep -qF "임시 PR 이 머지되면 함께 머지됨" <<< "$OUT" && grep -qF "혼입 검사: 통과" <<< "$OUT" && grep -qF "보안 검사:" <<< "$OUT" && ok "(#1356) 다음 명령 · 처음 PR 처리 안내 · 혼입 · 보안 검사는 그 앞에 그대로 돎" || bad "(#1356) 예상 충돌 안내가 모자람" "$OUT"
+    grep -qF "① bash $M/scripts/conflict-merge.sh 31 dev" <<< "$OUT" && grep -qF "② 이어서 머지: bash $M/scripts/pr.sh issue/31-x 31 dev --temp conflict/31-dev --merge" <<< "$OUT" && grep -qF "임시 PR 이 머지되면 함께 머지됨" <<< "$OUT" && grep -qF "혼입 검사: 통과" <<< "$OUT" && grep -qF "보안 검사:" <<< "$OUT" && ok "(#1356) 다음 명령 · 처음 PR 처리 안내 · 혼입 · 보안 검사는 그 앞에 그대로 돎" || bad "(#1356) 예상 충돌 안내가 모자람" "$OUT"
     check "(예외 #1356) 공통 조상이 여럿이어도 어느 것으로 합쳐도 깨끗하면 — 지금처럼 진행" 0 "충돌 사전 확인: 없음 (origin/dev)" "GitHub 가 충돌로 볼 것으로 예상" -- bash scripts/pr.sh issue/32-y 32 dev --dry-run
     check "(경계 #1356) 공통 조상이 상한을 넘으면 예상을 건너뛰고 지금 흐름으로" 0 "GitHub 예상 충돌 확인: 건너뜀 — 공통 조상 2개" "GitHub 가 충돌로 볼 것으로 예상" -- env PR_PREDICT_MAX_BASES=1 bash scripts/pr.sh issue/31-x 31 dev --dry-run
+    # qa — 보고 두 칸을 임시 PR 에 붙이는 명령까지 · qa+prod 가 부른 실행이면 prod PR 을 따로 올리는 명령까지
+    check "(정상 #1356) qa 예상 충돌 — 임시 PR 에 보고 두 칸을 붙이는 명령까지 적음" 1 "② 보고 두 칸을 임시 PR 에도 붙임(안 붙이면 카드에 「⚠ 비어 있음」): bash $M/scripts/pr.sh issue/31-x 31 qa --temp conflict/31-qa --decided" "③ qa+prod" -- bash scripts/pr.sh issue/31-x 31 qa --dry-run
+    check "(정상 #1356) qa+prod 가 예상 충돌로 멈출 때 — prod PR 을 따로 올리는 명령까지 적음" 1 "③ qa+prod 로 올리던 것이면 prod PR 은 따로 올림: bash $M/scripts/pr.sh issue/31-x 31 prod --decided" "" -- env "PR_REPORT_OUT=$W/predict/rep.txt" PR_NO_NEXT=1 bash scripts/pr.sh issue/31-x 31 qa --dry-run
     # 예상 충돌 뒤의 길 — conflict-merge 는 충돌이 없어 바로 마무리하고, 임시 브랜치는 혼입 검사 4.2 를 그대로 받는다
     check "(정상 #1356) 예상 충돌 뒤 conflict-merge — 풀 것 없이 바로 마무리 · push" 0 "origin/dev 머지: 충돌 없음 — 바로 마무리합니다" "" -- bash scripts/conflict-merge.sh 31 dev --no-pr
     check "(정상 #1356) 그 임시 브랜치의 혼입 검사(4.2) 는 그대로 통과" 0 "혼입 검사: 통과" "혼입 검사: 실패" -- bash scripts/check-mix.sh issue/31-x 31 --temp conflict/31-dev --target dev
@@ -352,9 +376,9 @@ esac
 GHEOF
     chmod +x "$stub/gh"
     check "(정상 #1356) qa — GitHub 만 충돌로 보면 처음 PR(초안)은 닫지 않음 · 이슈 세션이 할 일" 1 "처음 PR #77(초안)은 닫지 않고 그대로 둠 — 임시 PR 이 머지되면 함께 머지됨" "" -- env "PATH=$stub:$PATH" STUB_MG=CONFLICTING bash scripts/pr.sh issue/32-y 32 qa
-    grep -qF "다음(이슈 세션): bash scripts/conflict-merge.sh 32 qa" <<< "$OUT" && ok "(#1356) qa — 다음 명령이 출력에 나옴" || bad "(#1356) qa 다음 명령 없음" "$OUT"
+    grep -qF "다음(이슈 세션): ① bash $M/scripts/conflict-merge.sh 32 qa" <<< "$OUT" && grep -qF "qa --temp conflict/32-qa --decided" <<< "$OUT" && ok "(#1356) qa — 다음 명령이 출력에 나옴" || bad "(#1356) qa 다음 명령 없음" "$OUT"
     check "(정상 #1356) dev — GitHub 만 충돌로 보면 처음 PR 은 닫지 않음 · 이어서 할 명령" 1 "처음 PR #77 은 닫지 않고 그대로 둠 — 임시 PR 이 머지되면 함께 머지됨" "" -- env "PATH=$stub:$PATH" PR_JUDGE_TRIES=1 PR_JUDGE_SLEEP=0 STUB_MG=CONFLICTING bash scripts/pr.sh issue/32-y 32 dev
-    grep -qF "bash scripts/pr.sh issue/32-y 32 dev --temp conflict/32-dev --merge" <<< "$OUT" && ok "(#1356) dev — 임시 PR 머지 명령까지 나옴" || bad "(#1356) dev 이어서 할 명령 없음" "$OUT"
+    grep -qF "bash $M/scripts/pr.sh issue/32-y 32 dev --temp conflict/32-dev --merge" <<< "$OUT" && ok "(#1356) dev — 임시 PR 머지 명령까지 나옴" || bad "(#1356) dev 이어서 할 명령 없음" "$OUT"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/predict/pass"
   ) || { bad "GitHub 예상 충돌"; return; }
   PASS="$(cat "$W/predict/pass")"

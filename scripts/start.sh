@@ -554,12 +554,16 @@ if [ "$MODE" = next ]; then
   # pr.sh · conflict-merge.sh 를 어느 자리의 것으로 부르게 적을지 (#1356) — 이 이슈가 scripts/ 를 고치지 않았으면 원래 레포 폴더의 것(작업 폴더의 scripts/ 는 갈라진 때의 옛 판일 수 있다 ·
   #   판 맞춤 코드가 없는 이미 갈라진 작업 폴더도 이 문구로 prod 판이 돈다), 고쳤거나 알 수 없으면 지금처럼 작업 폴더의 것(scripts/…)
   SCR="scripts" SCRNOTE=""
-  if git rev-parse --verify --quiet "origin/$NB" >/dev/null 2>&1; then
-    tool_scripts_changed "$NB"; trc=$?
-    if [ "$trc" = 1 ]; then
-      SCR="$(cygpath -m "$MAIN" 2>/dev/null || printf '%s' "$MAIN")/scripts"
-      SCRNOTE=" pr.sh · conflict-merge.sh 는 **작업 폴더에서** 원래 레포 폴더의 것(\`bash $SCR/…\`)으로 실행한다 — 이 이슈는 scripts/ 를 고치지 않았고 작업 폴더의 scripts/ 는 갈라진 때의 옛 판일 수 있다."
-    fi
+  # 판정은 pr.sh · conflict-merge.sh 의 판 맞춤과 같다 — 이 이슈 번호의 커밋(머지 빼고)이 scripts/ 를 건드렸나 (prod 를 받은 머지 · 앞 이슈의 커밋은 세지 않음 · push 전 커밋도 보려고 로컬 브랜치도 봄)
+  schg="" sseen=0
+  for sref in "origin/$NB" "refs/heads/$NB"; do
+    git rev-parse --verify --quiet "$sref^{commit}" >/dev/null 2>&1 || continue
+    sc="$(git log --no-merges -E --grep="^#$N( |\$)" --format=%h -1 "origin/prod..$sref" -- :/scripts 2>/dev/null)" || { schg="?"; break; }
+    sseen=1; [ -z "$sc" ] || schg="$sc"
+  done
+  if [ "$sseen" = 1 ] && [ -z "$schg" ]; then
+    SCR="$(cygpath -m "$MAIN" 2>/dev/null || printf '%s' "$MAIN")/scripts"
+    SCRNOTE=" pr.sh · conflict-merge.sh 는 **작업 폴더에서** 원래 레포 폴더의 것(\`bash $SCR/…\`)으로 실행한다 — 이 이슈는 scripts/ 를 고치지 않았고 작업 폴더의 scripts/ 는 갈라진 때의 옛 판일 수 있다."
   fi
   QA3="3. dev 머지가 끝나면 \`bash $SCR/pr.sh $NB $N qa\` 로 qa PR 을 올리기만 한다(\`--merge\` 없음 · 보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2). qa 승인 · 머지는 릴리스 담당이 브리핑 선택 창에서 고른 것만 — 하지 않는다."
   CLOSE3="3. 원래 세션이 이 보고를 받으면 완료 조건을 체크하고 이 세션을 닫는다(지침 3.14-9). 작업 폴더 · 브랜치는 배포 완료 처리(지침 3.14) 때 정리한다. 닫은 뒤 일이 다시 생기면 새 이슈 세션으로 연다."
