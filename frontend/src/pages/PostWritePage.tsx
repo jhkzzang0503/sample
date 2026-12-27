@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 import { Check, Lock } from 'lucide-react';
-import { ApiError, Board, Post, TimeoutError, createPost, deletePost, getPost, listBoards, updatePost } from '@/api';
+import { ApiError, Board, Post, TimeoutError, createPost, currentAuthGen, deletePost, getPost, listBoards, updatePost } from '@/api';
 import { isGone, markGone } from '@/lib/gone';
 import { setFlash } from '@/lib/flash';
 import { forgetPostLists } from '@/lib/query';
@@ -63,6 +63,8 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const { id } = useParams();
   const [params] = useSearchParams();
   const { member } = useAuth();
+  // 이 화면을 연 로그인의 번호 — 그 뒤 로그아웃 · 다른 로그인이 있었으면 늦게 끝난 요청이 글을 맡기지 않는다 (#1287)
+  const [authGen] = useState(currentAuthGen);
   const editing = id !== undefined;
   const editId = editing ? parseCount(id) : null;
   // 목록에서 열었던 글이면 보던 쪽 · 고친 뒤에도 그 상태를 이어 준다
@@ -98,7 +100,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   });
   /** 쓰던 글을 메모리에 맡긴다. 새 글은 제목 · 내용 · 올라간 사진이 하나도 없으면 맡기지 않는다 (#1287) — 맡겼으면 true */
   function keepDraft(boardOf: number | null, f: { title: string; content: string }, snap: { photos: SavedPhoto[]; lost: boolean }, unsure: boolean): boolean {
-    if (!member) return false;
+    if (!member || currentAuthGen() !== authGen) return false;
     if (!editing && !f.title.trim() && !f.content.trim() && snap.photos.length === 0) {
       clearDraft(null);
       return false;
@@ -241,7 +243,8 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       // 시간 안에 응답이 없었다 — 서버가 받았는지 모른다. 쓰던 글 · 사진을 맡겨 두고(사진은 버리지 않는다) 다시 들어오면 되살리며 먼저 확인하게 한다 (#1243)
       if (err instanceof TimeoutError && member) {
         unsureRef.current = true;
-        if (keepDraft(boardId, form, photos.snapshot(), true)) photos.keep();
+        keepDraft(boardId, form, photos.snapshot(), true);
+        photos.keep(); // 서버가 사진을 글에 붙였을 수 있다 — 맡기지 않는 때에도 버리지 않는다
       }
       photos.endSave(false); // 실패가 확인됐다 — 이미 떠난 화면이면 이제 올린 사진을 버린다(되살릴 것이면 keep 으로 남김)
       if (mounted.current) {

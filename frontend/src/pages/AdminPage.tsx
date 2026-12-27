@@ -347,7 +347,9 @@ function Members({ say }: { say: (t: string) => void }) {
   const [page, setPage] = useState(0);
   const [input, setInput] = useState(''); // 입력 중인 검색어
   const [q, setQ] = useState(''); // 찾은 검색어
-  const { data, error, reload } = useList<AdminPage<AdminMember>>(() => adminMembers(page, q), [page, q]);
+  // 받은 자료가 어느 검색어의 답인지 함께 둔다 — 새 말의 답이 오기 전에 앞 답으로 「그 닉네임은 없다」고 하지 않게 (#1287)
+  const { data, error, reload } = useList<AdminPage<AdminMember> & { q: string }>(() => adminMembers(page, q).then((r) => ({ ...r, q })), [page, q]);
+  const none = data !== null && data.content.length === 0;
   const { working, run } = useWorking(reload);
   const [msg, setMsg] = useState('');
   useClamp(data, page, setPage);
@@ -393,8 +395,8 @@ function Members({ say }: { say: (t: string) => void }) {
         </button>
       </form>
       {error && <LoadError message={error} retry={reload} />}
-      {!data && !error && <Loading />}
-      {data && data.content.length === 0 && <p className="text-sm text-ink-sub">{q ? `「${q}」 닉네임의 회원이 없어요.` : '회원이 없어요.'}</p>}
+      {!error && (!data || (none && data.q !== q)) && <Loading />}
+      {!error && none && data.q === q && <p className="text-sm text-ink-sub">{q ? `「${q}」 닉네임의 회원이 없어요.` : '회원이 없어요.'}</p>}
       {data && data.content.length > 0 && (
         <div className={wrap}>
           <table className={tableCls}>

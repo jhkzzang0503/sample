@@ -1,10 +1,11 @@
 // 맡긴 글 (#1287) — 사진만 있는 새 글도 되살아남 · 「버리기」 · 다른 글의 수정 · 올리기 성공 · 로그아웃 · 새로 고침 전 묻기
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { delay, http, HttpResponse } from 'msw';
 import { server } from '@/test/setup';
+import { REQUEST_TIMEOUT_MS } from '@/api/http';
 import { RequireAuth } from '@/components/RequireAuth';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { dropDraftExcept, forgetDrafts, peekDraft, saveDraft } from '@/lib/draft';
@@ -23,9 +24,12 @@ const basic = () => [
 ];
 
 function Out() {
-  const { logout } = useAuth();
+  const { logout, login } = useAuth();
   return (
     <>
+      <button type="button" onClick={() => void login('lee', 'x')}>
+        다른 회원 로그인
+      </button>
       <button type="button" onClick={() => void logout()}>
         나가기
       </button>
@@ -143,5 +147,41 @@ describe('글쓰기의 맡긴 글', () => {
     fireEvent.click(screen.getByRole('button', { name: '나가기' }));
     await screen.findByText('로그인 화면');
     expect(peekDraft('kim')).toBeNull();
+  });
+
+  it('보낸 뒤 로그인이 바뀌었으면 시간 초과가 나도 앞 회원의 글을 맡기지 않는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let sent = false;
+      server.use(
+        ...basic(),
+        http.post('*/api/posts', async () => {
+          sent = true;
+          await delay('infinite');
+          return new HttpResponse(null);
+        }),
+        http.post('*/api/auth/logout', () => new HttpResponse(null, { status: 204 })),
+        http.post('*/api/auth/login', () => HttpResponse.json({ loginId: 'lee', nickname: '이', bio: '' })),
+      );
+      show();
+      await screen.findByRole('button', { name: '자유' });
+      fireEvent.change(title(), { target: { value: '앞 회원의 글' } });
+      fireEvent.change(screen.getByLabelText('내용'), { target: { value: '본문' } });
+      fireEvent.click(screen.getByRole('button', { name: '올리기' }));
+      await waitFor(() => expect(sent).toBe(true));
+      fireEvent.click(screen.getByRole('button', { name: '나가기' }));
+      await screen.findByText('로그인 화면');
+      fireEvent.click(screen.getByRole('button', { name: '다른 회원 로그인' }));
+      // 로그인이 끝나면 다시 맡길 수 있다 — 새 회원이 맡겨 둔 새 글
+      await waitFor(() => {
+        saveDraft({ loginId: 'lee', postId: null, boardId: 1, title: '새 회원의 글', content: '' });
+        expect(peekDraft('lee')).not.toBeNull();
+      });
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1000);
+      expect(peekDraft('lee')?.title).toBe('새 회원의 글');
+      expect(peekDraft('kim')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
