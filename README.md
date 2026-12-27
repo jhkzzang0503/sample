@@ -27,6 +27,36 @@
 | `scripts/` | 작업 시작 · PR · 브리핑 · 승인 · 릴리스 · 빌드 · 혼입 · 보안 검사 |
 | `docs/` | AI 작업 지침 · PM 지침 · sample 운영 · 보안 개발 지침 (정본) |
 
+## 폴더 구조
+
+서버 `backend/src/main/java/demo/board/` — 시험은 `src/test` 의 같은 이름 폴더
+
+| 폴더 | 넣는 것 |
+|---|---|
+| `post/` | 글 · 게시판 · 공감 · 저장 · 검색 · 홈 |
+| `comment/` | 댓글 · 댓글 공감 |
+| `member/` | 가입 · 로그인 · 내 정보 · 내 활동 |
+| `image/` | 사진 올리기 · 보관 · 정리 |
+| `notify/` | 알림 |
+| `admin/` | 관리자 · 신고 |
+| (최상위) | `BoardApplication` · `ApiExceptionHandler` · `SecurityConfig` 셋뿐 — 시험 최상위에는 여러 폴더가 함께 쓰는 공용 시험(`TestAuth` · `FileDbMigrationTest` · `ApiExceptionHandlerTest` · `SeoulTimeZoneTest`)이 남는다 |
+
+화면 `frontend/src/api/`
+
+| 파일 | 넣는 것 |
+|---|---|
+| `http.ts` | 공통 요청 함수 — 시간 제한 · 로그인 만료 · CSRF · 오류 모양 |
+| `post.ts` · `comment.ts` · `member.ts` · `image.ts` · `notify.ts` · `home.ts` · `report.ts` · `admin.ts` | 그 기능의 요청 함수와 타입 |
+
+규칙
+
+1. 새 기능은 새 파일로 — 서버는 제 폴더의 새 컨트롤러(필요하면 서비스 · 저장소), 화면은 `api/<기능>.ts`. 맞는 폴더가 없으면 새 폴더를 만든다.
+2. 함께 쓰는 파일에는 꽂는 한 줄만 — `Post` · `PostResponse` · `PostRepository` · `SecurityConfig` · `App.tsx` · `Layout.tsx` · `api/post.ts` 의 `Post` 타입. 파일 끝에 붙이지 않고 같은 종류 옆 제 자리에 꽂는다.
+3. DB 변경 시험도 새 파일로 — `FileDbMigrationTest` 에 줄을 더하지 않는다(본보기 `admin/AdminMigrationTest`).
+4. 다른 폴더가 쓰는 것만 `public` — 폴더 안에서만 쓰는 것은 붙이지 않는다.
+5. `@Query` 문자열에 클래스 전체 이름을 적었으면 파일을 옮길 때 함께 고친다.
+6. 화면: `frontend/src/api.ts` 는 옛 이름을 다시 내보내기만 하고 줄을 더하지 않는다 — 기능 파일을 `api/http.ts` 가 가져오지 않고, 화면 파일은 요청 함수(`call`)를 직접 쓰지 않고, `api/` 에는 화면 코드(React)를 넣지 않는다.
+
 ## 실행
 
 ```bash
@@ -65,6 +95,48 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 - `jsdom` 31 은 Node 22.22.2 이상을 요구한다(그 아래 PC 는 `npm test` 가 안 돈다).
 
 빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
+
+## 취약점 확인
+
+검수 릴리스 전(보안 개발 지침 3장 · SEC-020)에 **사람이 요청할 때 한 번** 돌린다. PR · 머지 · 릴리스 스크립트가 자동으로 돌리지 않는다. 찾은 취약점을 고치는 일은 이 명령이 하지 않는다(서버 버전은 별도 이슈).
+
+```bash
+bash scripts/check-vuln.sh
+```
+
+- 서버는 `backend/gradle.lockfile`(실행에 쓰는 라이브러리 · 시험 · 도구 라이브러리는 잠그지 않음), 화면은 `frontend/package-lock.json` 의 실제 버전을 [OSV-Scanner](https://github.com/google/osv-scanner)로 본다.
+- 종료 코드: **0** 취약점 없음 · **1** 취약점 있음(표를 본다) · **2** 검사하지 못함(실행 파일 없음 · 해시가 다름 · 잠금 · 화면 파일이 없거나 비었음 · 잠금이 지금 푼 목록과 다름 · 인터넷 · 검사 실패 · 검사할 것 없음). **2 는 「문제 없음」이 아니다.**
+
+### 처음 한 번 — 실행 파일 받기
+
+```bash
+bash scripts/check-vuln.sh --get
+```
+
+`tools/osv-scanner/`(레포 최상위 · git 에 올리지 않음)에 받는다 — 작업 폴더에서 해도 원래 레포 폴더의 `tools/` 다. 스크립트에 적힌 주소 · 해시로만 받고 **해시가 맞을 때만** 제자리에 둔다(다르면 받은 파일을 지우고 종료 2 · 이미 있고 해시가 맞으면 다시 받지 않음). 평소 검사는 실행 파일이 없어도 저절로 받지 않고 「없음 — 이 명령으로 받기」만 알린다(종료 2). Windows 파일(`osv-scanner_windows_amd64.exe`)만 다루며, 다른 운영체제는 [공식 릴리스](https://github.com/google/osv-scanner/releases/tag/v2.7.1)에서 받아 **해시를 직접 확인한 뒤** `OSV_SCANNER_BIN=<경로>` 로 주거나 `PATH` 에 둔다(`tools/` 에서는 위 Windows 이름만 찾는다 · 직접 준 것은 스크립트가 해시를 보지 않는다).
+
+| 이름 | 출처 | 크기 | SHA-256 (공식 릴리스 `osv-scanner_SHA256SUMS`) |
+|---|---|---|---|
+| `osv-scanner_windows_amd64.exe` v2.7.1 | `https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_windows_amd64.exe` | 59,462,656 바이트 | `7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800` |
+
+걸린 시간(이 PC · 2026-12-27 · 인터넷 연결 · 네 번 잼): 받기 약 11초 · 검사 8~34초(서버 잠금 확인 약 5~10초 + OSV-Scanner 가 osv.dev 에 묻는 2~18초 — 인터넷 상태에 따라 · 서버 라이브러리 75개 · 화면 172개).
+
+### 서버 잠금 파일
+
+`backend/build.gradle` 의 의존성 잠금이 실행 라이브러리 버전을 `backend/gradle.lockfile` 에 고정한다. **라이브러리 버전을 바꾸면 잠금 파일도 함께 고친다**:
+
+```bash
+cd backend && ./gradlew dependencies --configuration runtimeClasspath --write-locks
+```
+
+고치지 않으면 `bootJar` · `bootRun` 이 `Did not resolve '<라이브러리>' which has been forced / substituted to a different version` 로 멈추고, `check-vuln.sh` 도 지금 gradle 이 푼 실행 라이브러리 목록(`./gradlew printRuntimeLibs`)과 잠금 파일을 견줘 다르면 멈춘다(옛 버전을 검사하지 않게 · `build.gradle` 의 잠금 설정이 빠져도 같다). 서버 잠금 · 화면 `package-lock.json` 에 라이브러리가 하나도 없어도 멈추고, 통과하면 「서버 n개 · 화면 n개」를 보인다.
+
+### 밖으로 보내는 것 · 인터넷 없이 돌리기
+
+- 공식 안내(OSV-Scanner README 「Data Sources and Privacy」)로 인터넷을 쓰는 검사가 osv.dev 에 보내는 것은 **패키지 이름 · 버전 · 생태계**(와 C/C++ 소스 폴더를 볼 때의 파일 해시)다. 소스 코드는 보내지 않는다. 이 명령은 잠금 파일만 읽고 `--no-resolve` 로 의존성 풀이를 꺼 둔다.
+- 실제로 한 번 봤다(2026-12-27): 접속을 기록하는 프록시를 거쳐 돌리니 접속은 `api.osv.dev:443` 한 곳뿐이었다(deps.dev 등 다른 곳 없음). 암호화된 내용은 보지 않았으므로 「이름 · 버전 · 생태계」는 공식 안내를 따른다.
+- 인터넷이 막히면 OSV-Scanner 가 종료 코드 127 로 끝나고 「0 known vulnerabilities」를 출력하지만, 이 명령은 그 코드를 읽어 종료 2(「검사하지 못함」)로 끝낸다 — 확인함(없는 프록시로 막고 실행 · 약 18초).
+- 인터넷 없이: 인터넷이 되는 PC 에서 취약점 목록을 한 번 받아 두고(`OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY` 폴더 · 공식 「Offline Mode」), 이 명령에 `--offline` 을 준다. 공식 설명은 `--offline` 이 목록을 받지도 어디로 보내지도 않고 목록이 없으면 오류로 끝난다는 것이다. 이 레포에서 직접 돌려 보지는 않았다.
 
 ## Windows 에서 실행
 

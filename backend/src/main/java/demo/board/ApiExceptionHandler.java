@@ -1,5 +1,6 @@
 package demo.board;
 
+import demo.board.image.ImageRules;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.UUID;

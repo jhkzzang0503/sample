@@ -18,6 +18,7 @@
 #                                                   에픽 「남은 일」의 그 줄로 하위 이슈를 만들고 작업을 시작한다(안에서 start.sh new 를 부름 · 이슈 제목 = 줄의 「할 일」 글 · 줄의 이슈 칸 · 서비스 연결까지).
 #                                                   멈춤(--yes 없음 · 본문 파일이 곧 확인): 본문 파일이 없으면 줄의 두 칸으로 「목적」만 채운 초안을 레포 밖에 만들고 종료 4 ·
 #                                                   그 줄에 걸린 「정해야 할 것」이 있으면 이슈를 만들기 전에 보여 주고 종료 4(정해졌으면 --decided) · 초안을 만든 뒤 줄이 바뀌었으면 종료 1 · 이미 번호가 있는 줄이면 종료 1
+#                                                   --parallel (#1201): 앱 이슈를 나란히 열기 — 진행 중 앱 이슈가 있거나 앱 줄이 둘 이상이면 start.sh 와 같은 기준으로 만들기 전에 멈춤(종료 4) · 이 옵션이면 지나가고 start.sh 가 댓글에 「나란히:」 를 남김
 #   bash scripts/epic.sh start <에픽> <순번> <영문 요약> <본문파일> <순번> <영문 요약> <본문파일> […] --assignee <로그인|none> [--decided] [--session <ID>]
 #                                                   여러 줄을 한 번에 시작(#977) — 줄마다 위 검사(이미 이슈 · 정해야 할 것 · 줄 바뀜)를 먼저 하고 통과한 줄만 이슈 만들기(GitHub 호출)를 동시에 · worktree · git 설정 · push 는 차례로.
 #                                                   에픽 본문은 마지막에 한 번만 고침(link --rows). 한 줄이 실패해도 나머지는 진행하고 실패한 줄 · 다시 할 명령을 알린다(종료 1 · 묶기 실패는 종료 2). 본문 파일은 줄마다 필요(초안 멈춤은 한 줄일 때만)
@@ -43,11 +44,11 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 conn() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
-usage() { sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; }
 
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 case "$CMD" in -h|--help|"") usage; [ -n "$CMD" ]; exit $? ;; list|show|gather|new|link|start|add|done|move|check|close|verify) ;; *) die "알 수 없는 명령: $CMD (-h 로 사용법)" ;; esac
-ARGS=() BYEPIC="" TITLE="" BODYF="" ROW="" BY="" CAND=0 YES=0 TO="" FROM="" ASIS=0 ASSIGNEE="" DECIDED=0 ON="" ADDROW="" SESSION="" ROWS=""
+ARGS=() BYEPIC="" TITLE="" BODYF="" ROW="" BY="" CAND=0 YES=0 TO="" FROM="" ASIS=0 ASSIGNEE="" DECIDED=0 ON="" ADDROW="" SESSION="" ROWS="" PAR=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --epic) [ $# -ge 2 ] || die "--epic 뒤에 에픽 번호를 적으세요"; BYEPIC="${2#\#}"; shift 2 ;;
@@ -62,6 +63,7 @@ while [ $# -gt 0 ]; do
     --as-is) ASIS=1; shift ;;
     --assignee) [ $# -ge 2 ] || die "--assignee 뒤에 담당자 로그인(없으면 none)을 적으세요"; ASSIGNEE="${2#@}"; shift 2 ;;
     --decided) DECIDED=1; shift ;;
+    --parallel) PAR=1; shift ;;
     --on) [ $# -ge 2 ] || die "--on 뒤에 날짜(YYYY-MM-DD)를 적으세요"; ON="$2"; shift 2 ;;
     --add-row) [ $# -ge 2 ] || die "--add-row 뒤에 \"할 일 | 왜\" 를 적으세요"; ADDROW="$2"; shift 2 ;;
     --session) [ $# -ge 2 ] || die "--session 뒤에 원래 세션 ID 를 적으세요"; SESSION="$2"; shift 2 ;;
@@ -80,6 +82,7 @@ for a in "${NUMARGS[@]}" ${BYEPIC:+"$BYEPIC"} ${TO:+"$TO"} ${FROM:+"$FROM"}; do 
 [ -z "$TITLE" ] || [ "$CMD" = new ] || die "--title 은 new 에만 씁니다"
 [ -z "$BODYF" ] || [ "$CMD" = new ] || [ "$CMD" = start ] || die "--body-file 은 new · start 에만 씁니다"
 [ -z "$ASSIGNEE$SESSION" ] && [ "$DECIDED" = 0 ] || [ "$CMD" = start ] || die "--assignee · --decided · --session 은 start 에만 씁니다"
+[ "$PAR" = 0 ] || [ "$CMD" = start ] || die "--parallel 은 start 에만 씁니다"
 [ -z "$ROWS" ] || [ "$CMD" = link ] || die "--rows 는 link 에만 씁니다"
 [ -z "$ROWS" ] || { [ -z "$ROW$ADDROW" ] && [[ "$ROWS" =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]]; } || die "--rows 는 1 이상의 순번을 쉼표로 적고(예: 1,3) --row · --add-row 와 함께 쓰지 않습니다"
 [ -z "$ON" ] || [ "$CMD" = done ] || die "--on 은 done 에만 씁니다"
@@ -626,6 +629,7 @@ do_start() {
   [ "$(row_hash "$(remain_rows "$TMP/body.$e" | sed -n "${n}p")")" = "$h" ] || die "에픽 #$e ${n}번 줄이 방금 바뀌었습니다 — 이슈를 만들지 않음. show $e 로 다시 확인"
   local args=(new "$slug" --title "$what" --body-file "$BODYF" --assignee "$ASSIGNEE" --epic "$e" --epic-row "$n")
   [ -z "$SESSION" ] || args+=(--from "$SESSION")
+  [ "$PAR" = 0 ] || args+=(--parallel)
   EPIC_VERIFIED=1 bash "$HERE/start.sh" "${args[@]}"; exit $?   # 에픽은 위에서 읽어 확인했으므로 start.sh 가 다시 읽지 않음(#977)
 }
 # 여러 줄 한 번에 (#977) — ① 줄마다 검사(실패한 줄은 빼고 계속) ② 준비는 한 번(fetch · prod 맞춤 · 권한 · 겹침 목록) ③ 줄마다 start.sh new 를 동시에(GitHub 호출만 겹침 ·
@@ -661,10 +665,29 @@ do_start_many() {
   if [ -f "$HERE/issues.sh" ]; then
     OVERLAP_LIST_ONLY=1 START_OVERLAP=1 NO_FETCH=1 OVERLAP_ISSUES="$TMP/open.tsv" bash "$HERE/issues.sh" overlap 0 >/dev/null 2>&1 || :
   fi
+  # 앱 이슈를 모르고 나란히 열지 않게 (#1201) — 이슈를 만들기 전에 한 번 · 줄마다는 다시 검사하지 않음(START_PARALLEL_CHECKED)
+  local pout prc pbl="" pnapp=0 pit=() pcls=() pargs=(parallel --start-ref origin/prod) pl
+  if [ -f "$HERE/issues.sh" ]; then
+    for k in "${okidx[@]}"; do pit+=("body:${bodies[k]}"); done
+    [ "$PAR" = 0 ] || pargs+=(--parallel)
+    pout="$(env START_OVERLAP=1 NO_FETCH=1 OVERLAP_ISSUES="$TMP/open.tsv" bash "$HERE/issues.sh" "${pargs[@]}" "${pit[@]}" 2>&1)"; prc=$?
+    case "$prc" in
+      0) pbl="$(printf '%s\n' "$pout" | sed -n 's/^나란히: //p' | head -1)"
+         pnapp="$(printf '%s\n' "$pout" | sed -n 's/^앱 이슈: //p' | head -1)"; pnapp="${pnapp:-0}"
+         while read -r pl; do pcls+=("${pl##* }"); done < <(printf '%s\n' "$pout" | grep '^항목: ')
+         printf '%s\n' "$pout" | grep -v -e '^나란히: ' -e '^항목: ' -e '^앱 이슈: ' || true ;;
+      4) printf '%s\n' "$pout"; exit 4 ;;
+      *) echo "주의: 나란히 검사를 하지 못함 — 막지 않음 ($(printf '%s' "$pout" | head -1 | cut -c1-200))" ;;
+    esac
+  fi
   SECONDS=0; local sj=0; mkdir -p "$TMP/sib" || conn "형제 알림 폴더를 만들 수 없습니다"
+  local ci=0 cnote
   for k in "${okidx[@]}"; do
     n="${ns[k]}"; what="$(sed -n 1p "$TMP/row.$n")"
-    EPIC_VERIFIED=1 START_BATCH=1 START_GH_OK=1 NO_FETCH=1 OVERLAP_ISSUES="$TMP/open.tsv" START_SIB_DIR="$TMP/sib" START_SIB_IDX="$sj" \
+    cnote=""   # 「나란히:」 는 앱 이슈에만 — 진행 중 앞 이슈 + (앱 줄이 둘 이상이면) 「같이 연 앱 이슈 n건」 (줄 번호는 만든 뒤에야 알 수 있어 건수로 적음)
+    if [ "${pcls[ci]:-}" = app ]; then cnote="$pbl"; [ "${pnapp:-0}" -lt 2 ] || cnote="${cnote:+$cnote · }같이 연 앱 이슈 ${pnapp}건"; fi
+    ci=$((ci+1))
+    EPIC_VERIFIED=1 START_BATCH=1 START_GH_OK=1 NO_FETCH=1 START_PARALLEL_CHECKED=1 START_PARALLEL_NOTE="$cnote" OVERLAP_ISSUES="$TMP/open.tsv" START_SIB_DIR="$TMP/sib" START_SIB_IDX="$sj" \
       bash "$HERE/start.sh" new "${slugs[k]}" --title "$what" --body-file "${bodies[k]}" --assignee "$ASSIGNEE" --epic "$e" --epic-row "$n" --no-epic-link ${SESSION:+--from "$SESSION"} > "$TMP/out.$n" 2>&1 &
     pids+=($!); sj=$((sj+1))
   done
