@@ -959,11 +959,11 @@ status|now)
     fi
     # 카드 대기 수 (#1291 · 지침 3.16-4 「쌓아 두기」) — 세 줄에 잘려도 장수는 늘 보인다 · 조회 실패는 위에서 「확인 못 함」으로 끝나 0 이 나오지 않는다.
     #   PR 하나가 카드 한 장이고, 한 이슈의 qa · prod PR 을 한 장으로 세는 것은 카드와 같게 AI 도구 변경일 때만(두 PR 이 같은 이슈 브랜치이고 prod 와의 차이가 모두 AI 도구 파일 — gh-lib 의 tool_only_files · GitHub 을 더 부르지 않음).
-    #   앱 이슈 · hotfix · 임시 브랜치 · 브랜치를 읽지 못하면 두 장. GitHub 가 충돌 여부를 아직 계산 중인 PR 은 장수에 넣지 않고 「+ 충돌 확인 중 n건」으로 따로 보인다(0장으로 보이지 않게).
+    #   qa 쪽이 그 이슈의 충돌 임시 PR(conflict/<번호>-qa)이어도 이슈 브랜치가 도구 변경뿐이면 한 장. 앱 이슈 · hotfix · 다른 브랜치 · 브랜치를 읽지 못하면 두 장. GitHub 가 충돌 여부를 아직 계산 중인 PR 은 장수에 넣지 않고 「+ 충돌 확인 중 n건」으로 따로 보인다(0장으로 보이지 않게).
     ncard="$(grep -c . "$TMP/w-win" || true)"; npr="$ncard"
     for ci in $(sed -nE 's/^#[0-9]+ \(이슈 #([0-9]+)\) (qa|prod) .*/\1/p' "$TMP/w-win" | sort | uniq -d); do
-      ch="$(for cp in $(sed -nE "s/^#([0-9]+) \\(이슈 #$ci\\) .*/\\1/p" "$TMP/w-win"); do awk -F'\t' -v n="$cp" '$1 == n { print $3 }' "$TMP/prs.tsv"; done | sort -u)"
-      case "$ch" in issue/*) ;; *) continue ;; esac
+      ch="$(for cp in $(sed -nE "s/^#([0-9]+) \\(이슈 #$ci\\) .*/\\1/p" "$TMP/w-win"); do awk -F'\t' -v n="$cp" '$1 == n { print $3 }' "$TMP/prs.tsv"; done | sort -u | grep -vxF "conflict/$ci-qa" || true)"   # qa 를 충돌 임시 PR(conflict/<번호>-qa)로 올린 도구 이슈도 한 장 — 판정은 이슈 브랜치로
+      case "$ch" in "issue/$ci-"*) ;; *) continue ;; esac
       [[ "$ch" != *$'\n'* ]] && git rev-parse --verify --quiet "origin/$ch" >/dev/null && tool_only_files < <(git diff --name-only "origin/prod...origin/$ch" 2>/dev/null) || continue
       ncard=$((ncard - 1))
     done

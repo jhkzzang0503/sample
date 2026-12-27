@@ -218,6 +218,10 @@ FAKE
     mkbr issue/781-tool scripts/x-1291.sh && mkbr issue/782-app backend/X1291.java || bad "준비 실패 — 가짜 브랜치"
     cp "$stub/prs.bak" "$stub/prs.tsv"; printf '40\tqa\tissue/781-tool\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n41\tprod\tissue/781-tool\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n42\tqa\tissue/782-app\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n43\tprod\tissue/782-app\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n' "$today" "$today" "$today" "$today" >> "$stub/prs.tsv"
     check "now — (경계 #1291) qa · prod PR 을 한 장으로 세는 것은 AI 도구 변경뿐 — 도구 이슈 1장 + 앱 이슈 2장 + 기존 1장" 0 "카드 대기 4장 (승인 대기 PR 5건)" "" -- $R $I now
+    sed -i 's#^40\tqa\tissue/781-tool#40\tqa\tconflict/781-qa#; s#^42\tqa\tissue/782-app#42\tqa\tconflict/782-qa#' "$stub/prs.tsv"
+    check "now — (경계 #1291) qa 를 충돌 임시 PR(conflict/<번호>-qa)로 올린 도구 이슈도 한 장 · 앱 이슈는 그대로 두 장" 0 "카드 대기 4장 (승인 대기 PR 5건)" "" -- $R $I now
+    sed -i 's#^40\tqa\tconflict/781-qa#40\tqa\tconflict/999-qa#' "$stub/prs.tsv"
+    check "now — (예외 #1291) 다른 이슈의 임시 브랜치가 낀 쌍은 한 장으로 세지 않음" 0 "승인 대기 PR 5건" "카드 대기 4장" -- $R $I now
     git update-ref -d refs/remotes/origin/issue/781-tool; git update-ref -d refs/remotes/origin/issue/782-app
     cp "$stub/prs.bak" "$stub/prs.tsv"
     check "now — (회귀 #1291) 내 몫 「오래 멈춤」이 있어도 「승인 대기」 줄이 지워지지 않음" 0 "· 승인 대기 — #35 (이슈 #1) qa 선택 창" "" -- env STUB_PERM=maintain STUB_ME=dev2 $I now
