@@ -152,7 +152,7 @@ export function ReportDialog(props: {
           disabled={busy}
           onChange={(e) => setText(cutChars(e.target.value, REPORT_DETAIL_MAX))}
           placeholder={`더 알려 줄 내용이 있으면 적어 주세요 (${REPORT_DETAIL_MAX}자)`}
-          className="box-border w-full resize-none rounded-[14px] border-[1.5px] border-ink/10 px-3.5 py-3 text-[15px]"
+          className="box-border w-full resize-none rounded-[14px] border-[1.5px] border-ink/10 px-3.5 py-3 text-[15px] max-xs:text-base"
         />
         {error && (
           <p role="alert" className="break-words text-sm text-danger">
