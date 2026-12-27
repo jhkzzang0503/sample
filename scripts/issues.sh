@@ -1371,7 +1371,7 @@ notice)
     if [ "$tool" = 1 ]; then why="대상 아님 — AI 도구 변경(지침 · 스크립트만)"
     elif case ",$labels," in *,에픽,*) true ;; *) false ;; esac; then why="대상 아님 — 에픽"
     elif case ",$labels," in *,기능,*|*,결함,*) true ;; *) false ;; esac; then why="대상 — 라벨 ${labels}"
-    elif [ "$bodyok" = 1 ] && printf '%s' "$scope" | grep -qE '(^|[^A-Za-z])FE([^A-Za-z]|$)'; then why="대상 — 영향 범위에 FE"
+    elif [ "$bodyok" = 1 ] && grep -qE '(^|[^A-Za-z])FE([^A-Za-z]|$)' <<< "$scope"; then why="대상 — 영향 범위에 FE"
     elif case ",$labels," in *,문서,*) true ;; *) false ;; esac; then why="대상 아님 — 문서만"
     elif [ "$bodyok" = 0 ]; then why="판단 필요 — 확인 못 함(본문을 읽지 못해 영향 범위를 모름)"
     else why="판단 필요 — 영향 범위 ${scope:-없음} · 라벨 기능 · 결함 아님"; fi
