@@ -68,7 +68,7 @@ bash scripts/pg-local.sh init     # 처음 한 번 — 자료 폴더 backend/dat
 bash scripts/pg-local.sh start    # 띄우기 (127.0.0.1:5432) · 끄기는 stop · 새로 만들기는 reset · 그 밖은 -h
 ```
 
-- **갖추기**: 받는 명령은 없다 — `tools/pgsql` 이 있는 PC 에서 폴더를 통째로 옮긴다(104MB · PostgreSQL 17.12 Windows 64비트). 다른 자리에 두었거나 설치판을 쓰면 환경 변수 `BOARD_PG_HOME` 으로 그 폴더(`bin/` 에 `initdb` · `pg_ctl` · `postgres`)를 가리킨다.
+- **갖추기**: 받는 명령은 없다 — `tools/pgsql` 이 있는 PC 에서 폴더를 통째로 옮긴다(104MB · PostgreSQL 17.12 Windows 64비트). 「무설치 도구」 절의 묶음 명령(`bash scripts/tools.sh bundle` · `unpack` — #1290)이 있는 판이면 그것으로 옮긴다 — `tools/pgsql` 이 있으면 묶음에 함께 들어간다. 다른 자리에 두었거나 설치판을 쓰면 환경 변수 `BOARD_PG_HOME` 으로 그 폴더(`bin/` 에 `initdb` · `pg_ctl` · `postgres`)를 가리킨다.
 - **한글 경로**: 실행 파일 폴더의 경로에 한글 등 영문이 아닌 글자가 있으면 뜨지 않는다 — 스크립트와 서버 시험이 띄우기 전에 알리고 멈춘다. 영문 경로로 옮기거나 `BOARD_PG_HOME` 을 쓴다. 자료 폴더는 한글 경로여도 된다.
 - **서버 접속 값**(환경 변수 · 키 이름): `BOARD_DB_URL`(기본 `jdbc:postgresql://localhost:5432/board`) · `BOARD_DB_USER`(기본 `board`) · `BOARD_DB_PASSWORD`(기본 비움). 포트를 바꿔 띄웠으면(`--port` · `BOARD_PG_PORT`) `BOARD_DB_URL` 도 그 포트로 준다. DB 가 꺼져 있으면 서버는 뜨지 않고 로그에 접속 실패가 남는다. **비밀번호는 주소(`BOARD_DB_URL`)에 넣지 않고 `BOARD_DB_PASSWORD` 로 준다** — 주소는 로그에 찍힐 수 있다.
 - **`BOARD_DB_PATH` 는 없어졌다**(H2 파일 경로였다). 올린 사진 폴더는 `BOARD_UPLOAD_PATH`(기본 `./data/board-images` — 전과 같은 자리). 옛 H2 파일(`backend/data/board.mv.db`)은 쓰이지 않고, 지우지 않고 둔다 — 자료는 옮기지 않고 빈 DB 로 시작한다.
