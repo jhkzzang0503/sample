@@ -1271,10 +1271,14 @@ if [ "$CMD" = brief ]; then
       cut1_v bgc "${bg:-(이슈 본문 없음)}" 160; cm="${commits:-(PR 본문에 변경 목록 없음)}"; cut1_v chg "${cm// ¦ / · }" 160
       cell_v c_t "${ititle:-$title}"; cell_v c_sum "$sum"; cell_v c_bg "$bgc"; cell_v c_chg "$chg"; cell_v c_chk "$chk"
       # 이슈 세션 보고 두 칸 (#559) — 한 줄씩 · 비어 있으면 ⚠ (「없음」은 빈 것이 아님 · 의견 · 승인은 바꾸지 않음)
-      # 충돌 임시 PR 의 칸이 비면 처음 PR 의 칸을 씀 (#1364)
-      if [[ "$head" =~ ^conflict/ ]] && [ -n "$iss" ] && [ -n "${ORIG[$iss]:-}" ]; then
-        [ -n "$decided" ] || decided="$(sed -n '/^decided=./{s/^decided=//p;q}' "$TMP/pr-${ORIG[$iss]}.kv" 2>/dev/null)"
-        [ -n "$removed" ] || removed="$(sed -n '/^removed=./{s/^removed=//p;q}' "$TMP/pr-${ORIG[$iss]}.kv" 2>/dev/null)"
+      # 충돌 임시 PR 의 칸이 비면 처음 PR 의 칸을 씀 (#1364) — 처음 PR 의 HEAD 가 이 임시 PR 이 품은 이슈 HEAD(첫 부모)와 같을 때만
+      if [[ "$head" =~ ^conflict/ ]] && [ -n "$iss" ] && [ -n "${ORIG[$iss]:-}" ] && { [ -z "$decided" ] || [ -z "$removed" ]; }; then
+        fetch_pr_commit "$n" "$sha"
+        ob="$TMP/pr-${ORIG[$iss]}.kv"
+        if [ "$(sed -n '/^sha=/{s/^sha=//p;q}' "$ob" 2>/dev/null)" = "$(git rev-parse --verify --quiet "$sha^1")" ]; then
+          ov="$(sed -n '/^decided=./{s/^decided=//p;q}' "$ob")"; [ -n "$decided" ] || [ -z "$ov" ] || decided="(처음 PR #${ORIG[$iss]}) $ov"
+          ov="$(sed -n '/^removed=./{s/^removed=//p;q}' "$ob")"; [ -n "$removed" ] || [ -z "$ov" ] || removed="(처음 PR #${ORIG[$iss]}) $ov"
+        fi
       fi
       cut1_v dec "${decided:-⚠ 비어 있음}" 120; cut1_v rem "${removed:-⚠ 비어 있음}" 120; cell_v c_dec "$dec"; cell_v c_rem "$rem"
       wrapc_v decw 34 "$dec"; wrapc_v remw 34 "$rem"

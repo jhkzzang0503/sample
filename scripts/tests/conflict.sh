@@ -398,7 +398,10 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "api repos/"*) echo maintain ;;
   "issue view") echo "제목-12" ;;
-  "pr list") case "$*" in *"--head issue/"*"--json body"*) cat "$STUB_ORIG" 2>/dev/null ;; esac ;;
+  "pr list") case "$*" in *"--head issue/"*"--json body"*)   # PR 하나 — 상태 STUB_STATE · HEAD 는 STUB_HEAD 파일
+      [ "${STUB_STATE:-OPEN}" = OPEN ] || [[ "$*" == *"--state all"* ]] || exit 0
+      [[ "$*" != *headRefOid* ]] || [[ "$*" == *"\"$(cat "$STUB_HEAD")\""* ]] || exit 0
+      cat "$STUB_ORIG" 2>/dev/null ;; esac ;;
   "pr create") while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cp "$2" "$STUB_BODY"; [ "$1" != --body ] || printf '%s\n' "$2" > "$STUB_BODY"; shift; done; echo "https://github.com/t/s/pull/77" ;;
   "pr view") case "$*" in *mergeable*) echo MERGEABLE ;; *) echo "https://github.com/t/s/pull/77" ;; esac ;;
   *) exit 0 ;;
@@ -407,20 +410,30 @@ GHEOF
   chmod +x "$stub/gh"
   (
     cd "$work" || exit 1
-    export PATH="$stub:$PATH" CONFLICT_DIR="$W/carry/cw" PR_JUDGE_TRIES=1 PR_JUDGE_SLEEP=0 STUB_BODY="$W/carry/body.md" STUB_ORIG="$W/carry/orig.md"
+    export PATH="$stub:$PATH" CONFLICT_DIR="$W/carry/cw" PR_JUDGE_TRIES=1 PR_JUDGE_SLEEP=0 STUB_BODY="$W/carry/body.md" STUB_ORIG="$W/carry/orig.md" STUB_HEAD="$W/carry/head"
     git checkout -q prod && echo "line=base" > docs/c.md && git add -A && git commit -qm "base" && git push -q origin prod 2>/dev/null || exit 1
     git checkout -q qa && git merge -q prod && echo "line=theirs" > docs/c.md && git commit -qam "#1 theirs" && git push -q origin qa 2>/dev/null || exit 1
     local n
-    for n in 12 13; do git checkout -q -b "issue/$n-z" prod && echo "line=mine$n" > docs/c.md && git commit -qam "#$n z" && git push -q origin "issue/$n-z" 2>/dev/null || exit 1; done
+    for n in 12 13 14 15; do git checkout -q -b "issue/$n-z" prod && echo "line=mine$n" > docs/c.md && git commit -qam "#$n z" && git push -q origin "issue/$n-z" 2>/dev/null || exit 1; done
     git checkout -q prod
     git push -q origin prod:refs/pull/77/merge 2>/dev/null
     run() { bash scripts/conflict-merge.sh "$1" qa >/dev/null 2>&1; echo "line=both$1" > "$CONFLICT_DIR/$1-qa/docs/c.md"; bash scripts/conflict-merge.sh "$1" qa --finish; }
     printf '%s\n' '연결 이슈: #12' '<!-- 이슈 세션 보고 -->' '## 이슈 세션 보고' '### 스스로 정한 것' '> 처음 PR 의 정한 것' '### 지우거나 합친 것' '> 처음 PR 의 지운 것' '<!-- /이슈 세션 보고 -->' > "$STUB_ORIG"
+    git rev-parse origin/issue/12-z > "$STUB_HEAD"
     check "옮김 — (정상) 처음 PR 의 두 칸이 임시 PR 본문에" 0 "conflict/12-qa" "" -- run 12
     grep -qxF '> 처음 PR 의 정한 것' "$STUB_BODY" && grep -qxF '> 처음 PR 의 지운 것' "$STUB_BODY" && ok "옮김 — 두 칸 그대로" || bad "임시 PR 본문에 두 칸이 없음" "$(cat "$STUB_BODY" 2>&1)$OUT"
     rm -f "$STUB_BODY"; : > "$STUB_ORIG"
     check "옮김 — (경계) 처음 PR 이 없으면 지금처럼 비움" 0 "conflict/13-qa" "" -- run 13
     [ -s "$STUB_BODY" ] && ! grep -qF '이슈 세션 보고' "$STUB_BODY" && ok "옮김 — 보고 절 없음" || bad "없어야 할 보고 절" "$(cat "$STUB_BODY" 2>&1)"
+    # 지난 회차의 글은 옮기지 않음 — PR 의 HEAD 가 지금 이슈 브랜치와 다름
+    printf '%s\n' '<!-- 이슈 세션 보고 -->' '## 이슈 세션 보고' '### 스스로 정한 것' '> 지난 회차 글' '<!-- /이슈 세션 보고 -->' > "$STUB_ORIG"
+    git rev-parse origin/prod > "$STUB_HEAD"
+    local c n2 st
+    for c in "14 MERGED 머지된 옛 PR 이면 옮기지 않음" "15 OPEN HEAD 가 다르면 비움"; do
+      read -r n2 st c <<< "$c"; rm -f "$STUB_BODY"
+      STUB_STATE="$st" check "옮김 — (예외) $c" 0 "conflict/$n2-qa" "" -- run "$n2"
+      [ -s "$STUB_BODY" ] && ! grep -qF '지난 회차 글' "$STUB_BODY" && ok "옮김 — $c (본문)" || bad "지난 회차 글이 옮겨짐: $c" "$(cat "$STUB_BODY" 2>&1)"
+    done
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/carry/pass"
   ) || { bad "보고 두 칸 옮김"; return; }
   PASS="$(cat "$W/carry/pass")"

@@ -1524,7 +1524,9 @@ STUBEOF
     # 충돌 임시 PR 의 두 칸이 비면 처음 PR 의 칸 (#1364)
     pr_kv5 issue/53-in docs/a.md "처음"; sed 's/^removed=.*//' "$STUB_PRS" > "$W/cardfix/orig.txt"; printf 'decided=처음 PR 의 정한 것\nremoved=처음 PR 의 지운 것\n' >> "$W/cardfix/orig.txt"
     pr_kv5 conflict/53-qa docs/a.md "임시"; sed 's/qa 43/qa 44/; s#pull/43#pull/44#' "$STUB_PRS" > "$W/cardfix/temp.txt"; cat "$W/cardfix/orig.txt" "$W/cardfix/temp.txt" > "$STUB_PRS"
-    check "카드 — (정상) 충돌 임시 PR 의 두 칸이 비면 처음 PR 의 칸을 씀" 0 "처음 PR 의 정한 것" "⚠ 비어 있음" -- bash scripts/review.sh brief qa
+    check "카드 — (정상) 충돌 임시 PR 의 두 칸이 비면 처음 PR 의 칸을 씀" 0 "(처음 PR #43) 처음 PR 의 정한 것" "⚠ 비어 있음" -- bash scripts/review.sh brief qa
+    sed -i "0,/^sha=/s/^sha=.*/sha=$(git rev-parse origin/prod)/" "$STUB_PRS"
+    check "카드 — (예외) 처음 PR 의 HEAD 가 임시 PR 의 이슈 HEAD 와 다르면 대신 보이지 않음" 0 "⚠ 비어 있음" "처음 PR 의 정한 것" -- bash scripts/review.sh brief qa
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/cardfix/pass"
   ) || { bad "카드 고침 시험"; return; }
   PASS="$(cat "$W/cardfix/pass")"
