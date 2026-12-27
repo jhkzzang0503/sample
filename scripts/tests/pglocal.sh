@@ -1,6 +1,6 @@
 # 시험 묶음 pglocal — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh pglocal 로
 # shellcheck shell=bash
-# 묶음순서: 56
+# 묶음순서: 93
 # 설명: pg-local.sh — 지우기 · 덮어쓰기 안전장치(미리보기 4 → --yes · 표시 없는 폴더는 멈춤 · 켜진 채 backup · restore 멈춤) · 영문이 아닌 실행 파일 경로 · 실행 파일 없음 (가짜 initdb · pg_ctl)
 # ============================================================ pglocal
 t_pglocal() {

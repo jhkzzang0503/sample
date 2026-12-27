@@ -62,6 +62,7 @@ DATA="${DATA_OPT:-${BOARD_PG_DATA:-$TOP/backend/data/pg}}"
 PORT="${PORT_OPT:-${BOARD_PG_PORT:-5432}}"
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "포트가 숫자(1~65535)가 아닙니다: $PORT" 2
 case "$DATA" in /*|[A-Za-z]:[\\/]*) ;; *) DATA="$PWD/$DATA" ;; esac
+if command -v cygpath >/dev/null 2>&1; then DATA="$(cygpath -u "$DATA")"; fi   # C:\… 로 받아도 셸 경로로 (dirname 이 역슬래시를 못 가른다)
 DATA="${DATA%/}"
 [ -n "$DATA" ] && [ "$DATA" != "/" ] || die "자료 폴더가 올바르지 않습니다" 2
 LOGFILE="$DATA.log"      # 서버 로그 — 자료 폴더 옆(자료 폴더와 함께 git 에 올라가지 않는 자리)
