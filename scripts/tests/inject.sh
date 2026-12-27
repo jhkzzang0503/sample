@@ -92,9 +92,17 @@ X
   check "이슈 세션 — 모두용 절은 보임"              10 "PROD 본문" "" -- show s3 "bash scripts/conflict.sh 3" issue
   ( cd "$r" && git checkout -q -b issue/9-x ) && check "역할 생략 + 이슈 브랜치 — 이슈 세션으로 봄" 0 "" "본문" -- bash "$g" show --session s4 --cmd "bash scripts/release.sh QAS"
   ( cd "$r" && git checkout -q prod )
+  # 핫픽스 브랜치(hotfix/…)의 세션도 이슈 세션으로 봄 (#1291) — 실제 목록으로 승인 · 릴리스 · 완료 처리가 막히고, 원래 세션(prod)은 전처럼 막히지 않음
+  ( cd "$r" && git checkout -q -b hotfix/9-fix ) && check "역할 생략 + 핫픽스 브랜치 — (정상 #1291) 이슈 세션으로 봄(원래 세션 전용 절 안 보임)" 0 "" "본문" -- bash "$g" show --session s5 --cmd "bash scripts/release.sh QAS"
+  check "핫픽스 브랜치 — (예외 #1291) 승인은 막힘(2)"      2 "[block]" "" -- env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" show --session s5 --cmd "bash scripts/review.sh approve qa pr:1 --merge"
+  check "핫픽스 브랜치 — (예외 #1291) 릴리스는 막힘(2)"    2 "[block]" "" -- env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" show --session s5 --cmd "bash scripts/release.sh PROD 9"
+  check "핫픽스 브랜치 — (예외 #1291) 완료 처리는 막힘(2)" 2 "[block]" "" -- env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" show --session s5 --cmd "bash scripts/issues.sh finish 9 --yes"
+  rm -f "$r/../first-9.txt"; check "핫픽스 브랜치 — (예외 #1291) 첫 지시 파일이 없으면 압축 뒤 안내가 없는 파일 대신 읽을 지침을 가리킴" 0 "docs/ai-work-guide.md · docs/guide/issue-session.md" "prompt-9.txt" -- bash "$g" reset --session s5h
+  ( cd "$r" && git checkout -q prod )
+  check "원래 세션(prod 브랜치 · 역할 생략) — (회귀 #1291) 완료 처리는 전처럼 막히지 않음" 0 "" "[block]" -- bash -c 'GUIDE_INJECT_LIST="$2" bash "$1" show --session s6p --cmd "bash scripts/issues.sh finish 9"; [ $? != 2 ]' _ "$g" "$HERE/guide-inject.list"
   check "압축 뒤 reset — 다시 읽을 파일 안내"        0  "docs/ai-work-guide.md" "" -- bash "$g" reset --session s1 --role origin
   check "reset 뒤 — 같은 절이 다시 보임"             10 "QAS 본문 첫 줄" "" -- show s1 "bash scripts/release.sh QAS" origin
-  ( cd "$r" && git checkout -q issue/9-x ); check "reset 이슈 브랜치 — <번호> 가 9 로" 0 "first-9.txt" "<번호>" -- bash "$g" reset --session s4
+  ( cd "$r" && git checkout -q issue/9-x ); echo x > "$r/../first-9.txt"; check "reset 이슈 브랜치 — <번호> 가 9 로(첫 지시 파일이 있을 때)" 0 "first-9.txt · prompt-9.txt" "<번호>" -- bash "$g" reset --session s4; rm -f "$r/../first-9.txt"
   ( cd "$r" && git checkout -q prod )
   # #1049 — 이슈 관리 절 보이기 · 머리 단락 · 글자 기준 잘림
   check "issues.sh assign — 3.12 만 보임"            10 "담당 본문" "마일스톤 본문" -- show m1 "bash scripts/issues.sh assign 5 someone" origin
@@ -184,6 +192,13 @@ X
   check "다른 세션 approve — 기록 없어 막음"             2 "[block]" "" -- show a2 'bash scripts/review.sh approve qa pr:1' origin
   bash "$g" reset --session a1 --role origin >/dev/null
   check "압축 뒤에도 brief 기록은 남음"                  0 "" "[" -- show a1 'bash scripts/review.sh approve qa pr:1' origin
+  # 카드 준비 명령(#1355)이 만든 카드도 브리핑함 — 실제 목록 · --check · -h 만으로는 아님
+  real() { env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" show --session "$1" --cmd "$2" --role origin; }
+  real c1 'bash scripts/card-ready.sh 5 --check' >/dev/null 2>&1; real c1 'bash scripts/card-ready.sh -h' >/dev/null 2>&1
+  check "card-ready --check · -h 만 → approve 막음"       2 "[block]" "" -- real c1 'bash scripts/review.sh approve qa pr:1'
+  real c2 'bash scripts/card-ready.sh 5 --shot' >/dev/null 2>&1
+  check "card-ready 로 카드 → approve 통과"                0 "" "[block]" -- real c2 'bash scripts/review.sh approve qa pr:1'
+  unset -f real
   # 알림
   check "알림 줄 — 막지 않고 한 줄 · 종료 11"            11 "[note] scripts/issues.sh list 로" "" -- show n1 'gh issue list --limit 3' origin
   check "알림과 막기가 함께면 막기가 이김"               2 "[block]" "" -- show n1 'gh issue list && gh pr merge 5' origin

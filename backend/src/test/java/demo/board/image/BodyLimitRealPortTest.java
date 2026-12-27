@@ -196,14 +196,19 @@ class BodyLimitRealPortTest {
     }
 
     @Autowired BodyLimitFilter limit;
-    @Autowired org.springframework.boot.servlet.filter.OrderedFormContentFilter formContent;
+    @Autowired org.springframework.context.ApplicationContext context;
     @Autowired org.springframework.boot.servlet.filter.OrderedCharacterEncodingFilter encoding;
 
     @Test
-    void 본문_한도는_문자_인코딩_다음이고_본문을_읽는_다른_필터와_보안_필터보다_앞이다() {
+    void 본문_한도는_문자_인코딩_다음이고_보안_필터보다_앞이며_폼_형식의_큰_본문도_413이다() throws Exception {
         assertThat(limit.getOrder()).isGreaterThan(encoding.getOrder()); // 글자 해석은 전과 같다
-        assertThat(limit.getOrder()).isLessThan(formContent.getOrder()); // 폼 형식 본문을 미리 읽는 필터보다 앞
         assertThat(limit.getOrder()).isLessThan(-150); // 세션 확인(-150) · 보안 필터 체인(-100)보다 앞
+        // 폼 형식 본문을 미리 읽는 틀의 필터는 껐다(#1354) — 차례를 견주는 대신 큰 폼 본문이 실제로 413 인지 본다
+        assertThat(context.getBeansOfType(org.springframework.web.filter.FormContentFilter.class)).isEmpty();
+        byte[] big = new byte[BodyLimitFilter.MAX_BYTES + 1];
+        for (String method : new String[] {"PUT", "PATCH", "DELETE"}) {
+            assertThat(send(method, "/api/posts/1", "application/x-www-form-urlencoded", big, false).status()).as(method).isEqualTo(413);
+        }
     }
 
     // ── 정상 ──

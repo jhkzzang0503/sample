@@ -6,6 +6,8 @@ export const ALERT_POLL_MS = 30_000;
 
 /** 99 를 넘으면 「99+」 — 서버 개수는 100 에서 멈춘다. */
 export const countLabel = (n: number) => (n > 99 ? '99+' : String(n));
+/** 알림으로 가는 것의 읽어 주는 이름 — 화면에 보이는 글(「알림」 · 개수)이 그대로 들어 있어야 한다 (#1354) */
+export const alertsName = (unread: number) => (unread > 0 ? `안 읽은 알림 ${countLabel(unread)}` : '알림');
 
 type Alerts = {
   /** 안 읽은 알림 수 (서버가 100 에서 멈춤) */

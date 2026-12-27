@@ -5,6 +5,8 @@
 #   bash scripts/check-security.sh <브랜치>                 origin/<브랜치> 를 기준(origin/prod)과 비교
 #   bash scripts/check-security.sh <브랜치> --base <기준>   핫픽스는 분기한 PROD- 태그
 #   bash scripts/check-security.sh HEAD                    push 전에 지금 커밋(HEAD)으로 미리 보기
+#   bash scripts/check-security.sh <브랜치> --prior "<커밋…>"  앞 이슈 위에 쌓은 이슈 — 「확인」 가운데 앞 이슈 끝(그 커밋들)에 같은 파일 · 같은 글로 이미 있던 줄은 「앞 이슈에서 본 것」으로 따로 센다(#1284 · pr.sh 가 넘김 · 「실패」는 나누지 않음 · 나눌 수 없으면 이 이슈 것)
+#                                                           앞 이슈 끝이 둘 이상으로 갈라졌으면 한 끝이 넣었고 다른 끝이 지우지 않은 줄만 앞 이슈 것(서로 충돌해도 같은 길 · 라이브러리 파일은 한 끝의 내용과 같고 다른 끝이 건드리지 않았을 때만), 커밋 이력에만 남은 「확인」은 그 커밋이 앞 이슈 끝의 조상일 때 앞 이슈 것(#1291)
 #
 # 실패: 비밀값 · 키 파일 · 로그에 비밀값 · printStackTrace → 머지하지 않는다
 #   비밀값(SEC-010)은 커밋마다 추가된 줄도 본다 — 넣었다 지운 값은 토큰 · 키 형식이면 실패, password 류면 확인
@@ -21,13 +23,14 @@ die()  { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   die "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용"
 fi
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
 
-B="" BASE="origin/prod"
+B="" BASE="origin/prod" PRIOR=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
+    --prior) [ $# -ge 2 ] || die "--prior 뒤에 앞 이슈 끝 커밋을 적으세요"; read -r -a _pr <<< "$2"; PRIOR+=("${_pr[@]+"${_pr[@]}"}"); shift 2 ;;
     -*) die "알 수 없는 옵션: $1 (-h 로 사용법)" ;;
     *) [ -z "$B" ] || die "인자가 너무 많습니다: $1"; B="${1#origin/}"; shift ;;
   esac
@@ -73,6 +76,67 @@ fi
 NEWFILES="$(git -c core.quotePath=false diff --name-only --diff-filter=AR "$BASE...$REF")"
 CHANGED="$(git -c core.quotePath=false diff --name-only "$BASE...$REF")"
 
+# 앞 이슈에서 본 「확인」 나누기 (#1284) — 앞 이슈 끝(하나로 정한 것)이 기준에서 갈라진 뒤 추가한 줄(파일<TAB>내용)을 센다.
+# PRIORMAX: 「개수<TAB>파일<TAB>내용」. 끝 커밋을 읽지 못하면 나누지 않는다(PRIOR_ON=0 — 모두 이 이슈 것으로 셈).
+PRIOR_ON=0 PRIORMAX="$TMP/prior-max" NPRIOR=0 PRIOR_ALL=()
+if [ "${#PRIOR[@]}" -gt 0 ]; then
+  PRIOR_ON=1; : > "$TMP/prior-all"
+  # 끝마다 이 브랜치가 실제로 받은 데까지(merge-base)로 바꾸고(앞 이슈가 나중에 받은 커밋은 이 브랜치에 없다), 그 가운데 맨 위 것만 남긴다(merge-base --independent).
+  # 아래 단까지 견주면 앞 이슈가 지운 줄을 이 이슈가 되살려도 「앞 이슈에서 본 것」이 된다. 끝을 읽지 못하면 나누지 않는다.
+  # 한계: 줄의 글로만 견준다 — 같은 파일에서 앞 이슈 줄을 지우고 같은 글을 다른 자리에 넣으면 앞 이슈 것으로 센다.
+  # 앞 이슈 끝이 이 브랜치의 끝을 품고 있으면(공통 조상 = 이 브랜치 끝 · 앞 이슈가 이 이슈를 받았거나 같은 커밋) 이 이슈의 줄이 모두 「앞 이슈 것」이 되므로 나누지 않는다(#1291 · pr.sh 가 보통 막지만 여기서도).
+  _head="$(git rev-parse --verify --quiet "$REF^{commit}" 2>/dev/null)" || _head=""
+  _eff=(); for p in "${PRIOR[@]}"; do ref_ok "$p" && p="$(git merge-base "$p" "$REF" 2>/dev/null)" && [ -n "$p" ] && [ -n "$_head" ] && [ "$p" != "$_head" ] || { PRIOR_ON=0; break; }; _eff+=("$p"); done
+  # PRIOR_ALL — 이 브랜치가 받은 앞 이슈 끝 전부(모두 읽었을 때만). 커밋 이력에만 남은 「확인」을 넣은 커밋이 이 가운데 하나의 조상이면 앞 이슈의 커밋이다(#1291).
+  [ "$PRIOR_ON" = 0 ] || PRIOR_ALL=("${_eff[@]}")
+  # 맨 위 끝(서로 품지 않는 것)만 남긴다. 둘 이상이면(앞 이슈가 갈라짐 · #1291) 「다른 끝이 지운 줄」을 모아 둔다 — 줄(파일 · 글)이 두 끝의 공통 조상에 있었는데 한 끝에서 없어졌으면 지움이다
+  # (파일을 통째로 지움 · 이름 바꿈도 옛 자리에서는 지움 — --no-renames). 지운 끝이 하나라도 있는 줄은 이 이슈가 되살린 것일 수 있어 앞 이슈 것으로 세지 않는다.
+  # 공통 조상이 여럿이면(두 끝이 같은 이슈들을 따로 받음) 전부 본다 — 어느 공통 조상에서든 한 끝으로 오며 없어진 줄은 지움이다(지움이 늘 뿐이라 이 이슈 쪽으로만 기운다).
+  # 공통 조상을 읽지 못하면 나누지 않는다. 끝이 하나면 지움 목록이 비어 전과 같은 결과다(같은 길).
+  : > "$TMP/prior-del"
+  if [ "$PRIOR_ON" = 1 ]; then
+    p="$(git merge-base --independent "${_eff[@]}" 2>/dev/null)" && [ -n "$p" ] && mapfile -t PRIOR <<< "$p" || PRIOR_ON=0
+  fi
+  if [ "$PRIOR_ON" = 1 ] && [ "${#PRIOR[@]}" -gt 1 ]; then
+    for ((_i = 0; _i < ${#PRIOR[@]} && PRIOR_ON == 1; _i++)); do for ((_j = _i + 1; _j < ${#PRIOR[@]}; _j++)); do
+      _all="$(git merge-base --all "${PRIOR[_i]}" "${PRIOR[_j]}" 2>/dev/null)" && [ -n "$_all" ] || { PRIOR_ON=0; break; }
+      for _a in $_all; do for t in "${PRIOR[_i]}" "${PRIOR[_j]}"; do
+        { git -c core.quotePath=false diff -U0 --no-color --no-ext-diff --no-renames "$_a" "$t" | awk '
+            /^diff /         { h = 1; next }
+            h && /^--- /     { f = ($0 == "--- /dev/null") ? "" : substr($0, 7); next }
+            h && /^\+\+\+ / { h = 0; next }
+            /^@@/            { next }
+            /^-/             { if (f != "") printf "%s\t%s\n", f, substr($0, 2) }'; [ "${PIPESTATUS[0]}" = 0 ]; } >> "$TMP/prior-del" || { PRIOR_ON=0; break 4; }
+      done; done
+    done; done
+  fi
+  for p in "${PRIOR[@]}"; do
+    [ "$PRIOR_ON" = 1 ] || break
+    { echo "@@TIP"; git -c core.quotePath=false diff -U0 --no-color --no-ext-diff "$BASE...$p" | awk '
+        /^\+\+\+ /   { f = ($0 == "+++ /dev/null") ? "" : substr($0, 7); next }
+        /^@@/        { next }
+        /^\+/        { if (f != "") printf "%s\t%s\n", f, substr($0, 2) }'; [ "${PIPESTATUS[0]}" = 0 ]; } >> "$TMP/prior-all" || { PRIOR_ON=0; break; }
+  done
+  if [ "$PRIOR_ON" = 1 ]; then
+    # 같은 줄이 여러 끝에 있으면 가장 많은 쪽 개수까지만(더하지 않음 — 이 이슈 쪽으로 기움) · 다른 끝이 지운 줄은 뺀다
+    awk 'FILENAME == ARGV[1] { del[$0] = 1; next }
+         $0 == "@@TIP" { for (k in c) { if (c[k] > m[k]) m[k] = c[k] } split("", c); next } { c[$0]++ }
+         END { for (k in c) { if (c[k] > m[k]) m[k] = c[k] } for (k in m) if (!(k in del)) printf "%d\t%s\n", m[k], k }' "$TMP/prior-del" "$TMP/prior-all" > "$PRIORMAX" || PRIOR_ON=0
+  fi
+  [ "$PRIOR_ON" = 1 ] || printf '주의: 앞 이슈 끝 커밋을 읽지 못했거나 갈라진 끝의 공통 조상을 읽지 못했거나 앞 이슈 끝이 이 브랜치의 끝을 품고 있어 「확인」을 나누지 않음 — 커밋 이력에만 남은 것 말고는 모두 이 이슈 것으로 셈\n' >&2
+fi
+# split_prior <걸린 줄(파일<TAB>줄<TAB>내용)> → OWN_HITS(이 이슈 것) · PRIOR_HITS(앞 이슈에서 본 것) — 같은 줄은 앞 이슈에 있던 개수만큼만 앞 이슈 것
+split_prior() {
+  OWN_HITS="$1" PRIOR_HITS=""
+  [ "$PRIOR_ON" = 1 ] && [ -n "$1" ] || return 0
+  printf '%s\n' "$1" | awk -F'\t' -v out="$TMP/prior-hit" '
+    FILENAME == ARGV[1] { n = $1; k = $0; sub(/^[^\t]*\t/, "", k); mx[k] = n + 0; next }
+    { t = $0; sub(/^[^\t]*\t[^\t]*\t/, "", t); k = $1 "\t" t
+      if (used[k] < mx[k]) { used[k]++; print > out } else print }
+  ' "$PRIORMAX" - > "$TMP/own-hit" || { OWN_HITS="$1"; PRIOR_HITS=""; rm -f "$TMP/prior-hit"; return 0; }
+  OWN_HITS="$(cat "$TMP/own-hit")"; PRIOR_HITS="$(cat "$TMP/prior-hit" 2>/dev/null || true)"; rm -f "$TMP/prior-hit" "$TMP/own-hit"
+}
+
 # 이 검사 자체와 지침 문서는 패턴 설명이 들어 있어 제외 — 비밀값(SEC-010)은 이 두 파일도 본다
 SELF='^(scripts/check-security\.sh|docs/secure-coding\.md)$'
 TEST='(^backend/src/test/|\.test\.(ts|tsx|js)$|\.spec\.(ts|tsx|js)$|/__tests__/|(^|/)tests?/|(^|/)test_[^/]*\.py$|_test\.py$)'
@@ -99,9 +163,31 @@ scan() {
 }
 
 # report <실패|확인> <SCC> <제목> <걸린 줄(파일<TAB>줄<TAB>내용)> [hide]
+#   hist : 커밋 이력에서 온 줄(줄 칸이 「줄 (커밋 해시)」) — 줄의 글로 견주지 않고, 그 줄을 넣은 커밋이 앞 이슈 끝의 조상일 때만 앞 이슈 것(#1291 · 확인하지 못하면 이 이슈 것)
+split_hist() {   # split_hist <걸린 줄> → OWN_HITS · PRIOR_HITS
+  OWN_HITS="$1" PRIOR_HITS=""
+  [ "${#PRIOR_ALL[@]}" -gt 0 ] && [ -n "$1" ] || return 0
+  local line c t own="" pri="" isp
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    c="$(printf '%s\n' "$line" | cut -f2 | sed -nE 's/.*\(커밋 ([0-9a-f]+)\).*/\1/p')"; isp=0
+    if [ -n "$c" ]; then for t in "${PRIOR_ALL[@]}"; do if git merge-base --is-ancestor "$c" "$t" 2>/dev/null; then isp=1; break; fi; done; fi
+    if [ "$isp" = 1 ]; then pri="$pri${pri:+$'\n'}$line"; else own="$own${own:+$'\n'}$line"; fi
+  done <<< "$1"
+  OWN_HITS="$own" PRIOR_HITS="$pri"
+}
 report() {
-  local level="$1" scc="$2" title="$3" hits="$4" hide="${5:-}" n
+  local level="$1" scc="$2" title="$3" hits="$4" hide="${5:-}" n pn
   [ -n "$hits" ] || return 0
+  if [ "$level" = 확인 ]; then
+    if [ "${6:-}" = hist ]; then split_hist "$hits"; else split_prior "$hits"; fi; hits="$OWN_HITS"
+    if [ -n "$PRIOR_HITS" ]; then
+      pn="$(printf '%s\n' "$PRIOR_HITS" | wc -l | tr -d ' ')"; NPRIOR=$((NPRIOR + pn))
+      printf '  · [앞 이슈에서 본 것] %s %s — %s건\n' "$scc" "$title" "$pn"
+      printf '%s\n' "$PRIOR_HITS" | awk -F'\t' '{ printf "      %s:%s\n", $1, $2 }'
+    fi
+    [ -n "$hits" ] || return 0
+  fi
   n="$(printf '%s\n' "$hits" | wc -l | tr -d ' ')"
   if [ "$level" = 실패 ]; then NFAIL=$((NFAIL + n)); printf '  ✗ [실패] %s %s — %s건\n' "$scc" "$title" "$n"
   else NCHK=$((NCHK + n)); note_scc "$scc"; printf '  ? [확인] %s %s — %s건\n' "$scc" "$title" "$n"; fi
@@ -165,7 +251,7 @@ secret_scan() {   # secret_scan <실패|확인> <제목> <파일 정규식> <제
       if (kind && (want == "" || (want == "strong" && kind == 2) || (want == "weak" && kind == 1))) print f "\t" $2 "\t" t
     }
   ' "${5:-$ADDED}")"
-  report "$1" SEC-010 "$2" "$hits" hide
+  report "$1" SEC-010 "$2" "$hits" hide "$([ -z "${5:-}" ] || echo hist)"
 }
 secret_scan 실패 "비밀값으로 보이는 문자열" "" "$TEST"
 # 시험 코드의 가짜 값은 흔하다 → 확인 (진짜 값이면 지운다)
@@ -211,15 +297,43 @@ scan 확인 SEC-017 "운영 코드에 개발 · 로컬 주소" "$MAIN" "$TEST" '
 scan 확인 SEC-017 "디버그 출력" "$MAIN" "$TEST" 'System\.(out|err)\.print|console\.(log|debug)\('
 scan 확인 SEC-018 "브라우저로 내려가는 config.js 주석" '(^|/)config\.js$' "" '^[ \t]*(//|/\*|\*)'
 DEPF="$(printf '%s\n' "$CHANGED" | grep -E '(^|/)(build\.gradle(\.kts)?|settings\.gradle(\.kts)?|package\.json|gradle/libs\.versions\.toml)$' || true)"
+# 앞 이슈 끝의 그 파일과 내용이 같으면(이 이슈가 바꾸지 않음) 앞 이슈에서 본 것 (#1284) — 끝이 둘 이상이면 한 끝의 내용과 같고 다른 끝들은 그 파일을 건드리지 않았을 때만(#1291 · 다른 끝의 그 파일이 모든 공통 조상의 것과 같아야 함 · 둘이 모두 건드렸으면 이 이슈 것)
+blob_at() { git rev-parse --verify --quiet "$1:$2" 2>/dev/null || echo -; }
+if [ -n "$DEPF" ] && [ "$PRIOR_ON" = 1 ]; then
+  DEPOWN="" DEPPRI=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue; same=0; cur="$(git rev-parse --verify --quiet "$REF:$f" 2>/dev/null)" || cur=""
+    if [ -n "$cur" ]; then
+      for p in "${PRIOR[@]}"; do
+        [ "$(blob_at "$p" "$f")" = "$cur" ] || continue
+        same=1
+        for q in "${PRIOR[@]}"; do
+          [ "$q" != "$p" ] || continue
+          _all="$(git merge-base --all "$p" "$q" 2>/dev/null)" && [ -n "$_all" ] || { same=0; break; }
+          for _a in $_all; do [ "$(blob_at "$q" "$f")" = "$(blob_at "$_a" "$f")" ] || { same=0; break; }; done
+          [ "$same" = 1 ] || break
+        done
+        [ "$same" = 0 ] || break
+      done
+    fi
+    if [ "$same" = 1 ]; then DEPPRI="$DEPPRI${DEPPRI:+$'\n'}$f"; else DEPOWN="$DEPOWN${DEPOWN:+$'\n'}$f"; fi
+  done <<< "$DEPF"
+  if [ -n "$DEPPRI" ]; then
+    n="$(printf '%s\n' "$DEPPRI" | wc -l | tr -d ' ')"; NPRIOR=$((NPRIOR + n))
+    printf '  · [앞 이슈에서 본 것] SEC-020 라이브러리 설정 변경 — %s건\n' "$n"; printf '%s\n' "$DEPPRI" | sed 's/^/      /'
+  fi
+  DEPF="$DEPOWN"
+fi
 if [ -n "$DEPF" ]; then
   n="$(printf '%s\n' "$DEPF" | wc -l | tr -d ' ')"; NCHK=$((NCHK + n)); note_scc SEC-020
   printf '  ? [확인] SEC-020 라이브러리 설정 변경 (추가 · 버전 변경이면 PR 에 적고 QAS 전 스캔) — %s건\n' "$n"
   printf '%s\n' "$DEPF" | sed 's/^/      /'
 fi
 
-[ "$NFAIL$NCHK" = 00 ] && echo "  ✓ 걸린 항목 없음"
+[ "$NFAIL$NCHK$NPRIOR" = 000 ] && echo "  ✓ 걸린 항목 없음"
 SCC_LIST="${SCC_LIST# }"; SCC_LIST="${SCC_LIST// / · }"
 DETAIL="실패 ${NFAIL}건 · 확인 ${NCHK}건${SCC_LIST:+: $SCC_LIST}"
+[ "$NPRIOR" = 0 ] || DETAIL="$DETAIL · 앞 이슈에서 본 것 ${NPRIOR}건"
 echo
 if [ "$NFAIL" = 0 ]; then
   echo "보안 검사: 통과 ($DETAIL)"; exit 0
