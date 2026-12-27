@@ -25,7 +25,9 @@ esac
 shift; m=GET; [ "$1" = -X ] && { m="$2"; shift 2; }
 p="$1"; shift; case "$*" in *"-f body="*) [ "$m" != GET ] || m=POST ;; esac
 case "$m $p" in
-  "GET repos/test/sample/issues?state=all"*) cat "$D/all.tsv" ;;
+  "GET repos/test/sample/issues?state=all"*) [[ "$p" != *"per_page=100&page=${STUB_PAGE_FAIL:-none}" ]] || { echo "gh: 가짜 쪽 읽기 실패" >&2; exit 1; }; cat "$D/all.tsv"
+    # 본문도 함께 받는 읽기(#1288) — STUB_BODY=1 일 때만 「B<TAB>번호<TAB>본문(줄바꿈 \037)」 · 아니면 하나씩 읽는 길
+    case "$*" in *u001f*) [ "${STUB_BODY:-0}" != 1 ] || while IFS=$'\t' read -r n _; do [ ! -f "$D/body-$n.md" ] || printf 'B\t%s\t%s\n' "$n" "$(awk '{ printf "%s%s", (NR > 1 ? "\037" : ""), $0 }' "$D/body-$n.md")"; done < "$D/all.tsv" ;; esac ;;
   "GET repos/test/sample/issues?state=open"*) cat "$D/hasline.tsv" ;;
   "GET repos/test/sample") echo "${STUB_PERM:-maintain}" ;;
   "GET repos/test/sample/issues/"*"/sub_issues"*) n="${p#repos/test/sample/issues/}"; n="${n%%/*}"; [ ! -f "$D/subs-$n.txt" ] || cat "$D/subs-$n.txt" ;;
@@ -134,6 +136,12 @@ t_epic() {
   local TPL="$W/epic-tpl.md"; awk 'BEGIN { c = 0 } /^---$/ && c < 2 { c++; next } c >= 2' "$HERE/../.github/ISSUE_TEMPLATE/epic.md" > "$TPL"
 
   # ---- 읽기 ----
+  # (#1288) 본문은 목록 응답에서 받음 · 쪽 하나가 실패하면 일부로 답하지 않음
+  local one bulk
+  one="$(epic_run show 10 2>&1; epic_run list 2>&1)"; : > "$S/calls"
+  bulk="$(STUB_BODY=1 epic_run show 10 2>&1; STUB_BODY=1 epic_run list 2>&1)"
+  [ "$one" = "$bulk" ] && ! grep -qE '^api repos/test/sample/issues/[0-9]+ ' "$S/calls" && ok "show · list — (#1288) 본문을 목록 응답에서 받아도 출력이 같고 이슈 하나씩 다시 묻지 않음" || bad "출력이 다르거나 본문을 하나씩 읽음" "$(diff <(echo "$one") <(echo "$bulk"); grep '^api' "$S/calls")"
+  check "list — (#1288) 목록 쪽 하나가 실패하면 「없음」이 아니라 읽지 못함(종료 2)" 2 "이슈 목록을 읽지 못했습니다" "열린 에픽이 없습니다" -- env STUB_PAGE_FAIL=1 PATH="$S:$PATH" bash -c 'cd "$1" && GH_LIB_TEST=1 bash "$2" list' _ "$R" "$E"
   check "list — 열린 에픽과 남은 일 줄 수 · 종류"        0 "#10 [끝이 있는 기능] 남은 일 2줄 · 하위 1건" "" -- epic_run list
   check "show — 순번 · 정해야 할 것 · 하위"            0 "2. 둘째 일 | 이유 둘" "" -- epic_run show 10
   check "show — 정해야 할 것 목록"                      0 "정할 것 하나" "" -- epic_run show 10

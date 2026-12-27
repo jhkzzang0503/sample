@@ -742,12 +742,33 @@ gh_board_add() {
       --jq '.data.repository.issue.projectItems.nodes[].project.id' 2>"$err")"; then
     echo "보드에 넣기 실패 — 건너뜀: $(head -1 "$err" | cut -c1-100)"; rm -f "$err"; return 0
   fi
-  if printf '%s\n' "$have" | tr -d '\r' | grep -qxF -- "$pid"; then echo "보드: #$num 이미 있음 — 그대로"; rm -f "$err"; return 0; fi
+  if grep -qxF -- "$pid" <<< "${have//$'\r'/}"; then echo "보드: #$num 이미 있음 — 그대로"; rm -f "$err"; return 0; fi
   nid="$("$GH" api "repos/$repo/issues/$num" --jq .node_id 2>"$err")" && [ -n "$nid" ] || { echo "보드에 넣기 실패 — 건너뜀(이슈 #$num 을 읽지 못함)"; rm -f "$err"; return 0; }
   if "$GH" api graphql -f p="$pid" -f c="$(printf '%s' "$nid" | tr -d '\r')" -f query='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}' >/dev/null 2>"$err"; then
     echo "보드: #$num 넣음"
   else echo "보드에 넣기 실패 — 건너뜀(#$num: $(head -1 "$err" | cut -c1-100))"; fi
   rm -f "$err"; return 0
+}
+
+# ---------------------------------------------------------------- 목록 쪽을 나란히 읽기 (issues.sh 상황판 · epic.sh · #890 · #1288)
+#   gh_pages_par <경로(? 없이)> <state> <jq(항목마다)> — 부르는 쪽의 $TMP 를 쓴다 · 쪽 크기 PP(없으면 100) · PAR_ERR=1 이면 실패한 쪽의 오류를 stderr 에
+#   번호 최댓값(이슈 · PR 번호는 한 줄로 셈)으로 쪽 수를 정한다(딱 떨어지면 한 쪽 더 — 읽는 사이 생긴 것에 밀린 마지막 줄을 놓치지 않게).
+#   최댓값이나 한 쪽이라도 읽지 못하면 실패 — 일부만 받은 것을 「없음」으로 읽지 않는다 · 결과 순서는 순차 읽기와 같다
+BODY_ROW='"B\t\(.number)\t\(.body // "" | gsub("\r"; "") | gsub("\n"; "\u001f"))"'   # 본문을 목록 응답에서 함께 받는 jq — 「B<TAB>번호<TAB>본문(줄바꿈 = \037)」
+gh_pages_par() {
+  local top pages i pp="${PP:-100}" pids=()
+  top="$(gh_ api "$1?state=$2&per_page=1&page=1" --jq '.[0].number // 0' 2>/dev/null | head -1)" || { [ "${PAR_ERR:-0}" != 1 ] || echo "목록의 마지막 번호를 읽지 못함 ($1)" >&2; return 1; }
+  top="${top%%$'\t'*}"; top="${top%$'\r'}"; [[ "$top" =~ ^[0-9]+$ ]] || return 1
+  pages=$(( top / pp + 1 ))
+  for ((i = 1; i <= pages; i++)); do
+    ( gh_ api "$1?state=$2&per_page=$pp&page=$i" --jq ".[] | ($3)" > "$TMP/pg-$i" 2> "$TMP/pg-$i.err" || : > "$TMP/pg-$i.fail" ) & pids+=($!)
+    [ $(( i % 8 )) != 0 ] || { wait "${pids[@]}"; pids=(); }   # 8쪽씩 — 번호가 커져도 한꺼번에 띄우는 조회는 늘지 않음(조회 제한)
+  done
+  [ "${#pids[@]}" = 0 ] || wait "${pids[@]}"
+  for ((i = 1; i <= pages; i++)); do
+    [ ! -e "$TMP/pg-$i.fail" ] || { [ "${PAR_ERR:-0}" != 1 ] || cat "$TMP/pg-$i.err" >&2; return 1; }
+  done
+  for ((i = 1; i <= pages; i++)); do cat "$TMP/pg-$i"; done
 }
 
 # ---- 앞 이슈 위에 이어 쌓기 (#1141 · 지침 3.2-3 · 4.1) ----
@@ -915,7 +936,8 @@ stack_pre_get() {   # stack_pre_get <번호> [bulk] → STACK_PREV(본문 「선
     STACK_BULK_TRIED=1
     if stack_memo_get "bulk" && [[ "$STACK_MEMO_VAL" == *$'\n'END ]]; then out="${STACK_MEMO_VAL%$'\n'END}"
     else
-      out="$(gh_ issue list --state all --limit 3000 --json number,body --jq '.[] | "\(.number)\t" + ((first((.body // "") | split("\n")[] | select(test("^\\s*선행\\s*:")))) // "")' 2>/dev/null)" || out=""
+      # 열린 이슈만 받는다(#1288 — 닫힌 이슈가 쌓여도 느려지지 않게). 닫힌 앞 이슈는 여기 없으므로 아래에서 그 이슈만 하나씩 읽는다(못 읽으면 실패 — 「선행 없음」이 아님)
+      out="$(gh_ issue list --state open --limit 3000 --json number,body --jq '.[] | "\(.number)\t" + ((first((.body // "") | split("\n")[] | select(test("^\\s*선행\\s*:")))) // "")' 2>/dev/null)" || out=""
       [ -z "$out" ] || stack_memo_put "bulk" "$out"$'\n'END
     fi
     while IFS=$'\t' read -r n l; do [[ "$n" =~ ^[0-9]+$ ]] && STACK_BULK[$n]="$l"; done <<< "$out"
