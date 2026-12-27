@@ -9,6 +9,7 @@ import { AlertBell } from '@/components/AlertBell';
 import { AuthShell } from '@/components/AuthShell';
 import { HeaderSearchBox } from '@/components/HeaderSearch';
 import { Layout } from '@/components/Layout';
+import { RequireAuth } from '@/components/RequireAuth';
 import { AlertsProvider } from '@/lib/alerts';
 import { AuthProvider } from '@/lib/auth';
 import { createQueryClient } from '@/lib/query';
@@ -80,6 +81,14 @@ describe('읽어 주는 표시', () => {
     );
     expect(screen.getAllByRole('main')).toHaveLength(1);
     expect(screen.getByRole('main').textContent).toBe('폼');
+  });
+
+  it('로그인 확인을 못 한 화면에도 본문 영역과 큰 제목이 있다', async () => {
+    server.use(http.get('*/api/auth/me', () => HttpResponse.json({ message: '연결 실패' }, { status: 500 })));
+    at(<RequireAuth />);
+    expect(screen.getByRole('main').textContent).toBe('불러오는 중…');
+    expect(await screen.findByRole('heading', { level: 1, name: '연결 실패' })).toBeTruthy();
+    expect(screen.getAllByRole('main')).toHaveLength(1);
   });
 
   it('없는 주소 화면에는 큰 제목이 있다', () => {

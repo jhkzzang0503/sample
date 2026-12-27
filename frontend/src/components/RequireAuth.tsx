@@ -6,19 +6,19 @@ import { Button } from '@/components/ui/button';
 export function RequireAuth() {
   const { member, ready, loadError, signedOut, retry } = useAuth();
   const location = useLocation();
-  if (!ready) return <p className="py-20 text-center text-ink-mute">불러오는 중…</p>;
+  if (!ready) return <main className="py-20 text-center text-ink-mute">불러오는 중…</main>;
   // 서버에 닿지 못한 것은 「로그인 안 함」이 아니다 — 로그인 화면으로 보내지 않고 다시 시도하게 한다
   if (!member && loadError) {
     return (
-      <div className="mx-auto flex max-w-[420px] flex-col items-center gap-3 px-6 py-20 text-center">
-        <p role="alert" className="text-lg font-extrabold">
-          {loadError}
-        </p>
+      <main className="mx-auto flex max-w-[420px] flex-col items-center gap-3 px-6 py-20 text-center">
+        <div role="alert">
+          <h1 className="text-lg font-extrabold">{loadError}</h1>
+        </div>
         <p className="text-sm text-ink-mute">잠시 뒤 다시 시도해 주세요.</p>
         <Button variant="outline" onClick={retry}>
           다시 시도
         </Button>
-      </div>
+      </main>
     );
   }
   if (!member) {
