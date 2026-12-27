@@ -1,7 +1,8 @@
 package demo.board.notify;
 
+import demo.board.Times;
 import demo.board.member.MemberPrincipal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import org.springframework.data.domain.PageRequest;
@@ -48,7 +49,7 @@ public class AlertController {
     @PostMapping("/{id}/read")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void read(@PathVariable Long id, @AuthenticationPrincipal MemberPrincipal me) {
-        if (alerts.markRead(id, me.id(), LocalDateTime.now()) == 0 && !alerts.existsByIdAndRecipientId(id, me.id())) {
+        if (alerts.markRead(id, me.id(), Times.now()) == 0 && !alerts.existsByIdAndRecipientId(id, me.id())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "알림이 없습니다"); // 이미 읽은 내 알림은 그대로 성공
         }
     }
@@ -56,7 +57,7 @@ public class AlertController {
     @PostMapping("/read-all")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void readAll(@AuthenticationPrincipal MemberPrincipal me) {
-        alerts.markAllRead(me.id(), LocalDateTime.now());
+        alerts.markAllRead(me.id(), Times.now());
     }
 
     private long unread(Long me) {

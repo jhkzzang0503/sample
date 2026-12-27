@@ -1,11 +1,11 @@
 package demo.board.image;
 
+import demo.board.Times;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDateTime;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,13 +50,13 @@ class ImageSweeper {
     int sweep(Duration keep) {
         int n = 0;
         try {
-            for (Image i : images.findByUsedFalseAndCreatedAtBefore(LocalDateTime.now().minus(keep))) {
+            Instant cutoff = Times.now().minus(keep); // DB 행과 파일을 같은 기준 시각으로 본다
+            for (Image i : images.findByUsedFalseAndCreatedAtBefore(cutoff)) {
                 if (images.deleteIfTemp(i.getId()) == 1) {
                     storage.deleteNow(i.getStoredName());
                     n++;
                 }
             }
-            Instant cutoff = Instant.now().minus(keep);
             int stray = 0;
             for (Path f : storage.files()) {
                 String name = f.getFileName().toString();

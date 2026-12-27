@@ -1,11 +1,12 @@
 package demo.board.post;
 
+import demo.board.Times;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.EmbeddedId;
 import jakarta.persistence.Entity;
 import java.io.Serializable;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 /** 글 저장 한 건 (#1126) — (글, 회원) 이 기본 키라 같은 사람이 같은 글을 둘 이상 저장할 수 없다. 저장한 시각은 처음 저장한 때로 남는다. */
 @Entity
@@ -19,16 +20,16 @@ public class PostSave {
     private Key id;
 
     @Column(name = "created_at", nullable = false, updatable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
     protected PostSave() {
     }
 
     public PostSave(Long postId, Long memberId) {
         this.id = new Key(postId, memberId);
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = Times.now();
     }
 
     public Key getId() { return id; }
-    public LocalDateTime getCreatedAt() { return createdAt; }
+    public Instant getCreatedAt() { return createdAt; }
 }

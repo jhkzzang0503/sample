@@ -12,6 +12,9 @@ spring:
     hibernate:
       ddl-auto: validate
     open-in-view: false
+    properties:
+      # 시각은 UTC 순간으로 주고받는다 (#1300) — 서버 PC 의 시간대가 DB 로 가는 값에 끼어들지 않게
+      hibernate.jdbc.time_zone: UTC
   flyway:
     enabled: true
     fail-on-missing-locations: true

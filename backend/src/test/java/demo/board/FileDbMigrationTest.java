@@ -8,7 +8,13 @@ import demo.board.member.MemberRepository;
 import demo.board.post.BoardRepository;
 import demo.board.post.Post;
 import demo.board.post.PostRepository;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.time.Instant;
 import java.util.List;
+import java.util.TimeZone;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
@@ -60,7 +66,7 @@ class FileDbMigrationTest {
     void 빈_DB_에_V1_부터_끝까지_적용되고_validate_로_뜨며_다시_띄워도_그대로다() {
         try (ConfigurableApplicationContext ctx = 띄우기()) {
             // 빈 DB 에 처음부터 끝까지 — 서버가 떴다는 것이 validate 통과다
-            assertThat(적용된_판()).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15");
+            assertThat(적용된_판()).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16");
             // 게시판 기본 4개와 한 줄 소개 · 공지만 관리자만 쓰기 · 숨긴 게시판 없음
             assertThat(jdbc.queryForList("SELECT name FROM board ORDER BY id", String.class)).containsExactly("자유", "질문", "정보", "공지");
             assertThat(jdbc.queryForList("SELECT intro FROM board ORDER BY id", String.class))
@@ -88,7 +94,7 @@ class FileDbMigrationTest {
             assertThat(ctx.getBean(MemberRepository.class).findByLoginId("restart1").orElseThrow().getBio()).isEqualTo("😀".repeat(60));
             // 다시 띄워도 시드가 두 번 들어가지 않고 DB 변경 파일도 다시 적용되지 않는다
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM board", Integer.class)).isEqualTo(4);
-            assertThat(적용된_판()).hasSize(15);
+            assertThat(적용된_판()).hasSize(16);
         }
     }
 
@@ -255,5 +261,70 @@ class FileDbMigrationTest {
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
         jdbc.update("DELETE FROM post");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification", Integer.class)).isZero();
+    }
+
+    /** 그 칸에 든 순간(한 줄) — 접속 시간대와 무관하게 1970 년부터의 초로 읽는다. */
+    private Instant 순간(String table, String column) {
+        return Instant.ofEpochSecond(jdbc.queryForObject("SELECT round(extract(epoch from " + column + "))::bigint FROM " + table, Long.class));
+    }
+
+    @Test
+    void V16_뒤에는_시각_칸_11개가_모두_시간대_있는_형이고_시간대_없는_시각_칸이_없다() {
+        올리기(null);
+        List<String> withZone = jdbc.queryForList("SELECT table_name || '.' || column_name FROM information_schema.columns "
+                + "WHERE table_schema = 'public' AND data_type = 'timestamp with time zone' AND table_name <> 'flyway_schema_history' ORDER BY 1", String.class);
+        assertThat(withZone).containsExactly("admin_action.created_at", "comment_hidden.hidden_at", "image.created_at", "member.created_at",
+                "notification.created_at", "notification.read_at", "post.created_at", "post_comment.created_at", "post_save.created_at",
+                "report.created_at", "report.handled_at");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' "
+                + "AND data_type = 'timestamp without time zone' AND table_name <> 'flyway_schema_history'", Integer.class)).isZero();
+    }
+
+    @Test
+    void V15_까지_서울_시계로_든_시각은_V16_뒤에_같은_순간으로_읽힌다() throws Exception {
+        올리기("15");
+        회원("tz0001");
+        글("옛 글", "자유");
+        // 직접 넣은 값 — 서울 시계(서버가 서울 시간대로 고정돼 있었다 · #1243). 서울 0~9시는 UTC 로 전날이다
+        jdbc.update("UPDATE post SET created_at = TIMESTAMP '2026-12-27 00:30:00'");
+        jdbc.update("UPDATE member SET created_at = TIMESTAMP '2027-01-01 08:59:00'");
+        jdbc.update("INSERT INTO post_comment (post_id, member_id, content, created_at) SELECT p.id, p.member_id, '댓글', TIMESTAMP '2026-12-27 23:59:59' FROM post p");
+        jdbc.update("INSERT INTO notification (recipient_id, actor_id, kind, post_id, dedupe_key, created_at, read_at) "
+                + "SELECT p.member_id, p.member_id, 'LIKE', p.id, 'k1', TIMESTAMP '2026-12-28 00:00:00', TIMESTAMP '2026-12-28 09:00:00' FROM post p");
+
+        // DB 기본값으로 들어가는 칸 — DB 서버의 기본 시간대는 UTC, 서버 PC(접속하는 JVM)는 서울인 경우. 접속 시간대(= JVM 시간대)를 따라 서울 시계로 들어가는지 본다
+        jdbc.execute("ALTER DATABASE \"" + jdbc.queryForObject("SELECT current_database()", String.class) + "\" SET timezone TO 'UTC'");
+        TimeZone before = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Seoul"));
+        Instant t0 = Instant.now();
+        try (Connection c = DriverManager.getConnection(url, PgTestServer.USER, ""); Statement st = c.createStatement()) {
+            try (ResultSet rs = st.executeQuery("SHOW TimeZone")) {
+                rs.next();
+                assertThat(rs.getString(1)).as("접속 시간대는 DB 기본값이 아니라 접속하는 JVM 의 시간대").isEqualTo("Asia/Seoul");
+            }
+            st.executeUpdate("INSERT INTO post_save (post_id, member_id) SELECT p.id, p.member_id FROM post p");
+            st.executeUpdate("INSERT INTO comment_hidden (comment_id) SELECT id FROM post_comment");
+            st.executeUpdate("INSERT INTO report (reporter_id, post_id, reason, target_kind) SELECT p.member_id, p.id, 'SPAM', 'POST' FROM post p");
+            st.executeUpdate("INSERT INTO admin_action (actor_id, actor_name, action, target_type, target_label) VALUES (1, '관리자', 'HIDE', 'POST', '글 #1')");
+            // V16 을 올리는 접속의 시간대는 서울이 아닌 곳으로 둔다 — 서울이면 V16 이 시간대를 밝히지 않아도(USING 을 빼도) 값이 맞게 옮겨져 이 시험이 아무것도 증명하지 못한다
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"));
+            올리기(null);
+        } finally {
+            TimeZone.setDefault(before);
+        }
+
+        assertThat(순간("post", "created_at")).isEqualTo(Instant.parse("2026-12-26T15:30:00Z"));
+        assertThat(순간("member", "created_at")).isEqualTo(Instant.parse("2026-12-31T23:59:00Z"));
+        assertThat(순간("post_comment", "created_at")).isEqualTo(Instant.parse("2026-12-27T14:59:59Z"));
+        assertThat(순간("notification", "created_at")).isEqualTo(Instant.parse("2026-12-27T15:00:00Z"));
+        assertThat(순간("notification", "read_at")).isEqualTo(Instant.parse("2026-12-28T00:00:00Z"));
+        // 기본값으로 들어간 줄도 넣은 그 순간이다(9시간 어긋나지 않는다)
+        for (String[] t : new String[][] {{"post_save", "created_at"}, {"comment_hidden", "hidden_at"}, {"report", "created_at"}, {"admin_action", "created_at"}}) {
+            assertThat(java.time.Duration.between(t0, 순간(t[0], t[1])).abs()).as(t[0]).isLessThan(java.time.Duration.ofMinutes(1));
+        }
+        // 칸의 형을 바꿔도 시각 칸에 걸린 색인은 남는다
+        assertThat(jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE schemaname = 'public' AND indexname IN "
+                + "('ix_post_created', 'idx_post_save_member', 'ix_notification_unread', 'idx_admin_action_created') ORDER BY 1", String.class))
+                .containsExactly("idx_admin_action_created", "idx_post_save_member", "ix_notification_unread", "ix_post_created");
     }
 }

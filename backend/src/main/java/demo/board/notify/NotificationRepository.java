@@ -1,6 +1,6 @@
 package demo.board.notify;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -35,12 +35,12 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     @Transactional
     @Modifying(clearAutomatically = true)
     @Query("update Notification n set n.readAt = :now where n.id = :id and n.recipientId = :me and n.readAt is null")
-    int markRead(@Param("id") Long id, @Param("me") Long me, @Param("now") LocalDateTime now);
+    int markRead(@Param("id") Long id, @Param("me") Long me, @Param("now") Instant now);
 
     @Transactional
     @Modifying(clearAutomatically = true)
     @Query("update Notification n set n.readAt = :now where n.recipientId = :me and n.readAt is null")
-    int markAllRead(@Param("me") Long me, @Param("now") LocalDateTime now);
+    int markAllRead(@Param("me") Long me, @Param("now") Instant now);
 
     /** 공감을 취소하면 아직 안 읽은 그 알림만 거둔다 — 이미 읽은 것은 남는다. */
     @Transactional
