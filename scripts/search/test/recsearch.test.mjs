@@ -183,6 +183,8 @@ test('레포가 안 적힌 옛 사본은 처음부터 다시 받는다', async (
 test('주소에 든 계정 · 토큰은 레포 이름에 남지 않는다', () => {
   const want = 'example.test/fake/one';
   for (const url of ['https://user:pw@Example.test/fake/one.git', 'git@example.test:fake/one.git', 'ssh://git@example.test/fake/one/']) assert.equal(normalizeRepo(url), want);
+  assert.equal(normalizeRepo('https://user:p@ss@example.test/fake/one.git'), want);
+  assert.equal(normalizeRepo('https://example.test/fake/one.git?token=FAKE#x'), want);
   assert.equal(normalizeRepo(''), null);
 });
 
@@ -194,7 +196,8 @@ test('굵게 · 표 · 코드 표시가 낀 비밀값도 가리고, 값을 가�
     assert.match(redact(text), /비밀값 모양/, text);
   }
   for (const text of ['token = getToken()', 'password: process.env.PW', 'token: github.event', '**token**: getToken()',
-    '| token | process.env.PW |', '\`DB_PASSWORD\`: \`process.env.PW\`', '| \`pwd\` | \`C:/work/sample\` |', '| 비밀번호 | 키 이름만 |']) assert.equal(redact(text), text);
+    '| token | process.env.PW |', '\`DB_PASSWORD\`: \`process.env.PW\`', '| \`pwd\` | \`C:/work/sample\` |', '| 비밀번호 | 키 이름만 |', 'token = getToken();']) assert.equal(redact(text), text);
+  assert.ok(!redact('password: fake()NotARealValue').includes('NotARealValue')); // 괄호 뒤에 글이 이어지면 함수 호출이 아니다
 });
 
 test('--until 은 화면에 보이는 날짜(PC 시간)로 센다', async () => {

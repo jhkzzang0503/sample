@@ -33,7 +33,7 @@ const PAIRS = [
   /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)(?![$<{*])([^\s/@]{3,})(?=@)/gi,
 ];
 // 값이 아니라 값을 가져오는 코드
-const REFERENCE = /^(?:(?:process\.env|import\.meta\.env|os\.environ|env|github|secrets|vars)[.[]|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\((?:\)|[^)\s]*[),]))/;
+const REFERENCE = /^(?:(?:process\.env|import\.meta\.env|os\.environ|env|github|secrets|vars)[.[]|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\((?:[^()\s]*,$|(?:[^()\s]|\([^()\s]*\))*\)(?=$|[\s;,])))/;
 export function redact(text) {
   let out = String(text ?? '');
   for (const re of TOKENS) out = out.replace(re, HIDDEN);
@@ -110,7 +110,7 @@ function diff(a, b) {
 
 // 원격 주소를 견줄 수 있는 모양으로 — 주소에 든 계정 · 토큰은 버린다
 export function normalizeRepo(url) {
-  const s = String(url ?? '').trim().replace(/^[a-z+]+:\/\//i, '').replace(/^[^/@]*@/, '').replace(/^([^/:]+):(?!\d+\/)/, '$1/').replace(/\/+$/, '').replace(/\.git$/i, '');
+  const s = String(url ?? '').trim().replace(/^[a-z+]+:\/\//i, '').replace(/^[^/]*@/, '').replace(/[?#].*$/, '').replace(/^([^/:]+):(?!\d+\/)/, '$1/').replace(/\/+$/, '').replace(/\.git$/i, '');
   return s ? s.toLowerCase() : null;
 }
 
