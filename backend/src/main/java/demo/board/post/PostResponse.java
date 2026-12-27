@@ -1,7 +1,7 @@
 package demo.board.post;
 
 import demo.board.image.ImageRef;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -14,7 +14,7 @@ import java.util.List;
  * saved 는 지금 회원이 이 글을 저장했는가 (#1126).
  */
 public record PostResponse(Long id, String title, String content, Long boardId, String boardName, String author,
-                           LocalDateTime createdAt, long viewCount, boolean mine, long authorPostCount,
+                           Instant createdAt, long viewCount, boolean mine, long authorPostCount,
                            long likeCount, long helpfulCount, long funnyCount, String myReaction, long authorLikeCount,
                            boolean solved, long commentCount, long answerCount,
                            List<ImageRef> images, String authorPhoto, boolean saved) {
