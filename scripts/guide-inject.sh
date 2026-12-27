@@ -32,7 +32,8 @@
 #   --role 을 안 쓰면 이슈 · 핫픽스 브랜치(issue/… · hotfix/…)에서 실행 중이면 issue, 아니면 역할 기록(#1385)이 있을 때 issue, 그 밖은 origin. 줄의 역할(origin · issue · all)이 맞지 않으면 그 줄은 건너뛴다.
 #   역할 기록(#1385 · 폴더 이동이 거절돼 원래 레포 폴더에 남은 이슈 세션용): 세션마다 role-<세션> 파일 한 줄(issue · 번호 · 지시 파일 경로 — 글 전문은 남기지 않음).
 #     들어온 글의 첫 줄(첫 줄이 「원래 세션 확인(」이면 그다음 줄)이 「#<번호> 이슈 세션 (첫 )지시 — … 이 파일을 읽고 그대로 따를 것: <경로>」이고 그 파일(first-<번호>.txt · prompt-<번호>.txt)이 있을 때만 쓴다.
-#     원래 세션 표시(목록의 record:origin — start.sh 로 이슈를 열거나 지시한 세션)가 있는 세션에는 쓰지 않는다. reset 은 둘 다 지우지 않는다. 없거나 깨지면 브랜치로만 정한다.
+#     원래 세션 표시(목록의 record:origin — start.sh · epic.sh start 로 이슈를 열거나 지시한 세션 · 브리핑 기록 rec:brief 도 같음)가 있는 세션에는 쓰지 않는다. reset 은 둘 다 지우지 않는다. 없거나 깨지면 브랜치로만 정한다.
+#     글은 앞부분(8000바이트 · 6줄)만 읽는다 — 연결도 앞부분만 넘긴다. GUIDE_INJECT_OFF=1 이면 적지 않는다. send-check · ask-check 도 --session 을 주면 이 기록으로 역할을 정한다.
 #     잘못 봤을 때 푸는 것은 사람뿐이다 — 터미널에서 그 role-<세션> 파일을 지운다.
 #   본 기록은 레포 밖(GUIDE_INJECT_STATE · 없으면 ~/.local/state/sample-guide-inject)에 세션마다 한 파일로 둔다.
 #   판정은 awk 한 번(GNU awk · #704)으로 빠르게 하고, GNU awk 가 아니면 예전 줄별 grep 판정으로 돌아간다(같은 결과 · 느림). GUIDE_INJECT_SLOW=1 이면 일부러 그 느린 길(시험용).
@@ -107,18 +108,18 @@ role_mark() {   # 들어온 글(--text-file · --text)의 첫 줄이 start.sh �
     [ -n "${x//[[:space:]]/}" ] || continue
     case "$x" in '원래 세션 확인('*) [ -z "$l" ] || break; l=skip; continue ;; esac
     l="$x"; break
-  done < <(text_in 2>/dev/null)
+  done < <(text_head 2>/dev/null)
   case "$l" in '#'[0-9]*) ;; *) return 0 ;; esac
   n="${l#\#}"; n="${n%% *}"
   case "$n" in ''|*[!0-9]*) return 0 ;; esac
   case "$l" in "#$n 이슈 세션 첫 지시 — "*'이 파일을 읽고 그대로 따를 것: '*|"#$n 이슈 세션 지시 — "*'이 파일을 읽고 그대로 따를 것: '*) ;; *) return 0 ;; esac
-  p="${l##*이 파일을 읽고 그대로 따를 것: }"; p="${p% (이미 읽고 진행 중이면 이 지시는 무시)}"
-  p="${p%"${p##*[![:space:]]}"}"
+  p="${l##*이 파일을 읽고 그대로 따를 것: }"
+  p="${p%"${p##*[![:space:]]}"}"; p="${p% (이미 읽고 진행 중이면 이 지시는 무시)}"; p="${p%"${p##*[![:space:]]}"}"   # 꼬리 빈칸 · CR 을 먼저 떼고 꼬리 글을 뗀다
   base="${p##*[/\\]}"
   [ "$base" = "first-$n.txt" ] || [ "$base" = "prompt-$n.txt" ] || return 0
   [ -f "$p" ] || return 0
   sf="$(state_file)" || return 0
-  ! grep -qxF -- "rec:origin" "$sf" 2>/dev/null || return 0   # 원래 세션 표시가 있는 세션은 이슈 세션으로 보지 않는다
+  ! grep -qxE -- "rec:(origin|brief)" "$sf" 2>/dev/null || return 0   # 원래 세션 표시(브리핑 기록 포함)가 있는 세션은 이슈 세션으로 보지 않는다
   rf="$(role_file)" || return 0
   printf 'issue\t%s\t%s\n' "$n" "$p" > "$rf" 2>/dev/null || true
 }
@@ -203,6 +204,9 @@ words_all() {   # words_all <글> <낱말들> — 낱말(' · ' 로 나눔)이 �
     grep -qF -- "$w" <<< "$text" 2>/dev/null || return 1
   done <<< "${words// · /$'\n'}"
   [ "$n" -gt 0 ]
+}
+text_head() {   # 글의 앞부분만 — 한 줄이 아주 길어도 느려지지 않게 (#1385)
+  if [ -n "$TEXTFILE" ] && [ -r "$TEXTFILE" ]; then head -c 8000 "$TEXTFILE" 2>/dev/null; else printf '%s' "${TEXT:0:2000}"; fi
 }
 text_in() {   # 글 가져오기 — --text-file 이 먼저
   if [ -n "$TEXTFILE" ] && [ -r "$TEXTFILE" ]; then cat "$TEXTFILE" 2>/dev/null; else printf '%s' "$TEXT"; fi
@@ -297,8 +301,8 @@ case "$sub" in
     exit 11 ;;
   turn-human)
     [ -n "$SESSION" ] || exit 0
-    role_mark   # 첫 지시가 세션 간 메시지가 아니라 프롬프트로 온 때 (#1385)
     tf="$(turn_file)" && rm -f "$tf" 2>/dev/null
+    [ "${GUIDE_INJECT_OFF:-}" = 1 ] || role_mark   # 첫 지시가 세션 간 메시지가 아니라 프롬프트로 온 때 (#1385) — 기록 지우기 뒤에
     exit 0 ;;
   open-check)
     [ "${GUIDE_INJECT_OFF:-}" = 1 ] && exit 0

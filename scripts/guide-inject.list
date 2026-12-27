@@ -9,7 +9,8 @@
 #   절 = 「3.10」 처럼 ### 절 번호 · 「3.16-1」 처럼 그 절 안의 **1. …** 항목 · 「공통」 = issue-admin 머리의 「**`issues.sh` 공통**」 단락(첫 ### 앞까지)
 #   쓰는 세션 = origin(원래 세션만) · all(모두) — 이슈 세션에는 origin 줄이 나오지 않는다
 #   「@compact」 줄 = 압축 뒤 다시 읽을 파일 안내(AGENTS 17) — 파일 자리의 <번호> 는 이슈 브랜치 번호로 바뀐다
-scripts/start\.sh +(new|next|open|[0-9]+)( +([^- ]|-[^h-]|--[^h])[^ ]*)* *$ :: record:origin :: origin
+scripts/start\.sh +((-[^h -]|--[^h ])[^ ]* +[^- ][^ ]* +)*(new|next|open|[0-9]+)( +([^- ]|-[^h-]|--[^h])[^ ]*)* *$ :: record:origin :: origin
+scripts/epic\.sh +start( +([^- ]|-[^h-]|--[^h])[^ ]*)* *$ :: record:origin :: origin
 scripts/start\.sh +next :: docs/guide/origin-session.md :: 3.16-3 :: origin
 scripts/start\.sh :: docs/guide/origin-session.md :: 3.16-1 :: origin
 scripts/review\.sh +approve :: block :: issue :: 이슈 세션은 승인하지 않는다 — 원래 세션에 보고한다 :: docs/ai-work-guide.md 1장 11
