@@ -5,6 +5,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import AxeBuilder from '@axe-core/playwright';
+import { expect } from './expect.mjs';
 
 const base = process.env.E2E_BASE_URL;
 if (!base) throw new Error('E2E_BASE_URL 이 없다 — `npm run e2e` 로 실행한다');
@@ -33,18 +34,22 @@ async function prepare(ctx) {
   const boards = await (await api.get(`${base}/api/boards`)).json();
   const board = boards.find((b) => b.writable);
   assert.ok(board, '글을 쓸 수 있는 게시판이 없다');
-  const post = await send('/api/posts', { title: `접근성 시험 글 ${rid()}`, content: `접근성 시험 본문 ${rid()}`, boardId: board.id });
-  return `/posts/${post.id}`;
+  const title = `접근성 시험 글 ${rid()}`;
+  const post = await send('/api/posts', { title, content: `접근성 시험 본문 ${rid()}`, boardId: board.id });
+  return { path: `/posts/${post.id}`, title };
 }
 
-async function scan(ctx, t, name, path) {
+/** ready — 그 화면이 맞게 떴을 때만 있는 요소(주소만으로는 로그인으로 튕기거나 「글이 없습니다」가 떠도 모른다) */
+async function scan(ctx, t, name, path, ready) {
   const page = await ctx.newPage();
   page.setDefaultNavigationTimeout(90_000);
   await page.goto(`${base}${path}`);
   // 로그인으로 튕겨 다른 화면을 검사하는 일이 없게 — 주소가 그대로여야 한다
   assert.equal(new URL(page.url()).pathname, path, `${name} 화면이 열리지 않고 ${page.url()} 로 옮겨졌다`);
-  await page.locator('main, #root').first().waitFor();
+  await expect(ready(page)).toBeVisible();
   await page.waitForLoadState('networkidle');
+  assert.equal(new URL(page.url()).pathname, path, `${name} 화면이 검사 도중 ${page.url()} 로 옮겨졌다`);
+  await expect(ready(page)).toBeVisible();
   const { violations } = await new AxeBuilder({ page }).analyze();
   t.diagnostic(`[axe] ${name} ${path} — 걸린 것 ${violations.length}건`);
   for (const v of violations) {
@@ -59,11 +64,11 @@ test('접근성(axe) — 홈 · 글 보기 · 글쓰기 · 로그인', async (t)
   const anon = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ko-KR' });
   const authed = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'ko-KR' });
   try {
-    await scan(anon, t, '로그인', '/login');
-    const postPath = await prepare(authed);
-    await scan(authed, t, '홈', '/');
-    await scan(authed, t, '글 보기', postPath);
-    await scan(authed, t, '글쓰기', '/write');
+    await scan(anon, t, '로그인', '/login', (pg) => pg.getByRole('button', { name: '로그인', exact: true }));
+    const post = await prepare(authed);
+    await scan(authed, t, '홈', '/', (pg) => pg.getByRole('heading', { name: '지금 뜨는 글' }));
+    await scan(authed, t, '글 보기', post.path, (pg) => pg.getByRole('heading', { name: post.title }));
+    await scan(authed, t, '글쓰기', '/write', (pg) => pg.getByLabel('제목'));
   } finally {
     await anon.close();
     await authed.close();

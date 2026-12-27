@@ -184,7 +184,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick(다시 시도)이 바뀔 때만 게시판을 다시 불러온다 — 안에서 읽는 다른 값 때문에 되풀이하지 않는다
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick(다시 시도)이 바뀔 때만 게시판을 다시 불러온다 — 안에서 읽는 다른 값 때문에 되풀이하지 않는다 (사진은 옛 값을 읽는다 — #1287)
   }, [tick]);
 
   // 쓸 수 있는 게시판 중에서만 고른 것으로 친다 — 그렇지 않으면 첫 번째
