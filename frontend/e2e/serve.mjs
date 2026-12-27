@@ -15,8 +15,11 @@ const children = []; // 자기가 띄운 것만
 let tmp = '';
 let pg = null; // 자기가 띄운 임시 PostgreSQL
 
+/** 끝났는가 — 신호로 끝난 것은 exitCode 가 비고 signalCode 만 찬다 */
+export const ended = (child) => child.exitCode !== null || child.signalCode !== null;
+
 function kill(child) {
-  if (!child || child.exitCode !== null || !child.pid) return;
+  if (!child || ended(child) || !child.pid) return;
   try {
     if (win) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
     else process.kill(-child.pid, 'SIGKILL');
@@ -75,7 +78,7 @@ async function waitLog(lines, re, label, child, ms = 120_000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (re.test(lines.join('').replace(/\x1b\[[0-9;]*m/g, ''))) return; // 색 표시 글자는 뺀다
-    if (child.exitCode !== null) throw new Error(`${label} 이(가) 먼저 끝났다 (종료 코드 ${child.exitCode}) — 포트를 뺏겼을 수 있다`);
+    if (ended(child)) throw new Error(`${label} 이(가) 먼저 끝났다 (종료 코드 ${child.exitCode ?? child.signalCode}) — 포트를 뺏겼을 수 있다`);
     await new Promise((r) => setTimeout(r, 300));
   }
   throw new Error(`${label} 이(가) 자기 포트로 떴다는 출력이 ${ms / 1000}초 안에 없다`);
@@ -84,7 +87,7 @@ async function waitLog(lines, re, label, child, ms = 120_000) {
 async function waitHttp(url, label, child, ms = 120_000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
-    if (child.exitCode !== null) throw new Error(`${label} 이(가) 먼저 끝났다 (종료 코드 ${child.exitCode}) — 위 출력을 본다`);
+    if (ended(child)) throw new Error(`${label} 이(가) 먼저 끝났다 (종료 코드 ${child.exitCode ?? child.signalCode}) — 위 출력을 본다`);
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(2000) });
       if (r.status < 500) return;
@@ -158,7 +161,7 @@ export function stopChild(child) {
 
 /** 자기가 띄운 것의 프로그램 번호 — 띄워 보기가 「남은 것」을 알릴 수 있게 적어 둔다 */
 export function pids() {
-  return children.filter((c) => c.pid && c.exitCode === null && !c.expected).map((c) => c.pid);
+  return children.filter((c) => c.pid && !ended(c) && !c.expected).map((c) => c.pid);
 }
 
 function launch(cmd, args, opts) {

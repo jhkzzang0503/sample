@@ -62,6 +62,7 @@ export async function takeShots({ browserPath, base, accounts, postId, dir, warn
       for (const [i, s] of screens(postId).entries()) {
         const file = `${String(i + 1).padStart(2, '0')}-${s.name}-${suffix}.png`;
         try {
+          fs.rmSync(path.join(dir, file), { force: true }); // 이번에 못 찍으면 지난번 그림이 새것처럼 남지 않게 — 이 이름만
           const page = await pageFor(s.who);
           await page.goto(`${base}${s.path}`);
           await settle(page).catch((e) => warn(`${file}: 다 뜨기 전에 찍었을 수 있음 (${e.message.split('\n')[0]})`));

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findBrowser } from './browser.mjs';
-import { buildJar, childEnv, cleanup, freePort, guard, makeTmp, pids, startBackend, startFront, startPg, stopChild } from './serve.mjs';
+import { buildJar, childEnv, cleanup, ended, freePort, guard, makeTmp, pids, startBackend, startFront, startPg, stopChild } from './serve.mjs';
 import { JAR, sumsFromFile, sumsFromRelease, verify, WEB } from './sums.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -60,6 +60,22 @@ function alive(pid) {
   }
 }
 
+/** 실행기가 아직 도는가 — 끊긴 실행기의 번호를 다른 프로그램이 다시 쓸 수 있어 node 인지까지 본다. 이름을 못 읽으면 도는 것으로 본다 */
+function runnerAlive(pid) {
+  if (!alive(pid)) return false;
+  const name = path.basename(programName(pid)).toLowerCase();
+  return !name || name === path.basename(process.execPath).toLowerCase() || name === 'mainthread'; // Linux 의 node 는 MainThread 로도 보인다
+}
+
+/** 그 실행의 임시 DB 프로그램 번호 — 꺼져 있으면 0 */
+function pgPid(dir) {
+  try {
+    return Number(fs.readFileSync(path.join(dir, 'pg', 'postmaster.pid'), 'utf8').split('\n')[0]) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** 임시 폴더에 적어 둔 실행 목록 — live 는 실행기가 아직 도는 것 */
 function runs() {
   const list = [];
@@ -68,7 +84,7 @@ function runs() {
     const dir = path.join(os.tmpdir(), d);
     try {
       const info = JSON.parse(fs.readFileSync(path.join(dir, 'run.json'), 'utf8'));
-      list.push({ ...info, dir, live: alive(info.pid) });
+      list.push({ ...info, dir, live: runnerAlive(info.pid) });
     } catch {
       /* 방금 만들었거나 지우는 중 */
     }
@@ -86,11 +102,7 @@ function programName(pid) {
 function reportLeftovers(list) {
   for (const r of list.filter((x) => !x.live)) {
     const left = [...(r.pids || [])];
-    try {
-      left.push(Number(fs.readFileSync(path.join(r.dir, 'pg', 'postmaster.pid'), 'utf8').split('\n')[0]));
-    } catch {
-      /* DB 는 꺼짐 */
-    }
+    left.push(pgPid(r.dir));
     const procs = left.filter((p) => p && alive(p)).map((p) => `${p} ${programName(p)}`.trim());
     warn(`남은 것 「${r.name}」 — 폴더 ${r.dir}${procs.length ? ` · 떠 있을 수 있는 프로그램(번호 이름): ${procs.join(', ')}` : ''}. 확인한 뒤 직접 끄고 지운다(이 명령은 건드리지 않는다).`);
   }
@@ -107,17 +119,25 @@ async function stop(name) {
     reportLeftovers(list);
     return 1;
   }
-  fs.writeFileSync(path.join(hit[0].dir, 'stop'), '');
+  const { dir, pid } = hit[0];
+  const db = pgPid(dir); // 폴더가 지워지기 전에 적어 둔다
+  fs.writeFileSync(path.join(dir, 'stop'), '');
   const end = Date.now() + 120_000;
-  while (Date.now() < end) {
-    if (!fs.existsSync(path.join(hit[0].dir, 'run.json')) || !alive(hit[0].pid)) {
-      console.log(`[app] 껐다: ${name}`);
-      return 0;
+  while (runnerAlive(pid)) {
+    if (Date.now() > end) {
+      console.error(`[app] 2분 안에 꺼지지 않았다: ${name} (실행기 ${pid}) — 빌드 중이면 끝난 뒤에 꺼진다`);
+      return 1;
     }
     await new Promise((r) => setTimeout(r, 500));
   }
-  console.error(`[app] 2분 안에 꺼지지 않았다: ${name} (실행기 ${hit[0].pid}) — 빌드 중이면 끝난 뒤에 꺼진다`);
-  return 1;
+  // 실행기가 끝난 것만으로는 다 치웠는지 모른다 — 폴더와 DB 를 본다
+  const dbLeft = db && alive(db) && /^postgres/i.test(path.basename(programName(db)));
+  if (fs.existsSync(dir) || dbLeft) {
+    console.error(`[app] 다 치우지 못했다: ${name}${fs.existsSync(dir) ? ` — 남은 폴더 ${dir}` : ''}${dbLeft ? ` · 떠 있는 임시 DB(번호 ${db})` : ''}. 확인한 뒤 직접 끄고 지운다.`);
+    return 1;
+  }
+  console.log(`[app] 껐다: ${name}`);
+  return 0;
 }
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'local';
@@ -170,7 +190,10 @@ function gh(...args) {
 /** 그림 폴더는 git 에 올라가지 않는 자리여야 한다 */
 function checkShotDir(dir) {
   let at = dir;
-  while (!fs.existsSync(at)) at = path.dirname(at);
+  while (!fs.existsSync(at)) {
+    if (path.dirname(at) === at) throw new Error(`그림 폴더를 만들 수 없는 자리다(드라이브가 없음): ${dir}`);
+    at = path.dirname(at);
+  }
   if (git(at, 'rev-parse', '--is-inside-work-tree') !== 'true') return;
   if (spawnSync('git', ['-C', at, 'check-ignore', '-q', path.join(dir, 'a.png')]).status !== 0) throw new Error(`그림 폴더가 git 에 올라갈 수 있는 자리다: ${dir} — 레포 밖이나 frontend/shots/ 아래를 쓴다`);
 }
@@ -202,17 +225,20 @@ async function start(o) {
   let webDir = '';
   const prebuilt = Boolean(src.from || src.tag);
   if (prebuilt) {
-    let from = src.from;
+    // 임시 폴더로 가져온 뒤 그 복사본의 해시를 확인한다 — 확인한 것과 띄우는 것이 같게
+    const got = path.join(tmp, 'release');
+    fs.mkdirSync(got);
     if (src.tag) {
-      from = path.join(tmp, 'release');
-      fs.mkdirSync(from);
       say(`Release 산출물 받는 중 (${src.tag})`);
-      gh('release', 'download', src.tag, '-D', from, '-p', JAR, '-p', WEB);
-      verify(from, src.want, 'Release 본문의 sha256');
-      say('sha256 확인');
+      gh('release', 'download', src.tag, '-D', got, '-p', JAR, '-p', WEB);
+      verify(got, src.want, 'Release 본문의 sha256');
+    } else {
+      for (const f of ['SHA256SUMS.txt', JAR, WEB]) fs.copyFileSync(path.join(src.from, f), path.join(got, f));
+      checkArtifacts(got);
     }
-    fs.copyFileSync(path.join(from, JAR), jar);
-    fs.copyFileSync(path.join(from, WEB), path.join(tmp, WEB));
+    say('sha256 확인');
+    fs.renameSync(path.join(got, JAR), jar);
+    fs.renameSync(path.join(got, WEB), path.join(tmp, WEB));
     fs.mkdirSync(path.join(tmp, 'web'));
     const r = spawnSync('tar', ['-xzf', WEB, '-C', 'web'], { cwd: tmp, encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`화면 묶음을 풀지 못함: ${r.stderr || r.error?.message}`);
@@ -281,10 +307,12 @@ async function start(o) {
 `);
   return new Promise((resolve) => {
     for (const [what, child] of [['백엔드', backend], ['화면 서버', frontend]]) {
-      child.once('exit', (code) => {
-        console.error(`[app] ${what} 이(가) 먼저 끝났다 (종료 코드 ${code})`);
+      const gone = () => {
+        console.error(`[app] ${what} 이(가) 먼저 끝났다 (종료 코드 ${child.exitCode ?? child.signalCode})`);
         resolve(1);
-      });
+      };
+      if (ended(child)) gone();
+      else child.once('exit', gone);
     }
   });
 }

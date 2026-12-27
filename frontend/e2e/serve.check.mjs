@@ -10,6 +10,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { findBrowser } from './browser.mjs';
+import { takeShots } from './shots.mjs';
 import { sumsFromRelease, verify } from './sums.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -25,7 +27,7 @@ before(() => {
 after(() => fs.rmSync(box, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
 
 const run = (...args) => {
-  const r = spawnSync(process.execPath, [app, ...args], { cwd: front, env, encoding: 'utf8', timeout: 300_000 });
+  const r = spawnSync(process.execPath, [app, ...args], { cwd: front, env, encoding: 'utf8', timeout: 180_000 });
   return { status: r.status, out: `${r.stdout}${r.stderr}` };
 };
 const left = () => fs.readdirSync(box).filter((d) => d.startsWith('board-app-'));
@@ -73,9 +75,9 @@ test('띄우다 실패하면(DB 는 뜬 뒤) 남는 것이 없다', () => {
   const r = run('--from', artifacts('broken'));
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /임시 PostgreSQL 뜸/);
-  assert.match(r.out, /백엔드 이\(가\) 먼저 끝났다|백엔드 이\(가\)/);
+  assert.match(r.out, /실패: 백엔드 이\(가\) 먼저 끝났다/);
   assert.doesNotMatch(r.out, /지우지 못했다/);
-  assert.deepEqual(left(), []); // DB 가 떠 있으면 Windows 에서는 폴더가 지워지지 않는다
+  assert.deepEqual(left(), []);
 });
 
 test('그림 폴더 — frontend/shots 는 git 에 올라가지 않고, 올라갈 수 있는 자리는 거절한다', () => {
@@ -84,6 +86,64 @@ test('그림 폴더 — frontend/shots 는 git 에 올라가지 않고, 올라�
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /git 에 올라갈 수 있는 자리/);
   assert.deepEqual(left(), []);
+});
+
+/** 실행 목록에만 있는 가짜 실행 — pid 는 그 실행의 실행기라고 적힌 프로그램 */
+function fakeRun(name, start) {
+  const dir = fs.mkdtempSync(path.join(box, 'board-app-'));
+  const child = start(path.join(dir, 'stop'));
+  fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ name, pid: child.pid, url: '', pids: [] }));
+  return { dir, child };
+}
+
+test('없는 드라이브를 그림 폴더로 주면 멈춘다', { skip: process.platform !== 'win32' }, () => {
+  const drive = [...'ZYXWVUTSRQ'].find((d) => !fs.existsSync(`${d}:\\`));
+  assert.ok(drive, '비어 있는 드라이브 글자가 없다');
+  const r = run(`--shot=${drive}:\\pictures`);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /드라이브가 없음/);
+  assert.deepEqual(left(), []);
+});
+
+test('--stop — 실행기가 끝났어도 임시 폴더가 남으면 껐다고 하지 않는다', () => {
+  // 끄기 요청을 보면 치우지 않고 끝나는 실행기
+  const fake = fakeRun('messy', (flag) => spawn(process.execPath, ['-e', "const fs=require('node:fs');setInterval(()=>{if(fs.existsSync(process.argv[1]))process.exit(0)},100);setTimeout(()=>process.exit(1),60000)", flag]));
+  try {
+    const r = run('--stop', 'messy');
+    assert.equal(r.status, 1, r.out);
+    assert.ok(r.out.includes(`남은 폴더 ${fake.dir}`), r.out);
+    assert.doesNotMatch(r.out, /껐다:/);
+  } finally {
+    fake.child.kill();
+    fs.rmSync(fake.dir, { recursive: true, force: true });
+  }
+});
+
+test('실행기 번호를 다른 프로그램이 쓰고 있으면 도는 것으로 보지 않는다', () => {
+  const fake = fakeRun('stale', () => (process.platform === 'win32' ? spawn('ping', ['-n', '60', '127.0.0.1'], { stdio: 'ignore' }) : spawn('sleep', ['60'])));
+  try {
+    const r = run('--stop', 'stale');
+    assert.match(r.out, /「stale」 로 띄운 것이 없다/);
+    assert.match(r.out, /남은 것 「stale」/);
+    assert.equal(fs.existsSync(path.join(fake.dir, 'stop')), false);
+  } finally {
+    fake.child.kill();
+    fs.rmSync(fake.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('다시 찍다가 실패한 화면은 지난번 그림이 남지 않는다 — 다른 파일은 두고', { timeout: 180_000 }, async () => {
+  const dir = path.join(box, 'pictures');
+  fs.mkdirSync(dir);
+  for (const f of ['01-login-pc.png', '03-home-mobile.png', 'mine.png']) fs.writeFileSync(path.join(dir, f), '지난번');
+  const closed = http.createServer();
+  await new Promise((r) => closed.listen(0, '127.0.0.1', r));
+  const { port } = closed.address();
+  await new Promise((r) => closed.close(r)); // 아무도 듣지 않는 포트
+  const account = { loginId: 'x', password: 'x' };
+  const r = await takeShots({ browserPath: findBrowser(), base: `http://127.0.0.1:${port}`, accounts: { user: account, admin: account }, postId: 1, dir, warn: () => {} });
+  assert.equal(r.count, 0);
+  assert.deepEqual(fs.readdirSync(dir), ['mine.png']);
 });
 
 test('띄우고 끄면 자기 것만 꺼진다 — 이름 없이 --stop 은 끄지 않고, 비밀번호는 찍지 않는다', { timeout: 600_000 }, async () => {
