@@ -8,10 +8,14 @@ export const ALERT_POLL_MS = 30_000;
 export const countLabel = (n: number) => (n > 99 ? '99+' : String(n));
 /** 알림으로 가는 것의 읽어 주는 이름 — 화면에 보이는 글(「알림」 · 개수)이 그대로 들어 있어야 한다 (#1354) */
 export const alertsName = (unread: number) => (unread > 0 ? `안 읽은 알림 ${countLabel(unread)}` : '알림');
+/** 관리자로 가는 것의 읽어 주는 이름 — 보이는 글 뒤에 처리할 신고 수 (#1363) */
+export const adminName = (text: string, reports: number) => (reports > 0 ? `${text}, 처리할 신고 ${countLabel(reports)}` : text);
 
 type Alerts = {
   /** 안 읽은 알림 수 (서버가 100 에서 멈춤) */
   unread: number;
+  /** 처리할 신고 수 — 관리자가 아니면 0 (#1363) */
+  reports: number;
   /** 한 번 확인이 끝날 때마다 올라간다 — 알림 화면이 목록을 새로 읽는 신호 */
   version: number;
   setUnread: (n: number) => void;
@@ -30,8 +34,11 @@ const AlertsContext = createContext<Alerts | null>(null);
  */
 export function AlertsProvider({ children }: { children: ReactNode }) {
   const [unread, setUnreadState] = useState(0);
+  const [reports, setReports] = useState(0);
   const [version, setVersion] = useState(0);
   const seq = useRef(0);
+  // 신고 수는 따로 순서를 본다 — 알림 화면이 안 읽은 수를 직접 정해도(setUnread) 오는 중이던 신고 수는 버리지 않는다 (#1363)
+  const reportsSeq = useRef(0);
   const alive = useRef(true);
   const stopped = useRef(false);
 
@@ -42,7 +49,12 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
     const gen = currentAuthGen();
     try {
       const r = await alertCount(background);
-      if (!alive.current || mine !== seq.current || gen !== currentAuthGen()) return;
+      if (!alive.current || gen !== currentAuthGen()) return;
+      if (mine > reportsSeq.current) {
+        reportsSeq.current = mine;
+        setReports(r.reports ?? 0);
+      }
+      if (mine !== seq.current) return;
       stopped.current = false;
       setUnreadState(r.unread);
       setVersion((v) => v + 1);
@@ -80,7 +92,7 @@ export function AlertsProvider({ children }: { children: ReactNode }) {
   }, []);
   const refresh = useCallback(() => void check(false), [check]);
 
-  const value = useMemo(() => ({ unread, version, setUnread, refresh }), [unread, version, setUnread, refresh]);
+  const value = useMemo(() => ({ unread, reports, version, setUnread, refresh }), [unread, reports, version, setUnread, refresh]);
   return <AlertsContext.Provider value={value}>{children}</AlertsContext.Provider>;
 }
 

@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom';
 import { CircleAlert, Loader2, Lock } from 'lucide-react';
 import { ApiError, currentAuthGen, discardUpload, updateProfile, uploadImage } from '@/api';
 import { useAuth } from '@/lib/auth';
+import { adminName, useAlerts } from '@/lib/alerts';
 import { addRescue, dropNote, peekNote, saveNote } from '@/lib/draft';
 import { BIO_MAX, countChars } from '@/lib/text';
 import { PHOTO_ACCEPT, checkPhotoFile } from '@/lib/photo';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
+import { CountBadge } from '@/components/AlertBell';
 import { Field } from '@/components/Field';
 import { MyActivity } from '@/components/MyActivity';
 import { Button } from '@/components/ui/button';
@@ -26,6 +28,22 @@ const MY_AVATAR = 'bg-[linear-gradient(135deg,#ffd9a0,#ffb4c6)] text-[#7a3d00]';
 
 /** 저장 전에 고른 사진 (#1118) — 「저장」을 눌러야 계정에 반영된다. new: 올려 둔 새 사진(id 는 올리기가 끝나면 생김) · remove: 기본 아이콘으로. */
 type Pending = { kind: 'new'; url: string; id?: number } | { kind: 'remove' } | null;
+
+/** 관리자 화면으로 가는 단추 + 처리할 신고 수 (#1363) */
+function AdminEntry() {
+  const { reports } = useAlerts();
+  return (
+    <Link
+      to="/admin"
+      aria-label={reports > 0 ? adminName('관리자 화면', reports) : undefined}
+      className="relative inline-flex h-11 basis-full items-center justify-center gap-2 rounded-[14px] bg-ink/5 text-[15px] font-bold hover:bg-ink/10 xs:hidden"
+    >
+      <Lock size={16} aria-hidden="true" />
+      관리자 화면
+      <CountBadge n={reports} className="right-3 top-[13px]" />
+    </Link>
+  );
+}
 
 /** 내 정보 (#1112) — 보기 상태와 고치기 상태. 프로필 사진 전에는 기본 아이콘(닉네임 첫 글자)이 보인다. 아래에 내 활동(#1125). */
 export default function ProfilePage() {
@@ -250,12 +268,7 @@ export default function ProfilePage() {
               </p>
             )}
             {/* 휴대폰은 아래 메뉴에 관리자가 없다 — 여기서 들어간다 (#1189). 560px 부터는 옆 메뉴에 있다. */}
-            {member.admin && (
-              <Link to="/admin" className="inline-flex h-11 basis-full items-center justify-center gap-2 rounded-[14px] bg-ink/5 text-[15px] font-bold hover:bg-ink/10 xs:hidden">
-                <Lock size={16} aria-hidden="true" />
-                관리자 화면
-              </Link>
-            )}
+            {member.admin && <AdminEntry />}
           </div>
         ) : (
           <form onSubmit={submit} noValidate className="flex flex-wrap gap-7">

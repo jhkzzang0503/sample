@@ -19,6 +19,7 @@ import {
   type AdminReportPage,
   type ReportStatus,
 } from '@/api';
+import { useAlerts } from '@/lib/alerts';
 import { useAuth } from '@/lib/auth';
 import { formatAgo, formatDate } from '@/formatDate';
 import { cn } from '@/lib/utils';
@@ -224,7 +225,13 @@ function Pager({ page, totalPages, go }: { page: number; totalPages: number; go:
 function Reports({ say }: { say: (t: string) => void }) {
   const [page, setPage] = useState(0);
   const { data, error, reload } = useList<AdminReportPage>(() => adminReports(page), [page]);
-  const { working, run } = useWorking(reload); // 처리가 모두 끝나면 한 번 다시 받는다 — 앞 줄이 옛 상태로 남지 않고, 그사이 다른 관리자가 처리한 것도 보인다
+  const { refresh } = useAlerts();
+  // 메뉴의 신고 수도 30초를 기다리지 않고 함께 다시 받는다 (#1363)
+  const reloadAll = () => {
+    reload();
+    refresh();
+  };
+  const { working, run } = useWorking(reloadAll); // 처리가 모두 끝나면 한 번 다시 받는다 — 앞 줄이 옛 상태로 남지 않고, 그사이 다른 관리자가 처리한 것도 보인다
   const [msg, setMsg] = useState('');
   useClamp(data, page, setPage);
 

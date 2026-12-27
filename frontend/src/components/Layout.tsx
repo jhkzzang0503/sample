@@ -6,9 +6,9 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { useFlash } from '@/lib/flash';
 import { Avatar } from '@/components/Avatar';
-import { AlertBell } from '@/components/AlertBell';
+import { AlertBell, CountBadge } from '@/components/AlertBell';
 import { HeaderSearchBox, SearchButton } from '@/components/HeaderSearch';
-import { AlertsProvider, alertsName, useAlerts } from '@/lib/alerts';
+import { AlertsProvider, adminName, alertsName, useAlerts } from '@/lib/alerts';
 import { Button } from '@/components/ui/button';
 import { GLOWS, glowIdFor, lightStyle, trimSlash } from '@/lib/glow';
 
@@ -32,6 +32,8 @@ const base = 'inline-flex h-10 items-center justify-center gap-2 whitespace-nowr
 const icon = 'inline-flex';
 
 function MenuItem({ item, path, to, className }: { item: Item; path: string; to?: string; className?: string }) {
+  const { reports } = useAlerts();
+  const waiting = item.to === '/admin' ? reports : 0;
   if (!item.to) {
     return (
       <span aria-disabled="true" title="준비 중" className={cn(base, 'cursor-not-allowed text-ink-mute/70', className)}>
@@ -45,9 +47,14 @@ function MenuItem({ item, path, to, className }: { item: Item; path: string; to?
     <Link
       to={to ?? item.to}
       aria-current={active ? 'page' : undefined}
-      className={cn(base, className, active ? 'bg-white font-extrabold text-ink shadow-sm' : 'text-ink-sub hover:bg-white/70')}
+      aria-label={waiting > 0 ? adminName(item.label, waiting) : undefined}
+      className={cn(base, 'relative', className, active ? 'bg-white font-extrabold text-ink shadow-sm' : 'text-ink-sub hover:bg-white/70')}
     >
-      <span className={icon}>{item.icon}</span>
+      {/* 숫자는 위 한 줄 메뉴에서는 아이콘에 겹치고(마지막 칸이 좁은 폭에서 잘려도 보인다), 왼쪽 메뉴에서는 줄의 오른쪽 끝 (#1363) */}
+      <span className={cn(icon, waiting > 0 && 'relative md:static')}>
+        {item.icon}
+        <CountBadge n={waiting} className="-right-1.5 -top-2.5 md:right-3 md:top-[11px]" />
+      </span>
       {item.label}
     </Link>
   );

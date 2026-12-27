@@ -41,6 +41,10 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
     /** 처리 기다리는 신고 수. */
     long countByStatus(String status);
 
+    /** 메뉴에 붙일 처리 기다리는 신고 수 (#1363) — 30초마다 도는 확인이라 max 건까지만 센다. */
+    @Query(value = "select count(*) from (select 1 from report where status = 'WAIT' limit :max) t", nativeQuery = true)
+    long countWaiting(@Param("max") int max);
+
     /** 처리 상태 바꾸기 (#1128) — 바뀐 행 수를 돌려준다. 처리자 · 시각은 기다림으로 되돌릴 때 비운다. */
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
