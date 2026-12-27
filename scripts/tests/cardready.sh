@@ -90,6 +90,8 @@ EOF
   mkdir -p "$lib/남의것"
   git checkout -q dev; echo ' ' >> frontend/package-lock.json; git add frontend/package-lock.json; git commit -qm "#9 잠금 파일"; git push -q origin dev; git checkout -q prod
   check "잠금 파일이 바뀌면 새로 설치" 0 "npm ci" "라이브러리 보관분" -- run 60
+  git checkout -q dev; echo ' ' >> frontend/package.json; git add frontend/package.json; git commit -qm "#9 package.json 만"; git push -q origin dev; git checkout -q prod
+  check "package.json 만 바뀌어도 새로 설치" 0 "npm ci" "라이브러리 보관분" -- run 60
   [ "$(ls "$lib" | wc -l)" = 2 ] && [ -d "$lib/남의것" ] && ok "옛 벌은 지우고 한 벌만 · 이 명령이 만들지 않은 폴더는 그대로" || bad "보관 폴더" "$(ls "$lib")"
 
   export STUB_CARD_FAIL=1
@@ -106,6 +108,8 @@ EOF
   export STUB_CARD_NOTE="PR #11: 읽지 못함"
   check "읽지 못한 PR 이 있으면 카드는 안 됨" 1 "카드: 안 됨 — 읽지 못한 PR" "" -- run 60
   [ ! -e "$out/card.json" ] && ok "그 카드를 넣지 않음" || bad "카드가 남음"
+  export STUB_CARD_NOTE="  □ 이슈 세션 보고의 핵심 결과를 실제 레포에서 직접 다시 돌렸는가"
+  check "brief 의 다시 돌리기 안내를 결과에 보임" 0 "핵심 결과를" "" -- run 60
   unset STUB_CARD_NOTE
   # 겹쳐 돌리기 — 먼저 시작한 것(시험이 오래 걸림)이 나중에 끝나도 뒤 실행의 결과를 덮지 않음
   rm -f "$stub/started"

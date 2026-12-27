@@ -14,8 +14,8 @@
 # 결과: git 공용 폴더의 card-ready/<번호>/ — card.json(질문 창에 그대로) · basis.txt(만든 기준) · 로그 · shots/
 #   시작할 때 그 번호의 앞 결과를 지우고, 결과는 임시 폴더에 만들어 끝에 함께 넣는다 — 그 사이 같은 번호의 다른 실행이 시작됐으면 넣지 않는다.
 #   꺼낸 사본(임시 폴더)은 끝나면 지운다.
-#   화면 라이브러리(node_modules)는 링크하지 않는다 — card-ready/lib/ 에 한 벌(잠금 파일 · Node 판)을 두고 이름 바꾸기로 옮겨 왔다가 되돌린다.
-#   한 벌이 없으면(처음 · 잠금 파일이 바뀜 · 다른 실행이 쓰는 중 · 임시 폴더가 다른 드라이브) npm ci 로 새로 설치한다.
+#   화면 라이브러리(node_modules)는 링크하지 않는다 — card-ready/lib/ 에 한 벌(잠금 파일 · package.json · Node 판)을 두고 이름 바꾸기로 옮겨 왔다가 되돌린다.
+#   한 벌이 없으면(처음 · 잠금 파일이나 package.json 이 바뀜 · 다른 실행이 쓰는 중 · 임시 폴더가 다른 드라이브) npm ci 로 새로 설치한다.
 #   강제로 끊으면(작업 관리자 · kill -9) 임시 폴더(card-ready-*)와 시험이 띄운 것이 남을 수 있다 — 이 명령은 남의 것을 끄지 않는다.
 # 종료 코드: 0 안 됨 없음 · 1 안 됨 있음(--check: 달라짐) · 2 쓰는 법 · 준비 오류
 set -uo pipefail
@@ -84,7 +84,7 @@ mkdir -p "$CR" && echo "$RUN" > "$CR/$NUM.run" || die "결과 폴더를 만들�
 rm -rf "$OUT" || die "앞 결과를 지우지 못함: $OUT"
 gh_auth_check || exit 2
 
-T="" BG=()
+T="" BG=() STAGE=""
 DEPS="" KEY=""
 # 결과 폴더와 임시 폴더가 같은 드라이브일 때만 옮긴다 — 다르면 mv 가 복사 · 삭제가 되어 반쯤 된 것이 남을 수 있다
 same_disk() { local a b; a="$(stat -c %d "$CR" 2>/dev/null)" && b="$(stat -c %d "$T" 2>/dev/null)" && [ "$a" = "$b" ]; }
@@ -114,6 +114,7 @@ cleanup() {
   for p in ${BG[@]+"${BG[@]}"}; do kill "$p" 2>/dev/null; done   # 이 명령이 띄운 것만
   wait 2>/dev/null
   [ -n "$T" ] || return 0
+  [ -z "$STAGE" ] || rm -rf "$STAGE"
   keep_deps
   for i in 1 2 3 4 5 6 7 8 9 10; do rm -rf "$T" 2>/dev/null; [ -e "$T" ] || return 0; sleep 0.5; done
   return 1
@@ -205,14 +206,14 @@ has_script() { get_dev && grep -qE "\"$1\"[[:space:]]*:" "$V/frontend/package.js
 get_deps() {   # 화면 라이브러리 — 링크하지 않는다(지울 때 원본이 지워질 길이 없다): 보관한 한 벌을 옮겨 오거나 새로 설치
   [ -z "$DEPS" ] || { [ "$DEPS" = ok ]; return; }
   DEPS=fail
-  local t0=$SECONDS lock node m="$V/frontend/node_modules"
+  local t0=$SECONDS lock pkg node m="$V/frontend/node_modules"
   # shellcheck disable=SC1091
   . "$HERE/use-tools.sh" "$ROOT" >/dev/null || return 1
   # 꺼낸 사본에는 tools/ 가 없다 — 이 레포(작업 폴더면 원래 레포 폴더)의 임시 DB 프로그램을 알려 준다
   local td="$ROOT/tools"
   [ -d "$td" ] || td="$(dirname "${CR%/card-ready}")/tools"
   if [ -z "${BOARD_PG_HOME:-}" ] && [ -d "$td/pgsql" ]; then export BOARD_PG_HOME="$td/pgsql"; fi
-  lock="$(git rev-parse --verify --quiet "$DEV:frontend/package-lock.json")" && node="$(node -v 2>/dev/null)" && [ -n "$node" ] && KEY="$lock-$node"
+  lock="$(git rev-parse --verify --quiet "$DEV:frontend/package-lock.json")" && pkg="$(git rev-parse --verify --quiet "$DEV:frontend/package.json")" && node="$(node -v 2>/dev/null)" && [ -n "$node" ] && KEY="$lock-$pkg-$node"
   # 이름 바꾸기 한 번으로 가져온다 — 두 실행이 겹치면 하나만 성공하고 나머지는 설치
   if [ -n "$KEY" ] && same_disk && mv -T "$CR/lib/$KEY" "$T/lib" 2>/dev/null; then
     if [ "$(cat "$T/lib/stamp" 2>/dev/null)" = "$KEY" ] && [ -f "$T/lib/node_modules/.package-lock.json" ] && mv -T "$T/lib/node_modules" "$m" 2>/dev/null; then
@@ -281,6 +282,7 @@ shot_step() {
 
 CARD_ST="안 됨"
 NOTES="$(grep -E '주의|읽지 못' "$W/card.log" 2>/dev/null)"
+NOTES_LOG="$(cat "$W/card.log" 2>/dev/null)"
 if [ "$CARD_RC" = 0 ] && grep -qE '^PR #[0-9]+: 읽지 못함' "$W/card.log"; then CARD_MSG="읽지 못한 PR 이 있음 — 카드를 넣지 않음"
 elif [ "$CARD_RC" = 0 ] && grep -q '^{"questions"' "$T/card.raw"; then
   if cp "$T/card.raw" "$W/card.json"; then CARD_ST="됨"; CARD_MSG="$OUT/card.json (질문 창에 그대로)"; else CARD_MSG="카드를 저장하지 못함"; fi
@@ -295,10 +297,13 @@ PREVIEW=""
 if [ "$CARD_ST" = 됨 ] && command -v node >/dev/null 2>&1; then
   PREVIEW="$(node -e 'for (const l of require("fs").readFileSync(0, "utf8").split("\n")) if (l.startsWith("{")) for (const q of JSON.parse(l).questions) console.log(q.header + "\n" + q.options[0].preview + "\n")' < "$W/card.json")" || PREVIEW=""
 fi
-# 기준 · 카드 · 로그를 함께 넣는다
-if [ "$(cat "$CR/$NUM.run" 2>/dev/null)" != "$RUN" ]; then
+# 기준 · 카드 · 로그를 함께 넣는다 — card-ready/ 에 임시 이름으로 다 옮긴 뒤 이름 바꾸기로(다른 드라이브에서 덜 쓰인 것이 남지 않게)
+STAGE="$CR/$NUM.new-$RUN"
+if ! mv -T "$W" "$STAGE"; then
+  CARD_ST="안 됨"; CARD_MSG="결과를 저장하지 못함: $OUT"
+elif [ "$(cat "$CR/$NUM.run" 2>/dev/null)" != "$RUN" ]; then
   CARD_ST="안 됨"; CARD_MSG="겹침 — 그 사이 같은 번호의 다른 실행이 시작됨 (이 결과 · 로그는 넣지 않음)"
-elif ! { rm -rf "$OUT" && mv -T "$W" "$OUT"; }; then
+elif ! { rm -rf "$OUT" && mv -T "$STAGE" "$OUT"; }; then
   CARD_ST="안 됨"; CARD_MSG="결과를 저장하지 못함: $OUT"
 fi
 
@@ -326,4 +331,6 @@ line "치우기" "$CLEAN_ST" "$CLEAN_MSG"
 echo "결과: 됨 $OKN · 안 됨 $FAILN · 안 함 $SKIPN · ${SECONDS}초"
 echo "기준: $MADE"
 [ "$CARD_ST" != 됨 ] || echo "달라졌는지: bash scripts/card-ready.sh $NUM --check"
+# 선택 창 전에 직접 다시 돌려 볼 것(brief 의 안내) — 로그에만 남지 않게
+grep -F '핵심 결과를' <<< "$NOTES_LOG"
 [ "$FAILN" = 0 ]
