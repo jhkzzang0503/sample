@@ -104,7 +104,7 @@ cd backend && ./gradlew dependencies --configuration runtimeClasspath --write-lo
 - 공식 안내(OSV-Scanner README 「Data Sources and Privacy」)로 인터넷을 쓰는 검사가 osv.dev 에 보내는 것은 **패키지 이름 · 버전 · 생태계**(와 C/C++ 소스 폴더를 볼 때의 파일 해시)다. 소스 코드는 보내지 않는다. 이 명령은 잠금 파일만 읽고 `--no-resolve` 로 의존성 풀이를 꺼 둔다.
 - 실제로 한 번 봤다(2026-12-27): 접속을 기록하는 프록시를 거쳐 돌리니 접속은 `api.osv.dev:443` 한 곳뿐이었다(deps.dev 등 다른 곳 없음). 암호화된 내용은 보지 않았으므로 「이름 · 버전 · 생태계」는 공식 안내를 따른다.
 - 인터넷이 막히면 OSV-Scanner 가 종료 코드 127 로 끝나고 「0 known vulnerabilities」를 출력하지만, 이 명령은 그 코드를 읽어 종료 2(「검사하지 못함」)로 끝낸다 — 확인함(없는 프록시로 막고 실행 · 약 18초).
-- 인터넷 없이: 인터넷이 되는 PC 에서 취약점 자료를 받아(`bash scripts/tools.sh get --vuln-db` — Maven · npm 합쳐 약 240MB · npm 이 226MB) 이 PC 에서 쓰거나, `bundle --vuln-db` 로 묶음에 넣어 옮긴 뒤 `bash scripts/check-vuln.sh --offline` 을 돌린다. 자료는 `tools/vulndb/` 에 두며 결과에 받은 날과 자료 시각이 보인다(오래됐으면 다시 받는다). 자료가 없으면 「검사하지 못함」(종료 2)이다. **실제 OSV-Scanner 로 돌려 보지는 않았다** — 자료를 실제로 받아 본 뒤 이 문장을 고친다.
+- 인터넷 없이: 인터넷이 되는 PC 에서 취약점 자료를 받아(`bash scripts/tools.sh get --vuln-db` — Maven · npm 합쳐 약 240MB · npm 이 226MB) 이 PC 에서 쓰거나, `bundle --vuln-db` 로 묶음에 넣어 옮긴 뒤 `bash scripts/check-vuln.sh --offline` 을 돌린다. 자료는 `tools/vulndb/` 에 두며 결과에 받은 날과 자료 시각이 보인다(오래됐으면 다시 받는다). 자료가 없으면 「검사하지 못함」(종료 2)이다. 실제로 한 번 돌려 봤다(2026-12-27 · OSV-Scanner 2.7.1 · 접속을 없는 프록시로 막고 · 걸린 시간 약 15초). 자료는 `tools/vulndb/osv-scalibr/<생태계>/all.zip` 에 두어야 읽힌다 — 스캐너 버전을 올리면 다시 확인한다.
 
 ## Windows 에서 실행
 

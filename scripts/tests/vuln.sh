@@ -43,7 +43,7 @@ t_vuln() {
   local WD U; WD="$(cd "$W" && { cygpath -m "$PWD" 2>/dev/null || pwd; })"; case "$WD" in /*) U="file://$WD" ;; *) U="file:///$WD" ;; esac   # Git Bash 의 curl 은 C:/… 모양이 필요
   local H D="$R/tools/osv-scanner/osv-scanner_windows_amd64.exe" LST="$W/vuln-tools.list"; H="$(sha256sum "$W/fake-dl.bin" | cut -d' ' -f1)"
   mklist() {   # mklist <osv-scanner 의 sha256> [<크기를 잴 파일 · 기본 받을 가짜 파일>]
-    printf 'osv-scanner | file | v1 | %s/fake-dl.bin | %s | %s | osv-scanner/osv-scanner_windows_amd64.exe | MIT | -\nosv-db-maven | data | - | %s/fake-dl.bin | - | - | vulndb/osv-scanner/Maven/all.zip | x | -\n' "$U" "$(wc -c < "${2:-$W/fake-dl.bin}" | tr -d ' ')" "$1" "$U" > "$LST"
+    printf 'osv-scanner | file | v1 | %s/fake-dl.bin | %s | %s | osv-scanner/osv-scanner_windows_amd64.exe | MIT | -\nosv-db-maven | data | - | %s/fake-dl.bin | - | - | vulndb/osv-scalibr/Maven/all.zip | x | -\n' "$U" "$(wc -c < "${2:-$W/fake-dl.bin}" | tr -d ' ')" "$1" "$U" > "$LST"
   }
   export TOOLS_TEST_LIST="$LST"
   mklist "0000000000000000000000000000000000000000000000000000000000000000"
@@ -64,7 +64,7 @@ t_vuln() {
   cp "$FB" "$D"
   # --offline : 자료가 없으면 멈추고, 있으면 그 폴더로 돌리고 자료 날짜를 결과에 보임
   FAKE_RC=0 check "--offline 인데 취약점 자료가 없으면 종료 2 · 자료 받는 길과 내부망 할 일을 알림" 2 "내부망 취약점 자료가 없음" "fake osv-scanner" -- env -u OSV_SCANNER_BIN -u OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY bash "$c" --offline
-  mkdir -p "$R/tools/vulndb/osv-scanner/Maven"; printf 'x' > "$R/tools/vulndb/osv-scanner/Maven/all.zip"
+  mkdir -p "$R/tools/vulndb/osv-scalibr/Maven"; printf 'x' > "$R/tools/vulndb/osv-scalibr/Maven/all.zip"
   printf 'osv-db-maven\t2026-12-01\tMon, 30 Nov 2026 10:00:00 GMT\t1\tabc\n' > "$R/tools/vulndb/INFO.tsv"
   FAKE_RC=0 check "--offline 은 tools/vulndb 의 자료로 돌리고 자료의 받은 날을 보임" 0 "받은 날 2026-12-01" "" -- env -u OSV_SCANNER_BIN bash "$c" --offline
   grep -qF "scan source --no-resolve --offline" <<< "$OUT" && grep -qF "db=$R/tools/vulndb" <<< "$OUT" && ok "--offline 을 실행 파일에 넘기고 자료 폴더를 환경 변수로 줌" || bad "--offline · 자료 폴더 전달 이상" "$OUT"

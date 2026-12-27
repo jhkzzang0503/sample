@@ -23,7 +23,7 @@ t_tools() {
 fakea | file | v1 | $U/$1 | $BA | $2 | fa/a.bin | MIT | -
 fakez | zip | v1 | $U/z.zip | $ZZ | $SZ | fz/inner.exe | MIT | inner.exe=$SI
 fakel | local | 1 | - | - | - | fl | PD | bin/x
-fakedb | data | - | $U/db.zip | - | - | vulndb/osv-scanner/Maven/all.zip | x | -
+fakedb | data | - | $U/db.zip | - | - | vulndb/osv-scalibr/Maven/all.zip | x | -
 EOF
   }
   tl() { ( cd "$R" && TOOLS_TEST_LIST="$LST" bash scripts/tools.sh "$@" ); }
@@ -124,7 +124,9 @@ EOF
   # 취약점 자료를 넣은 묶음 — 자료 날짜가 풀 때도 보임
   check "bundle --vuln-db 는 취약점 자료와 날짜를 보임" 0 "취약점 자료: fakedb · 받은 날" "넣지 않음" -- tl bundle "$W/tools-db.tar.gz" --vuln-db fakea
   check "unpack 은 취약점 자료의 날짜를 다시 보임" 0 "취약점 자료: fakedb · 받은 날" "" -- tl3 unpack "$W/tools-db.tar.gz"
-  [ -f "$R3/tools/vulndb/osv-scanner/Maven/all.zip" ] && ok "풀린 곳에 취약점 자료가 있음" || bad "취약점 자료가 풀리지 않음"
+  [ -f "$R3/tools/vulndb/osv-scalibr/Maven/all.zip" ] && ok "풀린 곳에 취약점 자료가 있음" || bad "취약점 자료가 풀리지 않음"
+  # 실제 목록의 자료 자리 — OSV-Scanner 2.7.1 은 <자료 폴더>/osv-scalibr/<생태계>/all.zip 만 읽는다(osv-scanner/ 로 두면 「자료 없음」 · 실제로 겪음)
+  check "실제 tools.list 의 취약점 자료 자리는 모두 vulndb/osv-scalibr/<생태계>/all.zip" 0 "2" "" -- bash -c 'awk -F"|" "/^[^#]/ && \$2 ~ /data/ {gsub(/ /,\"\",\$7); if (\$7 !~ /^vulndb\/osv-scalibr\/(Maven|npm)\/all\.zip$/) bad=1; n++} END {print n; exit bad}" "$1"' _ "$HERE/tools.list"
   # 작업 폴더(worktree)에서 돌려도 원래 레포의 tools/ 하나를 함께 씀
   rm -rf "$R/tools"; mklist a.bin "$SA"
   git -C "$R" add -A scripts && git -C "$R" commit -qm init && git -C "$R" worktree add -q "$W/tools-wt" -b wt 2>/dev/null || { bad "시험 worktree 준비 실패"; return; }

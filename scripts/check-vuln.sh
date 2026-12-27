@@ -58,7 +58,7 @@ if [ -z "$RESOLVED" ] || [ "$RESOLVED" != "$LOCKED" ]; then
 fi
 
 if [ -n "$OFFLINE" ]; then   # 인터넷 없이 — 자료 위치 · 날짜(자료가 오래됐는지 결과에 보이게)
-  VDB="$(bash "$TOOLS" path osv-db-maven 2>/dev/null)"; VDB="${VDB%/osv-scanner/*}"   # tools/vulndb (자료 폴더 · tools.list 의 자료 줄 기준)
+  VDB="$(bash "$TOOLS" path osv-db-maven 2>/dev/null)"; VDB="${VDB%/osv-scalibr/*}"   # tools/vulndb (자료 폴더 · tools.list 의 자료 줄 기준)
   if [ -n "${OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY:-}" ]; then echo "취약점 자료: 지정한 폴더 $OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY (날짜는 이 명령이 모름)"
   elif [ -f "$VDB/INFO.tsv" ]; then
     export OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$VDB"
