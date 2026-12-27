@@ -18,4 +18,9 @@ public interface BoardRepository extends JpaRepository<Board, Long> {
     List<Object[]> countsOfVisible();
 
     boolean existsByName(String name);
+
+    /** 게시판 행을 쓰기 잠금으로 읽는다 (#1285) — 두 관리자가 숨김을 동시에 바꿔도 차례로 일어난다. 트랜잭션 안에서만 쓴다. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select b from Board b where b.id = :id")
+    Optional<Board> lockById(@org.springframework.data.repository.query.Param("id") Long id);
 }
