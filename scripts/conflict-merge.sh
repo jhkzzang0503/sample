@@ -18,6 +18,7 @@
 # 되돌림(이슈 브랜치에 커밋은 있는데 prod 대비 바뀐 내용이 없음 · 지침 3.19)이면 rerere 를 끄고 머지 · 커밋한다 — 옛 해결이 거꾸로 적용되지 않게 (기록도 남기지 않음)
 # 같은 이름의 임시 브랜치나 작업 폴더가 이미 있으면 멈추고 알린다 — 지우거나 덮어쓰지 않는다. Git 2.38 이상 필요.
 # 종료 코드: 0 완료 · 1 사용법 · 입력 오류 · 2 git · 혼입 검사 · push · PR 실패 · 3 충돌 해결 필요
+# 종류: 일하는 명령
 set -uo pipefail
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; exit 2

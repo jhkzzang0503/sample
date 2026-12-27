@@ -24,6 +24,7 @@
 # 실패 로그 보존 (#472): 실패한 사례가 있거나 끝까지 못 돈 묶음의 로그를 git 공용 폴더(tool-tests-logs/)에 남기고 경로를 stderr 에 출력 — 최근 20개만(TOOL_TESTS_LOG_KEEP) · PR 본문에는 넣지 않음.
 # 종료 코드: 0 줄을 만듦(처음 난 새 실패는 있어도 0 — 판정은 tool_tests_ok) · 1 직전 새 실패 묶음이 또 새 실패 · 2 인자 · git · 시험 실행 오류
 set -uo pipefail
+# 종류: 시험
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 B="" BASE="origin/prod" BUNDLES="" PRINT=0 DEVVER=0 DEVREF="origin/dev"
 while [ $# -gt 0 ]; do

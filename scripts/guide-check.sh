@@ -22,6 +22,7 @@ set -uo pipefail
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 
+# 종류: 검사
 WHAT=all REF="" BASE="" TOP=20 AGAINST=origin/prod
 while [ $# -gt 0 ]; do
   case "$1" in

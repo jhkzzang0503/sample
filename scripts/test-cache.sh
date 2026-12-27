@@ -3,6 +3,7 @@
 # 저장 결과는 git 공용 폴더(tool-tests-cache/)에 둔다. 열쇠 = 형식 번호 + 실행 환경(WSL/Git Bash) + 코드 열쇠(scripts 트리 + 시험이 읽는 docs · AGENTS.md · README.md).
 # 저장 파일 머리 줄에 주인(사용자 · 레포 origin)을 적고 다르면 쓰지 않는다 — 다른 사용자 · 다른 레포가 만든 저장 자리를 믿지 않음.
 # shellcheck shell=bash
+# 종류: 안쪽
 TC_VER=2
 TC_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091

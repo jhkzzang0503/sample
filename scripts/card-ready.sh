@@ -18,6 +18,7 @@
 #   한 벌이 없으면(처음 · 잠금 파일이나 package.json 이 바뀜 · 다른 실행이 쓰는 중 · 임시 폴더가 다른 드라이브) npm ci 로 새로 설치한다.
 #   강제로 끊으면(작업 관리자 · kill -9) 임시 폴더(card-ready-*)와 시험이 띄운 것이 남을 수 있다 — 이 명령은 남의 것을 끄지 않는다.
 # 종료 코드: 0 안 됨 없음 · 1 안 됨 있음(--check: 달라짐) · 2 쓰는 법 · 준비 오류
+# 종류: 일하는 명령
 set -uo pipefail
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요" >&2; exit 2

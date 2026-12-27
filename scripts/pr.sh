@@ -38,6 +38,7 @@
 #   (도구 판 #1356) 이슈가 scripts/ 를 고치지 않았는데 실행한 판이 origin/prod 와 다르면 origin/prod 판으로 한 번 다시 실행(「도구 판: …」 한 줄) · 고친 이슈는 실행한 판 그대로
 #   (GitHub 예상 충돌 #1356) dev · qa 사전 확인이 깨끗해도 공통 조상이 여럿이고 그 하나만 기준으로 합치면 충돌이면 PR 을 만들지 않고 conflict-merge.sh 로 안내(종료 1 · 표본으로 맞춘 추정 · PR_PREDICT_MAX_BASES 기본 10)
 # 종료 코드: 0 성공 · 1 혼입 검사 · 보안 검사 · 빌드 · 머지 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
+# 종류: 일하는 명령
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
