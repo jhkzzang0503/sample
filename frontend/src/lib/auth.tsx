@@ -15,7 +15,7 @@ type Auth = {
   signedOut: boolean;
   retry: () => void;
   login: (loginId: string, password: string) => Promise<void>;
-  /** 성공했거나 이미 끝난 세션(401)일 때만 상태를 비운다. 그 밖의 실패는 던지고 로그인 상태를 둔다. */
+  /** 성공했거나, 이미 끝난 세션(401)이거나, 답을 기다리는 사이 화면이 이미 로그인 화면이 됐을 때 상태를 비운다. 그 밖의 실패는 던지고 로그인 상태를 둔다. */
   logout: () => Promise<void>;
   /** 내 정보를 고친 뒤 머리의 닉네임 등을 새 값으로 (#1112). 그 사이 로그아웃 · 다른 로그인이 있었으면 건드리지 않는다. */
   setProfile: (m: Member, gen: number) => void;
@@ -116,10 +116,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await apiLogout();
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 401)) {
+      // 이미 끝난 세션이면 로그아웃된 것과 같다. 답을 기다리는 사이 다른 요청의 401 로 화면이 이미 내려갔을 때도 같다 (#1354)
+      if (!(e instanceof ApiError && e.status === 401) && memberRef.current) {
         setSignedOut(false);
         throw e;
-      } // 이미 끝난 세션이면 로그아웃된 것과 같다
+      }
     }
     // 응답을 기다리는 사이 새로 로그인했으면(번호가 바뀌었으면) 새 로그인 상태를 건드리지 않는다
     if (gen !== currentAuthGen()) return;

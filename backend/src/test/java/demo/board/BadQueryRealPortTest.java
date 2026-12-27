@@ -126,4 +126,26 @@ class BadQueryRealPortTest {
         assertThat(raw("GET", "/api/posts/search?q=%EC%82%AC%EA%B3%BC", false, null, null)).startsWith("HTTP/1.1 200");
         assertThat(output.getOut()).doesNotContain("처리하지 못한 오류").doesNotContain(" ERROR ");
     }
+
+    @Test
+    void 깨진_폼_본문의_PUT_PATCH_DELETE_는_500이_아니고_오류_로그가_없다(CapturedOutput output) throws Exception {
+        String form = "application/x-www-form-urlencoded";
+        assertThat(json("POST", "/api/posts", "{\"boardId\":1,\"title\":\"t\",\"content\":\"c\"}")).isEqualTo(201);
+        long id = posts.findAll().get(0).getId();
+        for (String body : new String[] {"a=%zz", "a=100%", "%zz=1"}) {
+            // 본문을 쓰지 않는 주소는 폼 본문을 무시하고 전처럼 처리한다
+            assertThat(raw("PUT", "/api/posts/" + id + "/save", true, form, body)).as("PUT %s", body).startsWith("HTTP/1.1 200");
+            assertThat(raw("DELETE", "/api/posts/" + id + "/save", true, form, body)).as("DELETE %s", body).startsWith("HTTP/1.1 200");
+            assertThat(raw("PATCH", "/api/posts/" + id + "/save", true, form, body)).as("PATCH %s", body).startsWith("HTTP/1.1 405");
+            // 본문을 받는 주소는 415
+            assertThat(raw("PUT", "/api/posts/" + id, true, form, body)).as("PUT 글 %s", body).startsWith("HTTP/1.1 415");
+            // CSRF 머리글이 없으면 보안 필터가 본문을 풀지 않고 403
+            for (String method : new String[] {"PUT", "PATCH", "DELETE"}) {
+                assertThat(raw(method, "/api/posts/" + id + "/save", false, form, body)).as("%s csrf 없음 %s", method, body)
+                        .startsWith("HTTP/1.1 403");
+            }
+        }
+        assertThat(posts.count()).isEqualTo(1);
+        assertThat(output.getOut()).doesNotContain("처리하지 못한 오류").doesNotContain(" ERROR ");
+    }
 }

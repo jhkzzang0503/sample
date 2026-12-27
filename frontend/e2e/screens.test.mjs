@@ -192,9 +192,10 @@ test('로그인하지 않고 막힌 화면에 가면 로그인으로 가고, 로
 });
 
 for (const width of [390, 1280]) {
-  test(`폭 ${width}px — 주요 화면이 가로로 넘치지 않는다`, async () => {
+  test(`폭 ${width}px — 주요 화면이 가로로 넘치지 않고 본문 영역 · 큰 제목이 있다`, async () => {
     const { ctx, page } = await newPage(width, 800);
     const over = [];
+    const marks = [];
     // 화면마다 「그 화면이 맞게 떴다」는 것(주소 · 보여야 할 것)을 기다린 뒤에 잰다
     const seen = async (label, pathRe, shown) => {
       assert.match(new URL(page.url()).pathname, pathRe, `${label}: 주소가 다르다`);
@@ -202,6 +203,10 @@ for (const width of [390, 1280]) {
       await page.waitForLoadState('networkidle');
       const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
       if (sw > cw) over.push(`${label}: 내용 ${sw}px > 화면 ${cw}px`);
+      // 본문 영역은 하나 · 큰 제목이 있다 (#1354) — 여는 화면이 늘지 않게 여기서 함께 본다
+      const [mains, h1s] = await page.evaluate(() => [document.querySelectorAll('main').length, document.querySelectorAll('h1').length]);
+      if (mains !== 1) marks.push(`${label}: main ${mains}개`);
+      if (h1s === 0) marks.push(`${label}: h1 없음`);
     };
     try {
       await page.goto(`${base}/login`);
@@ -231,5 +236,6 @@ for (const width of [390, 1280]) {
       await ctx.close();
     }
     assert.deepEqual(over, [], `가로로 넘치는 화면이 있다 — ${over.join(' · ')}`);
+    assert.deepEqual(marks, [], `본문 영역 · 큰 제목이 맞지 않는 화면이 있다 — ${marks.join(' · ')}`);
   });
 }

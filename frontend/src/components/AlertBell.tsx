@@ -1,17 +1,16 @@
 import { Link, useLocation } from 'react-router-dom';
 import { Bell } from 'lucide-react';
-import { countLabel, useAlerts } from '@/lib/alerts';
+import { alertsName, countLabel, useAlerts } from '@/lib/alerts';
 import { cn } from '@/lib/utils';
 
 /** 머리의 알림 종 + 안 읽은 개수 (#1120 · 시안의 머리). 눌러서 알림 화면으로 간다. */
 export function AlertBell() {
   const { unread } = useAlerts();
   const here = useLocation().pathname === '/alerts';
-  const label = unread > 0 ? `알림 ${unread > 99 ? '99개 이상' : `${unread}개`}` : '알림';
   return (
     <Link
       to="/alerts"
-      aria-label={label}
+      aria-label={alertsName(unread)}
       aria-current={here ? 'page' : undefined}
       className={cn(
         'relative inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] text-ink-sub transition-colors',
