@@ -83,7 +83,7 @@ export default function PostListPage() {
   };
 
   // 마지막 쪽을 넘으면(글을 지워 쪽이 줄었을 때) 마지막 쪽으로 돌아간다.
-  // 받아 둔 빈 쪽은 믿지 않는다 — 그 사이 글이 늘어 그 쪽이 생겼을 수 있으니, 다시 받기가 끝난 뒤에만 넘었다고 본다(그동안은 「불러오는 중」)
+  // 받아 둔 빈 쪽은 믿지 않는다 — 그 사이 글이 늘어 그 쪽이 생겼을 수 있으니, 다시 받기가 끝난 뒤에만 넘었다고 본다(그동안은 목록 자리를 비워 둔다)
   const got = postsQuery.isPlaceholderData ? undefined : postsQuery.data;
   const beyond = got !== undefined && got.posts.length === 0 && got.totalPages > 0 && page >= got.totalPages;
   const past = beyond && !postsQuery.isFetching;
