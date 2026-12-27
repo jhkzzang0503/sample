@@ -76,6 +76,7 @@ bundles_for() {
     gh-lib.sh) echo "release releasedry brief wiki issues prepush epic init stack" ;;
     epic.sh) echo "epic init" ;;
     install-hooks.sh) echo "prepush pccheck" ;;
+    shellcheck-grep.sh) echo "shellcheck" ;;
     issues.sh) echo "issues handoff brief stack" ;;
     next-tag.sh|release.sh) echo "release releasedry" ;;
     pr.sh) echo "brief conflict handoff stack" ;;
@@ -119,6 +120,8 @@ else IKEY="$(tc_tree_key "origin/$B")" || die "origin/$B 에 scripts/ 가 없습
 GITCOMMON="$(git rev-parse --git-common-dir)" || die "git 공용 폴더를 찾지 못했습니다"
 CACHE="$GITCOMMON/tool-tests-cache"
 LOGDIR="$(cd "$GITCOMMON" && pwd)/tool-tests-logs"
+# 레포 밖에 풀어 돌리는 시험에서도 원래 레포 폴더의 tools/(shellcheck 등)를 찾게 알린다 — TOOL_TESTS_ 로 시작해 WSL 실행기도 넘긴다(#1260)
+TOOL_TESTS_TOOLS_DIR="$(cd "$GITCOMMON/.." 2>/dev/null && { pwd -W 2>/dev/null || pwd; })/tools"; export TOOL_TESTS_TOOLS_DIR
 LOGKEEP="${TOOL_TESTS_LOG_KEEP:-20}"; [[ "$LOGKEEP" =~ ^[1-9][0-9]*$ ]] || LOGKEEP=20
 save_log() {   # save_log <side> <묶음> — 임시 폴더가 지워지기 전에 복사 · 실패해도 시험 결과에는 영향 없음
   local f old
