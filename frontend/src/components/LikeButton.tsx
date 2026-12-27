@@ -59,11 +59,11 @@ export function LikeButton({ kind, size = 'lg' }: Props) {
       className={
         big
           ? `inline-flex h-[52px] items-center gap-2 rounded-[18px] border-[1.5px] px-5 text-[15px] font-extrabold transition-all duration-200 ${
-              on ? '' : 'border-ink/10 bg-white text-[#333d4b]'
+              on ? '' : 'border-ink/10 bg-surface text-ink-body'
             }`
           : card
             ? `inline-flex h-11 items-center gap-1.5 rounded-xl border-0 px-3 text-sm font-extrabold transition-colors duration-200 ${on ? '' : 'bg-transparent text-ink-sub'}`
-            : `inline-flex h-12 items-center gap-1.5 rounded-[14px] border-0 px-3.5 font-extrabold ${on ? '' : 'bg-ink/5 text-[#333d4b]'}`
+            : `inline-flex h-12 items-center gap-1.5 rounded-[14px] border-0 px-3.5 font-extrabold ${on ? '' : 'bg-ink/5 text-ink-body'}`
       }
     >
       <svg

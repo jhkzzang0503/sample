@@ -1,4 +1,6 @@
 @import 'tailwindcss';
+/* 시험 파일의 낱말은 운영 스타일에 넣지 않는다 (#1129) */
+@source not './**/*.test.{ts,tsx}';
 
 /* 기준값 — 확정한 화면 시안(2026-12-22). 모든 화면이 이 값을 쓴다 (#1070).
    너비 경계: 1180 · 1000 · 940 · 900 · 560px — 아래 --breakpoint-* 와 쓰는 곳(lg: · md: …)이 같다. */
@@ -13,12 +15,51 @@
   --color-accent-strong: #4646d8;
   --color-accent-soft: #eeeeff;
   --color-danger: #c53030;
+  /* 화면에 색을 바로 적지 않고 이름으로 쓴다 — 어두운 테마는 아래 한 블록에서 덮는다 (#1129) */
+  --color-surface: #ffffff;
+  --color-raised: #ffffff;
+  --color-bar: #ffffff;
+  --color-edge: #ffffff;
+  --color-toast: #191f28;
+  --color-scrim: #191f28;
+  --color-on-ink: #ffffff;
+  --color-ink-body: #333d4b;
+  --color-ink-soft: #5a6472;
+  --color-accent-text: #5b5bf7;
+  --color-accent-deep: #4338ca;
+  --color-like: #e5304a;
+  --color-good: #00704f;
+  --color-good-icon: #00885f;
+  --color-bad: #b4232f;
+  --color-danger-soft: var(--color-red-50);
+  --color-warn: var(--color-amber-800);
+  --color-gold: #8a5a00;
+  --color-gold-deep: #6b4a00;
+  --color-hero-from: #fff6d9;
+  --color-hero-to: #ffe7b0;
+  --color-mark: #ffe58a;
   --radius-card: 20px;
   --breakpoint-xs: 560px;
   --breakpoint-md: 900px;
   --breakpoint-fold: 940px;
   --breakpoint-fold2: 1000px;
   --breakpoint-lg: 1180px;
+}
+
+/* 유틸리티 이름이 없는 값 — 화면 코드가 var() 로 쓴다 */
+:root {
+  --meter-track: #e5e8eb;
+  --meter-fg-0: #6b7684;
+  --meter-fg-1: #c92a3a;
+  --meter-fg-2: #8a5a00;
+  --meter-fg-3: #1b64da;
+  --meter-fg-4: #0b7a54;
+  --chip-waiting-fg: #c92a3a;
+  --chip-answered-bg: rgba(25, 31, 40, 0.05);
+  --reply-bar-bg: rgba(255, 255, 255, 0.88);
+  --reply-bar-line: rgba(25, 31, 40, 0.08);
+  --glass-bg: rgba(255, 255, 255, 0.75);
+  --glass-line: rgba(255, 255, 255, 0.9);
 }
 
 /* 움직임 — 확정 시안의 값 (#1159). 화면이 이름으로 가져다 쓴다: 배경 빛 drift · 떠다님 float · 흔들림 shake(shake2 는 같은 모양 — 번갈아 붙여 다시 흔들게 한다).
@@ -198,8 +239,8 @@
 }
 /* 유리 카드 — 시안의 목록 상자 */
 .glass-card {
-  background: rgba(255, 255, 255, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.9);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-line);
   border-radius: 24px;
   backdrop-filter: blur(18px) saturate(1.4);
 }

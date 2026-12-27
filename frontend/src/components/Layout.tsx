@@ -45,7 +45,7 @@ function MenuItem({ item, path, to, className }: { item: Item; path: string; to?
     <Link
       to={to ?? item.to}
       aria-current={active ? 'page' : undefined}
-      className={cn(base, className, active ? 'bg-white font-extrabold text-ink shadow-sm' : 'text-ink-sub hover:bg-white/70')}
+      className={cn(base, className, active ? 'bg-raised font-extrabold text-ink shadow-sm' : 'text-ink-sub hover:bg-surface/70')}
     >
       <span className={icon}>{item.icon}</span>
       {item.label}
@@ -79,7 +79,7 @@ function DockItem({ item, path }: { item: Item; path: string }) {
       to={item.to}
       aria-current={active ? 'page' : undefined}
       aria-label={isAlert && unread > 0 ? `알림 ${unread > 99 ? '99개 이상' : `${unread}개`}` : undefined}
-      className={cn(cls, active ? 'font-extrabold text-accent' : 'text-ink-mute')}
+      className={cn(cls, active ? 'font-extrabold text-accent-text' : 'text-ink-mute')}
     >
       {inner}
       {isAlert && unread > 0 && <span aria-hidden="true" className="absolute left-[54%] top-2 size-2 rounded-full bg-[#f04452]" />}
@@ -142,7 +142,7 @@ function Frame() {
         ))}
       </div>
 
-      <header className="sticky top-0 z-10 border-b border-line bg-white/70 backdrop-blur">
+      <header className="sticky top-0 z-10 border-b border-line bg-bar/70 backdrop-blur">
         <div className="mx-auto flex max-w-[1180px] items-center gap-3 px-4 py-3 fold:px-6">
           <Link to="/" className="flex items-center gap-2.5 text-xl font-black tracking-tight">
             <span className="inline-flex size-9 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-violet-500 text-white shadow-md shadow-accent/30">
@@ -203,7 +203,7 @@ function Frame() {
       )}
       <nav
         aria-label="하단 메뉴"
-        className="fixed inset-x-0 bottom-0 z-20 grid h-[var(--dock)] grid-cols-4 items-stretch border-t border-ink/5 bg-white/85 pb-[calc(8px+env(safe-area-inset-bottom,0px))] backdrop-blur-lg xs:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 grid h-[var(--dock)] grid-cols-4 items-stretch border-t border-ink/5 bg-bar/85 pb-[calc(8px+env(safe-area-inset-bottom,0px))] backdrop-blur-lg xs:hidden"
       >
         {DOCK.map((it) => (
           <DockItem key={it.label} item={it} path={pathname} />
@@ -211,7 +211,7 @@ function Frame() {
       </nav>
       {flash && (
         <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-[calc(6rem+var(--dock))] z-30 flex justify-center fold:bottom-9">
-          <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{flash}</span>
+          <span className="rounded-[14px] bg-toast/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{flash}</span>
         </div>
       )}
     </div>

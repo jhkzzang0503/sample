@@ -33,7 +33,7 @@ function SegButton({ on, onClick, children }: { on: boolean; onClick: () => void
       type="button"
       aria-pressed={on}
       onClick={onClick}
-      className={cn('h-11 rounded-[11px] px-4 text-sm', on ? 'bg-white font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'text-ink-sub')}
+      className={cn('h-11 rounded-[11px] px-4 text-sm', on ? 'bg-raised font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'text-ink-sub')}
     >
       {children}
     </button>
@@ -47,7 +47,7 @@ function Marked({ text, q, on }: { text: string; q: string; on: boolean }) {
     <>
       {highlight(text, q).map((p, i) =>
         p.hit ? (
-          <mark key={i} className="rounded bg-[#ffe58a] text-inherit">
+          <mark key={i} className="rounded bg-mark text-inherit">
             {p.s}
           </mark>
         ) : (
@@ -230,7 +230,7 @@ export default function SearchPage() {
           e.preventDefault();
           commit(textRef.current, false);
         }}
-        className="flex h-[62px] items-center gap-3.5 rounded-[20px] border-2 border-accent bg-white px-[22px] shadow-[0_0_0_5px_rgba(91,91,247,0.12)]"
+        className="flex h-[62px] items-center gap-3.5 rounded-[20px] border-2 border-accent bg-surface px-[22px] shadow-[0_0_0_5px_rgba(91,91,247,0.12)]"
       >
         <Search size={24} strokeWidth={2.2} aria-hidden="true" className="shrink-0 text-ink-sub" />
         <input
@@ -286,7 +286,7 @@ export default function SearchPage() {
       )}
 
       {error && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-danger">
           <span className="min-w-0 flex-1 break-words">{error}</span>
           <Button variant="outline" size="sm" onClick={() => setTick((t) => t + 1)}>
             다시 시도
@@ -324,13 +324,13 @@ export default function SearchPage() {
                 <span className="break-words text-[15px] leading-[1.6] text-ink-sub">
                   <Marked text={excerpt(p.content, inContent ? q : '')} q={q} on={inContent} />
                 </span>
-                <span className="text-[13px] text-[#5a6472]">
+                <span className="text-[13px] text-ink-soft">
                   <Marked text={p.author} q={q} on={inAuthor} /> · {formatAgo(p.createdAt)} · 공감 {p.likeCount} · 댓글 {p.commentCount}
                 </span>
               </Link>
             ))}
           </section>
-          <p className="text-center text-[13px] text-[#5a6472]">결과가 많으면 열 건씩 쪽으로 나눠 보여요</p>
+          <p className="text-center text-[13px] text-ink-soft">결과가 많으면 열 건씩 쪽으로 나눠 보여요</p>
         </>
       )}
 
@@ -359,7 +359,7 @@ export default function SearchPage() {
               <button
                 key={it}
                 type="button"
-                className={cn(pg, it === page ? 'pointer-events-none bg-ink font-extrabold text-white' : 'bg-white/70')}
+                className={cn(pg, it === page ? 'pointer-events-none bg-ink font-extrabold text-on-ink' : 'bg-surface/70')}
                 aria-current={it === page ? 'page' : undefined}
                 onClick={() => go({ page: it })}
               >

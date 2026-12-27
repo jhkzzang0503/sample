@@ -109,14 +109,14 @@ export function ReportDialog(props: {
   };
 
   return (
-    <div ref={overlayRef} className="fixed inset-0 z-30 flex items-center justify-center bg-ink/45 p-5" {...dialog.backdrop}>
+    <div ref={overlayRef} className="fixed inset-0 z-30 flex items-center justify-center bg-scrim/45 p-5" {...dialog.backdrop}>
       <div
         {...dialog.panel}
         role="dialog"
         aria-modal="true"
         aria-labelledby="report-title"
         aria-describedby="report-text"
-        className="pop flex max-h-full outline-none w-full max-w-[400px] flex-col gap-3 overflow-y-auto rounded-3xl bg-white p-[26px]"
+        className="pop flex max-h-full outline-none w-full max-w-[400px] flex-col gap-3 overflow-y-auto rounded-3xl bg-surface p-[26px]"
       >
         <h2 id="report-title" className="text-xl font-black">
           신고하기
@@ -135,7 +135,7 @@ export function ReportDialog(props: {
               onClick={() => setWhy(r.code)}
               className={cn(
                 'h-12 rounded-[14px] border-[1.5px] px-4 text-left text-[15px] font-bold disabled:opacity-60',
-                why === r.code ? 'border-accent bg-accent/10' : 'border-ink/10 bg-white',
+                why === r.code ? 'border-accent bg-accent/10' : 'border-ink/10 bg-surface',
               )}
             >
               {r.label}
@@ -157,7 +157,7 @@ export function ReportDialog(props: {
           </p>
         )}
         <div className="flex gap-2.5">
-          <button type="button" disabled={busy} onClick={onClose} className="h-[50px] flex-1 rounded-[14px] border-[1.5px] border-ink/10 bg-white font-bold disabled:opacity-50">
+          <button type="button" disabled={busy} onClick={onClose} className="h-[50px] flex-1 rounded-[14px] border-[1.5px] border-ink/10 bg-surface font-bold disabled:opacity-50">
             취소
           </button>
           <button

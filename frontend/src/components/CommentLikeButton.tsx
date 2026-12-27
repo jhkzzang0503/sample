@@ -94,7 +94,7 @@ export function CommentLikeButton({ commentId, liked, count, source, onNotice, o
       onClick={toggle}
       aria-pressed={view.liked}
       aria-label={`공감 ${view.count.toLocaleString('ko-KR')}`}
-      className={cn('inline-flex h-9 items-center gap-[5px] rounded-[10px] px-2.5 text-[13px] font-bold hover:bg-ink/5', view.liked ? 'text-[#e5304a]' : 'text-ink-sub')}
+      className={cn('inline-flex h-9 items-center gap-[5px] rounded-[10px] px-2.5 text-[13px] font-bold hover:bg-ink/5', view.liked ? 'text-like' : 'text-ink-sub')}
     >
       <Heart size={16} strokeWidth={2.2} aria-hidden="true" className={burst ? 'burst' : ''} stroke="#f04452" fill={view.liked ? '#f04452' : 'none'} />
       <span aria-hidden="true">{view.count.toLocaleString('ko-KR')}</span>

@@ -55,7 +55,7 @@ export function SearchButton() {
       aria-current={here ? 'page' : undefined}
       className={cn(
         'relative inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] text-ink-sub transition-colors',
-        here ? 'bg-white text-ink shadow-sm' : 'bg-white/70 hover:bg-white/90',
+        here ? 'bg-raised text-ink shadow-sm' : 'bg-surface/70 hover:bg-surface/90',
         pathname === '/' && 'fold:hidden',
       )}
     >

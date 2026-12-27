@@ -16,7 +16,7 @@ const SORTS: { key: HomeSort; label: string }[] = [
   { key: 'latest', label: '최신' },
   { key: 'comments', label: '댓글 많은' },
 ];
-const glass = 'rounded-[20px] border border-white/90 bg-white/75 backdrop-blur-[18px] xs:rounded-[22px]';
+const glass = 'rounded-[20px] border border-edge/90 bg-surface/75 backdrop-blur-[18px] xs:rounded-[22px]';
 
 /** 시각에 맞는 인사 — 아침 · 낮 · 저녁(시안의 「좋은 아침이에요」) */
 function greeting(hour: number) {
@@ -117,11 +117,11 @@ export default function HomePage() {
 
   const boardPills = home && (
     <nav aria-label="게시판 바로가기" className="-my-0.5 flex gap-2 overflow-x-auto py-0.5 [scrollbar-width:none] lg:hidden [&::-webkit-scrollbar]:hidden">
-      <Link to="/boards" className="inline-flex h-[38px] shrink-0 items-center rounded-[19px] bg-ink px-4 text-sm font-extrabold text-white">
+      <Link to="/boards" className="inline-flex h-[38px] shrink-0 items-center rounded-[19px] bg-ink px-4 text-sm font-extrabold text-on-ink">
         전체
       </Link>
       {home.boards.map((b) => (
-        <Link key={b.id} to={`/boards?board=${b.id}`} className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-[19px] bg-white/80 px-4 text-sm">
+        <Link key={b.id} to={`/boards?board=${b.id}`} className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-[19px] bg-surface/80 px-4 text-sm">
           <span className="size-2 rounded-full" style={{ backgroundColor: dot(b.name) }} />
           {b.name}
         </Link>
@@ -197,7 +197,7 @@ export default function HomePage() {
       </section>
 
       {homeError && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-danger">
           <span className="min-w-0 flex-1 break-words">{homeError}</span>
           <Button variant="outline" size="sm" onClick={() => setHomeTick((t) => t + 1)}>
             다시 시도
@@ -239,7 +239,7 @@ export default function HomePage() {
                   aria-current={sort === s.key ? 'true' : undefined}
                   className={cn(
                     'inline-flex h-[34px] items-center rounded-[9px] px-3.5 text-sm transition-colors',
-                    sort === s.key ? 'bg-white font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,0.12)]' : 'text-ink-sub',
+                    sort === s.key ? 'bg-raised font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,0.12)]' : 'text-ink-sub',
                   )}
                 >
                   {s.label}
@@ -249,7 +249,7 @@ export default function HomePage() {
           </div>
 
           {feedError && (
-            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-danger">
               <span className="min-w-0 flex-1 break-words">{feedError}</span>
               <Button variant="outline" size="sm" onClick={() => setFeedTick((t) => t + 1)}>
                 다시 시도
@@ -355,7 +355,7 @@ export default function HomePage() {
           {home && (
             <section aria-label="게시판 바로가기" className={cn(glass, 'hidden flex-col gap-0.5 p-3 lg:flex')}>
               <span className="px-3 pb-2 pt-1.5 text-xs font-bold tracking-[0.06em] text-ink-mute">게시판</span>
-              <Link to="/boards" className="flex h-11 items-center gap-2.5 rounded-xl bg-white/80 px-3 text-[15px] font-extrabold">
+              <Link to="/boards" className="flex h-11 items-center gap-2.5 rounded-xl bg-surface/80 px-3 text-[15px] font-extrabold">
                 <span className="size-2.5 rounded-full bg-accent shadow-[0_0_0_3px_#5b5bf740]" />
                 전체
                 <span className="ml-auto text-xs font-bold">{total.toLocaleString('ko-KR')}</span>
@@ -364,7 +364,7 @@ export default function HomePage() {
                 <Link
                   key={b.id}
                   to={`/boards?board=${b.id}`}
-                  className="flex h-11 items-center gap-2.5 rounded-xl px-3 text-[15px] text-ink-sub transition-colors hover:bg-white/70"
+                  className="flex h-11 items-center gap-2.5 rounded-xl px-3 text-[15px] text-ink-sub transition-colors hover:bg-surface/70"
                 >
                   <span className="size-2.5 rounded-full" style={{ backgroundColor: dot(b.name) }} />
                   {b.name}
@@ -385,7 +385,7 @@ export default function HomePage() {
                     ['받은 공감', home.week.likes],
                   ].map(([label, v]) => (
                     <div key={label}>
-                      <div className="text-[22px] font-black text-accent">{n(v as number)}</div>
+                      <div className="text-[22px] font-black text-accent-text">{n(v as number)}</div>
                       <div className="text-xs text-ink-mute">{label}</div>
                     </div>
                   ))}
@@ -416,7 +416,7 @@ export default function HomePage() {
       </div>
       {toast && (
         <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-[calc(2.25rem+var(--dock))] z-20 flex justify-center">
-          <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
+          <span className="rounded-[14px] bg-toast/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
         </div>
       )}
     </div>

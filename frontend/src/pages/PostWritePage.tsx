@@ -21,7 +21,7 @@ import { PhotoPicker, usePhotos, type SavedPhoto } from '@/components/PhotoPicke
 type Loaded = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing' } | { kind: 'forbidden' } | { kind: 'error'; message: string };
 type Done = { kind: 'posted' | 'edited'; postId: number; boardName: string } | { kind: 'gone' };
 
-const box = 'rounded-2xl border-[1.5px] bg-white transition-colors';
+const box = 'rounded-2xl border-[1.5px] bg-surface transition-colors';
 const lineOf = (bad: boolean) => (bad ? 'border-[#f04452]' : 'border-ink/12 focus-within:border-accent');
 
 /**
@@ -379,7 +379,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         ) : (
           <form onSubmit={submit} noValidate className="flex flex-col gap-[22px]">
             {restored && (
-              <p role="status" className="text-sm font-semibold text-amber-800">
+              <p role="status" className="text-sm font-semibold text-warn">
                 {restored.unsure
                   ? `서버 응답이 늦었던 ${editing ? '고치던' : '쓰던'} 글을 되살렸습니다 · ${editing ? '저장됐을 수 있으니 글을 열어' : '올라갔을 수 있으니 내 정보의 「내 활동」에서'} 먼저 확인한 뒤 ${editing ? '저장' : '올려'} 주세요`
                   : `로그인이 끝나기 전에 ${editing ? '고치던' : '쓰던'} 글을 되살렸습니다`}
@@ -419,7 +419,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                         onClick={() => setPicked(b.id)}
                         className={cn(
                           'inline-flex h-11 items-center gap-2 rounded-full border-[1.5px] px-[18px] text-[15px] font-bold',
-                          b.id === boardId ? 'border-accent bg-accent/[0.08]' : 'border-ink/12 bg-white hover:bg-white/70',
+                          b.id === boardId ? 'border-accent bg-accent/[0.08]' : 'border-ink/12 bg-surface hover:bg-surface/70',
                         )}
                       >
                         <span aria-hidden="true" className="size-2 rounded-full" style={{ background: boardDot(b.name) }} />
@@ -441,12 +441,12 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                 </div>
               )}
               {blocked && (
-                <p role="status" className="text-[13px] font-bold text-amber-800">
+                <p role="status" className="text-[13px] font-bold text-warn">
                   「{blocked.name}」 게시판에는 글을 쓸 수 없어요{blocked.adminOnly ? ' (관리자만 쓸 수 있어요)' : ''}. 올릴 게시판을 직접 골라 주세요.
                 </p>
               )}
               {mustPick && (
-                <p role="status" className="text-[13px] font-bold text-amber-800">
+                <p role="status" className="text-[13px] font-bold text-warn">
                   이 글은 지금 「{postBoardName}」 게시판에 있어요. 지금은 그곳에 쓸 수 없어서, 저장하려면 옮길 게시판을 직접 골라 주세요.
                 </p>
               )}
@@ -457,7 +457,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                 <label htmlFor="w-title" className="font-bold">
                   제목
                 </label>
-                <span className={titleCount >= TITLE_MAX ? 'text-[#b4232f]' : 'text-[#5a6472]'}>
+                <span className={titleCount >= TITLE_MAX ? 'text-bad' : 'text-ink-soft'}>
                   {titleCount} / {TITLE_MAX}
                 </span>
               </div>
@@ -472,7 +472,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                 />
               </div>
               {tried && noTitle && (
-                <span role="alert" className="text-[13px] font-bold text-[#b4232f]">
+                <span role="alert" className="text-[13px] font-bold text-bad">
                   제목을 적어 주세요
                 </span>
               )}
@@ -483,7 +483,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                 <label htmlFor="w-text" className="font-bold">
                   내용
                 </label>
-                <span className="text-[#5a6472]">
+                <span className="text-ink-soft">
                   {contentCount.toLocaleString('ko-KR')} / {CONTENT_MAX.toLocaleString('ko-KR')}
                 </span>
               </div>
@@ -499,7 +499,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                 />
               </div>
               {tried && noContent && (
-                <span role="alert" className="text-[13px] font-bold text-[#b4232f]">
+                <span role="alert" className="text-[13px] font-bold text-bad">
                   내용을 적어 주세요
                 </span>
               )}
@@ -529,7 +529,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
               <Link
                 to={backTo}
                 state={editing ? { from: listAfter(loaded.kind === 'ok' ? loaded.post.boardId : null) } : undefined}
-                className="ml-auto inline-flex h-[52px] items-center rounded-2xl border-[1.5px] border-ink/12 bg-white px-[22px] font-bold"
+                className="ml-auto inline-flex h-[52px] items-center rounded-2xl border-[1.5px] border-ink/12 bg-surface px-[22px] font-bold"
               >
                 취소
               </Link>
@@ -552,7 +552,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
             <div className="flex items-center gap-2 text-[13px]">
               <Avatar name={member?.nickname ?? '?'} photo={member?.photo} className="size-8 text-sm" />
               <b className="min-w-0 truncate">{member?.nickname}</b>
-              <span className="shrink-0 text-[#5a6472]">· 방금</span>
+              <span className="shrink-0 text-ink-soft">· 방금</span>
               {boardName && (
                 <span className="ml-auto shrink-0 rounded-[9px] px-[9px] py-1 text-xs font-extrabold" style={boardTone(boardName)}>
                   {boardName}
@@ -562,7 +562,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
             <b className="break-words text-[17px] leading-snug [overflow-wrap:anywhere]">{clip(form.title.trim() || '제목이 여기에 보여요', 60)}</b>
             <span className="text-sm leading-relaxed text-ink-sub [overflow-wrap:anywhere]">{clip(form.content.trim() || '내용 앞부분이 여기에 보여요', 90)}</span>
             {photos.items.length > 0 && (
-              <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#00704f]">
+              <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-good">
                 <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                   <rect x="3" y="5" width="18" height="14" rx="3" />
                   <circle cx="9" cy="10" r="1.6" />

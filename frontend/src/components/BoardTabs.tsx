@@ -11,7 +11,7 @@ export function BoardTabs({ boards, current }: { boards: Board[]; current: numbe
       aria-current={active ? 'page' : undefined}
       className={cn(
         'inline-flex h-10 shrink-0 items-center rounded-xl px-3.5 text-[15px]',
-        active ? 'bg-white font-extrabold text-ink shadow-sm' : 'text-ink-sub hover:bg-white/70',
+        active ? 'bg-raised font-extrabold text-ink shadow-sm' : 'text-ink-sub hover:bg-surface/70',
       )}
     >
       {label}

@@ -165,7 +165,7 @@ export function AuthSwitch({ lead, to, label, state }: { lead: string; to: strin
       <Link
         to={to}
         state={state}
-        className="inline-flex h-[52px] items-center justify-center rounded-2xl border-[1.5px] border-ink/10 bg-white text-[15px] font-bold hover:bg-accent-soft"
+        className="inline-flex h-[52px] items-center justify-center rounded-2xl border-[1.5px] border-ink/10 bg-surface text-[15px] font-bold hover:bg-accent-soft"
       >
         {label}
       </Link>
