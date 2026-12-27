@@ -14,6 +14,7 @@ mkissues_stub() {   # mkissues_stub <폴더>
 #!/usr/bin/env bash
 D="$(dirname "$0")"
 echo "$*" >> "$D/calls"
+unset COUNT_LOG   # 프로그램 수 세기(#1288)에 가짜 gh 안에서 띄우는 것은 넣지 않는다
 page() {   # page <파일> <경로> — per_page · page 로 잘라 줌
   local pp="" pg=""; [[ "$2" =~ per_page=([0-9]+) ]] && pp="${BASH_REMATCH[1]}"; [[ "$2" =~ [?\&]page=([0-9]+) ]] && pg="${BASH_REMATCH[1]}"
   [ -n "$pp" ] && [ -n "$pg" ] || { cat "$1"; return; }
@@ -36,7 +37,9 @@ case "$m $p" in
     mnum="${p#*milestone=}"; mnum="${mnum%%&*}"; mt="$(awk -F'\t' -v m="$mnum" '$1 == m { print $2 }' "$D/ms.tsv")"
     awk -F'\t' -v m="$mt" '$11 == m' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
   "GET repos/test/sample/issues?state=open"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; awk -F'\t' '$2 == "open"' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
-  "GET repos/test/sample/issues?state=all"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p" ;;
+  "GET repos/test/sample/issues?state=all"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; [[ "$p" != *"&page=${STUB_PAGE_FAIL:-none}" ]] || exit 1; echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p"
+    # 본문도 함께 받는 상황판(#1288) — jq 를 거친 결과 「B<TAB>번호<TAB>본문(줄바꿈 \037)」 · 본문 파일이 없는 번호는 줄을 내지 않음(하나씩 읽는 길)
+    case "$*" in *u001f*) page "$D/issues.tsv" "$p" | while IFS=$'\t' read -r n _; do [ ! -f "$D/body-$n.md" ] || printf 'B\t%s\t%s\n' "$n" "$(tr -d '\r' < "$D/body-$n.md" | awk '{ printf "%s%s", (NR > 1 ? "\037" : ""), $0 }')"; done ;; esac ;;
   "GET repos/test/sample/milestones?"*) page "$D/ms.tsv" "$p" ;;
   "POST graphql")
     case "$*" in *"fld=종료일"*) echo "$*" >> "$D/boardend" ;; esac   # 보드 종료일 조회 호출 기록(#913 · finish 재실행이 날짜를 밀지 않는지)
@@ -829,4 +832,47 @@ t_notice() {
   ) || { bad "notice 시험"; return; }
   PASS="$(cat "$W/nt/pass")"
 }
-bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; before=$FAIL; t_notice; }
+# 상황판이 띄우는 프로그램 수는 prod 에 든 이슈 수를 따라 늘지 않는다 · 본문은 목록 응답에서 받는다 · 쪽 하나가 실패하면 「없음」이 아니다 (#1288)
+t_scale() {
+  echo "[issues] 상황판 (#1288) — prod 에 든 이슈가 두 배여도 띄우는 프로그램 수가 따라 늘지 않음 · 쪽 하나 실패는 「확인 못 함」"
+  mkrepo sc || { bad "scale 시험 레포 준비 실패"; return; }
+  local work="$W/sc/work" stub="$W/sc/stub" now today
+  mkissues_stub "$stub"
+  now="$(date +%s)"; today="$(TZ=KST-9 date +%Y-%m-%d)"
+  : > "$stub/issues.tsv"; : > "$stub/ms.tsv"; : > "$stub/prs.tsv"; : > "$stub/busy"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$stub/rel.sh"
+  mkdir -p "$stub/count"
+  local c real
+  for c in awk grep sed tr cat head cut sort date; do
+    real="$(command -v "$c")"; printf '#!/bin/bash\necho %s >> "${COUNT_LOG:-/dev/null}"\nexec "%s" "$@"\n' "$c" "$real" > "$stub/count/$c"; chmod +x "$stub/count/$c"
+  done
+  (
+    cd "$work" || exit 1
+    git checkout -q prod && git commit -q --allow-empty -m "#1 시작" && git tag -a PROD-20261215-01 -m p && git push -q origin prod PROD-20261215-01 2>/dev/null || exit 1
+    add() {   # add <처음> <끝> — prod 에 든 이슈(홀수 = 열림 · 짝수 = 닫힘 · 미체크 1개)
+      local n st
+      for ((n=$1; n<=$2; n++)); do
+        git commit -q --allow-empty -m "#$n 앱 일" || return 1
+        st=open; [ $((n % 2)) = 1 ] || st=closed
+        printf '%s\t%s\tdev1\tdev1\t\t\t%s\t%s\t\t%s\t\t일 %s\t\n' "$n" "$st" "$now" "$now" "$today" "$n" >> "$stub/issues.tsv"
+        printf '## 완료 조건\n- [ ] 정상\n' > "$stub/body-$n.md"
+      done
+    }
+    add 101 106 && git push -q origin prod 2>/dev/null || exit 1
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    run() { : > "$stub/n"; : > "$stub/calls"; env STUB_PERM=maintain STUB_ME=rel RELEASE_SH="$stub/rel.sh" BUSY_PROCS_FILE="$stub/busy" COUNT_LOG="$stub/n" PATH="$stub/count:$PATH" bash scripts/issues.sh status > "$stub/out" 2>&1; }
+    run; local a; a="$(wc -l < "$stub/n")"
+    grep -qF '#106 일 106 — 미체크 1개 · 닫힘' "$stub/out" && ! grep -q '^issue view' "$stub/calls" && ok "status — (#1288) 본문은 목록 응답에서 받음(이슈 하나씩 다시 묻지 않음)" || bad "본문을 하나씩 읽거나 미체크가 다름" "$(cat "$stub/out"; grep '^issue view' "$stub/calls")"
+    # 원격 주소를 바꾼 뒤라 push 하지 않고 원격 추적 브랜치만 옮긴다
+    add 107 112 || exit 1; git update-ref refs/remotes/origin/prod prod
+    run; local b; b="$(wc -l < "$stub/n")"
+    grep -qF '#112 일 112 — 미체크 1개 · 닫힘' "$stub/out" && [ $((b - a)) -le 3 ] && ok "status — (#1288) prod 에 든 이슈 6 → 12 : 띄우는 프로그램 $a → $b (따라 늘지 않음)" || bad "프로그램 수가 이슈를 따라 늘었음: $a → $b" "$(sort "$stub/n" | uniq -c)"
+    env STUB_PERM=maintain STUB_ME=rel RELEASE_SH="$stub/rel.sh" BUSY_PROCS_FILE="$stub/busy" ISSUES_PER_PAGE=5 STUB_PAGE_FAIL=2 bash scripts/issues.sh status > "$stub/out" 2>&1
+    grep -qF '확인 못 함' "$stub/out" && ! grep -qF '[prod 머지 · 완료 조건 미체크' "$stub/out" && ok "status — (#1288) 목록 쪽 하나가 실패하면 일부만 보이지 않고 「확인 못 함」" || bad "일부만 온 목록으로 상황판을 냄" "$(cat "$stub/out")"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/sc/pass"
+  ) || { bad "scale 시험"; return; }
+  PASS="$(cat "$W/sc/pass")"
+}
+
+bundle_issues() { before=$FAIL; t_scale; before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; before=$FAIL; t_notice; }

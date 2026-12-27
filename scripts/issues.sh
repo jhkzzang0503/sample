@@ -196,11 +196,17 @@ gh_pages_par() {   # gh_pages_par <경로(? 없이)> <state> <jq>
   for ((i = 1; i <= pages; i++)); do cat "$TMP/pg-$i"; done
 }
 
+# (#1288) 상황판은 본문도 같은 목록 응답에서 함께 받는다(이슈마다 다시 묻지 않음) — WITH_BODY=1 이면 $TMP/bodies.tsv = 번호<TAB>본문(CR 없음 · 줄바꿈 = \037)
+BODY_ROW='"B\t\(.number)\t\(.body // "" | gsub("\r"; "") | gsub("\n"; "\u001f"))"'
 fetch_issues() {   # fetch_issues [all|open] — 이슈(PR 제외) → $TMP/issues.tsv
-  local out st="${1:-all}"
+  local out st="${1:-all}" item="$ROW"
+  [ "${WITH_BODY:-0}" != 1 ] || item="($ROW), $BODY_ROW"
   if [ "${NOW:-0}" = 1 ] || [ "$CMD" = status ]; then   # (#946) status 도 쪽을 동시에 읽는다 — 결과 순서는 같음
-    out="$(gh_pages_par "repos/$REPO/issues" "$st" "if .pull_request then \"PR\" else ($ROW) end")" || conn "이슈 목록을 끝까지 읽지 못했습니다 (gh api repos/$REPO/issues)"
-    printf '%s\n' "$out" | grep -v '^PR$' | grep . > "$TMP/issues.tsv" || : > "$TMP/issues.tsv"
+    out="$(gh_pages_par "repos/$REPO/issues" "$st" "if .pull_request then \"PR\" else ($item) end")" || conn "이슈 목록을 끝까지 읽지 못했습니다 (gh api repos/$REPO/issues)"
+    if [ "${WITH_BODY:-0}" = 1 ]; then
+      : > "$TMP/issues.tsv"; : > "$TMP/bodies.tsv"
+      printf '%s\n' "$out" | awk -v i="$TMP/issues.tsv" -v b="$TMP/bodies.tsv" '/^B\t/ { print substr($0, 3) > b; next } $0 != "PR" && $0 != "" { print > i }' || conn "이슈 목록을 나누지 못했습니다"
+    else printf '%s\n' "$out" | grep -v '^PR$' | grep . > "$TMP/issues.tsv" || : > "$TMP/issues.tsv"; fi
     return 0
   fi
   out="$(gh_pages "repos/$REPO/issues?state=$st" "if .pull_request then \"PR\" else ($ROW) end")" || conn "이슈 목록을 끝까지 읽지 못했습니다 (gh api repos/$REPO/issues)"
@@ -502,6 +508,9 @@ status|now)
   # 읽기 전용 상황판 (#290) — git(이슈 브랜치 · origin/dev|qa|prod · 태그)과 GitHub(이슈 · 마일스톤 · 열린 PR 한 번)만 읽는다
   git fetch --quiet --prune --tags origin 2>/dev/null || echo "주의: git fetch 실패 — 마지막으로 받은 브랜치 · 태그 기준" >&2
   SB=(); for b in dev qa prod; do if git rev-parse --verify --quiet "origin/$b" >/dev/null; then SB+=("origin/$b"); else echo "주의: origin/$b 없음 — 그 단계는 ❌ 로 표시" >&2; fi; done
+  # (#1288) 번호로 꺼내는 표(연관 배열)를 쓴다 — 옛 bash 에서 조용히 틀리지 않게 먼저 알린다
+  { [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" = 4 ] && [ "${BASH_VERSINFO[1]}" -ge 2 ]; }; } || conn "bash 4.2 이상이 필요합니다 (지금 ${BASH_VERSION})"
+  WITH_BODY=$((1 - NOW))
   if ! ( fetch_issues && fetch_ms ) 2>"$TMP/err"; then
     if [ "$NOW" = 1 ]; then echo "확인 못 함 — GitHub 에서 이슈 · 마일스톤을 읽지 못했습니다 (잠시 뒤 다시 · 자세히: issues.sh status)"; exit 0; fi
     echo "확인 못 함 — GitHub 에서 이슈 · 마일스톤을 읽지 못했습니다. 잠시 뒤 다시 실행하세요."; sed 's/^/  /' "$TMP/err"; exit 0
@@ -515,6 +524,13 @@ status|now)
   main_wt="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
   git worktree list --porcelain 2>/dev/null | awk '/^worktree /{ w = substr($0, 10) } /^branch refs\/heads\/(issue|hotfix)\//{ b = substr($0, 19); sub(/^(issue|hotfix)\//, "", b); sub(/-.*/, "", b); print b "\t" w }' > "$TMP/wts.tsv"
   if [ "${#ARGS[@]}" = 0 ] && [ "$NOW" = 0 ]; then watch_start; fi   # (#868) 새 사람 댓글 조회를 먼저 백그라운드로 — 아래 계산과 겹쳐 돈다
+  # (#1288) 이슈 · 본문 · 열린 PR · 작업 폴더 표를 셸 안에 한 번 올린다 — 이슈마다 awk 를 띄워 표를 다시 훑지 않는다(이슈가 늘어도 띄우는 프로그램 수가 따라 늘지 않게)
+  declare -A ROWS=() BODY=() PRS_OF=() WT=()
+  while IFS= read -r l; do n="${l%%$'\t'*}"; [ -z "$n" ] || ROWS[$n]="$l"; done < "$TMP/issues.tsv"
+  if [ -f "$TMP/bodies.tsv" ]; then while IFS= read -r l; do n="${l%%$'\t'*}"; l="${l#*$'\t'}"; [ -z "$n" ] || BODY[$n]="${l//$'\x1f'/$'\n'}"; done < "$TMP/bodies.tsv"; fi
+  re_pr='^[^'$'\t'']*'$'\t''[^'$'\t'']*'$'\t''(issue|hotfix|conflict)/([0-9]+)-'
+  while IFS= read -r l; do [[ "$l" =~ $re_pr ]] || continue; n=$((10#${BASH_REMATCH[2]})); PRS_OF[$n]="${PRS_OF[$n]:-}${PRS_OF[$n]:+$'\n'}$l"; done < "$TMP/prs.tsv"
+  while IFS=$'\t' read -r n w; do [ -z "$n" ] || [ -n "${WT[$n]:-}" ] || WT[$n]="$w"; done < "$TMP/wts.tsv"
   # 이슈별 기준 커밋 · 반영 여부를 git 호출 몇 번으로 한꺼번에 계산(이슈마다 git 을 부르면 느림)
   #   기준 커밋 = origin/issue|hotfix/<번호>-… 브랜치 끝 · 브랜치가 지워졌으면 origin/dev · qa · prod 의 「#번호 …」 비머지 커밋 중 최신
   #   반영 = 기준 커밋이 origin/<대상> · 태그에 들어 있는지(조상) — pr.sh 의 「최신 QAS 포함」 확인과 같은 기준
@@ -568,11 +584,11 @@ status|now)
     elif [ -n "${INPROD[$n]:-}" ]; then echo "운영 반영 대기"
     elif [ -n "${INQA[$n]:-}" ]; then echo "검수"
     elif [ -n "${INDEV[$n]:-}" ]; then echo "개발 확인"
-    elif [ -n "${TIP[$n]:-}" ] || grep -qx "$n" "$TMP/branch" 2>/dev/null; then echo "개발 중"
+    elif [ -n "${TIP[$n]:-}" ] || { [ -f "$TMP/branch" ] && grep -qx "$n" "$TMP/branch"; }; then echo "개발 중"
     else echo "시작 전"; fi
   }
   if [ "$STAGE" = 1 ]; then
-    n="${ARGS[0]#\#}"; row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
+    n="${ARGS[0]#\#}"; row="${ROWS[$n]:-}"
     if [ -z "$row" ]; then echo "확인 못 함"; else stage_of "$n" "$(col "$row" 2)"; fi
     exit 0
   fi
@@ -614,7 +630,9 @@ status|now)
     echo "  $tl · $msg"
   }
   pr_of() {   # pr_of <번호> <대상> → PR 줄(번호 · 대상 · 브랜치 · 초안 · 충돌 · 보류) 하나
-    awk -F'\t' -v n="$1" -v b="$2" '$2 == b && match($3, /^(issue|hotfix|conflict)\/[0-9]+-/) { s = substr($3, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); if (s == n) print }' "$TMP/prs.tsv" | head -1
+    local l re='^[^'$'\t'']*'$'\t'"$2"$'\t'
+    [ -n "${PRS_OF[$1]:-}" ] || return 0
+    while IFS= read -r l; do if [[ "$l" =~ $re ]]; then printf '%s\n' "$l"; return 0; fi; done <<< "${PRS_OF[$1]}"
   }
   pr_note() {   # pr_note <PR 줄> → 초안 · 충돌 · 보류 표시
     local t=""
@@ -697,7 +715,8 @@ status|now)
       local tgt=prod body pre m miss=""
       [ "$q" = ❌ ] && tgt=qa; [ "$d" = ❌ ] && tgt=dev
       if body="$(body_cached "$n")"; then
-        pre="$(printf '%s\n' "$body" | pre_numbers | grep -vx "$n" | tr '\n' ' ')"
+        pre=""
+        while IFS= read -r m; do if [[ "$m" =~ ^[[:space:]]*선행[[:space:]]*: ]]; then pre_numbers_line "$m" "$n"; pre="${STACK_PREV//$'\n'/ }"; break; fi; done <<< "$body"
         for m in $pre; do
           case "$tgt" in dev) [ -n "${INDEV[$m]:-}" ] ;; qa) [ -n "${INQA[$m]:-}" ] ;; *) [ -n "${INPROD[$m]:-}" ] ;; esac || miss="$miss${miss:+ }#$m"
         done
@@ -711,10 +730,10 @@ status|now)
       printf '#%s %s ← %s (이슈 #%s)%s\n' "$pn" "$pb" "$ph" "$n" "${tg:+ — $tg}" >> "$TMP/w-prs"
       if { [ "$pb" = qa ] || [ "$pb" = prod ]; } && [ -z "$tg" ]; then printf '#%s (이슈 #%s) %s 선택 창\n' "$pn" "$n" "$pb" >> "$TMP/w-win"; fi
       if { [ "$pb" = qa ] || [ "$pb" = prod ]; } && [ "$tg" = "충돌확인중" ]; then printf '#%s (이슈 #%s) %s\n' "$pn" "$n" "$pb" >> "$TMP/w-unk"; fi   # GitHub 가 충돌 여부를 아직 계산 중 — 카드 수에 따로 보임(#1291)
-    done < <(awk -F'\t' -v n="$n" 'match($3, /^(issue|hotfix|conflict)\/[0-9]+-/) { s = substr($3, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); if (s == n) print }' "$TMP/prs.tsv")
+    done < <([ -z "${PRS_OF[$n]:-}" ] || printf '%s\n' "${PRS_OF[$n]}")
     # 세션 닫기 대상 (지침 3.14-9 · #559) — 작업 폴더가 남은 것 중: 일반 이슈는 prod 머지(열려 있어도) · AI 도구 변경은 이슈 닫힘(완료 처리 뒤)
     if [ "$p" = ✅ ]; then
-      w="$(awk -F'\t' -v n="$n" '$1 == n { print $2; exit }' "$TMP/wts.tsv")"
+      w="${WT[$n]:-}"
       if [ -n "$w" ] && [ -d "$w" ] && [ "$w" != "$main_wt" ] && { [ "$st" = closed ] || ! tool_in_prod "$n"; }; then
         printf '#%s (%s) — %s\n' "$n" "$([ "$st" = closed ] && echo '이슈 닫힘' || echo '일반 이슈 · prod 머지')" "$w" >> "$TMP/w-close"
       fi
@@ -723,26 +742,8 @@ status|now)
     [ "$NOW" = 0 ] || printf '#%s\t%s\t%s\t%s\n' "$n" "$ti" "${as%%,*}" "$next" >> "$TMP/now-rows"
     printf '#%s %s · 담당 %s · %s | dev %s | qa %s | QAS %s | prod %s | PROD %s | 다음: %s\n' "$n" "$ti" "${as:-미지정}" "$([ "$st" = open ] && echo 열림 || echo 닫힘)" "$d" "$q" "$qt" "$p" "$pt" "$next"
   }
-  # 이슈 본문 미리 읽기 (#946) — 아래에서 이슈마다 순서대로 gh 를 부르면 느리다. 쓸 본문(열린 에픽 · 선행 확인 · 완료 조건 미체크)을 동시에 읽어 둔다.
-  # 못 읽은 것은 파일을 만들지 않아 쓸 때 원래대로 다시 읽는다(실패 표시도 그대로).
-  body_cached() { if [ -e "$TMP/bd-$1" ]; then cat "$TMP/bd-$1"; else body_fetch "$1"; fi; }
-  if [ "${#ARGS[@]}" = 0 ] && [ "$NOW" = 0 ]; then
-    pf_ptag="$(git tag -l 'PROD-*' 2>/dev/null | grep -E '^PROD-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
-    [ -z "$pf_ptag" ] || tool_in_prod 0 "$pf_ptag" || true   # 범위별 AI 도구 변경 목록을 부모 셸에 미리 만들어 둠(아래 파이프는 하위 셸)
-    tool_in_prod 0 || true
-    { awk -F'\t' '$2 == "open" && ("," $5 ",") ~ /,에픽,/ { print $1 }' "$TMP/issues.tsv"
-      awk -F'\t' '$2 == "open" { print $1 }' "$TMP/issues.tsv" | while read -r n; do [ -n "${TIP[$n]:-}" ] && [ -z "${INPROD[$n]:-}" ] && echo "$n"; done
-      [ -z "$pf_ptag" ] || git log --no-merges --format=%s "$pf_ptag..origin/prod" 2>/dev/null | grep -oE "^#[0-9]+" | tr -d "#" | sort -un | while read -r n; do   # 완료 조건 미체크 구역이 읽을 것만(앱 이슈 · 내 범위)
-        row="$(awk -F"\t" -v n="$n" "\$1 == n" "$TMP/issues.tsv")"; [ -n "$row" ] && can_change "$row" && ! tool_in_prod "$n" "$pf_ptag" && echo "$n"; done
-    } | sort -un > "$TMP/pf-list"
-    pf_p=()
-    while read -r n; do
-      [ -n "$n" ] || continue
-      ( body_fetch "$n" > "$TMP/bd-$n.tmp" 2>/dev/null && mv "$TMP/bd-$n.tmp" "$TMP/bd-$n" ) & pf_p+=($!)
-      [ $(( ${#pf_p[@]} % 8 )) != 0 ] || { wait "${pf_p[@]}"; pf_p=(); }
-    done < "$TMP/pf-list"
-    [ "${#pf_p[@]}" = 0 ] || wait "${pf_p[@]}"
-  fi
+  # 이슈 본문 — 목록 응답에서 함께 받은 것(BODY)을 쓴다(#1288). 거기 없는 번호만 하나씩 읽는다(실패 표시도 그대로)
+  body_cached() { if [ -n "${BODY[$1]+x}" ]; then printf '%s' "${BODY[$1]}"; else body_fetch "$1"; fi; }
   [ "$NOW" = 0 ] || exec 1>/dev/null   # now: 아래 상황판 출력은 버리고 재료 파일(w-win · w-done · stale.tsv · now-rows)만 쓴다
   echo "요청자 $ME($ROLE) · 읽기 전용 · origin/dev · qa · prod 와 태그 기준"
   [ "$PRS_OK" = 1 ] || echo "주의: 열린 PR 을 읽지 못함(확인 못 함) — PR 열림 · 충돌 · 초안 · 보류 표시 없음"
@@ -750,7 +751,7 @@ status|now)
   shown=0
   one() {   # one <번호> — 조회 범위 확인 후 출력
     local n="${1#\#}" row
-    row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
+    row="${ROWS[$n]:-}"
     if [ -z "$row" ]; then echo "#$n — 확인 못 함 (이슈를 찾을 수 없음 · PR 이거나 없는 번호)"; return; fi
     if ! can_change "$row"; then echo "#$n — 조회 범위 밖 (담당 · 생성한 이슈가 아님)"; return; fi
     shown=$((shown+1)); st_one "$n" "$row"
@@ -767,7 +768,7 @@ status|now)
       open_n=0; prod_n=0
       while read -r n; do
         [ -n "$n" ] || continue
-        row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
+        row="${ROWS[$n]:-}"
         can_change "$row" || continue
         shown=$((shown+1)); open_n=$((open_n+1)); st_one "$n" "$row"; prod_n=$((prod_n+ST_PROD_OK))
       done < <(awk -F'\t' -v m="$mt" '$11 == m { print $1 }' "$TMP/issues.tsv" | sort -n)
@@ -779,7 +780,7 @@ status|now)
     : > "$TMP/nomsl"
     [ "$NOW" = 1 ] || while read -r n; do
       [ -n "$n" ] && [ -n "${INPROD[$n]:-}" ] || continue
-      row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
+      row="${ROWS[$n]:-}"
       can_change "$row" || continue
       ! tool_in_prod "$n" || continue
       shown=$((shown+1)); st_one "$n" "$row" >> "$TMP/nomsl"
@@ -792,14 +793,19 @@ status|now)
     if ! git rev-parse --verify --quiet origin/prod >/dev/null; then echo "  확인 못 함 — origin/prod 없음"
     elif [ -z "$ptag" ]; then echo "  PROD 태그 없음 — 확인 못 함"
     else
-      unc=0
+      unc=0; re_box='^[[:blank:]]*[-*] \[ \]'
       while read -r n; do
         [ -n "$n" ] || continue
-        row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
+        row="${ROWS[$n]:-}"
         [ -n "$row" ] && can_change "$row" || continue
         ! tool_in_prod "$n" "$ptag" || continue   # AI 도구 변경은 대상 아님(체크 시점이 다름 · 3.14-7)
         if ! body="$(body_cached "$n")"; then echo "  #$n $(col "$row" 12) — 확인 못 함 (이슈 본문을 읽지 못함)"; unc=$((unc+1)); continue; fi
-        k="$(printf '%s\n' "$body" | tr -d '\r' | awk '/^## /{ s = ($0 ~ /^## 완료 조건/) } s && /^[ \t]*[-*] \[ \]/{ c++ } END{ print c+0 }')"
+        k=0; sec=0
+        while IFS= read -r l; do
+          l="${l//$'\r'/}"
+          case "$l" in "## "*) sec=0; case "$l" in "## 완료 조건"*) sec=1 ;; esac ;; esac
+          [ "$sec" = 0 ] || ! [[ "$l" =~ $re_box ]] || k=$((k+1))
+        done <<< "$body"
         [ "$k" -gt 0 ] || continue
         echo "  #$n $(col "$row" 12) — 미체크 ${k}개$([ "$(col "$row" 2)" = closed ] && echo ' · 닫힘')"; unc=$((unc+1))
       done < <(git log --no-merges --format=%s "$ptag..origin/prod" 2>/dev/null | grep -oE '^#[0-9]+' | tr -d '#' | sort -un)
@@ -821,9 +827,16 @@ status|now)
     stale_days() {   # stale_days <날짜 또는 ISO 시각> → 한국 날짜 기준 지난 날 수(못 읽으면 빈 값 · date 한 번)
       local e
       [ -n "${1:-}" ] || return 0
-      e="$(kst_date -d "$1" +%s 2>/dev/null)" || return 0
+      if [[ "$1" =~ $re_iso ]]; then   # (#1288) git · GitHub 의 시각 모양은 셸 안에서 계산(이슈마다 date 를 띄우지 않음)
+        local y=$((10#${BASH_REMATCH[1]})) mo=$((10#${BASH_REMATCH[2]})) d=$((10#${BASH_REMATCH[3]})) off=0 era yoe doy
+        [ "${BASH_REMATCH[7]}" = Z ] || off=$(( (10#${BASH_REMATCH[9]} * 3600 + 10#${BASH_REMATCH[10]} * 60) * (${BASH_REMATCH[8]}1) ))
+        [ "$mo" -gt 2 ] || y=$((y - 1))
+        era=$((y / 400)); yoe=$((y - era * 400)); doy=$(( (153 * (mo > 2 ? mo - 3 : mo + 9) + 2) / 5 + d - 1 ))
+        e=$(( (era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468) * 86400 + 10#${BASH_REMATCH[4]} * 3600 + 10#${BASH_REMATCH[5]} * 60 + 10#${BASH_REMATCH[6]} - off ))
+      else e="$(kst_date -d "$1" +%s 2>/dev/null)" || return 0; fi
       echo $(( today_n - (e + 32400) / 86400 ))
     }
+    re_iso='^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(Z|([+-])([0-9]{2}):([0-9]{2}))$'
     # 이슈가 qa · prod 에 들어간 날 = 그 이슈 끝 커밋이 처음 들어온 first-parent 커밋의 시각(커밋 로그 한 번 훑기)
     declare -A MDATE
     for b in qa prod; do
@@ -861,8 +874,8 @@ status|now)
     if [ "$PRS_OK" = 1 ]; then
       while IFS=$'\t' read -r pn pb ph pd pm pk pu; do
         [ "$pb" = qa ] || [ "$pb" = prod ] || continue
-        pin="$(printf '%s' "$ph" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
-        prow=""; [ -z "$pin" ] || prow="$(awk -F'\t' -v n="$pin" '$1 == n' "$TMP/issues.tsv")"
+        pin=""; [[ ! "$ph" =~ ^(issue|hotfix|conflict)/([0-9]+)- ]] || pin="${BASH_REMATCH[2]}"
+        prow=""; [ -z "$pin" ] || prow="${ROWS[$((10#$pin))]:-}"
         tg="$(pr_note "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$pn" "$pb" "$ph" "$pd" "$pm" "$pk")")"
         stale_add "$(col "$prow" 4)" "$(stale_days "$pu")" "PR #$pn → $pb${pin:+ (이슈 #$pin)}${tg:+ [$tg]}" "마지막 변경 뒤 "
       done < "$TMP/prs.tsv"
@@ -875,7 +888,8 @@ status|now)
   if [ "${#ARGS[@]}" = 0 ] && [ "$NOW" = 0 ]; then   # [새 댓글] (#868) — 작업 폴더가 있는 내 이슈의 새 사람 댓글 · 없으면 구역 생략 · 조회 실패는 「확인 못 함」 한 줄 · 읽기만
     watch_wait; : > "$TMP/w-cmt"
     for n in ${WATCH_N[@]+"${WATCH_N[@]}"}; do
-      if [ ! -e "$TMP/cw-$n" ] || [ "$(head -1 "$TMP/cw-$n")" = FAIL ]; then printf '#%s — 확인 못 함 (이슈 조회 실패)\n' "$n" >> "$TMP/w-cmt"; continue; fi
+      first=""; [ ! -e "$TMP/cw-$n" ] || IFS= read -r first < "$TMP/cw-$n"
+      if [ ! -e "$TMP/cw-$n" ] || [ "$first" = FAIL ]; then printf '#%s — 확인 못 함 (이슈 조회 실패)\n' "$n" >> "$TMP/w-cmt"; continue; fi
       [ -s "$TMP/cw-$n" ] || continue
       printf '#%s %s건 — %s\n' "$n" "$(grep -c . "$TMP/cw-$n")" "$(head -1 "$TMP/cw-$n" | cut -f3)" >> "$TMP/w-cmt"
     done
@@ -887,7 +901,7 @@ status|now)
     : > "$TMP/w-mine"
     while IFS=$'\t' read -r n w; do
       [ -n "$n" ] && [ -d "$w" ] && [ "$w" != "$main_wt" ] && [ -n "${INPROD[$n]:-}" ] || continue
-      row="$(awk -F'\t' -v n="$n" '$1 == n' "$TMP/issues.tsv")"
+      row="${ROWS[$n]:-}"
       [ -n "$row" ] || continue
       [ "$(col "$row" 3)" = "$ME" ] || [[ ",$(col "$row" 4)," == *",$ME,"* ]] || continue
       if [ "$(col "$row" 2)" = closed ]; then
@@ -908,8 +922,9 @@ status|now)
       while IFS=$'\t' read -r en et; do
         [ -n "$en" ] || continue
         if ! eb="$(body_cached "$en")"; then echo "#$en $et — 확인 못 함 (본문을 읽지 못함)"; continue; fi
-        eb="$(printf '%s\n' "$eb" | tr -d '\r')"
-        ek="$(printf '%s\n' "$eb" | sed -n 's/^종류:[[:space:]]*//p' | head -1)"
+        eb="${eb//$'\r'/}"
+        ek=""
+        while IFS= read -r l; do if [[ "$l" =~ ^종류:[[:space:]]*(.*)$ ]]; then ek="${BASH_REMATCH[1]}"; break; fi; done <<< "$eb"
         printf '%s\n' "$eb" | awk -F'|' '
           /^## / { on = (index($0, "## 남은 일") == 1); n = 0; next }
           on && /^\|/ { n++
@@ -923,8 +938,10 @@ status|now)
         ei=0
         while IFS=$'\t' read -r ew es en2; do
           ei=$((ei+1)); worst=99; wname="시작 전"; nums=""
-          for k in $(printf '%s' "$es" | grep -oE '#[0-9]+' | tr -d '#'); do
-            nums="$nums #$k"; er="$(awk -F'\t' -v n="$k" '$1 == n' "$TMP/issues.tsv")"
+          rest="$es"
+          while [[ "$rest" =~ \#([0-9]+) ]]; do
+            k="${BASH_REMATCH[1]}"; rest="${rest#*"#$k"}"
+            nums="$nums #$k"; er="${ROWS[$((10#$k))]:-}"
             if [ -z "$er" ]; then sn="확인 못 함"; sr=-1
             else sn="$(stage_of "$k" "$(col "$er" 2)")"; sr=0; for q in 0 1 2 3 4 5; do [ "${STAGES[$q]}" != "$sn" ] || sr=$q; done; fi
             if [ "$sr" -lt "$worst" ]; then worst="$sr"; wname="$sn"; fi
@@ -947,7 +964,7 @@ status|now)
       pnote="$(pr_note "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$pn" "$pb" "$ph" "$pd" "$pm" "$pk")")"
       [ -z "$pnote" ] || [ "$pnote" = "충돌확인중" ] || continue
       pin="$(printf '%s' "$ph" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
-      if [ -n "$pin" ]; then prow="$(awk -F'\t' -v n="$pin" '$1 == n' "$TMP/issues.tsv")"; if [ -n "$prow" ]; then can_change "$prow" || continue; fi; fi
+      if [ -n "$pin" ]; then prow="${ROWS[$((10#$pin))]:-}"; if [ -n "$prow" ]; then can_change "$prow" || continue; fi; fi
       if [ -n "$pnote" ]; then printf '#%s%s %s\n' "$pn" "${pin:+ (이슈 #$pin)}" "$pb" >> "$TMP/w-unk"; continue; fi
       printf '#%s%s %s 선택 창\n' "$pn" "${pin:+ (이슈 #$pin)}" "$pb" >> "$TMP/w-win"
     done < "$TMP/prs.tsv"
