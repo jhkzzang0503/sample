@@ -138,6 +138,7 @@ t_copy() {
 hit() { echo "\$1: \$(pwd) — \$2" >> "$d/poison.log"; exit 99; }
 case "\$(pwd -P 2>/dev/null)/" in */cp/work/*|*/cp/wt5/*) hit cwd "\$*" ;; esac
 for a in "\$@" "\${GIT_DIR:-}" "\${GIT_WORK_TREE:-}"; do case "\$a" in */cp/work*|*/cp/wt5*|*\\\\cp\\\\work*|*\\\\cp\\\\wt5*) hit arg "\$*" ;; esac; done
+[ ! -e "$d/nocommit" ] || case " \$* " in *" commit-tree "*) echo "fatal: unable to auto-detect email address" >&2; exit 128 ;; esac
 case " \$* " in *" fetch "*)
   [ ! -e "$d/notags" ] || case " \$* " in *" --tags "*) exit 1 ;; esac
   [ ! -e "$d/noauth" ] || { echo "fatal: could not read Username for 'https://example.invalid': terminal prompts disabled" >&2; exit 128; }
@@ -166,7 +167,7 @@ EOF
   cat > "$work/scripts/probe.sh" <<'EOF'
 #!/usr/bin/env bash
 . "$(dirname "$0")/wsl-run.sh"; WSL_COPY_ENV=("X_IN=a b"); WSL_COPY_PATHENV=("P_IN=$(cd "$(dirname "$0")" && pwd)/probe.sh" "N_IN=/dev/null"); wsl_copy_dispatch "$0" "$@" || :
-echo "probe where=${AX_RUNNER:-gitbash} allow=${ALLOW_WSL:-} x=${X_IN:-} p=$([ -f "${P_IN:-/nonexistent}" ] && echo 읽힘) n=${N_IN:-} ab=$(git rev-parse --short origin/prod 2>/dev/null | tr -d '\n' | wc -c | tr -d ' ') top=$(basename "$(git rev-parse --show-toplevel)") gone=$(git rev-parse --verify -q origin/issue/9-gone >/dev/null && echo 있음 || echo 없음) tag=$(git tag -l 'PROD-*' | head -1) args=$*" | tee -a "$PROBE_LOG"
+echo "probe where=${AX_RUNNER:-gitbash} allow=${ALLOW_WSL:-} x=${X_IN:-} p=$([ -f "${P_IN:-/nonexistent}" ] && echo 읽힘) n=${N_IN:-} who=${GIT_AUTHOR_NAME:-}/${GIT_COMMITTER_EMAIL:-} ab=$(git rev-parse --short origin/prod 2>/dev/null | tr -d '\n' | wc -c | tr -d ' ') top=$(basename "$(git rev-parse --show-toplevel)") gone=$(git rev-parse --verify -q origin/issue/9-gone >/dev/null && echo 있음 || echo 없음) tag=$(git tag -l 'PROD-*' | head -1) args=$*" | tee -a "$PROBE_LOG"
 case "${1:-}" in rc*) exit "${1#rc}" ;; hang) [ "${AX_RUNNER:-}" != wsl ] || sleep 12 ;; die) [ "${AX_RUNNER:-}" != wsl ] || { kill -9 "$PPID"; sleep 0.3; } ;; esac
 exit 0
 EOF
@@ -176,7 +177,7 @@ EOF
   cpr() { ( cd "$work" && env -u AX_RUNNER -u NO_WSL -u _AX_GITBASH_INNER -u WSL_DISTRO -u WSL_COPY WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$d/probe" WSL_COPY_OFF_FILE="$d/off" \
       WSL_COPY_DIR="$C" WSL_COPY_URL="$U" WSL_COPY_GH="$stub/gh" WSL_COPY_FWD=PROBE_LOG FAKE_DISTROS=Ubuntu PATH="$stub:$PATH" "$@" ); }
   runs() { grep -c . "$PROBE_LOG" 2>/dev/null || true; }
-  fresh() { rm -f "$PROBE_LOG" "$FAKE_LOG" "$d/noauth" "$d/slow" "$d/nofetch" "$d/notags" "$d/oldawk" "$d/off" "$d/wsl-slow"; }
+  fresh() { rm -f "$PROBE_LOG" "$FAKE_LOG" "$d/noauth" "$d/slow" "$d/nofetch" "$d/notags" "$d/nocommit" "$d/oldawk" "$d/off" "$d/wsl-slow"; }
   mine() { cpr bash scripts/wsl-run.sh check 2>/dev/null | sed -n 's/^복사본: \(.*\) ([^(]*)$/\1/p' | head -1; }   # 이 레포의 복사본 자리
   state() { { git -C "$work" for-each-ref; git -C "$work" worktree list --porcelain; git -C "$work" rev-parse --abbrev-ref HEAD; cksum < "$work/.git/index"; cksum < "$d/wt5/.git"; ls "$work/.git/worktrees"; } 2>&1 | cksum; }
 
@@ -197,7 +198,7 @@ EOF
   # ---- 받기: 돌 때마다 지금 것 · 지워진 브랜치는 사라짐 · 태그
   ( cd "$work" && git checkout -q -b issue/9-gone prod && git commit -q --allow-empty -m "#9 x" && git push -q origin issue/9-gone 2>/dev/null && git checkout -q prod && git tag -a PROD-20261201-01 -m p && git push -q origin PROD-20261201-01 2>/dev/null ) || bad "받기 시험 준비 실패"
   fresh; git -C "$work" config core.abbrev 11   # 이 레포의 커밋 줄임 글자 수(큰 레포 흉내) — 복사본에서도 같아야 결과 글이 같다
-  check "정상 — 돌 때마다 받는다: 새 브랜치 · 태그가 복사본에 보임 · 부른 쪽이 준 값 · 경로가 넘어감 · /dev/null 은 그대로 · 커밋 줄임 글자 수가 이 레포와 같음" 0 "where=wsl allow=1 x=a b p=읽힘 n=/dev/null ab=11 top=" "gone=없음" -- cpr bash scripts/probe.sh
+  check "정상 — 돌 때마다 받는다: 새 브랜치 · 태그가 복사본에 보임 · 부른 쪽이 준 값 · 경로가 넘어감 · /dev/null 은 그대로 · 커밋 줄임 글자 수가 이 레포와 같음" 0 "where=wsl allow=1 x=a b p=읽힘 n=/dev/null who=copy-check/copy-check@localhost ab=11 top=" "gone=없음" -- cpr bash scripts/probe.sh
   grep -qF "tag=PROD-20261201-01" <<< "$OUT" && ok "태그도 받음" || bad "태그를 받지 못함" "$OUT"
   git -C "$work" config --unset core.abbrev
   git -C "$work" push -q origin --delete issue/9-gone 2>/dev/null
@@ -328,6 +329,8 @@ EOF
   # (10) awk 가 검사 정규식 모양({n,})을 모르면 옮기지 않음
   fresh; : > "$d/oldawk"
   check "(10) WSL 의 awk 가 {n,} 을 모르면 옮기지 않음(비밀값 검사가 조용히 놓치지 않게)" 0 "awk 가 검사 정규식" "WSL 복사본" -- cpr bash scripts/check-security.sh issue/5-x
+  fresh; : > "$d/nocommit"
+  check "(재작업 2) WSL 에서 모의 커밋(commit-tree)을 못 만들면 옮기지 않음(순서 충돌 확인이 조용히 빠지지 않게)" 0 "모의 커밋(git commit-tree)을 만들지 못함" "where=wsl" -- cpr bash scripts/probe.sh
   fresh
 
   # ---- 진짜 레포 그대로 — 셋을 한 번씩 복사본에서 돌리는 앞뒤로 브랜치 · 태그 · 작업 폴더 연결 · 색인이 같다

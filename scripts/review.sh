@@ -1118,7 +1118,13 @@ if [ "$CMD" = brief ]; then
         else
           for m in $nums; do
             [ "$m" != "$n" ] && [ "${DEMO[$m]}" != true ] || continue
-            git_after_conflict "origin/$t" "${SHA[$m]}" "$sha" && { add_chk "⚠ PR #$m 이 먼저 머지되면 충돌 — 머지 순서 확인 · 나중 것은 $later"; warn=1; }
+            git_after_conflict "origin/$t" "${SHA[$m]}" "$sha"; arc=$?
+            case "$arc" in
+              0) add_chk "⚠ PR #$m 이 먼저 머지되면 충돌 — 머지 순서 확인 · 나중 것은 $later"; warn=1 ;;
+              1) ;;
+              *) # 판단 못 함(#1404) — 「충돌 없음」으로 읽지 않는다. 다만 먼저 것(#m)이 지금 대상과 충돌해 견줄 수 없는 때(모의 머지 종료 1)는 그 PR 카드가 ❌ 충돌로 막고 있으므로 전처럼 줄을 달지 않는다.
+                 git merge-tree --write-tree "origin/$t" "${SHA[$m]}" >/dev/null 2>&1; [ $? = 1 ] || { add_chk "❔ PR #$m 과의 순서 충돌 확인 못 함 (모의 머지를 만들지 못함) — 머지 순서 직접 확인"; warn=1; } ;;
+            esac
           done
         fi
       fi
@@ -1265,6 +1271,7 @@ if [ "$CMD" = brief ]; then
         git cat-file -e "$ps^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$PP/head" 2>/dev/null || true
         git_prod_conflict "$ps"; ppc=$?
         [ "$ppc" != 0 ] || { add_chk "❌ prod 충돌 — prod PR #$PP 가 origin/prod 와 충돌: 이슈 브랜치에 origin/prod 를 머지해 푼 뒤 다시 (3.15-5)"; bad=1; }
+        [ "$ppc" != 2 ] || { add_chk "❔ prod PR #$PP 의 prod 충돌 확인 못 함 (커밋 · origin/prod 조회 실패)"; warn=1; }   # 판단 못 함을 「충돌 없음」으로 읽지 않음(#1404)
         if [ "$f_scr" = 1 ]; then
           tsum=""; tsum_v tsum "$pt" || tsum=""
           if [ -n "$pt" ] && tool_tests_ok "- ${pt// ¦ /$'\n'- }"; then add_chk "✅ ${tsum:-$pt}"

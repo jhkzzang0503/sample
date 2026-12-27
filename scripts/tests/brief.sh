@@ -344,6 +344,7 @@ pr() { # pr <대상> <번호> <머리> <SHA> <mergeable> [혼입 검사 줄] [�
   printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev1\ndate=12/14\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=%s\nsec=%s\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/a.md\n' "\$1" "\$2" "\$2" "\$3" "\$4" "\$5" "\$2" "\${6:-혼입 검사: 통과}" "\${7:-보안 검사: 통과 · 실패 0건 · 확인 0건}"
 }
 case "\$1 \$2" in
+  "--version ") exit 0 ;;   # 복사본 실행기가 gh 를 부를 수 있는지 볼 때(#1404)
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
   "api graphql")
@@ -384,19 +385,27 @@ STUBEOF
     # (#1404) 카드 만들기를 WSL 디스크의 복사본에서 — 가짜 wsl.exe(이 PC 에서 그대로 실행) · 안쪽 git 은 진짜 레포를 대면 실패(99)하고 적는다
     local rg U="$d/origin.git" a b ra rb k
     rg="$(command -v git)"; ! command -v cygpath >/dev/null 2>&1 || U="$(cygpath -m "$U")"
-    mkdir -p "$stub/in" "$d/w"
+    mkdir -p "$stub/in" "$d/w" "$d/nohome"
+    printf '[user]\n\tuseConfigOnly = true\n' > "$d/nohome/.gitconfig"   # 안쪽(WSL)에는 git 사용자 정보가 없다 — 실제 WSL 과 같은 차림
     printf '#!/usr/bin/env bash\ncase "$(pwd -P 2>/dev/null)/" in */pc/work/*) echo "cwd: $*" >> "%s/poison.log"; exit 99 ;; esac\nfor a in "$@" "${GIT_DIR:-}"; do case "$a" in */pc/work*|*\\\\pc\\\\work*) echo "arg: $*" >> "%s/poison.log"; exit 99 ;; esac; done\nexec "%s" "$@"\n' "$d" "$d" "$rg" > "$stub/in/git"
-    printf '#!/usr/bin/env bash\nif [ "$1" = -l ]; then echo Ubuntu; exit 0; fi\n[ "$1" = -d ] && [ "$3" = -e ] || exit 1\nshift 3\nexec env -i PATH="%s/in:$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" GIT_ALLOW_PROTOCOL=file "$@"\n' "$stub" > "$d/w/wsl.exe"
+    printf '#!/usr/bin/env bash\nif [ "$1" = -l ]; then echo Ubuntu; exit 0; fi\n[ "$1" = -d ] && [ "$3" = -e ] || exit 1\nshift 3\nexec env -i PATH="%s/in:$PATH" HOME="%s/nohome" GIT_CONFIG_NOSYSTEM=1 TMPDIR="${TMPDIR:-/tmp}" GIT_ALLOW_PROTOCOL=file "$@"\n' "$stub" "$d" > "$d/w/wsl.exe"
     command -v wslpath >/dev/null 2>&1 || printf '#!/bin/sh\n[ "$1" = -u ] && shift\ncygpath -u "$1"\n' > "$d/w/wslpath"
     chmod +x "$stub/in/git" "$d/w"/*
-    viacopy() { env -u AX_RUNNER -u WSL_COPY WSL_EXE="$d/w/wsl.exe" WSL_PROBE_FILE="$d/probe" WSL_COPY_OFF_FILE="$d/off" WSL_COPY_DIR="$d/copies" WSL_COPY_URL="$U" WSL_COPY_GH="$stub/gh" GATE_LOG_FILE="$d/gl-copy.tsv" PATH="$d/w:$PATH" "$@"; }
+    viacopy() { env -u AX_RUNNER -u WSL_COPY -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL WSL_EXE="$d/w/wsl.exe" WSL_PROBE_FILE="$d/probe" WSL_COPY_OFF_FILE="$d/off" WSL_COPY_DIR="$d/copies" WSL_COPY_URL="$U" WSL_COPY_GH="$stub/gh" GATE_LOG_FILE="$d/gl-copy.tsv" PATH="$d/w:$PATH" "$@"; }
     for k in "prod pr:51" "prod pr:50" "qa pr:57" "qa pr:54 pr:55" "qa pr:59"; do
       # shellcheck disable=SC2086
       a="$(bash scripts/review.sh brief $k --dialog questions 2>/dev/null)"; ra=$?
       # shellcheck disable=SC2086
       b="$(viacopy bash scripts/review.sh brief $k --dialog questions 2>"$d/copy.err")"; rb=$?
-      [ "$ra" = 0 ] && [ "$rb" = 0 ] && [ -n "$a" ] && [ "$a" = "$b" ] && grep -qF "실행: WSL 복사본" "$d/copy.err" && ok "(#1404) 복사본에서 만든 카드 = 바로 만든 카드 · 종료 코드 같음 ($k)" || bad "(#1404) 복사본 카드가 다름 ($k) — 종료 $ra · $rb" "$(diff <(printf '%s\n' "$a") <(printf '%s\n' "$b") | head -8)"$'\n'"$(cat "$d/copy.err")"
+      ! command -v cygpath >/dev/null 2>&1 || b="${b//"$(cygpath -m "$d")"/$d}"   # 시험의 받는 주소만 Windows 경로 모양이라 카드의 링크 줄 글자가 다르다 — 그 모양만 맞춰 견준다
+      [ "$ra" = 0 ] && [ "$rb" = 0 ] && [ -n "$a" ] && [ "$a" = "$b" ] && grep -qF "실행: WSL 복사본" "$d/copy.err" && ! grep -qF "실행: Git Bash" "$d/copy.err" && ok "(#1404) 복사본에서 만든 카드 = 바로 만든 카드 · 종료 코드 같음 ($k)" || bad "(#1404) 복사본 카드가 다름 ($k) — 종료 $ra · $rb" "$(diff <(printf '%s\n' "$a") <(printf '%s\n' "$b") | head -8)"$'\n'"$(cat "$d/copy.err")"
     done
+    # 순서 충돌하는 qa PR 둘(pr:54 · pr:55) — 모의 머지 커밋을 만드는 확인이 복사본에서도 돌아 경고가 그대로 나온다
+    b="$(viacopy bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions 2>"$d/copy.err")"
+    grep -qF "이 먼저 머지되면 충돌" <<< "$b" && ! grep -qF "순서 충돌 확인 못 함" <<< "$b" && ! grep -qF "실행: Git Bash" "$d/copy.err" && ok "(#1404) 사용자 정보가 없는 안쪽에서도 순서 충돌 경고가 나옴(qa pr:54 pr:55)" || bad "(#1404) 복사본 카드에 순서 충돌 경고가 없음" "$b"
+    # 판단 못 함이면 「충돌 없음」이 아니라 ❔ · 의견은 승인 권장이 아님 — 모의 머지 커밋을 만들지 못하는 차림(사용자 정보 없음)으로 바로 돌린다
+    b="$(env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL -u EMAIL HOME="$d/nohome" GIT_CONFIG_NOSYSTEM=1 bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions 2>/dev/null)"
+    grep -qF "순서 충돌 확인 못 함" <<< "$b" && ! grep -qF "🟢 승인 권장" <<< "$b" && ok "(#1404) 순서 충돌을 판단하지 못하면 ❔ 줄 · 의견은 승인 권장이 아님" || bad "(#1404) 판단 못 함이 조용히 넘어감(승인 권장으로 나옴)" "$b"
     grep -qF "보안" "$d/gl-copy.tsv" 2>/dev/null && ok "(#1404) 잡은 것 기록은 부른 쪽이 넘긴 자리에 남음(복사본 쪽에 따로 쌓이지 않음)" || bad "(#1404) 잡은 것 기록이 넘긴 자리에 없음" "$(cat "$d/gl-copy.tsv" 2>&1)"
     [ ! -s "$d/poison.log" ] && ok "(#1404) 카드를 만드는 동안 안쪽 git 이 진짜 레포에 닿지 않음" || bad "(#1404) 안쪽 git 이 진짜 레포를 댐" "$(cat "$d/poison.log")"
     OUT="$(viacopy bash scripts/review.sh show 51 2>&1)"; grep -qF "WSL 복사본" <<< "$OUT" && bad "(#1404) brief 가 아닌 명령(show)이 복사본으로 옮겨짐" "$OUT" || ok "(#1404) brief 가 아닌 명령(show)은 복사본으로 옮기지 않음"

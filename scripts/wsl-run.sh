@@ -180,7 +180,7 @@ _wsl_copy_origin() {
 }
 # 준비(안쪽) — <fetch|make> <복사본 자리(빈 값 = 기본)> <이름> <주소> <기다릴 초> <여유 KB> <태그: must|warn> <기준 태그=커밋 또는 빈 값> [있어야 할 커밋…]
 #   wsl.exe 는 부른 폴더(진짜 레포 · 이슈 작업 폴더)에서 시작한다 — 먼저 / 로 옮겨 git 이 그 레포를 찾지 않게 한다.
-#   종료: 0 됨(stdout 에 복사본 경로) · 80 복사본 없음 · 88 awk 가 검사 정규식({n,})을 모름 · 89 태그를 받지 못함 · 맞지 않음 · 90 못 만듦 · 91 받지 못함
+#   종료: 0 됨(stdout 에 복사본 경로) · 80 복사본 없음 · 87 모의 커밋(git commit-tree)을 만들지 못함 · 88 awk 가 검사 정규식({n,})을 모름 · 89 태그를 받지 못함 · 맞지 않음 · 90 못 만듦 · 91 받지 못함
 #         93 로그인 없이 받을 수 없음 · 94 디스크 여유 모자람 · 95 다른 origin · 96 필요한 커밋 없음 · 98 받기가 시간 안에 안 끝남
 #   만들다 끊긴 <이름>.new-<숫자> 는 잠금을 잡았을 때만 · 하루 넘은 것만 지운다(이 스크립트가 만든 이름뿐).
 # shellcheck disable=SC2016
@@ -219,6 +219,8 @@ if ! run git -C "$c" fetch --quiet --tags origin >/dev/null 2>&1; then
 fi
 if [ -n "$tagref" ]; then [ "$(git -C "$c" rev-parse --verify --quiet "refs/tags/${tagref%%=*}^{commit}" 2>/dev/null)" = "${tagref#*=}" ] || exit 89; fi
 for s in "$@"; do git -C "$c" cat-file -e "$s^{commit}" 2>/dev/null || exit 96; done
+export GIT_AUTHOR_NAME=copy-check GIT_AUTHOR_EMAIL=copy-check@localhost GIT_COMMITTER_NAME=copy-check GIT_COMMITTER_EMAIL=copy-check@localhost
+t="$(git -C "$c" mktree </dev/null 2>/dev/null)" && [ -n "$t" ] && git -C "$c" commit-tree "$t" -m "준비 점검" >/dev/null 2>&1 || exit 87
 printf "%s\n" "$c"'
 # 실행(안쪽) — <표시 파일> <복사본 경로> <gh 자리> <스크립트> [이름=값 | P:이름=경로]… -- [인자…]
 #   표시 파일: 스크립트를 시작하기 직전에 빈 파일 · 끝나면 종료 코드 한 줄. 진짜 레포를 여는 safe.directory 는 넣지 않는다.
@@ -235,6 +237,8 @@ b="$c/.git/ax-bin"
 PATH="$b:$PATH"
 "$b/gh" --version >/dev/null 2>&1 || exit 92
 export PATH AX_RUNNER=wsl ALLOW_WSL=1 GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 WSLENV="GH_REPO${WSLENV:+:$WSLENV}"
+# 모의 머지 커밋(git commit-tree — 순서 충돌 확인)용 작성자 — WSL 에는 git 사용자 정보가 없다. 고정 글자 · 사람 계정을 옮기지 않음 · 이 커밋은 어디에도 올라가지 않는다
+export GIT_AUTHOR_NAME=copy-check GIT_AUTHOR_EMAIL=copy-check@localhost GIT_COMMITTER_NAME=copy-check GIT_COMMITTER_EMAIL=copy-check@localhost
 : > "$m" || exit 97
 bash "$s" "$@"; rc=$?
 printf "%s\n" "$rc" > "$m"
@@ -283,6 +287,7 @@ wsl_copy_dispatch() {
   case "$rc" in
     0) [ -n "$c" ] || why="복사본 경로를 받지 못함" ;;
     93) _wsl_copy_off "로그인 없이 받을 수 없는 레포"; return 0 ;;
+    87) why="WSL 에서 모의 커밋(git commit-tree)을 만들지 못함 — 순서 충돌 확인이 빠지지 않게 옮기지 않음" ;;
     88) why="WSL 의 awk 가 검사 정규식({n,})을 모름" ;;
     89) why="복사본이 태그를 받지 못했거나 기준 태그가 이 레포와 다름" ;;
     90) why="복사본을 만들지 못함" ;;
