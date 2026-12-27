@@ -23,7 +23,7 @@ public interface PostLikeRepository extends JpaRepository<PostLike, PostLike.Key
     /** 이 회원이 since 이후에 쓴 글이 받은 공감(LIKE) 수 — 숨긴 게시판은 세지 않는다 (#1122 · 이번 주 내 활동). */
     @Query("select count(l) from PostLike l, Post p where l.id.postId = p.id and p.member.id = :memberId and p.createdAt >= :since "
             + "and p.board.hidden = false and l.kind = demo.board.post.ReactionKind.LIKE")
-    long countReceivedOnPostsSince(@Param("memberId") Long memberId, @Param("since") java.time.LocalDateTime since);
+    long countReceivedOnPostsSince(@Param("memberId") Long memberId, @Param("since") java.time.Instant since);
 
     /** 반응 취소 — 없어도 오류가 아니다(여러 번 보내도 결과가 같다). 지운 건수를 돌려준다. */
     @Transactional

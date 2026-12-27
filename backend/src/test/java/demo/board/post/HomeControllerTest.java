@@ -12,7 +12,12 @@ import demo.board.member.Member;
 import demo.board.member.MemberPrincipal;
 import demo.board.member.MemberRepository;
 import java.sql.Timestamp;
-import java.time.LocalDateTime;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,9 +67,9 @@ class HomeControllerTest {
         return posts.save(new Post(b, title, "내용 " + title, by));
     }
 
-    private Post 글(Board b, Member by, String title, LocalDateTime at) {
+    private Post 글(Board b, Member by, String title, Instant at) {
         Post p = 글(b, by, title);
-        jdbc.update("update post set created_at = ? where id = ?", Timestamp.valueOf(at), p.getId());
+        jdbc.update("update post set created_at = ? where id = ?", Timestamp.from(at), p.getId());
         return p;
     }
 
@@ -146,9 +151,9 @@ class HomeControllerTest {
     @Test
     void 인기는_7일_경계를_지키고_최신은_기간을_보지_않는다() throws Exception {
         Member w = 회원();
-        LocalDateTime now = HomeController.serverNow();
-        Post inside = 글(자유, w, "6일 23시간 전", now.minusDays(7).plusHours(1));
-        Post outside = 글(자유, w, "7일 1시간 전", now.minusDays(7).minusHours(1));
+        Instant now = Instant.now();
+        Post inside = 글(자유, w, "6일 23시간 전", now.minus(Duration.ofDays(7)).plus(Duration.ofHours(1)));
+        Post outside = 글(자유, w, "7일 1시간 전", now.minus(Duration.ofDays(7)).minus(Duration.ofHours(1)));
         공감(outside, 9);
         댓글(outside, 9); // 많아도 기간 밖이면 인기 · 댓글 많은에 없다
         mvc.perform(get("/api/home/posts").param("sort", "popular")).andExpect(status().isOk())
@@ -204,7 +209,7 @@ class HomeControllerTest {
         글(자유, other, "남의 글");
         Post mine = 글(자유, me, "내 글");
         글(질문, me, "내 질문");
-        글(자유, me, "지난주 글", HomeController.toServerTime(HomeController.weekStart(LocalDateTime.now(HomeController.SEOUL))).minusSeconds(1));
+        글(자유, me, "지난주 글", HomeController.weekStart(Instant.now()).minusSeconds(1));
         likes.save(new PostLike(mine.getId(), other.getId(), ReactionKind.LIKE));
         likes.save(new PostLike(mine.getId(), 회원().getId(), ReactionKind.HELPFUL)); // 공감(LIKE)만 센다
         comments.save(new Comment(mine.getId(), null, me, "내 댓글"));
@@ -219,13 +224,53 @@ class HomeControllerTest {
                 .andExpect(jsonPath("$.week.likes").value(1));
     }
 
+    /** 서울 시각 글자(「2026-12-24T08:59:00」)를 그 순간으로. */
+    private static Instant 서울(String local) {
+        return Instant.parse(local + "+09:00");
+    }
+
+    /** 경계 여섯 — 지금(서울) · 그날 0시(서울) · 그 주 월요일 0시(서울). 2026-12-21 · 12-28 은 월요일이다. */
+    private static final String[][] 경계 = {
+            {"2026-12-23T23:59:59", "2026-12-23T00:00:00", "2026-12-21T00:00:00"},
+            {"2026-12-24T00:00:00", "2026-12-24T00:00:00", "2026-12-21T00:00:00"},
+            {"2026-12-24T08:59:00", "2026-12-24T00:00:00", "2026-12-21T00:00:00"}, // UTC 로는 아직 전날이다
+            {"2026-12-24T09:00:00", "2026-12-24T00:00:00", "2026-12-21T00:00:00"},
+            {"2026-12-28T00:00:00", "2026-12-28T00:00:00", "2026-12-28T00:00:00"}, // 월요일 0시
+            {"2027-01-01T00:00:00", "2027-01-01T00:00:00", "2026-12-28T00:00:00"}, // 1월 1일 0시(금요일)
+    };
+
     @Test
-    void 이번_주는_월요일_0시부터다() {
-        // 2026-12-24 는 목요일
-        assertThat(HomeController.weekStart(LocalDateTime.of(2026, 12, 24, 15, 0))).isEqualTo(LocalDateTime.of(2026, 12, 21, 0, 0));
-        assertThat(HomeController.weekStart(LocalDateTime.of(2026, 12, 21, 0, 0))).isEqualTo(LocalDateTime.of(2026, 12, 21, 0, 0));
-        assertThat(HomeController.weekStart(LocalDateTime.of(2026, 12, 27, 23, 59))).isEqualTo(LocalDateTime.of(2026, 12, 21, 0, 0));
-        assertThat(HomeController.weekStart(LocalDateTime.of(2026, 12, 28, 0, 0))).isEqualTo(LocalDateTime.of(2026, 12, 28, 0, 0));
+    void 오늘과_이번_주의_시작은_서울_0시와_월요일_0시다() {
+        for (String[] c : 경계) {
+            assertThat(HomeController.dayStart(서울(c[0]))).as(c[0]).isEqualTo(서울(c[1]));
+            assertThat(HomeController.weekStart(서울(c[0]))).as(c[0]).isEqualTo(서울(c[2]));
+        }
+        // 2026-12-24 는 목요일 · 12-27 은 일요일
+        assertThat(HomeController.weekStart(서울("2026-12-24T15:00:00"))).isEqualTo(서울("2026-12-21T00:00:00"));
+        assertThat(HomeController.weekStart(서울("2026-12-27T23:59:00"))).isEqualTo(서울("2026-12-21T00:00:00"));
+    }
+
+    @Test
+    void 경계_시각에_고정한_시계로_오늘과_이번_주_숫자가_맞다() {
+        MemberPrincipal who = new MemberPrincipal(me.getId(), me.getLoginId(), me.getNickname());
+        for (String[] c : 경계) {
+            posts.deleteAll();
+            Instant day = 서울(c[1]);
+            Instant week = 서울(c[2]);
+            // 경계 바로 앞 · 바로 그 순간에 쓴 내 글 — 같은 시각은 한 번만 넣는다(월요일 0시는 오늘과 이번 주의 시작이 같다)
+            List<Instant> at = new ArrayList<>(List.of(day.minusSeconds(1), day));
+            for (Instant t : List.of(week.minusSeconds(1), week)) {
+                if (!at.contains(t)) at.add(t);
+            }
+            for (Instant t : at) 글(자유, me, "경계 " + t, t);
+            long today = at.stream().filter(t -> !t.isBefore(day)).count();
+            long thisWeek = at.stream().filter(t -> !t.isBefore(week)).count();
+
+            HomeController home = new HomeController(posts, boards, likes, comments, Clock.fixed(서울(c[0]), ZoneOffset.UTC));
+            HomeController.Summary s = home.summary(who);
+            assertThat(s.today().posts()).as("오늘 " + c[0]).isEqualTo(today);
+            assertThat(s.week().posts()).as("이번 주 " + c[0]).isEqualTo(thisWeek);
+        }
     }
 
     @Test
@@ -268,9 +313,9 @@ class HomeControllerTest {
     @Test
     void 오늘은_서울_기준_0시부터이고_저장_시각의_시간대와_상관없다() throws Exception {
         Member w = 회원();
-        LocalDateTime start = HomeController.toServerTime(HomeController.dayStart(LocalDateTime.now(HomeController.SEOUL)));
-        글(자유, w, "어제 23시 59분", start.minusMinutes(1));
-        글(자유, w, "오늘 0시 1분", start.plusMinutes(1));
+        Instant start = HomeController.dayStart(Instant.now());
+        글(자유, w, "어제 23시 59분", start.minusSeconds(60));
+        글(자유, w, "오늘 0시 1분", start.plusSeconds(60));
         mvc.perform(get("/api/home")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.today.posts").value(1));
     }

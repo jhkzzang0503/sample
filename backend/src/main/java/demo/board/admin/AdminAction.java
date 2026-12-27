@@ -1,11 +1,12 @@
 package demo.board.admin;
 
+import demo.board.Times;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 /**
  * 관리자 처리 기록 한 줄 (#1128 · SEC-007 · 008) — 누가 · 무엇을 · 전후. 넣기만 하고 고치거나 지우지 않는다.
@@ -42,8 +43,9 @@ public class AdminAction {
     @Column(length = 20, updatable = false)
     private String afterValue;
 
-    @Column(nullable = false, insertable = false, updatable = false)
-    private LocalDateTime createdAt;
+    /** 처리 시각 — 서버 시계로 넣는다 (#1300 · DB 기본값은 남아 있다). */
+    @Column(nullable = false, updatable = false)
+    private Instant createdAt;
 
     protected AdminAction() {
     }
@@ -58,6 +60,7 @@ public class AdminAction {
         this.targetLabel = targetLabel;
         this.beforeValue = beforeValue;
         this.afterValue = afterValue;
+        this.createdAt = Times.now();
     }
 
     public Long getId() { return id; }
@@ -69,5 +72,5 @@ public class AdminAction {
     public String getTargetLabel() { return targetLabel; }
     public String getBeforeValue() { return beforeValue; }
     public String getAfterValue() { return afterValue; }
-    public LocalDateTime getCreatedAt() { return createdAt; }
+    public Instant getCreatedAt() { return createdAt; }
 }

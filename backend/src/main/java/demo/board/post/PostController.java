@@ -9,7 +9,7 @@ import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -134,7 +134,7 @@ public class PostController {
         long total = posts.countByBoard_Id(id);
         long solved = posts.countByBoard_IdAndSolvedTrue(id);
         List<Long> minutes = comments.firstAnswers(id).stream()
-                .map(r -> Math.max(0, Duration.between((LocalDateTime) r[0], (LocalDateTime) r[1]).toMinutes()))
+                .map(r -> Math.max(0, Duration.between((Instant) r[0], (Instant) r[1]).toMinutes()))
                 .sorted().toList();
         Long median = minutes.isEmpty() ? null : (minutes.get((minutes.size() - 1) / 2) + minutes.get(minutes.size() / 2)) / 2;
         return new AnswerStats(total, solved, total == 0 ? 0 : (int) Math.round(solved * 100.0 / total), median);

@@ -1,5 +1,6 @@
 package demo.board.post;
 
+import demo.board.Times;
 import demo.board.image.Image;
 import demo.board.member.Member;
 import jakarta.persistence.Column;
@@ -12,7 +13,7 @@ import jakarta.persistence.ManyToOne;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.hibernate.annotations.Formula;
 import org.hibernate.annotations.SQLRestriction;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import org.hibernate.annotations.Formula;
 
 /**
@@ -46,7 +47,7 @@ public class Post {
     private Board board;
 
     @Column(nullable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
     /** 조회 수 (#1115). 늘리는 것은 DB 에서 한 번에 더한다(PostRepository.addView) — 이 칸을 직접 바꾸지 않는다. */
     @Column(nullable = false, insertable = false, updatable = false)
@@ -78,7 +79,7 @@ public class Post {
         this.title = title;
         this.content = content;
         this.member = member;
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = Times.now();
     }
 
     public Long getId() { return id; }
@@ -89,7 +90,7 @@ public class Post {
     /** 숨긴 게시판의 글인가 — getter 이름이 아니라서 JSON · 질의 속성이 되지 않는다. */
     public boolean inHiddenBoard() { return board.isHidden(); }
     public String getAuthor() { return member.getNickname(); }
-    public LocalDateTime getCreatedAt() { return createdAt; }
+    public Instant getCreatedAt() { return createdAt; }
     public long getViewCount() { return viewCount; }
     public long getImageCount() { return imageCount; }
     /** 글쓴이의 프로필 사진 주소 (#1118) — 없으면 null(기본 아이콘). */
