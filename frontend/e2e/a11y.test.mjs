@@ -1,0 +1,131 @@
+// 접근성 검사 (#1253) — 홈 · 글 보기 · 글쓰기 · 로그인 화면에 axe 를 돌린다. 실행은 `npm run e2e` (run.mjs 가 서버를 띄운다).
+// 걸린 것은 고치지 않고 목록으로 보여 줄 뿐 시험을 실패시키지 않는다(목록은 사람이 보고 이슈로 정한다). 검사가 돌지 못하면(브라우저 · 화면 오류) 실패한다.
+// 예외: 글자 대비는 밝은 · 어두운 테마 모두 걸리면 실패다 (#1129). 화면을 연 채 테마만 바꿔 잰다. 눌린 반응 단추는 어두운 테마만 잰다(밝은 테마의 눌린 색은 시안 색).
+// axe 가 판단하지 못한 곳(incomplete)은 수만 알리고 실패시키지 않는다.
+// 나머지 화면(가입 · 게시판 · 내 정보 · 알림 · 검색 · 없는 주소)까지 보려면 환경변수 `E2E_A11Y_ALL=1` — 시간이 더 걸려 늘 돌리지는 않는다. 관리자 화면은 여기서 열 수 없다.
+// 이 파일만 돌리려면 `E2E_ONLY=접근성 npm run e2e` (Windows PowerShell 은 `$env:E2E_ONLY='접근성'; npm run e2e`).
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import AxeBuilder from '@axe-core/playwright';
+import { expect } from './expect.mjs';
+
+const base = process.env.E2E_BASE_URL;
+if (!base) throw new Error('E2E_BASE_URL 이 없다 — `npm run e2e` 로 실행한다');
+
+const rid = () => Math.random().toString(36).slice(2, 8);
+// 임시 DB 안에서만 쓰는 시험용 계정
+const user = { loginId: `ax_${rid()}`, nick: `접근${rid()}`.slice(0, 12), pw: `Pw${rid()}${rid()}9` };
+
+let browser;
+after(async () => {
+  await browser?.close();
+});
+
+/** 화면이 아니라 API 로 가입 · 로그인 · 글 하나 — 쿠키와 XSRF 는 브라우저 문맥이 들고 간다 */
+async function prepare(ctx) {
+  const api = ctx.request;
+  await api.get(`${base}/api/auth/me`); // XSRF 쿠키를 받는다
+  const send = async (url, data) => {
+    const jar = (await ctx.cookies()).find((c) => c.name === 'XSRF-TOKEN');
+    const r = await api.post(`${base}${url}`, { data, headers: { 'X-XSRF-TOKEN': jar ? decodeURIComponent(jar.value) : '' } });
+    assert.ok(r.ok(), `${url} → ${r.status()} ${await r.text()}`);
+    return r.json().catch(() => null);
+  };
+  await send('/api/auth/signup', { loginId: user.loginId, nickname: user.nick, password: user.pw });
+  await send('/api/auth/login', { loginId: user.loginId, password: user.pw });
+  const boards = await (await api.get(`${base}/api/boards`)).json();
+  const board = boards.find((b) => b.writable);
+  assert.ok(board, '글을 쓸 수 있는 게시판이 없다');
+  const title = `접근성 시험 글 ${rid()}`;
+  const post = await send('/api/posts', { title, content: `접근성 시험 본문 ${rid()}`, boardId: board.id });
+  return { path: `/posts/${post.id}`, title };
+}
+
+let darkMs = 0; // 어두운 테마를 재는 데 더 든 시간
+const failures = [];
+function addContrast(where, violations) {
+  for (const v of violations.filter((x) => x.id === 'color-contrast')) for (const n of v.nodes) failures.push(`${where}: ${n.target.join(' ')} (${n.any[0]?.data?.contrastRatio})`);
+}
+function noteIncomplete(t, where, incomplete) {
+  const each = incomplete.map((x) => `${x.id} ${x.nodes.length}곳`);
+  if (each.length) t.diagnostic(`[axe] ${where} — 판단하지 못한 것: ${each.join(' · ')}`);
+}
+/** 열려 있는 화면을 어두운 테마로 바꿔 글자 대비만 잰다 — 고른 값이 없으면 기기 설정을 따른다 */
+async function scanDark(t, page, name) {
+  const t0 = Date.now();
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark' && !document.documentElement.classList.contains('theme-switching'));
+  const { violations, incomplete } = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
+  addContrast(`${name}(어두운)`, violations);
+  noteIncomplete(t, `${name}(어두운)`, incomplete);
+  darkMs += Date.now() - t0;
+}
+
+/** ready — 그 화면이 맞게 떴을 때만 있는 요소(하나 또는 여러 개 · 홈은 제목만으로는 자료를 못 받아도 보이니 만든 글의 제목도)(주소만으로는 로그인으로 튕기거나 「글이 없습니다」가 떠도 모른다) */
+async function scan(ctx, t, name, path, ready) {
+  const page = await ctx.newPage();
+  page.setDefaultNavigationTimeout(90_000);
+  await page.goto(`${base}${path}`);
+  // 로그인으로 튕겨 다른 화면을 검사하는 일이 없게 — 주소가 그대로여야 한다
+  assert.equal(new URL(page.url()).pathname, path, `${name} 화면이 열리지 않고 ${page.url()} 로 옮겨졌다`);
+  for (const el of [ready(page)].flat()) await expect(el).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  assert.equal(new URL(page.url()).pathname, path, `${name} 화면이 검사 도중 ${page.url()} 로 옮겨졌다`);
+  for (const el of [ready(page)].flat()) await expect(el).toBeVisible();
+  const { violations, incomplete } = await new AxeBuilder({ page }).analyze();
+  t.diagnostic(`[axe] ${name} ${path} — 걸린 것 ${violations.length}건`);
+  addContrast(`${name}(밝은)`, violations);
+  noteIncomplete(t, `${name}(밝은)`, incomplete);
+  for (const v of violations) {
+    t.diagnostic(`[axe]   ${v.impact ?? '-'} · ${v.id} · ${v.help} · 해당 ${v.nodes.length}곳 (예: ${v.nodes[0].target.join(' ')})`);
+  }
+  await scanDark(t, page, name);
+  await page.close();
+}
+
+/** 글 보기에서 반응을 누른 상태 — 눌린 글자색은 누르기 전 검사에 잡히지 않는다 */
+async function scanPressed(ctx, t, post) {
+  const page = await ctx.newPage();
+  page.setDefaultNavigationTimeout(90_000);
+  await page.goto(`${base}${post.path}`);
+  await expect(page.getByRole('heading', { name: post.title })).toBeVisible();
+  for (const label of ['공감', '도움돼요']) {
+    const button = page.getByRole('button', { name: new RegExp(`^${label} `) }).first();
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await page.waitForLoadState('networkidle');
+    await scanDark(t, page, `글 보기 · 누른 ${label}`);
+  }
+  await page.close();
+}
+
+test('접근성(axe) — 홈 · 글 보기 · 글쓰기 · 로그인 (밝은 · 어두운 테마)', async (t) => {
+  browser = await chromium.launch({ executablePath: process.env.E2E_BROWSER_PATH, headless: true });
+  // 로그인 화면은 로그인하지 않은 상태에서 본다 — 로그인한 문맥은 따로 만든다
+  const anon = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1280, height: 900 }, locale: 'ko-KR' });
+  const authed = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1280, height: 900 }, locale: 'ko-KR' });
+  try {
+    await scan(anon, t, '로그인', '/login', (pg) => pg.getByRole('button', { name: '로그인', exact: true }));
+    const post = await prepare(authed);
+    await scan(authed, t, '홈', '/', (pg) => [pg.getByRole('heading', { name: '지금 뜨는 글' }), pg.getByText(post.title)]);
+    await scan(authed, t, '글 보기', post.path, (pg) => pg.getByRole('heading', { name: post.title }));
+    await scan(authed, t, '글쓰기', '/write', (pg) => pg.getByLabel('제목'));
+    await scanPressed(authed, t, post);
+    if (process.env.E2E_A11Y_ALL === '1') {
+      const t0 = Date.now();
+      await scan(anon, t, '가입', '/signup', (pg) => pg.getByRole('button', { name: '가입하기' }));
+      await scan(authed, t, '게시판', '/boards', (pg) => pg.getByText(post.title));
+      await scan(authed, t, '내 정보', '/profile', (pg) => pg.getByText(post.title));
+      await scan(authed, t, '알림', '/alerts', (pg) => pg.getByRole('heading', { name: '알림', exact: true }));
+      await scan(authed, t, '검색', '/search', (pg) => pg.getByRole('heading', { name: '검색' }));
+      await scan(authed, t, '없는 주소', '/no-such-page', (pg) => pg.getByText('페이지가 없습니다'));
+      t.diagnostic(`[axe] 나머지 화면에 든 시간 ${Date.now() - t0}ms`);
+    }
+    t.diagnostic(`[axe] 어두운 테마 대비에 더 든 시간 ${darkMs}ms`);
+    assert.deepEqual(failures, [], '글자 대비가 모자란다');
+  } finally {
+    await anon.close();
+    await authed.close();
+  }
+});
