@@ -47,6 +47,7 @@ glog() { [ "$DRY" = 0 ] && [ -f "$HERE/gate-log.sh" ] && bash "$HERE/gate-log.sh
 usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0 DECIDED="" REMOVED=""
+ARGS=("$@")   # 도구 판 맞춤(#1356)이 같은 인자로 다시 실행할 때 쓴다
 report_text() {   # report_text <옵션> <글> → 글 (PR 본문에 넣으면 안 되는 것이 있으면 멈춤)
   local low="${2,,}"
   [ -n "${2//[[:space:]]/}" ] || die "$1 의 글이 비었습니다 — 없으면 「없음」"
@@ -102,6 +103,7 @@ report_rows() {   # report_rows <종료 코드>
 }
 report() {   # report <종료 코드>
   [ "$DRY" = 0 ] || return 0
+  [ "${REEXEC:-0}" = 0 ] || return 0   # origin/prod 판으로 다시 실행했으면 보고 틀은 그 실행이 이미 냈다 (#1356)
   if [ -n "${PR_REPORT_OUT:-}" ]; then report_rows "$1" > "$PR_REPORT_OUT"; return 0; fi
   local head="${SHA:-$(git rev-parse --verify --quiet "origin/${T:-$B}")}"
   echo
@@ -135,6 +137,45 @@ fi
 if [ -n "$(git ls-tree --name-only origin/prod scripts/)" ]; then
   mkdir -p "$TMP/prod" && git archive origin/prod scripts > "$TMP/prod.tar" && tar -xf "$TMP/prod.tar" -C "$TMP/prod" || die "origin/prod 의 scripts/ 를 내려받지 못했습니다"
 fi
+# ---- 도구 판 맞춤 (#1356) — scripts/ 를 고치지 않은 이슈는 origin/prod 판 pr.sh 로 돈다 ----
+# 앞 이슈 위에 쌓은 이슈의 작업 폴더는 갈라진 때의 scripts/ 를 그대로 들고 있어 이미 고친 문제로 멈춘다(#1254). 검사는 전부터 prod 판이고(#503) 여기서는 pr.sh 자신을 맞춘다.
+#   이 이슈가 scripts/ 를 고쳤으면(origin/prod 에 없는 이 브랜치 커밋이 scripts/ 를 건드림 · 실행한 폴더의 scripts/ 에 커밋 안 한 변경) 실행한 판 그대로 돌고 한 줄로 알린다.
+#   아니고 실행한 판이 origin/prod 와 다르면 위에서 푼 prod 판을 같은 인자로 한 번 다시 실행한다(표준 입력 · 종료 코드 · 보고 틀은 그 실행 것 그대로 · 임시 폴더는 이 실행이 끝나며 지움).
+#   다시 실행된 쪽은 그 폴더에 적힌 커밋(.prod-version)과 표시(AX_TOOL_PROD)가 둘 다 지금의 origin/prod 일 때만 그대로 간다 — 표시만 밖에서 들어와 있으면 믿지 않는다.
+#   prod 판을 읽지 못하면 위의 fetch · 내려받기에서 멈춘다(옛 판으로 넘어가지 않음).
+tool_align() {
+  local psha ptree st chg="" pre cur=""
+  psha="$(git rev-parse --verify --quiet "origin/prod^{commit}")" || die "origin/prod 를 찾을 수 없습니다"
+  ptree="$(git rev-parse --verify --quiet "origin/prod:scripts")" || return 0   # origin/prod 에 scripts/ 가 없으면 맞출 판이 없다
+  [ -f "$TMP/prod/scripts/pr.sh" ] || return 0
+  if [ -f "$HERE/.prod-version" ]; then
+    st="$(head -1 "$HERE/.prod-version" 2>/dev/null)"
+    if [ "$st" = "$psha" ] && [ "${AX_TOOL_PROD:-}" = "$psha" ]; then return 0; fi
+    die "도구 판을 확인하지 못했습니다 — 다시 실행된 판(${st:0:9})이 지금의 origin/prod(${psha:0:9})와 다르거나 표시가 없음 · 옛 판으로 진행하지 않음 · 같은 명령을 다시 실행"
+  fi
+  if git rev-parse --verify --quiet "origin/$B^{commit}" >/dev/null; then
+    chg="$(git log --format=%h -1 "origin/prod..origin/$B" -- :/scripts 2>/dev/null)" || die "도구 판을 확인하지 못했습니다 — 이슈 브랜치의 커밋을 읽지 못함 (옛 판으로 진행하지 않음)"
+    [ -z "$chg" ] || chg="이 이슈가 scripts/ 를 고침"
+  fi
+  pre="$(git -C "$HERE" rev-parse --show-prefix 2>/dev/null)" || pre=""
+  if [ "$pre" = scripts/ ]; then
+    [ -n "$chg" ] || [ -z "$(git -C "$HERE" status --porcelain --untracked-files=no -- . 2>/dev/null)" ] || chg="실행한 폴더의 scripts/ 에 커밋 안 한 변경이 있음"
+    cur="$(git -C "$HERE" rev-parse --verify --quiet HEAD:scripts)" || cur=""
+  fi
+  if [ -n "$chg" ]; then
+    [ -n "${PR_REPORT_OUT:-}" ] || echo "도구 판: 실행한 폴더의 것 그대로 ($HERE) — $chg"
+    return 0
+  fi
+  [ -z "$cur" ] || [ "$cur" != "$ptree" ] || return 0
+  printf '%s\n' "$psha" > "$TMP/prod/scripts/.prod-version" || die "도구 판 표시를 쓰지 못했습니다 — 옛 판으로 진행하지 않음"
+  echo "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행 — 실행한 판($HERE)이 origin/prod 와 다르고 이 이슈는 scripts/ 를 고치지 않음"
+  REEXEC=1
+  trap 'exit 130' INT TERM HUP
+  AX_TOOL_PROD="$psha" bash "$TMP/prod/scripts/pr.sh" "${ARGS[@]+"${ARGS[@]}"}"
+  exit $?
+}
+tool_align
+# ---- /도구 판 맞춤 ----
 # origin/prod 에 그 파일이 아예 없을 때만 실행 폴더 것
 prod_script() { if [ -f "$TMP/prod/scripts/$1" ]; then echo "$TMP/prod/scripts/$1"; else echo "$HERE/$1"; fi; }
 # 판정 함수(gh-lib.sh)만 prod 판을 하위 셸에서 부른다 — 그 밖의 함수는 실행 폴더 것 그대로. 읽지 못하면 「아님」(엄격한 쪽). 이유는 TOOL_WHY

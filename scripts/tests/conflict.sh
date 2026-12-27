@@ -203,4 +203,105 @@ GHEOF
   PASS="$(cat "$W/conflict/pass")"
 }
 
-bundle_conflict() { before=$FAIL; t_conflict; }
+# ============================================================ toolver (#1356)
+# 도구 판 맞춤 — scripts/ 를 고치지 않은 이슈는 작업 폴더의 옛 pr.sh · conflict-merge.sh 를 돌려도 origin/prod 판으로 돈다
+t_toolver() {
+  echo "[conflict] 도구 판 맞춤 (#1356) — 옛 판을 든 작업 폴더 · scripts/ 를 고친 이슈 · prod 판을 못 읽을 때 (실제 git)"
+  mkrepo toolver || { bad "시험 레포 준비 실패"; return; }
+  local work="$W/toolver/work"
+  (
+    cd "$work" || exit 1
+    export CONFLICT_DIR="$W/toolver/cw"
+    local main="$W/toolver/main" tmpd="$W/toolver/tmp" stub="$W/toolver/stub" psha
+    mkdir -p "$tmpd" "$stub"
+    git checkout -q prod && echo "line=base" > docs/c.md && git add -A && git commit -qm "base" && git push -q origin prod 2>/dev/null || exit 1
+    cp scripts/pr.sh "$W/toolver/pr.new"; cp scripts/conflict-merge.sh "$W/toolver/cm.new"
+    # 옛 판 ① — 판 맞춤 코드가 없는 판(이미 갈라져 나간 작업 폴더) · 본문이 돌면 OLD-NOALIGN 을 낸다
+    sed -i -e '/^# ---- 도구 판 맞춤/,/^# ---- \/도구 판 맞춤 ----/d' -e 's/^set -uo pipefail$/&\necho OLD-NOALIGN/' scripts/pr.sh scripts/conflict-merge.sh
+    git commit -qam "옛 도구 ①" && git push -q origin prod 2>/dev/null
+    git checkout -q -b issue/21-app prod && echo "line=mine21" > docs/c.md && git commit -qam "#21 app" && git push -q origin issue/21-app 2>/dev/null; git checkout -q prod
+    # 옛 판 ② — 판 맞춤 코드는 있고 그 뒤 본문이 옛것 · 본문이 돌면 OLD-BODY 를 낸다
+    cp "$W/toolver/pr.new" scripts/pr.sh; cp "$W/toolver/cm.new" scripts/conflict-merge.sh
+    sed -i 's/^# ---- \/도구 판 맞춤 ----$/&\necho OLD-BODY/' scripts/pr.sh scripts/conflict-merge.sh
+    git commit -qam "옛 도구 ②" && git push -q origin prod 2>/dev/null
+    git checkout -q -b issue/22-app prod && echo "line=mine22" > docs/c.md && git commit -qam "#22 app" && git push -q origin issue/22-app 2>/dev/null
+    git checkout -q -b issue/26-app prod && echo d26 > docs/d26.md && git add -A && git commit -qm "#26 app" && git push -q origin issue/26-app 2>/dev/null; git checkout -q prod
+    # 지금의 prod 판
+    cp "$W/toolver/pr.new" scripts/pr.sh; cp "$W/toolver/cm.new" scripts/conflict-merge.sh
+    git commit -qam "새 도구" && git push -q origin prod 2>/dev/null
+    git checkout -q qa && git merge -q prod && echo "line=theirs" > docs/c.md && git commit -qam "#1 theirs" && git push -q origin qa 2>/dev/null
+    git checkout -q -b dev qa && git push -q origin dev 2>/dev/null
+    git worktree add -q --detach "$main" origin/prod || exit 1
+    psha="$(git rev-parse origin/prod)"
+    grep -q '^echo OLD-BODY$' <<< "$(git show issue/22-app:scripts/pr.sh)" && grep -q '^echo OLD-NOALIGN$' <<< "$(git show issue/21-app:scripts/conflict-merge.sh)" && ! grep -q 'OLD-' <<< "$(git show origin/prod:scripts/pr.sh)" \
+      && ok "(#1356) 시험 준비 — 옛 판 ① · ② 를 든 이슈 브랜치와 새 prod 판" || bad "(#1356) 시험 준비 실패 — 옛 판 표시가 없음(판 맞춤 절이 없는 코드)"
+    # ---- pr.sh ----
+    git checkout -q issue/26-app
+    check "(정상 #1356) 옛 pr.sh 를 돌려도 prod 판으로 — 다시 실행 한 줄 · 옛 본문은 돌지 않음" 0 "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행" "OLD-BODY" -- env "TMPDIR=$tmpd" bash scripts/pr.sh issue/26-app 26 dev --dry-run
+    grep -qF "충돌 사전 확인: 없음" <<< "$OUT" && grep -qF "[--dry-run] PR: issue/26-app → dev" <<< "$OUT" && ok "(#1356) 다시 실행한 판이 같은 인자 · 같은 브랜치로 끝까지 돎" || bad "(#1356) 다시 실행 결과 이상" "$OUT"
+    [ -z "$(ls -A "$tmpd")" ] && ok "(#1356) 다시 실행 뒤 임시 폴더가 남지 않음" || bad "(#1356) 임시 폴더가 남음" "$(ls -A "$tmpd")"
+    check "(예외 #1356) 표시(AX_TOOL_PROD)만 밖에서 들어와 있어도 옛 판으로 넘어가지 않음" 0 "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행" "OLD-BODY" -- env "AX_TOOL_PROD=$psha" bash scripts/pr.sh issue/26-app 26 dev --dry-run
+    # 종료 코드 · 보고 틀 — 가짜 gh 가 CONFLICTING 을 돌려주면 다시 실행한 판의 종료 1 · 보고 틀 하나가 그대로
+    cat > "$stub/gh" <<'GHEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "issue view") echo "제목" ;;
+  "pr list") ;;
+  "pr create") echo "https://github.com/t/s/pull/77" ;;
+  "pr view") case "$*" in *mergeable*) echo "${STUB_MG:-MERGEABLE}" ;; *"--json body"*) ;; *) echo "https://github.com/t/s/pull/77" ;; esac ;;
+  *) exit 0 ;;
+esac
+GHEOF
+    chmod +x "$stub/gh"
+    check "(정상 #1356) 다시 실행한 판의 종료 코드가 그대로 (GitHub 판정 충돌 → 1)" 1 "GitHub 판정: PR #77 이 dev 와 충돌" "OLD-BODY" -- env "PATH=$stub:$PATH" PR_JUDGE_TRIES=1 PR_JUDGE_SLEEP=0 STUB_MG=CONFLICTING "TMPDIR=$tmpd" bash scripts/pr.sh issue/26-app 26 dev
+    [ "$(grep -c '^---- 원래 세션에 보낼 보고' <<< "$OUT")" = 1 ] && grep -qF "멈춘 단계: GitHub 판정" <<< "$OUT" && [ "$(tail -1 <<< "$OUT")" = "----" ] && ok "(#1356) 보고 틀은 한 번 · 다시 실행한 판의 것" || bad "(#1356) 보고 틀이 없거나 두 번" "$OUT"
+    [ -z "$(ls -A "$tmpd")" ] && ok "(#1356) 멈춘 실행 뒤에도 임시 폴더가 남지 않음" || bad "(#1356) 임시 폴더가 남음" "$(ls -A "$tmpd")"
+    # 이미 갈라져 나간 작업 폴더(판 맞춤 코드 없음)는 지시 문구대로 원래 레포 폴더의 것을 부른다 — prod 판 그대로 · 다시 실행 없음
+    git checkout -q issue/21-app
+    check "(경계 #1356) 판 맞춤 코드가 없는 작업 폴더 — 원래 레포 폴더의 pr.sh 로 부르면 prod 판 동작" 1 "충돌 파일: docs/c.md" "OLD-NOALIGN" -- bash "$main/scripts/pr.sh" issue/21-app 21 dev --dry-run
+    grep -qF "도구 판:" <<< "$OUT" && bad "(#1356) 이미 prod 판인데 다시 실행함" "$OUT" || ok "(#1356) 실행한 판이 prod 판이면 조용히 그대로"
+    # 다시 실행된 쪽의 확인 — 폴더에 적힌 커밋이 지금의 origin/prod 가 아니면 멈춤
+    mkdir -p "$W/toolver/copy" && cp -r "$main/scripts" "$W/toolver/copy/" && echo 0000000000000000000000000000000000000000 > "$W/toolver/copy/scripts/.prod-version"
+    check "(예외 #1356) 다시 실행된 판의 커밋이 지금의 origin/prod 와 다르면 멈춤 (종료 2)" 2 "도구 판을 확인하지 못했습니다" "PR:" -- env "AX_TOOL_PROD=$psha" bash "$W/toolver/copy/scripts/pr.sh" issue/21-app 21 dev --dry-run
+    echo "$psha" > "$W/toolver/copy/scripts/.prod-version"
+    check "(예외 #1356) 폴더의 커밋은 맞아도 표시가 없으면 멈춤 (종료 2)" 2 "도구 판을 확인하지 못했습니다" "PR:" -- env -u AX_TOOL_PROD bash "$W/toolver/copy/scripts/pr.sh" issue/21-app 21 dev --dry-run
+    # scripts/ 를 고친 이슈 — 자기 판이 돌고 한 줄로 보인다
+    git checkout -q -b issue/23-tool origin/prod && sed -i 's/^# ---- \/도구 판 맞춤 ----$/&\necho MY-TOOL/' scripts/pr.sh && git commit -qam "#23 tool" && git push -q origin issue/23-tool 2>/dev/null
+    check "(예외 #1356) scripts/ 를 고친 이슈 — 자기 판이 돌고 어느 판인지 한 줄" 0 "도구 판: 실행한 폴더의 것 그대로" "판으로 다시 실행" -- bash scripts/pr.sh issue/23-tool 23 dev --dry-run
+    grep -qx "MY-TOOL" <<< "$OUT" && grep -qF "scripts/ 를 고침" <<< "$OUT" && ok "(#1356) 고친 판의 본문이 돎" || bad "(#1356) 고친 판이 돌지 않음" "$OUT"
+    # scripts/ 를 고친 앞 이슈 위에 쌓은 이슈 — 앞 이슈가 prod 에 들기 전에는 자기 판 · 든 뒤에는 prod 판
+    git checkout -q -b issue/25-on issue/23-tool && echo d25 > docs/d25.md && git add -A && git commit -qm "#25 on" && git push -q origin issue/25-on 2>/dev/null
+    OUT="$(bash scripts/pr.sh issue/25-on 25 dev --dry-run 2>&1)"
+    grep -qF "도구 판: 실행한 폴더의 것 그대로" <<< "$OUT" && grep -qx "MY-TOOL" <<< "$OUT" && ok "(경계 #1356) 앞 이슈가 scripts/ 를 고쳤고 아직 prod 에 없으면 — 자기 판" || bad "(#1356) 쌓은 이슈가 자기 판으로 돌지 않음" "$OUT"
+    git checkout -q prod && git merge -q --no-ff --no-edit origin/issue/23-tool && sed -i 's/^echo MY-TOOL$/echo NEWER-PROD/' scripts/pr.sh && git commit -qam "prod 가 더 나아감" && git push -q origin prod 2>/dev/null; git checkout -q issue/25-on
+    psha="$(git rev-parse origin/prod)"
+    check "(경계 #1356) 앞 이슈가 prod 에 든 뒤에는 쌓은 이슈도 prod 판으로" 0 "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행" "MY-TOOL" -- bash scripts/pr.sh issue/25-on 25 dev --dry-run
+    grep -qx "NEWER-PROD" <<< "$OUT" && ok "(#1356) 지금의 prod 판 본문이 돎" || bad "(#1356) prod 판 본문이 아님" "$OUT"
+    git -C "$main" checkout -q --detach origin/prod
+    # ---- conflict-merge.sh ----
+    git checkout -q issue/22-app
+    check "(정상 #1356) 옛 conflict-merge.sh 를 돌려도 prod 판으로 — 종료 코드 3 이 그대로" 3 "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행" "OLD-BODY" -- env "TMPDIR=$tmpd" bash scripts/conflict-merge.sh 22 qa
+    grep -qF "직접 풀 파일:" <<< "$OUT" && [ -d "$CONFLICT_DIR/22-qa" ] && [ -z "$(ls -A "$tmpd")" ] && ok "(#1356) 해결 폴더가 만들어지고 임시 폴더는 남지 않음" || bad "(#1356) conflict-merge 다시 실행 결과 이상" "$OUT"
+    echo "line=resolved22" > "$CONFLICT_DIR/22-qa/docs/c.md"
+    check "(정상 #1356) --finish 도 prod 판으로 끝남 — push · 정리" 0 "push: conflict/22-qa" "OLD-BODY" -- bash scripts/conflict-merge.sh 22 qa --finish --no-pr
+    # 옛 판으로 시작한 해결 폴더를 prod 판이 이어받는다
+    git checkout -q issue/21-app
+    check "(경계 #1356) 판 맞춤 코드가 없는 옛 판으로 시작 — 옛 판이 돎 (종료 3)" 3 "OLD-NOALIGN" "도구 판:" -- bash scripts/conflict-merge.sh 21 dev
+    echo "line=resolved21" > "$CONFLICT_DIR/21-dev/docs/c.md"
+    check "(경계 #1356) 옛 판으로 시작한 것을 prod 판(원래 레포 폴더)이 --finish 로 이어받음" 0 "push: conflict/21-dev" "OLD-NOALIGN" -- bash "$main/scripts/conflict-merge.sh" 21 dev --finish --no-pr
+    grep -qx "line=resolved21" <<< "$(git show origin/conflict/21-dev:docs/c.md)" && ok "(#1356) 이어받은 머지 커밋에 해결 내용" || bad "(#1356) 이어받은 결과 이상"
+    # prod 판을 읽지 못하면 옛 판으로 넘어가지 않고 멈춘다 — tar 대역이 실패
+    printf '#!/bin/sh\nexit 1\n' > "$stub/tar"; chmod +x "$stub/tar"
+    git checkout -q issue/26-app
+    check "(예외 #1356) conflict-merge — prod 판을 못 읽으면 멈춤 (종료 2) · 옛 판으로 진행하지 않음" 2 "origin/prod 의 scripts/ 를 내려받지 못했습니다" "OLD-BODY" -- env "PATH=$stub:$PATH" "TMPDIR=$tmpd" bash scripts/conflict-merge.sh 26 dev --no-pr
+    [ -z "$(git ls-remote --heads origin conflict/26-dev)" ] && ! git rev-parse --verify --quiet refs/heads/conflict/26-dev >/dev/null && [ -z "$(ls -A "$tmpd")" ] && ok "(#1356) 멈춘 뒤 임시 브랜치 · 임시 폴더 없음" || bad "(#1356) 멈췄는데 무언가 남음"
+    check "(예외 #1356) pr.sh — prod 판을 못 읽으면 멈춤 (종료 2) · 옛 판으로 진행하지 않음" 2 "origin/prod 의 scripts/ 를 내려받지 못했습니다" "OLD-BODY" -- env "PATH=$stub:$PATH" bash scripts/pr.sh issue/26-app 26 dev --dry-run
+    rm -f "$stub/tar"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/toolver/pass"
+  ) || { bad "도구 판 맞춤"; return; }
+  PASS="$(cat "$W/toolver/pass")"
+}
+
+bundle_conflict() { before=$FAIL; t_conflict; before=$FAIL; t_toolver; }

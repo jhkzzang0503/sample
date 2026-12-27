@@ -145,6 +145,16 @@ FAKE
     for k in "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "쓰는 도구 · 앱의 안내와 달라도 질문 · 확인 요청 · 결과 보고는 세션 간 메시지로 원래 세션에 보낸다(자동 전달이 있어도)"; do
       grep -qF -- "$k" <<< "$OUT" && ok "next dev 메시지에 「$k」" || bad "next dev 메시지에 「$k」 없음" "$OUT"
     done
+    # (#1356) scripts/ 를 고치지 않은 이슈의 지시는 pr.sh · conflict-merge.sh 를 원래 레포 폴더의 것으로 적는다 — 고친 이슈는 작업 폴더의 것 그대로
+    local M1356; M1356="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" && pwd)"; M1356="$(cygpath -m "$M1356" 2>/dev/null || printf '%s' "$M1356")"
+    grep -qF "\`bash $M1356/scripts/pr.sh issue/5-validate 5 dev --merge\`" <<< "$OUT" && grep -qF "\`bash $M1356/scripts/pr.sh issue/5-validate 5 qa\`" <<< "$OUT" && grep -qF "\`bash $M1356/scripts/conflict-merge.sh\`" <<< "$OUT" && grep -qF "작업 폴더의 scripts/ 는 갈라진 때의 옛 판일 수 있다" <<< "$OUT" \
+      && ok "(경계 #1356) next dev — scripts/ 를 고치지 않은 이슈는 원래 레포 폴더의 pr.sh · conflict-merge.sh 로 적음" || bad "(#1356) next dev 의 명령이 원래 레포 폴더 경로가 아님" "$OUT"
+    git branch -q issue/55-tool origin/issue/5-validate && git checkout -q issue/55-tool && echo '# x' > scripts/zz1356.sh && git add scripts/zz1356.sh && git commit -qm "#55 tool" && git push -q origin issue/55-tool 2>/dev/null; git checkout -q prod
+    sed -i 's#^- 브랜치: issue/5-validate #- 브랜치: issue/55-tool #' "$HF5"
+    OUT="$(nextf 5 dev 2>&1)"
+    grep -qF "\`bash scripts/pr.sh issue/55-tool 5 dev --merge\`" <<< "$OUT" && ! grep -qF "$M1356/scripts/pr.sh" <<< "$OUT" && ok "(예외 #1356) next dev — scripts/ 를 고친 이슈는 작업 폴더의 것(bash scripts/pr.sh) 그대로" || bad "(#1356) scripts/ 를 고친 이슈의 명령 경로 이상" "$OUT"
+    sed -i 's#^- 브랜치: issue/55-tool #- 브랜치: issue/5-validate #' "$HF5"; git push -q origin --delete issue/55-tool 2>/dev/null; git branch -q -D issue/55-tool; git fetch -q --prune origin 2>/dev/null
+    OUT="$(nextf 5 dev 2>&1)"
     grep -qF "물은 것에 걸린 부분은 답을 받을 때까지 고치지 않는다" <<< "$OUT" && ! grep -qF "중간 보고 없음" <<< "$OUT" && grep -qF "질문은 작업 중에도 원래 세션에 보낸다" <<< "$OUT" && ok "(#558) next dev 메시지 — 작업 중 질문 · 「중간 보고 없음」 없음" || bad "(#558) next dev 의 작업 중 질문 문장" "$OUT"
     grep -qF "작업 중에도 원래 세션에 자기 의견을 붙여 묻는다. 물은 것에 걸린 부분은 답을 받을 때까지 고치지 않는다" "$F5" && grep -qF "「지우거나 합친 것(전 · 후 문장)」" "$F5" && ok "(#558) 첫 지시 — 작업 중 질문 · 보고 두 칸" || bad "(#558) 첫 지시의 문장 없음" "$(cat "$F5")"
     OUT="$(bash scripts/start.sh next 5 dev 2>&1)"

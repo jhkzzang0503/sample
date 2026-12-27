@@ -551,10 +551,20 @@ if [ "$MODE" = next ]; then
   TOOLCHG=0
   type tool_only_files >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1
   if git rev-parse --verify --quiet "origin/$NB" >/dev/null 2>&1 && is_tool_only "$NB"; then TOOLCHG=1; fi
-  QA3="3. dev 머지가 끝나면 \`bash scripts/pr.sh $NB $N qa\` 로 qa PR 을 올리기만 한다(\`--merge\` 없음 · 보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2). qa 승인 · 머지는 릴리스 담당이 브리핑 선택 창에서 고른 것만 — 하지 않는다."
+  # pr.sh · conflict-merge.sh 를 어느 자리의 것으로 부르게 적을지 (#1356) — 이 이슈가 scripts/ 를 고치지 않았으면 원래 레포 폴더의 것(작업 폴더의 scripts/ 는 갈라진 때의 옛 판일 수 있다 ·
+  #   판 맞춤 코드가 없는 이미 갈라진 작업 폴더도 이 문구로 prod 판이 돈다), 고쳤거나 알 수 없으면 지금처럼 작업 폴더의 것(scripts/…)
+  SCR="scripts" SCRNOTE=""
+  if git rev-parse --verify --quiet "origin/$NB" >/dev/null 2>&1; then
+    tool_scripts_changed "$NB"; trc=$?
+    if [ "$trc" = 1 ]; then
+      SCR="$(cygpath -m "$MAIN" 2>/dev/null || printf '%s' "$MAIN")/scripts"
+      SCRNOTE=" pr.sh · conflict-merge.sh 는 **작업 폴더에서** 원래 레포 폴더의 것(\`bash $SCR/…\`)으로 실행한다 — 이 이슈는 scripts/ 를 고치지 않았고 작업 폴더의 scripts/ 는 갈라진 때의 옛 판일 수 있다."
+    fi
+  fi
+  QA3="3. dev 머지가 끝나면 \`bash $SCR/pr.sh $NB $N qa\` 로 qa PR 을 올리기만 한다(\`--merge\` 없음 · 보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2). qa 승인 · 머지는 릴리스 담당이 브리핑 선택 창에서 고른 것만 — 하지 않는다."
   CLOSE3="3. 원래 세션이 이 보고를 받으면 완료 조건을 체크하고 이 세션을 닫는다(지침 3.14-9). 작업 폴더 · 브랜치는 배포 완료 처리(지침 3.14) 때 정리한다. 닫은 뒤 일이 다시 생기면 새 이슈 세션으로 연다."
   if [ "$TOOLCHG" = 1 ]; then
-    QA3="3. 이 이슈는 AI 도구 변경(지침 3.4-7)이다 — dev 머지가 끝나면 \`bash scripts/pr.sh $NB $N qa+prod\` 로 qa · prod PR 을 함께 올리기만 한다(보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2 · QAS · PROD 릴리스 없음 · \`--merge\` 없음 · scripts/ 를 바꿨으면 도구가 바꾼 묶음 시험을 직접 돌려 PR 본문에 「스크립트 시험: … 새 실패 K …」 줄을 씀 · 새 실패 0 이 prod 머지 조건 · 손으로 쓴 결과는 받지 않음). qa + prod 승인 · 머지는 릴리스 담당이 카드 한 장에서 고른 것만 — 하지 않는다."
+    QA3="3. 이 이슈는 AI 도구 변경(지침 3.4-7)이다 — dev 머지가 끝나면 \`bash $SCR/pr.sh $NB $N qa+prod\` 로 qa · prod PR 을 함께 올리기만 한다(보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2 · QAS · PROD 릴리스 없음 · \`--merge\` 없음 · scripts/ 를 바꿨으면 도구가 바꾼 묶음 시험을 직접 돌려 PR 본문에 「스크립트 시험: … 새 실패 K …」 줄을 씀 · 새 실패 0 이 prod 머지 조건 · 손으로 쓴 결과는 받지 않음). qa + prod 승인 · 머지는 릴리스 담당이 카드 한 장에서 고른 것만 — 하지 않는다."
     CLOSE3="3. 원래 세션이 이 보고를 받으면 완료 조건을 체크하고 이 세션을 닫은 뒤 \`issues.sh finish $N\`(AI 도구 변경 완료 처리 · 정리 · 지침 3.14-9)으로 이슈를 닫는다. 이슈가 닫힌 뒤의 일은 새 이슈로 한다(지침 3.16-5)."
   fi
   T="" S4=""
@@ -567,12 +577,12 @@ if [ "$MODE" = next ]; then
     dev)
       T="dev 반영 — dev PR · dev 머지 · qa PR"
       S4="1. \`bash scripts/issues.sh can-work $N\` 로 담당을 확인한다(지침 3.2). 이슈 브랜치가 아직 push 전이면 먼저 push 한다.
-2. \`bash scripts/pr.sh $NB $N dev --merge\` — 검사 실패면 우회하지 않고 출력 그대로 보고하고 멈춘다. 충돌이면 지침 3.15 대로 풀고, 판단이 필요한 충돌만 보고하고 멈춘다.
+2. \`bash $SCR/pr.sh $NB $N dev --merge\` — 검사 실패면 우회하지 않고 출력 그대로 보고하고 멈춘다. 충돌이면 지침 3.15 대로 풀고(\`bash $SCR/conflict-merge.sh\`), 판단이 필요한 충돌만 보고하고 멈춘다.$SCRNOTE
 $QA3
 4. dev 머지 · qa PR 까지 마친 뒤 커밋 해시 · 브랜치 · PR 번호를 한 번에 원래 세션에 보고하고 멈춘다(진행 보고는 나눠 보내지 않음 · 질문은 작업 중에도 원래 세션에 보낸다 — 검사 실패 · 판단이 필요한 충돌이면 그 자리에서 보고)." ;;
     prod-pr)
       T="prod PR — qa 머지 뒤"
-      S4="1. \`bash scripts/pr.sh $NB $N prod\` — 올리기만 한다(\`--merge\` 거부 · 보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2). 이슈 브랜치가 최신 QAS- 태그에 없거나 충돌이면 PR 을 만들지 않고 보고하고 멈춘다(QAS 릴리스는 원래 세션 · 릴리스 담당 · prod 충돌은 지침 3.15-5).
+      S4="1. \`bash $SCR/pr.sh $NB $N prod\` — 올리기만 한다(\`--merge\` 거부 · 보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2). 이슈 브랜치가 최신 QAS- 태그에 없거나 충돌이면 PR 을 만들지 않고 보고하고 멈춘다(QAS 릴리스는 원래 세션 · 릴리스 담당 · prod 충돌은 지침 3.15-5).$SCRNOTE
 2. prod 승인 · 머지와 PROD 릴리스는 하지 않는다 — 릴리스 담당이 원래 세션의 브리핑 선택 창에서 고른다(지침 3.10).
 3. 커밋 해시 · 브랜치 · PR 번호를 원래 세션에 보고하고 멈춘다." ;;
     rework)

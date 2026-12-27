@@ -26,6 +26,7 @@ die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 N="" TGT="" MODE=start NOPR=0 REMAKE=0
+ARGS=("$@")   # 도구 판 맞춤(#1356)이 같은 인자로 다시 실행할 때 쓴다
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -56,6 +57,41 @@ CB="conflict/$N-$TGT"
 git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)" 2
 
 IB="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$N-*" | head -1)"
+# ---- 도구 판 맞춤 (#1356) — scripts/ 를 고치지 않은 이슈는 origin/prod 판 conflict-merge.sh 로 돈다 (pr.sh 의 같은 절과 같은 판정) ----
+#   이 이슈가 scripts/ 를 고쳤으면 실행한 판 그대로 돌고 한 줄로 알린다. 아니고 실행한 판이 origin/prod 와 다르면 prod 판을 레포 밖 임시 폴더에 풀어 같은 인자로 한 번 다시 실행한다
+#   (표준 입력 · 종료 코드는 그 실행 것 그대로 · 임시 폴더는 끝나거나 끊겨도 지움). 해결 폴더 · 임시 브랜치의 모양은 판이 달라도 같아, 옛 판으로 시작한 것을 prod 판이 --finish 로 이어받는다.
+#   다시 실행된 쪽은 그 폴더에 적힌 커밋(.prod-version)과 표시(AX_TOOL_PROD)가 둘 다 지금의 origin/prod 일 때만 그대로 간다. prod 판을 읽지 못하면 옛 판으로 넘어가지 않고 멈춘다(종료 2).
+tool_align() {
+  local psha ptree st chg="" pre cur="" d
+  psha="$(git rev-parse --verify --quiet "origin/prod^{commit}")" || die "origin/prod 를 찾을 수 없습니다 — 도구 판을 확인하지 못해 멈춤 (옛 판으로 진행하지 않음 · 아무것도 바꾸지 않았습니다)" 2
+  ptree="$(git rev-parse --verify --quiet "origin/prod:scripts")" || return 0   # origin/prod 에 scripts/ 가 없으면 맞출 판이 없다
+  git cat-file -e "origin/prod:scripts/conflict-merge.sh" 2>/dev/null || return 0
+  if [ -f "$HERE/.prod-version" ]; then
+    st="$(head -1 "$HERE/.prod-version" 2>/dev/null)"
+    if [ "$st" = "$psha" ] && [ "${AX_TOOL_PROD:-}" = "$psha" ]; then return 0; fi
+    die "도구 판을 확인하지 못했습니다 — 다시 실행된 판(${st:0:9})이 지금의 origin/prod(${psha:0:9})와 다르거나 표시가 없음 · 옛 판으로 진행하지 않음 · 같은 명령을 다시 실행" 2
+  fi
+  if [ -n "$IB" ]; then
+    chg="$(git log --format=%h -1 "origin/prod..$IB" -- :/scripts 2>/dev/null)" || die "도구 판을 확인하지 못했습니다 — 이슈 브랜치의 커밋을 읽지 못함 (옛 판으로 진행하지 않음 · 아무것도 바꾸지 않았습니다)" 2
+    [ -z "$chg" ] || chg="이 이슈가 scripts/ 를 고침"
+  fi
+  pre="$(git -C "$HERE" rev-parse --show-prefix 2>/dev/null)" || pre=""
+  if [ "$pre" = scripts/ ]; then
+    [ -n "$chg" ] || [ -z "$(git -C "$HERE" status --porcelain --untracked-files=no -- . 2>/dev/null)" ] || chg="실행한 폴더의 scripts/ 에 커밋 안 한 변경이 있음"
+    cur="$(git -C "$HERE" rev-parse --verify --quiet HEAD:scripts)" || cur=""
+  fi
+  if [ -n "$chg" ]; then echo "도구 판: 실행한 폴더의 것 그대로 ($HERE) — $chg"; return 0; fi
+  [ -z "$cur" ] || [ "$cur" != "$ptree" ] || return 0
+  d="$(mktemp -d)" || die "임시 폴더를 만들지 못했습니다 — 도구 판을 맞추지 못해 멈춤 (옛 판으로 진행하지 않음)" 2
+  TOOL_TMP="$d"; trap 'rm -rf "$TOOL_TMP"' EXIT; trap 'exit 130' INT TERM HUP
+  git archive origin/prod scripts > "$d/prod.tar" 2>/dev/null && tar -xf "$d/prod.tar" -C "$d" && [ -f "$d/scripts/conflict-merge.sh" ] && printf '%s\n' "$psha" > "$d/scripts/.prod-version" \
+    || die "origin/prod 의 scripts/ 를 내려받지 못했습니다 — 옛 판으로 진행하지 않음 (아무것도 바꾸지 않았습니다)" 2
+  echo "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행 — 실행한 판($HERE)이 origin/prod 와 다르고 이 이슈는 scripts/ 를 고치지 않음"
+  AX_TOOL_PROD="$psha" bash "$d/scripts/conflict-merge.sh" "${ARGS[@]+"${ARGS[@]}"}"
+  exit $?
+}
+tool_align
+# ---- /도구 판 맞춤 ----
 # 해결 폴더 = 이슈 작업 폴더 안 .conflict/<대상> (#260 · 이슈 세션이 자기 작업 폴더 안에서 푼다). CONFLICT_DIR 를 주면 그 아래 <번호>-<대상> (시험 · 예외용)
 if [ -n "${CONFLICT_DIR:-}" ]; then
   DIR="$CONFLICT_DIR/$N-$TGT"
