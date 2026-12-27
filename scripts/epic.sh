@@ -38,6 +38,7 @@
 # 쓰는 명령(new · link · add · done · move · close)은 --yes 가 없으면 미리보기만 하고 종료 4 로 끝난다(start 는 본문 파일이 확인 — 위).
 #
 # 종료 코드: 0 성공 · 1 사용법 · 입력 오류 · 2 GitHub 조회 · 변경 실패 · 3 권한(close) · 4 확인 필요(미리보기만)
+# 종류: 일하는 명령
 set -uo pipefail
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 (README 「Windows 에서 실행」)" >&2; exit 2

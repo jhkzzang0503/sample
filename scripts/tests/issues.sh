@@ -467,7 +467,7 @@ y
     check "scope — 미리보기(종료 4) · 바뀐 절" 4 "바뀐 절: 범위 (수정) · 하지 않는 것 (추가)" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --reason "범위 정정"
     [ ! -s "$stub/log" ] && ok "scope 미리보기 — GitHub 을 바꾸지 않음" || bad "scope 미리보기인데 기록" "$(cat "$stub/log")"
     check "scope — 조회 범위 밖 계정은 거부" 3 "담당자 · 생성자 · 릴리스 담당만" "" -- env STUB_ME=dev3 $I scope 2 --body-file "$W/issues/new.md" --yes
-    check "scope --yes — 본문 수정 · 댓글 · 보낼 메시지" 0 "이슈 세션에 보낼 메시지 (#2" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --reason "범위 정정" --yes
+    check "scope --yes — 본문 수정 · 댓글 · 보낼 메시지" 0 "이슈 세션에 보낼 메시지 (#2" "미리보기" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --reason "범위 정정" --yes
     cmp -s "$W/issues/new.md" "$stub/body-2.md" && grep -q '^COMMENT 2 .* 범위 변경' "$stub/log" && grep -qF -- "- 사유: 범위 정정" "$stub/log" && grep -qF -- "- 옛 범위" "$stub/log" && ok "본문 교체 · 「범위 변경」 댓글(사유 · 이전 내용)" || bad "본문 · 댓글 이상" "$(cat "$stub/log")"
     check "scope — 같은 본문이면 변경 없음" 0 "변경 없음" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --yes
     # (#726) 이전 내용은 접힌 칸으로 · --full 은 절 비교 · 40줄 자르기 없이 전문 · 울타리는 본문 안의 ~~~~ 보다 길게
@@ -729,6 +729,128 @@ t_finish() {
   PASS="$(cat "$W/fn/pass")"
 }
 
+# 끝난 이슈 폴더에 남은 프로그램 · 완료 조건 체크 뒤 다음 할 일 (#1390) — 가짜 프로그램 목록(BUSY_PROCS_FILE) · 실제 git · 가짜 gh
+t_left() {
+  echo "[issues] 끝난 이슈 폴더에 남은 프로그램 · check 뒤 다음 할 일 (#1390)"
+  mkrepo lf || { bad "#1390 시험 레포 준비 실패"; return; }
+  local work="$W/lf/work" stub="$W/lf/stub" now today AX="$W/lf/ax-wt"
+  mkissues_stub "$stub"
+  sed -i 's/case "\$body" in "운영 반영 완료 · 배포-"\*) echo Y/case "$body" in "운영 반영 완료 · 배포-"*|"운영 반영 완료 · AI 도구 변경"*) echo Y/' "$stub/gh"
+  now="$(date +%s)"; today="$(TZ=KST-9 date +%Y-%m-%d)"
+  row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
+  { row 90 open dev1 dev2 "$now" "$today" "" "도구 문서"; row 91 open dev1 dev2 "$now" "$today" "" "열린 일"; row 92 open dev1 dev2 "$now" "$today" "" "앱 변경"
+    row 93 open dev1 dev2 "$now" "$today" 배포-20261215 "배포할 앱 일"; row 94 open dev1 dev2 "$now" "$today" "" "prod 에 없는 일"
+    for n in 89 95 96 97 98 101 102 103 104; do row "$n" open dev1 dev2 "$now" "$today" "" "check 시험 $n"; done; row 99 closed dev1 dev2 "$now" "$today" "" "닫힌 일"; } > "$stub/issues.tsv"
+  printf '1\t배포-20261215\topen\t2026-12-15\n' > "$stub/ms.tsv"
+  for n in 89 90 92 94 95 96 98 99 101 102 103 104; do printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-$n.md"; done
+  (
+    cd "$work" || exit 1
+    git checkout -q prod
+    echo d90 >> docs/a.md; git commit -qam "#90 도구 문서"
+    echo a92 >> backend/src/main/java/A.java; git commit -qam "#92 앱 변경"
+    echo a93 >> backend/src/main/java/A.java; git commit -qam "#93 배포할 앱 일"; git tag -a PROD-20261215-01 -m p
+    git push -q origin prod PROD-20261215-01 2>/dev/null || exit 1
+    git worktree add -q -b issue/90-doc "$AX/90" prod || exit 1
+    git update-ref refs/remotes/origin/prod prod
+    printf 'issue/90-doc\t%s\n' "$(git rev-parse prod)" > "$stub/refs.tsv"
+    # check 용 브랜치 — 92 prod 에 다 듦 · 94 prod 에 없음 · 95 일부만 · 96 도구만 먼저 들고 앱이 남음 · 97 도구만 먼저 들고 도구가 남음
+    addc() { echo "$2" >> "$1"; git add "$1"; git commit -qm "$3"; }
+    for n in 95 96 97; do
+      f=docs/a.md; [ "$n" != 95 ] || f=backend/src/main/java/A.java
+      addc "$f" "p$n" "#$n 먼저" || exit 1
+      git checkout -q -b "issue/$n-x" || exit 1
+      f=docs/a.md; [ "$n" = 97 ] || f=backend/src/main/java/A.java
+      addc "$f" "q$n" "#$n 남음" || exit 1
+      git checkout -q prod
+    done
+    git branch issue/92-x prod
+    git checkout -q -b issue/94-x && addc backend/src/main/java/A.java q94 "#94 남음" && git checkout -q prod || exit 1
+    # 101 앱 이슈(94) 위에 쌓은 앱 · 102 앱 이슈(94) 위에 쌓은 도구 · 103 커밋 없는 브랜치 · 104 커밋 수에 따른 git 수
+    git checkout -q -b issue/101-x issue/94-x && addc backend/src/main/java/A.java r101 "#101 하나" && addc backend/src/main/java/A.java s101 "#101 둘" || exit 1
+    git checkout -q -b issue/102-x issue/94-x && addc docs/a.md r102 "#102 도구" || exit 1
+    git checkout -q prod; git branch issue/103-x prod
+    addc docs/a.md p104 "#104 하나" && git branch issue/104-x || exit 1
+    git push -q origin prod 2>/dev/null || exit 1
+    bare="$(git remote get-url origin)"; before89="$(git rev-parse prod)"
+    # 89 — prod 에는 들었는데 이 PC 의 origin/prod 는 옛것(방금 받은 것처럼 보임)
+    addc docs/a.md p89 "#89 도구" && git branch issue/89-x && git push -q origin prod 2>/dev/null || exit 1
+    git reset -q --hard "$before89"; git update-ref refs/remotes/origin/prod "$before89"
+    # 네트워크 없이 — origin 은 GitHub 모양(ssh)이고 ssh 자리에 시험 bare 를 읽는 가짜를 둠
+    printf '#!/bin/sh\nexec git upload-pack "%s"\n' "$bare" > "$W/lf/ssh"; chmod +x "$W/lf/ssh"
+    export GIT_SSH_COMMAND="$W/lf/ssh" GIT_SSH_VARIANT=simple GIT_ALLOW_PROTOCOL=file:ssh
+    git remote set-url origin git@github.com:test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
+    mkfake_epic "$stub"
+    # 줄 모양: 번호 · 지난 초 · CPU 초 · 시작 · 이름 · 명령 글 · 부모 번호
+    pr() { printf '%s\t%s\t1\t12-20 10:00\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-5}"; }
+    { pr 900001 90000 node.exe "node ${AX//\//\\}\\90\\frontend\\vite.js"
+      pr 900003 80000 esbuild.exe "esbuild --service" 900001
+      pr 900005 99999 node.exe "node older-than-parent.js" 900001
+      pr 900007 90000 node.exe "node $AX/91/vite.js"
+      pr 900009 90000 Code.exe "Code.exe $AX/90"
+      pr 900011 80000 bash.exe "bash -i" 900009
+      pr 900013 90000 node.exe "node /elsewhere/ax-wt/90/vite.js"
+      pr 900015 90000 bash.exe "bash"
+      pr 900017 60 bash.exe "bash $AX/90/just-now.sh"
+      pr 900019 90000 bash.exe "bash $AX/out-90/loop.sh --token=SECRET123"
+      pr 900021 90000 python.exe "python -c SECRETCODE $AX/90/a"
+      pr 900023 90000 bash.exe "bash $AX/900/x.sh"
+      pr 900025 90000 bash.exe "bash x.sh $AX/90/a $AX/91/b"
+    } > "$W/lf/procs.tsv"
+    pr 900007 90000 node.exe "node $AX/91/vite.js" > "$W/lf/none.tsv"
+    P="env BUSY_PROCS_FILE=$W/lf/procs.tsv STUB_PERM=maintain STUB_ME=rel"
+    # ---- check 뒤 다음 할 일 ----
+    fetched() { printf "0000\t\tbranch 'prod' of x\n0000\t\tbranch 'issue/%s-x' of x\n" "$1" > "$(git rev-parse --git-path FETCH_HEAD)"; }
+    ck() { check "$1" 0 "$2" "$3" -- $R $I check "$4" 1 --evidence PR --yes; }
+    fetched 90; ck "check — (#1390) AI 도구 변경이 prod 에 다 있으면 finish 를 다음 할 일로" "다음(묻지 않고): 이슈 세션 닫기 → bash scripts/issues.sh finish 90" "남은 커밋" 90
+    ck "check — (#1390) 앱 이슈가 prod 에 다 있으면 세션 닫기만 · finish 를 권하지 않음" "다음(묻지 않고): 이슈 세션 닫기 — 작업 폴더" "finish" 92
+    ck "check — (#1390) prod 에 없으면 창을 닫으라고 하지 않음 · 남은 커밋 수" "다음: 남은 커밋 1개 — 창 닫기는 마지막 PR 이 운영에 들어간 뒤" "묻지 않고" 94
+    ck "check — (#1390) PR 을 나눠 올려 일부만 prod 면 닫기를 권하지 않음" "다음: 남은 커밋 1개 — 창 닫기는" "묻지 않고" 95
+    ck "check — (#1390) 도구 파일만 먼저 들고 앱 커밋이 남으면 finish 를 권하지 않음" "다음: 남은 커밋 1개 — 창 닫기는" "finish" 96
+    printf '## 완료 조건\n- [ ] 정상 : 가\n- [ ] 정상 : 나\n' > "$stub/body-97.md"
+    ck "check — (#1390) 도구 이슈에 남은 커밋 — 「운영에 아직 없음」만(qa 이야기 없음) · 미체크 수" "다음: 운영에 아직 없음 — 남은 커밋 1개 · 마지막 PR 이 운영에 들어간 뒤 · 미체크 1개" "qa 에" 97
+    ck "check — (#1390 예외) 이슈 브랜치가 안 보이면 「확인 못 함」" "다음: 확인 못 함 (#98 이슈 브랜치가 안 보임)" "묻지 않고" 98
+    ck "check — (#1390) 닫힌 이슈에는 다음 할 일을 권하지 않음" "완료 조건 1개 체크" "다음" 99
+    ck "check — (#1390) 앞 이슈 위에 쌓은 이슈의 수는 이 이슈 것만" "다음: 남은 커밋 2개 — 창 닫기는" "남은 커밋 3개" 101
+    ck "check — (#1390) 앱 이슈 위에 쌓은 도구 이슈는 도구로 가름" "다음: 운영에 아직 없음 — 남은 커밋 1개" "qa 에" 102
+    ck "check — (#1390) 커밋 없는 브랜치는 「이 이슈의 커밋이 없음」" "다음: 이 이슈의 커밋이 없음" "남은 커밋" 103
+    mkdir -p "$W/lf/count"; printf '#!/bin/sh\necho x >> "%s"\nexec %s "$@"\n' "$W/lf/gitn" "$(command -v git)" > "$W/lf/count/git"; chmod +x "$W/lf/count/git"
+    gitn() {   # check 104 한 번에 띄우는 git 수
+      printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-104.md"; fetched 104; : > "$W/lf/gitn"
+      env PATH="$W/lf/count:$PATH" STUB_PERM=maintain STUB_ME=rel $I check 104 1 --evidence PR --yes > "$W/lf/gitn.out" 2>&1; wc -l < "$W/lf/gitn"
+    }
+    g1="$(gitn)"; o1="$(cat "$W/lf/gitn.out")"
+    for i in 1 2 3 4 5 6; do addc docs/a.md "m$i" "#104 더 $i"; done; git push -q origin prod 2>/dev/null; git update-ref refs/remotes/origin/prod prod
+    g7="$(gitn)"
+    grep -qF "finish 104" <<< "$o1" && grep -qF "finish 104" "$W/lf/gitn.out" && [ "$g1" = "$g7" ] && ok "check — (#1390 경계) 커밋이 1개든 7개든 띄우는 git 수가 같음" || bad "git 수가 커밋을 따라 늚" "$g1 → $g7 $o1"
+    fetched 89; ck "check — (#1390) 방금 받은 것처럼 보여도 prod 에 커밋이 없으면 한 번 더 받고 봄" "bash scripts/issues.sh finish 89" "확인 못 함" 89
+    rm -f "$(git rev-parse --git-path FETCH_HEAD)"; printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-90.md"
+    GIT_SSH_COMMAND=false ck "check — (#1390 예외) prod 를 받지 못하면 「확인 못 함」 · 체크는 끝남" "다음: 확인 못 함 (prod 를 받지 못함)" "finish 90" 90
+    grep -qF "완료 조건 1개 체크" <<< "$OUT" && grep -qxF -- '- [x] 정상 : 가' "$stub/body-90.md" && ok "check — (#1390) 받지 못해도 본문은 체크됨" || bad "체크가 안 됨" "$OUT"
+    # ---- finish ----
+    check "finish — (#1390) 정리한 이슈 폴더의 쉬는 프로그램 · 자식을 번호 · 시작 · 이름으로" 0 "  #90 · 번호 900001 · 시작 12-20 10:00 · node.exe vite.js" "" -- $P $I finish 90 --yes
+    grep -qF "  #90 · 번호 900003 · " <<< "$OUT" && grep -qF "  #90 · 번호 900019 · 시작 12-20 10:00 · bash.exe loop.sh" <<< "$OUT" && grep -qF "  모름(여러 이슈 폴더) · 번호 900025 " <<< "$OUT" && grep -qF "⚠ 닫힌 이슈의 폴더를 쓰는 프로그램 5개 — 끄지 않음 · 누가 띄웠는지는 모름" <<< "$OUT" && ok "finish — (#1390) 자식 · out- 폴더 · 여러 이슈는 「모름」" || bad "남은 프로그램 줄이 다름" "$OUT"
+    ! grep -qE '번호 9000(05|07|09|11|13|15|17|23)( |$)' <<< "$OUT" && ! grep -qE 'SECRET|--token' <<< "$OUT" && ok "finish — (#1390 예외) 열린 이슈 · 다른 자리 · 편집기 · 경로 없는 것 · 방금 시작 · 재사용 번호는 빠지고 명령 글은 안 보임" || bad "빠져야 할 것이 보임" "$OUT"
+    check "finish — (#1390 경계) 남은 것이 없으면 아무 줄도 없음" 0 "다음: 닫은 이슈" "프로그램" -- env BUSY_PROCS_FILE="$W/lf/none.tsv" $R $I finish 90 --yes
+    check "finish — (#1390 예외) 목록을 못 읽어도 정리는 이어짐" 0 "프로그램: 확인 못 함" "" -- env BUSY_PROCS_FILE="$W/lf/no-such" $R $I finish 90 --yes
+    check "cleanup — (#1390) 정리 명령 끝에 남은 프로그램" 0 "  #90 · 번호 900001 " "" -- $P $I cleanup 90 --yes
+    # ---- status · milestone close ----
+    check "status — (#1390) 닫힌 이슈의 것만 한 줄 · 열린 #91 은 없음" 0 "⚠ 닫힌 이슈의 폴더를 쓰는 프로그램 5개 — " "번호 900007" -- $P $I status
+    [ "$(grep -c '닫힌 이슈의 폴더' <<< "$OUT")" = 1 ] && grep -qE '#90\(번호 900001 900003 ' <<< "$OUT" && ok "status — (#1390) 한 줄 · 번호" || bad "status 줄이 다름" "$OUT"
+    { pr 900031 90000 bash.exe 'bash C:\t\ax\90\a.sh'; pr 900033 90000 bash.exe 'bash /c/t/ax/90/b.sh'; pr 900035 90000 wsl.exe 'wsl.exe -e bash /mnt/c/t/ax/90/c.sh'; } > "$W/lf/win.tsv"
+    check "status — (#1390) Windows · Git Bash · WSL 표기의 경로를 모두 앎" 0 "프로그램 3개 — #90(번호 900031 900033 900035)" "" -- env BUSY_PROCS_FILE="$W/lf/win.tsv" WORKTREE_DIR=C:/t/ax $R $I status
+    pr 900041 90000 bash.exe "bash $AX/93/x.sh" > "$W/lf/ms.tsv"
+    check "milestone close — (#1390) 닫은 이슈 폴더의 프로그램" 0 "  #93 · 번호 900041 " "" -- env BUSY_PROCS_FILE="$W/lf/ms.tsv" $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    check "milestone close — (#1390 예외) 목록을 못 읽으면 한 줄 · 완료 처리는 이어짐" 0 "폴더에 남은 프로그램: 확인 못 함" "" -- env BUSY_PROCS_FILE="$W/lf/no-such" $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    # 작업 폴더 자리를 다른 레포와 같이 씀 (시험 마지막)
+    git init -q "$W/lf/other" && git -C "$W/lf/other" commit -q --allow-empty -m x && git -C "$W/lf/other" remote add origin https://github.com/test/other.git && git -C "$W/lf/other" worktree add -q -b issue/77-o "$AX/77" || exit 1
+    check "status — (#1390 예외) 자리를 다른 레포와 같이 쓰면 「모름」" 0 "어느 레포 것인지 모름(작업 폴더 자리를 다른 레포와 같이 씀)" "" -- $P $I status
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/lf/pass"
+  ) || { bad "#1390 시험"; return; }
+  PASS="$(cat "$W/lf/pass")"
+}
+
 # 보드 Status 칸 옮기기 (#642) — gh_board_move (가짜 gh: 권한 없음 · 보드에 없음 · 칸 없음 · 정상 · 막지 않음)
 t_board() {
   echo "[issues] 보드 Status 칸 옮기기 gh_board_move (#642) — 막지 않고 한 줄"
@@ -884,4 +1006,4 @@ t_scale() {
   PASS="$(cat "$W/sc/pass")"
 }
 
-bundle_issues() { before=$FAIL; t_scale; before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; before=$FAIL; t_notice; }
+bundle_issues() { before=$FAIL; t_scale; before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; before=$FAIL; t_left; before=$FAIL; t_notice; }

@@ -13,6 +13,7 @@
 # 브랜치는 origin 기준으로 본다 (push 된 것만 · 시작할 때 git fetch). NO_FETCH=1 이면 fetch 생략.
 # 출력 마지막 줄은 PR 본문에 붙일 「혼입 검사: …」 한 줄 (지침 4장).
 # 종료 코드: 0 통과 · 1 실패(머지하지 않음) · 2 인자 · git 오류
+# 종류: 검사
 set -euo pipefail
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit 2; }

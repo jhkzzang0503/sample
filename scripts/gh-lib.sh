@@ -2,6 +2,7 @@
 # GitHub 공통 도우미 — start.sh · pr.sh · release.sh · review.sh 가 source 로 불러 쓴다 (직접 실행하지 않음).
 # 인증은 사람이 한 번: gh auth login (브라우저) · 보드를 쓰면 gh auth refresh -s project.
 # 토큰 값은 출력하지 않는다. AI가 대신 로그인하지 않는다.
+# 종류: 안쪽
 
 # 서명 줄 규칙 — 한 곳. 커밋 메시지 줄 머리가 공동 작성자 트레일러 · 생성 도구 표시 줄 · 🤖 이면 서명 줄(지침 1장 13).
 # 혼입 검사 ⑥(check-mix.sh)과 작업 폴더의 commit-msg 훅이 같이 쓴다. (gh 가 없어도 쓰도록 맨 위에 둔다)
