@@ -729,6 +729,79 @@ t_finish() {
   PASS="$(cat "$W/fn/pass")"
 }
 
+# 끝난 이슈 폴더에 남은 프로그램 · 완료 조건 체크 뒤 다음 할 일 (#1390) — 가짜 프로그램 목록(BUSY_PROCS_FILE) · 실제 git · 가짜 gh
+t_left() {
+  echo "[issues] 끝난 이슈 폴더에 남은 프로그램 · check 뒤 다음 할 일 (#1390)"
+  mkrepo lf || { bad "#1390 시험 레포 준비 실패"; return; }
+  local work="$W/lf/work" stub="$W/lf/stub" now today AX="$W/lf/ax-wt"
+  mkissues_stub "$stub"
+  sed -i 's/case "\$body" in "운영 반영 완료 · 배포-"\*) echo Y/case "$body" in "운영 반영 완료 · 배포-"*|"운영 반영 완료 · AI 도구 변경"*) echo Y/' "$stub/gh"
+  now="$(date +%s)"; today="$(TZ=KST-9 date +%Y-%m-%d)"
+  row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
+  { row 90 open dev1 dev2 "$now" "$today" "" "도구 문서"; row 91 open dev1 dev2 "$now" "$today" "" "열린 일"; row 92 open dev1 dev2 "$now" "$today" "" "앱 변경"
+    row 93 open dev1 dev2 "$now" "$today" 배포-20261215 "배포할 앱 일"; row 94 open dev1 dev2 "$now" "$today" "" "prod 에 없는 일"; } > "$stub/issues.tsv"
+  printf '1\t배포-20261215\topen\t2026-12-15\n' > "$stub/ms.tsv"
+  for n in 90 92 94; do printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-$n.md"; done
+  (
+    cd "$work" || exit 1
+    git checkout -q prod
+    echo d90 >> docs/a.md; git commit -qam "#90 도구 문서"
+    echo a92 >> backend/src/main/java/A.java; git commit -qam "#92 앱 변경"
+    echo a93 >> backend/src/main/java/A.java; git commit -qam "#93 배포할 앱 일"; git tag -a PROD-20261215-01 -m p
+    git push -q origin prod PROD-20261215-01 2>/dev/null || exit 1
+    git worktree add -q -b issue/90-doc "$AX/90" prod || exit 1
+    git update-ref refs/remotes/origin/prod prod
+    printf 'issue/90-doc\t%s\n' "$(git rev-parse prod)" > "$stub/refs.tsv"
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
+    mkfake_epic "$stub"
+    # 줄 모양: 번호 · 지난 초 · CPU 초 · 시작 · 이름 · 명령 글 · 부모 번호
+    pr() { printf '%s\t%s\t1\t12-20 10:00\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-5}"; }
+    { pr 900001 90000 node.exe "node ${AX//\//\\}\\90\\frontend\\vite.js"
+      pr 900003 80000 esbuild.exe "esbuild --service" 900001
+      pr 900005 99999 node.exe "node older-than-parent.js" 900001
+      pr 900007 90000 node.exe "node $AX/91/vite.js"
+      pr 900009 90000 Code.exe "Code.exe $AX/90"
+      pr 900011 80000 bash.exe "bash -i" 900009
+      pr 900013 90000 node.exe "node /elsewhere/ax-wt/90/vite.js"
+      pr 900015 90000 bash.exe "bash"
+      pr 900017 60 bash.exe "bash $AX/90/just-now.sh"
+      pr 900019 90000 bash.exe "bash $AX/out-90/loop.sh --token=SECRET123"
+      pr 900021 90000 python.exe "python -c SECRETCODE $AX/90/a"
+      pr 900023 90000 bash.exe "bash $AX/900/x.sh"
+      pr 900025 90000 bash.exe "bash x.sh $AX/90/a $AX/91/b"
+    } > "$W/lf/procs.tsv"
+    pr 900007 90000 node.exe "node $AX/91/vite.js" > "$W/lf/none.tsv"
+    P="env BUSY_PROCS_FILE=$W/lf/procs.tsv STUB_PERM=maintain STUB_ME=rel"
+    # ---- check 뒤 다음 할 일 ----
+    fetched() { echo "0000		branch 'prod' of x" > "$(git rev-parse --git-path FETCH_HEAD)"; }
+    fetched
+    check "check — (#1390) AI 도구 변경이 prod 에 있으면 finish 를 다음 할 일로" 0 "다음(묻지 않고): 이슈 세션 닫기 → bash scripts/issues.sh finish 90" "" -- $R $I check 90 1 --evidence PR --yes
+    check "check — (#1390) 앱 이슈가 prod 에 있으면 세션 닫기만 · finish 를 권하지 않음" 0 "다음(묻지 않고): 이슈 세션 닫기 — 작업 폴더" "finish" -- $R $I check 92 1 --evidence PR --yes
+    check "check — (#1390) prod 에 없으면 창을 닫으라고 하지 않음" 0 "다음: 창 닫기는 운영(prod) 머지 뒤" "묻지 않고" -- $R $I check 94 1 --evidence PR --yes
+    rm -f "$(git rev-parse --git-path FETCH_HEAD)"; printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-90.md"
+    check "check — (#1390 예외) prod 를 받지 못하면 「확인 못 함」 · 체크는 끝남" 0 "다음: 확인 못 함 (prod 를 받지 못함)" "finish 90" -- $R $I check 90 1 --evidence PR --yes
+    grep -qF "완료 조건 1개 체크" <<< "$OUT" && grep -qxF -- '- [x] 정상 : 가' "$stub/body-90.md" && ok "check — (#1390) 받지 못해도 본문은 체크됨" || bad "체크가 안 됨" "$OUT"
+    # ---- finish ----
+    check "finish — (#1390) 정리한 이슈 폴더의 쉬는 프로그램 · 자식을 번호 · 시작 · 이름으로" 0 "  #90 · 번호 900001 · 시작 12-20 10:00 · node.exe vite.js" "" -- $P $I finish 90 --yes
+    grep -qF "  #90 · 번호 900003 · " <<< "$OUT" && grep -qF "  #90 · 번호 900019 · 시작 12-20 10:00 · bash.exe loop.sh" <<< "$OUT" && grep -qF "  모름(여러 이슈 폴더) · 번호 900025 " <<< "$OUT" && grep -qF "프로그램 5개 — 끄지 않음 · 누가 띄웠는지는 모름" <<< "$OUT" && ok "finish — (#1390) 자식 · out- 폴더 · 여러 이슈는 「모름」" || bad "남은 프로그램 줄이 다름" "$OUT"
+    ! grep -qE '번호 9000(05|07|09|11|13|15|17|23)( |$)' <<< "$OUT" && ! grep -qE 'SECRET|--token' <<< "$OUT" && ok "finish — (#1390 예외) 열린 이슈 · 다른 자리 · 편집기 · 경로 없는 것 · 방금 시작 · 재사용 번호는 빠지고 명령 글은 안 보임" || bad "빠져야 할 것이 보임" "$OUT"
+    check "finish — (#1390 경계) 남은 것이 없으면 아무 줄도 없음" 0 "다음: 닫은 이슈" "프로그램" -- env BUSY_PROCS_FILE="$W/lf/none.tsv" $R $I finish 90 --yes
+    check "finish — (#1390 예외) 목록을 못 읽어도 정리는 이어짐" 0 "프로그램: 확인 못 함" "" -- env BUSY_PROCS_FILE="$W/lf/no-such" $R $I finish 90 --yes
+    check "cleanup — (#1390) 정리 명령 끝에 남은 프로그램" 0 "  #90 · 번호 900001 " "" -- $P $I cleanup 90 --yes
+    # ---- status · milestone close ----
+    check "status — (#1390) 닫힌 이슈의 것만 한 줄 · 열린 #91 은 없음" 0 "⚠ 닫힌 이슈의 폴더를 쓰는 프로그램 5개 — " "번호 900007" -- $P $I status
+    [ "$(grep -c '닫힌 이슈의 폴더' <<< "$OUT")" = 1 ] && grep -qE '#90\(번호 900001 900003 ' <<< "$OUT" && ok "status — (#1390) 한 줄 · 번호" || bad "status 줄이 다름" "$OUT"
+    { pr 900031 90000 bash.exe 'bash C:\t\ax\90\a.sh'; pr 900033 90000 bash.exe 'bash /c/t/ax/90/b.sh'; pr 900035 90000 wsl.exe 'wsl.exe -e bash /mnt/c/t/ax/90/c.sh'; } > "$W/lf/win.tsv"
+    check "status — (#1390) Windows · Git Bash · WSL 표기의 경로를 모두 앎" 0 "프로그램 3개 — #90(번호 900031 900033 900035)" "" -- env BUSY_PROCS_FILE="$W/lf/win.tsv" WORKTREE_DIR=C:/t/ax $R $I status
+    pr 900041 90000 bash.exe "bash $AX/93/x.sh" > "$W/lf/ms.tsv"
+    check "milestone close — (#1390) 닫은 이슈 폴더의 프로그램" 0 "  #93 · 번호 900041 " "" -- env BUSY_PROCS_FILE="$W/lf/ms.tsv" $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/lf/pass"
+  ) || { bad "#1390 시험"; return; }
+  PASS="$(cat "$W/lf/pass")"
+}
+
 # 보드 Status 칸 옮기기 (#642) — gh_board_move (가짜 gh: 권한 없음 · 보드에 없음 · 칸 없음 · 정상 · 막지 않음)
 t_board() {
   echo "[issues] 보드 Status 칸 옮기기 gh_board_move (#642) — 막지 않고 한 줄"
@@ -884,4 +957,4 @@ t_scale() {
   PASS="$(cat "$W/sc/pass")"
 }
 
-bundle_issues() { before=$FAIL; t_scale; before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; before=$FAIL; t_notice; }
+bundle_issues() { before=$FAIL; t_scale; before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; before=$FAIL; t_left; before=$FAIL; t_notice; }
