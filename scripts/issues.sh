@@ -1274,6 +1274,14 @@ overlap|parallel)
     rank_of "$NUM" "$mycommit"; printf '%s %s\n' "$RANK" "$NUM" >> "$TMP/order"
     echo "머지 순서 권장 (안내 · 막지 않음): $(sort -k1,1nr -k2,2n -u "$TMP/order" | awk '{ printf "%s#%s", (NR > 1 ? " → " : ""), $2 }') — 뒤 이슈는 앞 이슈가 prod 에 들어간 뒤 prod 를 받는다(앞 이슈 위에 쌓아 시작한 이슈는 선행 브랜치를 받고 선행이 그 대상에 있어야 반영 · 지침 3.2-3)"
   fi
+  # 같은 파일을 영향 범위에 적은 열린 이슈가 셋 이상 (#1284 · 지침 3.1-3) — 이 이슈의 파일 가운데 그런 것을 파일과 번호로 한 줄 알린다. 막지 않는다(종료 코드 그대로).
+  # 위에서 읽은 열린 이슈 본문 표($TMP/body)만 쓴다(추가 조회 없음) · 이미 prod 에 들어간 이슈는 세지 않는다 · 이 이슈 자신도 본문에 적었으면 센다.
+  tri="$( { for f in "${!mine[@]}"; do printf 'M\t%s\n' "$f"; done; sort -t"$(printf '\t')" -k1,1n "$TMP/body"; } | awk -F'\t' -v fp="$TMP/in-prod" '
+      BEGIN { while ((getline l < fp) > 0) P[l] = 1 }
+      $1 == "M" { m[$2] = 1; next }
+      ($2 in m) && !($1 in P) { c[$2]++; who[$2] = who[$2] " #" $1 }
+      END { for (f in c) if (c[f] >= 3) print f " —" who[f] }' | sort | awk '{ printf "%s%s", (NR > 1 ? " · " : ""), $0 } END { if (NR) print "" }' )" || tri=""
+  [ -z "$tri" ] || echo "같은 파일을 적은 열린 이슈 셋 이상: $tri (함께 가면 충돌이 이어짐 — 먼저 그 파일을 나누는 이슈를 맨 앞에 · 안내 · 막지 않음 · 지침 3.1-3)"
   ;;
 
 tool-done|finish)

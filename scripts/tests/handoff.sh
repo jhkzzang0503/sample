@@ -51,6 +51,7 @@ for b in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/issu
   c="$(comm -12 <(printf '%s\n' "${files[@]}" | sort -u) <(git diff --name-only "origin/prod...$b" | sort -u))"
   [ -n "$c" ] && echo "#$on ($b · 작업 중) — 겹치는 파일 $(printf '%s\n' "$c" | grep -c .)개: $(printf '%s\n' "$c" | tr '\n' ' ')"
 done
+[ -z "${FAKE_TRI:-}" ] || echo "같은 파일을 적은 열린 이슈 셋 이상: docs/x.md — #7 #8 #16 (안내 · 막지 않음 · 지침 3.1-3)"
 exit 0
 FAKE
     export PATH="$stub:$PATH" WORKTREE_DIR="$W/handoff/wt"
@@ -58,7 +59,8 @@ FAKE
     # first — 지시 파일 내용까지 $OUT 으로 (파일이 정본 · #382)
     first() { bash scripts/start.sh "$@" || return $?; cat "$F5"; }
     nextf() { bash scripts/start.sh next "$@" || return $?; cat "$W/handoff/wt/prompt-$1.txt"; }
-    check "시작 — 첫 지시 파일 저장 · 짧은 지시 출력" 0 "이 파일을 읽고 그대로 따를 것: " "## 인계 블록" -- bash scripts/start.sh 5 validate --from abc12345
+    check "시작 — 첫 지시 파일 저장 · 짧은 지시 출력" 0 "이 파일을 읽고 그대로 따를 것: " "## 인계 블록" -- env FAKE_TRI=1 bash scripts/start.sh 5 validate --from abc12345
+    grep -qF "알림: 같은 파일을 적은 열린 이슈 셋 이상: docs/x.md — #7 #8 #16" <<< "$OUT" && ok "(정상 #1284) 겹침 검사가 「같은 파일을 적은 열린 이슈 셋 이상」을 내면 시작 화면에도 한 줄 · 멈추지 않음(종료 0)" || bad "(#1284) 셋 이상 알림이 화면에 없음" "$OUT"
     [ "$(grep -c . "$stub/views.log" 2>/dev/null)" = 1 ] && ok "(정상 #431) 시작 한 건에 이슈 조회(gh issue view) 1번" || bad "(#431) 이슈 조회가 1번이 아님" "$(cat "$stub/views.log" 2>&1)"
     OUT="$(cat "$F5" 2>&1)"
     grep -qF "## 인계 블록 (자동 생성" <<< "$OUT" && ok "첫 지시 파일에 인계 블록 (#208)" || bad "첫 지시 파일에 인계 블록 없음" "$OUT"
@@ -212,6 +214,7 @@ FAKE
     check "--on 없이 시작하면 지금처럼 origin/prod" 0 "← origin/prod @" "이어 쌓기" -- bash scripts/start.sh 16 nopre --dry-run --from abc12345
     check "--on — new 에는 쓰지 않음" 2 "번호로 시작할 때만" "" -- bash scripts/start.sh new x --on 7 --title t --body-file "$stub/body.md" --assignee none --epic none
     check "--on — 실제 시작: 선행 브랜치 위 · 이슈 번호 커밋은 아직 없음" 0 "이어 쌓기: 선행 #7" "" -- bash scripts/start.sh 15 stackon --on 7 --from abc12345
+    ! grep -qF "알림: 같은 파일을 적은" <<< "$OUT" && ok "(경계 #1284) 겹침 검사에 그 줄이 없으면 시작 화면 알림도 없음" || bad "(#1284) 없는데 알림이 뜸" "$OUT"
     [ "$(git -C "$W/handoff/wt/15" rev-parse HEAD)" = "$(git rev-parse origin/issue/7-other)" ] && ok "--on — 새 브랜치가 선행 브랜치 끝에서 시작" || bad "--on — 시작점이 선행 브랜치 끝이 아님"
     check "--on — 선행이 둘이면 나머지는 「#17 선행 #28 받음」 머지" 0 "이어 쌓기: 선행 #7 #28" "" -- bash scripts/start.sh 17 stacktwo --on 7,28 --from abc12345
     [ "$(git -C "$W/handoff/wt/17" log -1 --format=%s)" = "#17 선행 #28 받음" ] && ok "--on — 둘째 선행을 머지로 받음" || bad "--on — 머지 커밋이 없음" "$(git -C "$W/handoff/wt/17" log -2 --format=%s)"

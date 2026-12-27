@@ -464,6 +464,11 @@ y
     check "overlap — (회귀 #474) 동시에 착수한 두 이슈의 같은 파일이 본문으로 겹침 · 막지 않음(종료 0)" 0 "#23 (origin/issue/23-d · 작업 중) — 겹치는 파일 1개: docs/new.md" "" -- env STUB_ME=dev1 $I overlap 22
     grep -qF "머지 순서 권장 (안내 · 막지 않음): #22 → #23" <<< "$OUT" && ok "머지 순서 — 같은 단계면 번호 작은 쪽 먼저" || bad "머지 순서 안내 이상" "$OUT"
     ! grep -qF "#20" <<< "$OUT" && ok "「영향 범위」 밖(배경)에 적은 파일은 비교하지 않음" || bad "배경의 파일이 비교됨" "$OUT"
+    # 같은 파일을 적은 열린 이슈 셋 이상 (#1284) — #24 는 브랜치도 없는(등록만 한) 이슈
+    printf '22\t## 영향 범위\037docs/new.md\n23\t## 영향 범위\037docs/new.md\n24\t## 영향 범위\037docs/new.md · docs/b.md\n' > "$stub/open.tsv"; : > "$stub/openq"
+    check "overlap — (정상 #1284) 열린 이슈 셋이 같은 파일을 영향 범위에 적으면 파일 · 번호 한 줄 · 멈추지 않음(종료 0)" 0 "같은 파일을 적은 열린 이슈 셋 이상: docs/new.md — #22 #23 #24" "docs/b.md —" -- env STUB_ME=dev1 $I overlap 22
+    printf '22\t## 영향 범위\037docs/new.md\n23\t## 영향 범위\037docs/new.md\n24\t## 영향 범위\037docs/b.md\n' > "$stub/open.tsv"; : > "$stub/openq"
+    check "overlap — (경계 #1284) 같은 파일을 적은 이슈가 둘뿐이면 알리지 않음" 0 "#23 (origin/issue/23-d" "셋 이상" -- env STUB_ME=dev1 $I overlap 22
     printf '23\t## 영향 범위\037docs/a.md\n' > "$stub/open.tsv"
     check "overlap — 커밋한 쪽과 본문만 있는 쪽" 0 "머지 순서 권장 (안내 · 막지 않음): #20 → #21 → #23" "" -- env STUB_ME=dev1 $I overlap 20
     : > "$stub/openq"

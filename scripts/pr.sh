@@ -278,7 +278,9 @@ fi
 R_STAGE="보안 검사"
 CS="$(prod_script check-security.sh)"
 if [ -f "$CS" ]; then
-  NO_FETCH=1 bash "$CS" "$B" --base "${BASE:-origin/prod}" | tee "$TMP/sec.txt"; rc="${PIPESTATUS[0]}"
+  # 이어 쌓은 이슈(#1284) — 앞 이슈 끝 커밋을 넘겨 「확인」 가운데 앞 이슈에서 본 것을 따로 세게 한다(「실패」 · 검사 범위는 그대로 prod 기준 전체). 그 판 검사에 옵션이 없으면 넘기지 않는다(지금과 같은 결과)
+  PRI=(); if [ -n "${STACKTIPS// /}" ] && grep -qF -- '--prior)' "$CS"; then PRI=(--prior "$STACKTIPS"); fi
+  NO_FETCH=1 bash "$CS" "$B" --base "${BASE:-origin/prod}" "${PRI[@]+"${PRI[@]}"}" | tee "$TMP/sec.txt"; rc="${PIPESTATUS[0]}"
   case "$rc" in 0) ;; 1) SECLINE="$(tail -1 "$TMP/sec.txt")"; R_WHY="보안 검사 실패"; glog 보안 "$TGT PR · 보안 검사 실패"; echo "보안 검사 실패 — PR 을 만들지 않고 보고 (docs/secure-coding.md)" >&2; exit 1 ;;
     *) die "보안 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
   SECLINE="$(tail -1 "$TMP/sec.txt")"
@@ -334,7 +336,7 @@ COMMITS="$(git log --no-merges --format='- %s' "${BASE:-origin/prod}..origin/$B"
 if [ -n "$STACKED" ]; then   # 이어 쌓기 — 이 이슈의 커밋만 (앞 이슈 커밋은 뺌 · 섞여 보이는 자리는 아래에 적음)
   EXT=(); for t in $STACKTIPS; do EXT+=("^$t"); done
   COMMITS="$(git log --no-merges --format='- %s' "origin/$B" "^${BASE:-origin/prod}" "${EXT[@]}")"
-  COMMITS="$COMMITS"$'\n\n'"(앞 이슈 위에 이어 쌓음 — 위는 이 이슈의 커밋만. GitHub 의 「Files changed」 · 보안 검사는 기준(prod) 전체를 보므로 앞 이슈의 변경 · 항목이 함께 보일 수 있음)"
+  COMMITS="$COMMITS"$'\n\n'"(앞 이슈 위에 이어 쌓음 — 위는 이 이슈의 커밋만. GitHub 의 「Files changed」 · 보안 검사는 기준(prod) 전체를 보므로 앞 이슈의 변경 · 항목이 함께 보일 수 있음 — 보안 「확인」 가운데 앞 이슈 것은 「앞 이슈에서 본 것」으로 따로 셈)"
 fi
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
 
