@@ -22,7 +22,7 @@ const checkBio = (b: string) =>
   /[\p{Cc}\u2028\u2029]/u.test(b) ? '소개에는 줄바꿈이나 제어 문자를 쓸 수 없습니다' : countChars(b.trim()) > BIO_MAX ? `소개는 ${BIO_MAX}자 이하로 적어 주세요` : '';
 
 // 시안의 카드 — 반투명 흰 바탕 · 흐림 · 둥근 24px. 시안의 내 아이콘 색(고정 그라데이션).
-const CARD = '!rounded-3xl border-white/95 bg-white/80 p-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-8 xs:py-[30px]';
+const CARD = '!rounded-3xl border-edge/95 bg-surface/80 p-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-8 xs:py-[30px]';
 const PROFILE_NOTE = 'profile';
 const MY_AVATAR = 'bg-[linear-gradient(135deg,#ffd9a0,#ffb4c6)] text-[#7a3d00]';
 
@@ -240,15 +240,13 @@ export default function ProfilePage() {
     <div className="flex flex-col gap-5">
       {saved && (
         <div role="status" className="pop pointer-events-none fixed inset-x-0 bottom-[calc(2.25rem+var(--dock))] z-50 flex justify-center px-4">
-          <span className="rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">
-            저장했어요. 내 글에도 바로 보여요
-          </span>
+          <span className="rounded-[14px] bg-toast/92 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">저장했어요. 내 글에도 바로 보여요</span>
         </div>
       )}
       <Card className={CARD}>
         {!editing ? (
           <div className="flex flex-wrap items-center gap-5">
-            <Avatar name={member.nickname} photo={member.photo} className={cn(MY_AVATAR, 'size-[92px] text-4xl shadow-[0_0_0_4px_#fff,0_0_0_6px_#ffd9c2]')} />
+            <Avatar name={member.nickname} photo={member.photo} className={cn(MY_AVATAR, 'size-[92px] text-4xl shadow-[0_0_0_4px_var(--color-surface),0_0_0_6px_#ffd9c2]')} />
             <div className="min-w-0 flex-1 basis-60">
               <h1 className="break-words text-[28px] font-black tracking-tight [overflow-wrap:anywhere]">{member.nickname}</h1>
               <p className={cn('mt-1.5 text-base [overflow-wrap:anywhere]', member.bio ? 'text-ink-sub' : 'text-ink-mute')}>{member.bio || '아직 소개가 없어요'}</p>
@@ -273,7 +271,7 @@ export default function ProfilePage() {
         ) : (
           <form onSubmit={submit} noValidate className="flex flex-wrap gap-7">
             {kept && keptShown && (
-              <p role="status" className="basis-full text-sm font-semibold text-amber-800">
+              <p role="status" className="basis-full text-sm font-semibold text-warn">
                 로그인이 끝나기 전에 고치던 내용을 되살렸습니다{kept.photoLost ? ' · 사진은 다시 골라 주세요' : ''}
               </p>
             )}
@@ -294,7 +292,7 @@ export default function ProfilePage() {
                 </Button>
               )}
               {photoMsg && (
-                <span role="alert" className="max-w-[160px] text-center text-[13px] font-semibold text-[#b4232f]">
+                <span role="alert" className="max-w-[160px] text-center text-[13px] font-semibold text-bad">
                   {photoMsg}
                 </span>
               )}
@@ -329,11 +327,11 @@ export default function ProfilePage() {
                   placeholder="나를 한 줄로 소개해 보세요"
                   onChange={(e) => setBio(e.target.value)}
                   className={cn(
-                    'h-[52px] w-full rounded-2xl border-[1.5px] border-line bg-white px-4 text-base placeholder:text-ink-mute focus-visible:border-accent',
+                    'h-[52px] w-full rounded-2xl border-[1.5px] border-line bg-surface px-4 text-base placeholder:text-ink-mute focus-visible:border-accent',
                     bioMsg && 'border-[#f04452]',
                   )}
                 />
-                <span id="me-bio-msg" aria-live="polite" className="min-h-[18px] text-[13px] text-[#b4232f]">
+                <span id="me-bio-msg" aria-live="polite" className="min-h-[18px] text-[13px] text-bad">
                   {bioMsg}
                 </span>
               </div>

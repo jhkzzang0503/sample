@@ -1,7 +1,7 @@
 /** 로그인 화면의 비밀번호 세기 — 시안의 막대 넷과 문구. 적은 글자로 보여 주기만 하고 로그인 가부와는 관계없다 (#1159). */
-const COLORS = ['#e5e8eb', '#f04452', '#f5b800', '#3182f6', '#00a372'];
+const COLORS = ['var(--meter-track)', '#f04452', '#f5b800', '#3182f6', '#00a372'];
 const TEXTS = ['', '너무 짧아요 — 8자 이상', '괜찮아요 — 숫자를 섞으면 더 좋아요', '좋아요', '아주 튼튼해요'];
-const FGS = ['#6b7684', '#c92a3a', '#8a5a00', '#1b64da', '#0b7a54'];
+const FGS = ['var(--meter-fg-0)', 'var(--meter-fg-1)', 'var(--meter-fg-2)', 'var(--meter-fg-3)', 'var(--meter-fg-4)'];
 
 export const strength = (pw: string): number => {
   const len = Array.from(pw).length;

@@ -28,4 +28,9 @@ export type Home = {
   today: { posts: number; comments: number };
 };
 export const getHome = () => call<Home>('/api/home');
-export const getHomePosts = (sort: HomeSort) => call<{ sort: HomeSort; posts: HomeCard[] }>(`/api/home/posts?sort=${sort}`);
+/** latestId — 이 목록을 읽기 바로 전의 가장 큰 글 번호. 새 글 확인의 기준 (#1123). */
+export const getHomePosts = (sort: HomeSort) => call<{ sort: HomeSort; posts: HomeCard[]; latestId: number }>(`/api/home/posts?sort=${sort}`);
+/** 새 글 확인 (#1123) — 화면이 스스로 보내는 요청(background): 로그인 만료를 늘리지 않고 401 에 화면을 옮기지 않는다. */
+export const getNewPosts = (after: number) => call<{ posts: { id: number; author: string }[] }>(`/api/home/new?after=${after}`, undefined, true);
+/** 알림을 눌렀을 때 그 새 글들의 카드 — 사람이 한 요청. */
+export const getNewHomeCards = (after: number) => call<{ posts: HomeCard[] }>(`/api/home/posts?after=${after}`);

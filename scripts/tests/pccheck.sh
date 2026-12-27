@@ -14,7 +14,7 @@ t_pccheck() {
   printf '#!/bin/sh\necho "%s/npm"\n' "$d" > "$t/node-v22/npm"
   chmod +x "$d/stub/gh" "$t/jdk-21/bin/java" "$t/node-v22/node" "$t/node-v22/npm"
   printf '[user]\n\tname = t\n\temail = t@t\n' > "$d/gitconfig"; : > "$d/empty"
-  run() { ( cd "$R" && env -u WORKTREE_DIR -u JAVA_HOME PATH="$d/stub:$PATH" NO_WSL=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="${GC:-$d/gitconfig}" GRADLE_USER_HOME="${GH_DIR:-$d/gradle}" bash scripts/pc-check.sh ); }
+  run() { ( cd "$R" && env -u WORKTREE_DIR -u JAVA_HOME PATH="$d/stub:$PATH" _AX_GITBASH_INNER=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="${GC:-$d/gitconfig}" GRADLE_USER_HOME="${GH_DIR:-$d/gradle}" bash scripts/pc-check.sh ); }
   check "push 막기 훅이 없으면 설치 명령 안내" 1 "없음: push 막기(pre-push) 훅" "GitHub 로그인" -- run
   ( . "$R/scripts/gh-lib.sh" && gh_install_prepush_hook "$R" ) || bad "훅 설치 실패"
   check "다 있으면 「빠진 것 없음」만" 0 "빠진 것 없음" "없음:" -- run
@@ -76,6 +76,15 @@ t_pccheck() {
   [ "$(tail -1 <<< "$OUT")" = "정할 것: RELEASE BOARD WIKI TOOLS" ] && ok "(정상) 끝 줄 = 정할 것 넷" || bad "(정상) 끝 줄 이상" "$OUT"
   printf 'USE_RELEASE=1\nUSE_BOARD=0\nUSE_WIKI=0\nUSE_TOOLS=0\n' > "$LE"
   check "(정상) 모두 정해졌으면 「정할 것」 줄이 없음" 0 "빠진 것 없음" "정할 것" -- run
+  # 무설치 도구(shellcheck · OSV-Scanner) 없음 알림 (#1290) — 참고만 · 빠진 것으로 세지 않음 · 받지 않음
+  if command -v shellcheck >/dev/null 2>&1 || command -v osv-scanner >/dev/null 2>&1; then skip 3
+  else
+    cp "$HERE/tools.list" "$HERE/tools.sh" "$R/scripts/"; : > "$LE"
+    check "(정상) shellcheck · osv-scanner 가 없으면 「참고」 로 알리고 받는 명령을 보임 · 종료 코드는 그대로 0" 0 "참고: shellcheck 없음" "없음:" -- run
+    grep -qF "bash scripts/tools.sh get osv-scanner" <<< "$OUT" && [ ! -e "$R/tools/shellcheck" ] && ok "(정상) osv-scanner 도 알리고 저절로 받지 않음" || bad "(정상) osv-scanner 알림 · 받지 않음 이상" "$OUT"
+    printf 'USE_TOOLS=0\n' > "$LE"
+    check "(정상) 도구 연결 「안 씀」이면 알리지 않음" 0 "빠진 것 없음" "shellcheck 없음" -- run
+  fi
 }
 
 bundle_pccheck() { t_pccheck; }

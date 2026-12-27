@@ -3,14 +3,16 @@
 # 저장 결과는 git 공용 폴더(tool-tests-cache/)에 둔다. 열쇠 = 형식 번호 + 실행 환경(WSL/Git Bash) + 코드 열쇠(scripts 트리 + 시험이 읽는 docs · AGENTS.md · README.md).
 # 저장 파일 머리 줄에 주인(사용자 · 레포 origin)을 적고 다르면 쓰지 않는다 — 다른 사용자 · 다른 레포가 만든 저장 자리를 믿지 않음.
 # shellcheck shell=bash
+# 종류: 안쪽
 TC_VER=2
 TC_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 . "$TC_HERE/wsl-run.sh" 2>/dev/null || true
 tc_hash() { printf '%s' "$*" | git hash-object --stdin; }
 tc_env() {   # tc_env <묶음> — 이 묶음이 돌 실행 환경: wsl | gitbash (test-scripts.sh 의 고르기와 같은 규칙 · 엄밀히는 WSL 이 쓰일지 미리 본 것)
-  [ "${AX_RUNNER:-}" != wsl ] || { echo wsl; return; }
-  if [ -n "${AX_RUNNER:-}" ] || [ "${NO_WSL:-0}" = 1 ] || wsl_windows_only "$1" || ! _wsl_platform; then echo gitbash; return; fi
+  local r="${AX_RUNNER:-}"; [ "${_AX_FROM_RUNNER:-}" = 1 ] || r=""   # 바깥에서 붙인 AX_RUNNER 는 보지 않음 (#1364)
+  [ "$r" != wsl ] || { echo wsl; return; }
+  if [ -n "$r" ] || [ "${_AX_GITBASH_INNER:-0}" = 1 ] || wsl_windows_only "$1" || ! _wsl_platform; then echo gitbash; return; fi
   if [ -n "$(_wsl_distro 2>/dev/null)" ]; then echo wsl; else echo gitbash; fi
 }
 tc_owner() { tc_hash "$(whoami 2>/dev/null)|$(git config --get remote.origin.url 2>/dev/null)"; }
@@ -47,7 +49,11 @@ tc_write() {   # tc_write <파일> <pass 파일> <fails 파일> — 실패해도
   { echo "tool-tests-cache $TC_VER"; echo "owner $(tc_owner)"; echo "pass $(cat "$2")"; echo "fail $(grep -c . "$3")"; cat "$3"; echo end; } > "$t" 2>/dev/null && mv -f "$t" "$f" 2>/dev/null
   return 0
 }
-tc_ledger() {   # tc_ledger <부른 곳> <묶음> <초> <통과|실패> <wsl|gitbash> <예|아니오> — 시험 장부 한 줄 (gate-log.sh ledger add) · 실패해도 시험 결과는 그대로
-  local e="Git Bash"; [ "$5" != wsl ] || e=WSL
+tc_log_env() {   # tc_log_env <시험 출력 파일> — 실제로 돈 곳: 마지막 「실행:」 줄 · WSL 환경 실패로 바뀐 것은 gitbash-auto (#1364)
+  if [[ "$(grep '^실행: ' "$1" | tail -1)" == '실행: WSL'* ]]; then echo wsl; elif grep '^WSL 실행 실패(환경' "$1" >/dev/null; then echo gitbash-auto; else echo gitbash; fi
+}
+tc_ledger() {   # tc_ledger <부른 곳> <묶음> <초> <통과|실패> <wsl|gitbash|gitbash-auto> <예|아니오> — 시험 장부 한 줄 (gate-log.sh ledger add) · 실패해도 시험 결과는 그대로
+  local e="Git Bash"   # (지정) = --gitbash · (자동) = WSL 환경 실패로 바뀜 (#1364)
+  case "$5" in wsl) e=WSL ;; gitbash-auto) e="Git Bash(자동)" ;; *) [ "${_AX_GITBASH_INNER:-0}" != 1 ] || e="Git Bash(지정)" ;; esac
   [ -f "$TC_HERE/gate-log.sh" ] && bash "$TC_HERE/gate-log.sh" ledger add "$1" "$2" "$3" "$4" "$e" "$6" || true
 }

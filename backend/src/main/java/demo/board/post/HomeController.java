@@ -25,6 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
  * 홈 화면 (#1122) — 인기 · 최신 · 댓글 많은 글, 게시판 바로가기(글 수), 공지, 오늘 · 이번 주 숫자. 읽기 전용.
  * 숨긴 게시판의 글은 어디에도 나오지 않고, 관리자만 쓰는 게시판(공지)의 글은 글 목록에서 빠진다(공지 칸에 따로 나온다).
  * 질의 수는 글 수와 상관없이 정해져 있다(글마다 따로 묻지 않는다).
+ * 새 글 알림 (#1123) — 홈을 보는 동안 화면이 {@code /new?after=} 로 기준 번호 뒤의 새 글을 확인하고, 누를 때만 {@code /posts?after=} 로 카드를 받는다.
  */
 @RestController
 @RequestMapping("/api/home")
@@ -36,6 +37,10 @@ public class HomeController {
     static final int RECENT_DAYS = 7;
     /** 카드의 미리 보기 길이(코드포인트) — 화면이 두 줄로 자른다. */
     static final int PREVIEW = 120;
+    /** 새 글 확인 · 더하기가 한 번에 돌려주는 최대 수 (#1123). */
+    static final int NEW_MAX = 20;
+    /** 기준 번호의 위 한계 — 화면(자바스크립트)이 어긋남 없이 다룰 수 있는 가장 큰 정수. */
+    static final long AFTER_MAX = 9_007_199_254_740_991L;
 
     private final PostRepository posts;
     private final BoardRepository boards;
@@ -56,7 +61,18 @@ public class HomeController {
                        Instant createdAt, long viewCount, long likeCount, long commentCount, String myReaction) {
     }
 
-    public record PostsView(String sort, List<Card> posts) {
+    /** latestId — 이 목록을 읽기 바로 전의 가장 큰 글 번호(없으면 0). 화면이 새 글 확인의 기준으로 쓴다 (#1123). */
+    public record PostsView(String sort, List<Card> posts, long latestId) {
+    }
+
+    /** 새 글 하나 — 알림에 필요한 번호와 글쓴이 닉네임뿐 (#1123). */
+    public record NewPost(Long id, String author) {
+    }
+
+    public record NewView(List<NewPost> posts) {
+    }
+
+    public record AddedView(List<Card> posts) {
     }
 
     public record BoardCount(Long id, String name, long count) {
@@ -112,12 +128,41 @@ public class HomeController {
     public PostsView posts(@RequestParam(defaultValue = "popular") String sort, @AuthenticationPrincipal MemberPrincipal me) {
         Instant since = clock.instant().minus(Duration.ofDays(RECENT_DAYS));
         PageRequest top = PageRequest.of(0, SIZE);
+        long latestId = posts.homeLatestIds(PageRequest.of(0, 1)).stream().findFirst().orElse(0L); // 목록보다 먼저 읽는다 — 그 사이에 올라온 글이 알림에서 빠지지 않게
         List<Post> found = switch (sort) {
             case "popular" -> posts.homePopular(since, top);
             case "comments" -> posts.homeMostCommented(since, top);
             case "latest" -> posts.homeLatest(top);
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "sort 는 popular · latest · comments 중 하나여야 합니다");
         };
+        return new PostsView(sort, cards(found, me), latestId);
+    }
+
+    /**
+     * 새 글 확인 (#1123) — after 보다 번호가 큰, 홈 목록에 나올 수 있는 남의 글. 최신부터 NEW_MAX 개까지, 조회 하나.
+     * 화면이 스스로 보내는 요청이라 로그인 만료를 늘리지 않는다(SessionActivityFilter).
+     */
+    @GetMapping("/new")
+    public NewView newPosts(@RequestParam long after, @AuthenticationPrincipal MemberPrincipal me) {
+        checkAfter(after);
+        return new NewView(posts.homeNew(after, me.id(), PageRequest.of(0, NEW_MAX)).stream()
+                .map(r -> new NewPost((Long) r[0], (String) r[1])).toList());
+    }
+
+    /** 알림을 눌렀을 때 (#1123) — 위와 같은 조건의 글 카드. 그 사이 지워지거나 숨겨진 글은 빠진다. */
+    @GetMapping(value = "/posts", params = "after")
+    public AddedView added(@RequestParam long after, @AuthenticationPrincipal MemberPrincipal me) {
+        checkAfter(after);
+        return new AddedView(cards(posts.homeAfter(after, me.id(), PageRequest.of(0, NEW_MAX)), me));
+    }
+
+    private static void checkAfter(long after) {
+        if (after < 0 || after > AFTER_MAX) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "after 값이 올바르지 않습니다");
+        }
+    }
+
+    private List<Card> cards(List<Post> found, MemberPrincipal me) {
         // 내 반응은 이 글들만 한 번에 읽는다 (글마다 따로 읽지 않는다)
         Map<Long, String> mine = new HashMap<>();
         if (!found.isEmpty()) {
@@ -125,9 +170,9 @@ public class HomeController {
                 mine.put((Long) r[0], ((ReactionKind) r[1]).name());
             }
         }
-        return new PostsView(sort, found.stream().map(p -> new Card(p.getId(), p.getTitle(), preview(p.getContent()), p.getBoardId(),
+        return found.stream().map(p -> new Card(p.getId(), p.getTitle(), preview(p.getContent()), p.getBoardId(),
                 p.getBoardName(), p.getAuthor(), p.getAuthorPhoto(), p.getCreatedAt(), p.getViewCount(), p.getLikeCount(),
-                p.getCommentCount(), mine.get(p.getId()))).toList());
+                p.getCommentCount(), mine.get(p.getId()))).toList();
     }
 
     /** 줄바꿈 · 겹친 공백을 한 칸으로 줄이고 앞 PREVIEW 글자(코드포인트)까지. */

@@ -16,8 +16,8 @@ const KINDS: Record<ReactionKind, { label: string; color: string; soft: string; 
     label: '공감',
     color: '#f04452',
     soft: 'rgba(240,68,82,0.1)',
-    text: '#f04452',
-    barText: '#e5304a',
+    text: 'var(--reaction-like-text)',
+    barText: 'var(--reaction-like-bar)',
     fillOn: true,
     d: 'M12 20s-7-4.4-9-8.6C1.6 8.3 3.6 5 7 5c2 0 3.6 1 5 2.6C13.4 6 15 5 17 5c3.4 0 5.4 3.3 4 6.4C19 15.6 12 20 12 20z',
   },
@@ -25,8 +25,8 @@ const KINDS: Record<ReactionKind, { label: string; color: string; soft: string; 
     label: '도움돼요',
     color: '#00a372',
     soft: 'rgba(0,163,114,0.1)',
-    text: '#00a372',
-    barText: '#00a372',
+    text: 'var(--reaction-helpful-text)',
+    barText: 'var(--reaction-helpful-text)',
     fillOn: false,
     d: 'M7 11v9H4v-9zM7 11l4-8c1.7 0 3 1.3 3 3v3h5a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 20H7',
   },
@@ -59,11 +59,11 @@ export function LikeButton({ kind, size = 'lg' }: Props) {
       className={
         big
           ? `inline-flex h-[52px] items-center gap-2 rounded-[18px] border-[1.5px] px-5 text-[15px] font-extrabold transition-all duration-200 ${
-              on ? '' : 'border-ink/10 bg-white text-[#333d4b]'
+              on ? '' : 'border-ink/10 bg-surface text-ink-body'
             }`
           : card
             ? `inline-flex h-11 items-center gap-1.5 rounded-xl border-0 px-3 text-sm font-extrabold transition-colors duration-200 ${on ? '' : 'bg-transparent text-ink-sub'}`
-            : `inline-flex h-12 items-center gap-1.5 rounded-[14px] border-0 px-3.5 font-extrabold ${on ? '' : 'bg-ink/5 text-[#333d4b]'}`
+            : `inline-flex h-12 items-center gap-1.5 rounded-[14px] border-0 px-3.5 font-extrabold ${on ? '' : 'bg-ink/5 text-ink-body'}`
       }
     >
       <svg

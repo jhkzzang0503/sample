@@ -9,6 +9,8 @@ import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import { LikeButton } from '@/components/LikeButton';
 import { LikeScope, whenReactionsSettled } from '@/components/LikeScope';
+import { NewPostsNotice } from '@/components/NewPostsNotice';
+import { useNewPosts } from '@/lib/newPosts';
 
 const GRAD = 'bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)]';
 const SORTS: { key: HomeSort; label: string }[] = [
@@ -16,7 +18,7 @@ const SORTS: { key: HomeSort; label: string }[] = [
   { key: 'latest', label: '최신' },
   { key: 'comments', label: '댓글 많은' },
 ];
-const glass = 'rounded-[20px] border border-white/90 bg-white/75 backdrop-blur-[18px] xs:rounded-[22px]';
+const glass = 'rounded-[20px] border border-edge/90 bg-surface/75 backdrop-blur-[18px] xs:rounded-[22px]';
 
 /** 시각에 맞는 인사 — 아침 · 낮 · 저녁(시안의 「좋은 아침이에요」) */
 function greeting(hour: number) {
@@ -51,7 +53,7 @@ function useCountUp(active: boolean): number {
   return k;
 }
 
-type Feed = { sort: HomeSort; posts: HomeCard[] };
+type Feed = { sort: HomeSort; posts: HomeCard[]; latestId: number };
 
 /**
  * 홈 — 확정 시안의 홈 (#1122). 인사 카드 · 글쓰기 상자 · 정렬(인기 · 최신 · 댓글 많은) · 글 카드 · 게시판 바로가기 · 이번 주 내 활동 · 공지.
@@ -100,7 +102,7 @@ export default function HomePage() {
     setFeed(null);
     whenReactionsSettled()
       .then(() => (alive ? getHomePosts(sort) : null))
-      .then((r) => alive && r && setFeed({ sort, posts: r.posts }))
+      .then((r) => alive && r && setFeed({ sort, posts: r.posts, latestId: r.latestId }))
       .catch((e) => alive && setFeedError(e.message));
     return () => {
       alive = false;
@@ -109,6 +111,19 @@ export default function HomePage() {
 
   const shown = feed !== null && feed.sort === sort ? feed : null;
   const from = location.pathname + location.search;
+  // 새 글 알림 (#1123) — 누르면 지금 목록 맨 위에 더하고 「오늘 새 글」도 그만큼 올린다
+  const news = useNewPosts(shown, `${sort}-${feedTick}`, (added) => {
+    setFeed((f) => f && { ...f, posts: [...added, ...f.posts] });
+    // 「오늘 새 글」과 게시판 바로가기의 글 수(전체는 게시판 합)도 더한 만큼 올린다 — 서버를 다시 부르지 않는다
+    setHome(
+      (h) =>
+        h && {
+          ...h,
+          today: { ...h.today, posts: h.today.posts + added.length },
+          boards: h.boards.map((b) => ({ ...b, count: b.count + added.filter((p) => p.boardId === b.id).length })),
+        },
+    );
+  });
   const k = useCountUp(home !== null);
   const n = (v: number) => Math.round(v * k).toLocaleString('ko-KR');
   const total = home?.boards.reduce((s, b) => s + b.count, 0) ?? 0;
@@ -117,11 +132,11 @@ export default function HomePage() {
 
   const boardPills = home && (
     <nav aria-label="게시판 바로가기" className="-my-0.5 flex gap-2 overflow-x-auto py-0.5 [scrollbar-width:none] lg:hidden [&::-webkit-scrollbar]:hidden">
-      <Link to="/boards" className="inline-flex h-[38px] shrink-0 items-center rounded-[19px] bg-ink px-4 text-sm font-extrabold text-white">
+      <Link to="/boards" className="inline-flex h-[38px] shrink-0 items-center rounded-[19px] bg-ink px-4 text-sm font-extrabold text-on-ink">
         전체
       </Link>
       {home.boards.map((b) => (
-        <Link key={b.id} to={`/boards?board=${b.id}`} className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-[19px] bg-white/80 px-4 text-sm">
+        <Link key={b.id} to={`/boards?board=${b.id}`} className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-[19px] bg-surface/80 px-4 text-sm">
           <span className="size-2 rounded-full" style={{ backgroundColor: dot(b.name) }} />
           {b.name}
         </Link>
@@ -197,7 +212,7 @@ export default function HomePage() {
       </section>
 
       {homeError && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-danger">
           <span className="min-w-0 flex-1 break-words">{homeError}</span>
           <Button variant="outline" size="sm" onClick={() => setHomeTick((t) => t + 1)}>
             다시 시도
@@ -232,7 +247,8 @@ export default function HomePage() {
             </Link>
           </section>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 px-1 pt-1">
+          <NewPostsNotice news={news} />
+          <div ref={news.topRef} tabIndex={-1} className="flex scroll-mt-32 flex-wrap items-center justify-between gap-3 px-1 pt-1 outline-none">
             <h2 className="m-0 text-xl font-black tracking-[-0.03em] xs:text-[21px]">지금 뜨는 글</h2>
             <div role="group" aria-label="정렬" className="inline-flex rounded-xl border border-ink/[0.08] bg-ink/[0.045] p-[3px]">
               {SORTS.map((s) => (
@@ -243,7 +259,7 @@ export default function HomePage() {
                   aria-current={sort === s.key ? 'true' : undefined}
                   className={cn(
                     'inline-flex h-[34px] items-center rounded-[9px] px-3.5 text-sm transition-colors',
-                    sort === s.key ? 'bg-white font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,0.12)]' : 'text-ink-sub',
+                    sort === s.key ? 'bg-raised font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,0.12)]' : 'text-ink-sub',
                   )}
                 >
                   {s.label}
@@ -253,7 +269,7 @@ export default function HomePage() {
           </div>
 
           {feedError && (
-            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-danger">
               <span className="min-w-0 flex-1 break-words">{feedError}</span>
               <Button variant="outline" size="sm" onClick={() => setFeedTick((t) => t + 1)}>
                 다시 시도
@@ -304,7 +320,10 @@ export default function HomePage() {
                     initial={{ my: p.myReaction, LIKE: p.likeCount, HELPFUL: 0, FUNNY: 0 }}
                     onFailed={say} // 이 카드가 사라진 뒤에 실패해도 알린다
                   >
-                    <article style={{ animationDelay: `${i * 70}ms` }} className={cn(glass, 'lift rise flex flex-col gap-2 px-[18px] py-4 xs:gap-3 xs:px-6 xs:py-[22px]')}>
+                    <article
+                      style={{ animationDelay: `${i * 70}ms` }}
+                      className={cn(glass, 'lift flex flex-col gap-2 px-[18px] py-4 xs:gap-3 xs:px-6 xs:py-[22px]', news.cardClass(p.id))}
+                    >
                       <div className="flex items-center gap-2 xs:gap-2.5">
                         <Avatar name={p.author} photo={p.authorPhoto} className="size-8 text-[13px] xs:size-[38px] xs:text-[15px]" />
                         <span className="flex min-w-0 flex-col">
@@ -359,7 +378,7 @@ export default function HomePage() {
           {home && (
             <section aria-label="게시판 바로가기" className={cn(glass, 'hidden flex-col gap-0.5 p-3 lg:flex')}>
               <span className="px-3 pb-2 pt-1.5 text-xs font-bold tracking-[0.06em] text-ink-mute">게시판</span>
-              <Link to="/boards" className="flex h-11 items-center gap-2.5 rounded-xl bg-white/80 px-3 text-[15px] font-extrabold">
+              <Link to="/boards" className="flex h-11 items-center gap-2.5 rounded-xl bg-surface/80 px-3 text-[15px] font-extrabold">
                 <span className="size-2.5 rounded-full bg-accent shadow-[0_0_0_3px_#5b5bf740]" />
                 전체
                 <span className="ml-auto text-xs font-bold">{total.toLocaleString('ko-KR')}</span>
@@ -368,7 +387,7 @@ export default function HomePage() {
                 <Link
                   key={b.id}
                   to={`/boards?board=${b.id}`}
-                  className="flex h-11 items-center gap-2.5 rounded-xl px-3 text-[15px] text-ink-sub transition-colors hover:bg-white/70"
+                  className="flex h-11 items-center gap-2.5 rounded-xl px-3 text-[15px] text-ink-sub transition-colors hover:bg-surface/70"
                 >
                   <span className="size-2.5 rounded-full" style={{ backgroundColor: dot(b.name) }} />
                   {b.name}
@@ -389,7 +408,7 @@ export default function HomePage() {
                     ['받은 공감', home.week.likes],
                   ].map(([label, v]) => (
                     <div key={label}>
-                      <div className="text-[22px] font-black text-accent">{n(v as number)}</div>
+                      <div className="text-[22px] font-black text-stat">{n(v as number)}</div>
                       <div className="text-xs text-ink-mute">{label}</div>
                     </div>
                   ))}
@@ -420,7 +439,7 @@ export default function HomePage() {
       </div>
       {toast && (
         <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-[calc(2.25rem+var(--dock))] z-20 flex justify-center">
-          <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
+          <span className="rounded-[14px] bg-toast/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
         </div>
       )}
     </div>
