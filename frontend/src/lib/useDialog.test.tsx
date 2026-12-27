@@ -54,6 +54,12 @@ describe('확인 창', () => {
     expect(document.activeElement).toBe(from);
   });
 
+  it('한글 조합 중의 Esc 는 무시한다', () => {
+    const { onCancel } = confirm();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape', isComposing: true });
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
   it('보내는 중에는 초점이 창에 남고, Esc 로 닫히지 않고, Tab 은 밖으로 나가지 않는다', () => {
     const { onCancel, set } = confirm();
     button('지우기').focus();

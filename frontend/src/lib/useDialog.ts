@@ -25,7 +25,7 @@ export function useDialog(options: { busy: () => boolean; onClose: () => void; f
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.stopPropagation();
-      if (!latest.current.busy()) latest.current.onClose();
+      if (!e.nativeEvent.isComposing && !latest.current.busy()) latest.current.onClose(); // 한글 조합 중의 Esc 는 조합을 거두는 것
     } else if (e.key === 'Tab') {
       const items = Array.from(ref.current?.querySelectorAll<HTMLElement>('button:not([disabled]), textarea:not([disabled])') ?? []);
       if (items.length === 0) {
