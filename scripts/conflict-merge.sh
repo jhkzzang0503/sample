@@ -26,6 +26,7 @@ die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-1}"; }
 usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
 
 N="" TGT="" MODE=start NOPR=0 REMAKE=0
+ARGS=("$@")   # 도구 판 맞춤(#1356)이 같은 인자로 다시 실행할 때 쓴다
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
@@ -56,6 +57,53 @@ CB="conflict/$N-$TGT"
 git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)" 2
 
 IB="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$N-*" | head -1)"
+SCR="scripts"   # 안내에 적는 pr.sh · conflict-merge.sh 의 자리 — 판 맞춤이 정한다(고치지 않은 이슈는 원래 레포 폴더)
+scr() { if [ "$SCR" = scripts ]; then printf 'scripts/%s' "$1"; else printf '"%s"/%s' "$SCR" "$1"; fi; }   # 안내에 적는 명령의 스크립트 자리 — 원래 레포 폴더 경로는 빈칸이 있어도 되게 따옴표로
+# ---- 도구 판 맞춤 (#1356) — scripts/ 를 고치지 않은 이슈는 origin/prod 판 conflict-merge.sh 로 돈다 (pr.sh 의 같은 절과 같은 판정) ----
+#   이 이슈가 scripts/ 를 고쳤으면 실행한 판 그대로 돌고 한 줄로 알린다. 아니고 실행한 판이 origin/prod 와 다르면 prod 판을 레포 밖 임시 폴더에 풀어 같은 인자로 한 번 다시 실행한다
+#   (표준 입력 · 종료 코드는 그 실행 것 그대로 · 임시 폴더는 끝나거나 끊겨도 지움). 해결 폴더 · 임시 브랜치의 모양은 판이 달라도 같아, 옛 판으로 시작한 것을 prod 판이 --finish 로 이어받는다.
+#   다시 실행된 쪽은 그 폴더에 적힌 커밋(.prod-version)과 표시(AX_TOOL_PROD)가 둘 다 지금의 origin/prod 일 때만 그대로 간다. prod 판을 읽지 못하면 옛 판으로 넘어가지 않고 멈춘다(종료 2).
+tool_align() {
+  local psha ptree st chg="" pre cur="" d ref c main
+  psha="$(git rev-parse --verify --quiet "origin/prod^{commit}")" || die "origin/prod 를 찾을 수 없습니다 — 도구 판을 확인하지 못해 멈춤 (옛 판으로 진행하지 않음 · 아무것도 바꾸지 않았습니다)" 2
+  ptree="$(git rev-parse --verify --quiet "origin/prod:scripts")" || return 0   # origin/prod 에 scripts/ 가 없으면 맞출 판이 없다
+  git cat-file -e "origin/prod:scripts/conflict-merge.sh" 2>/dev/null || return 0
+  # 이 이슈가 scripts/ 를 고쳤나 — 이 이슈 번호의 커밋(「#<번호> 」 로 시작 · 머지 빼고)이 scripts/ 를 건드렸을 때만. prod 를 받은 머지 커밋 · 앞 이슈의 커밋은 세지 않는다
+  #   (앞 이슈의 도구 변경은 아직 승인 전이라 그 위에 쌓은 이슈가 그것으로 돌 까닭이 없다). push 전 커밋도 보려고 로컬 이슈 브랜치도 함께 본다.
+  for ref in ${IB:+"$IB" "refs/heads/${IB#origin/}"}; do
+    git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || continue
+    c="$(git log --no-merges -E --grep="^#$N( |\$)" --format=%h -1 "origin/prod..$ref" -- :/scripts 2>/dev/null)" || die "도구 판을 확인하지 못했습니다 — 이슈 브랜치의 커밋을 읽지 못함 (옛 판으로 진행하지 않음)" 2
+    [ -z "$c" ] || chg="이 이슈(#$N)의 커밋이 scripts/ 를 고침"
+  done
+  if [ -z "$chg" ]; then   # 고치지 않은 이슈의 안내는 start.sh 의 단계 지시와 같은 자리(원래 레포 폴더)의 것으로 적는다 — 작업 폴더의 옛 판 · 임시 폴더 경로가 안내에 나오지 않게
+    main="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" 2>/dev/null && pwd)" && [ -f "$main/scripts/conflict-merge.sh" ] && SCR="$(cygpath -m "$main" 2>/dev/null || printf '%s' "$main")/scripts"
+  fi
+  if [ -f "$HERE/.prod-version" ]; then
+    st="$(head -1 "$HERE/.prod-version" 2>/dev/null)"
+    if [ "$st" = "$psha" ] && [ "${AX_TOOL_PROD:-}" = "$psha" ] && [ -z "$chg" ]; then return 0; fi
+    die "도구 판을 확인하지 못했습니다 — 다시 실행된 판(${st:0:9})이 지금의 origin/prod(${psha:0:9})와 다르거나 표시가 없음 · 옛 판으로 진행하지 않음 · 같은 명령을 다시 실행" 2
+  fi
+  pre="$(git -C "$HERE" rev-parse --show-prefix 2>/dev/null)" || pre=""
+  if [ "$pre" = scripts/ ]; then
+    [ -n "$chg" ] || [ -z "$(git -C "$HERE" status --porcelain --untracked-files=no -- . 2>/dev/null)" ] || chg="실행한 폴더의 scripts/ 에 커밋 안 한 변경이 있음"
+    cur="$(git -C "$HERE" rev-parse --verify --quiet HEAD:scripts)" || cur=""
+  fi
+  if [ -n "$chg" ]; then
+    SCR="scripts"
+    echo "도구 판: 실행한 폴더의 것 그대로 ($HERE) — $chg"
+    return 0
+  fi
+  [ -z "$cur" ] || [ "$cur" != "$ptree" ] || return 0
+  d="$(mktemp -d)" || die "임시 폴더를 만들지 못했습니다 — 도구 판을 맞추지 못해 멈춤 (옛 판으로 진행하지 않음)" 2
+  TOOL_TMP="$d"; trap 'rm -rf "$TOOL_TMP"' EXIT; trap 'exit 130' INT TERM HUP
+  git archive origin/prod scripts > "$d/prod.tar" 2>/dev/null && tar -xf "$d/prod.tar" -C "$d" && [ -f "$d/scripts/conflict-merge.sh" ] && printf '%s\n' "$psha" > "$d/scripts/.prod-version" \
+    || die "origin/prod 의 scripts/ 를 내려받지 못했습니다 — 옛 판으로 진행하지 않음 (아무것도 바꾸지 않았습니다)" 2
+  echo "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행 — 실행한 판($HERE)이 origin/prod 와 다르고 이 이슈는 scripts/ 를 고치지 않음"
+  AX_TOOL_PROD="$psha" bash "$d/scripts/conflict-merge.sh" "${ARGS[@]+"${ARGS[@]}"}"
+  exit $?
+}
+tool_align
+# ---- /도구 판 맞춤 ----
 # 해결 폴더 = 이슈 작업 폴더 안 .conflict/<대상> (#260 · 이슈 세션이 자기 작업 폴더 안에서 푼다). CONFLICT_DIR 를 주면 그 아래 <번호>-<대상> (시험 · 예외용)
 if [ -n "${CONFLICT_DIR:-}" ]; then
   DIR="$CONFLICT_DIR/$N-$TGT"
@@ -90,7 +138,7 @@ fi
 
 if [ "$MODE" = start ]; then
   [ -n "$IB" ] || die "origin/issue/$N-… 이슈 브랜치가 없습니다 — push 했는지 확인"
-  again="다시 만들려면 bash scripts/conflict-merge.sh $N $TGT --remake (지침 3.15-3)"
+  again="다시 만들려면 bash $(scr conflict-merge.sh) $N $TGT --remake (지침 3.15-3)"
   if [ "$REMAKE" = 0 ]; then
     git rev-parse --verify --quiet "refs/heads/$CB" >/dev/null && die "로컬에 $CB 브랜치가 이미 있습니다 — 지우거나 덮어쓰지 않음. 쓰던 것이면 --finish · $again"
     [ -z "$(git ls-remote --heads origin "refs/heads/$CB")" ] || die "원격에 $CB 브랜치가 이미 있습니다 — 지우거나 덮어쓰지 않음. 이전 PR 이 끝났는지 확인 · $again"
@@ -139,9 +187,9 @@ if [ "$MODE" = start ]; then
     printf '%s
 ' "$mout" | sed 's/^/  /' >&2
     if git -C "$DIR" rev-parse --verify --quiet MERGE_HEAD >/dev/null 2>&1; then
-      echo "진행 중인 머지가 남아 있습니다 — 원인을 고친 뒤 bash scripts/conflict-merge.sh $N $TGT --finish · 취소는 --abort" >&2
+      echo "진행 중인 머지가 남아 있습니다 — 원인을 고친 뒤 bash $(scr conflict-merge.sh) $N $TGT --finish · 취소는 --abort" >&2
     else
-      echo "원인을 고친 뒤 bash scripts/conflict-merge.sh $N $TGT --abort 로 정리하고 다시 시작" >&2
+      echo "원인을 고친 뒤 bash $(scr conflict-merge.sh) $N $TGT --abort 로 정리하고 다시 시작" >&2
     fi
     exit 2
   else
@@ -152,7 +200,7 @@ if [ "$MODE" = start ]; then
     echo "직접 풀 파일:"; if [ -n "$remaining" ]; then printf '%s\n' "$remaining" | sed 's/^/  - /'; else echo "  (없음)"; fi
     echo "rerere 로 풀린 파일 (확인만 — git -C \"$DIR\" diff -- <파일>):"; if [ -n "$reused" ]; then printf '%s\n' "$reused" | sed 's/^/  - /'; else echo "  (없음)"; fi
     echo "푸는 곳: 이슈 세션이 이 해결 폴더에서 (이슈 작업 폴더 안) — 풀고 나서 --finish 도 이슈 세션"
-    echo "풀고 나면: 파일을 저장하고 bash scripts/conflict-merge.sh $N $TGT --finish  (충돌은 머지 커밋 안에서만 풀고, 이슈 브랜치에 dev · qa 를 머지하지 않음)"
+    echo "풀고 나면: 파일을 저장하고 bash $(scr conflict-merge.sh) $N $TGT --finish  (충돌은 머지 커밋 안에서만 풀고, 이슈 브랜치에 dev · qa 를 머지하지 않음)"
     exit 3
   fi
 fi
@@ -198,15 +246,15 @@ if [ ! -d "$DIR" ] || [ -z "$(ls -A "$DIR" 2>/dev/null)" ]; then
     if [ "${#cf[@]}" -gt 0 ]; then
       echo "머지에서 충돌이 있던 파일 (이 가운데 rerere 로 풀린 것은 시작 때 출력 · 해결한 세션 기록으로 확인):"
       printf '  - %s\n' "${cf[@]}"
-      echo "PR 본문에 적을 것: rerere 로 풀린 파일이 있으면 머리줄까지 넘긴다 — PR_EXTRA=\$'## rerere 로 풀린 파일\\n- <파일>' bash scripts/pr.sh ${IB#origin/} $N $TGT --temp $CB"
+      echo "PR 본문에 적을 것: rerere 로 풀린 파일이 있으면 머리줄까지 넘긴다 — PR_EXTRA=\$'## rerere 로 풀린 파일\\n- <파일>' bash $(scr pr.sh) ${IB#origin/} $N $TGT --temp $CB"
     fi
-    echo "다음: bash scripts/pr.sh ${IB#origin/} $N $TGT --temp $CB$([ "$TGT" = dev ] && echo ' --merge')  (PR 이 이미 열려 있으면 pr.sh 가 알려 줍니다 · PR 이 닫혔으면 pr.sh 가 아니라 --remake — 지침 3.15-3)"
+    echo "다음: bash $(scr pr.sh) ${IB#origin/} $N $TGT --temp $CB$([ "$TGT" = dev ] && echo ' --merge')  (PR 이 이미 열려 있으면 pr.sh 가 알려 줍니다 · PR 이 닫혔으면 pr.sh 가 아니라 --remake — 지침 3.15-3)"
     exit 0
   fi
 fi
 [ -d "$DIR" ] || {
   if git rev-parse --verify --quiet "refs/heads/$CB" >/dev/null; then die "작업 폴더가 없습니다: $DIR — $CB 는 이미 있으니 직접 확인"; fi
-  die "작업 폴더가 없습니다: $DIR — 먼저 bash scripts/conflict-merge.sh $N $TGT"
+  die "작업 폴더가 없습니다: $DIR — 먼저 bash $(scr conflict-merge.sh) $N $TGT"
 }
 git -C "$DIR" rev-parse --verify --quiet "refs/heads/$CB" >/dev/null || die "작업 폴더가 $CB 가 아닙니다: $DIR"
 [ "$(git -C "$DIR" symbolic-ref --short HEAD 2>/dev/null)" = "$CB" ] || die "작업 폴더의 브랜치가 $CB 가 아닙니다: $DIR"
@@ -268,12 +316,12 @@ else
 fi
 IBN="${IB#origin/}"
 if [ "$NOPR" = 1 ]; then
-  echo "PR 은 만들지 않음 — 다음: bash scripts/pr.sh $IBN $N $TGT --temp $CB$([ "$TGT" = dev ] && echo ' --merge')"
+  echo "PR 은 만들지 않음 — 다음: bash $(scr pr.sh) $IBN $N $TGT --temp $CB$([ "$TGT" = dev ] && echo ' --merge')"
   exit 0
 fi
 PR_EXTRA=""
 [ -z "$reused_list" ] || PR_EXTRA="## rerere 로 풀린 파일"$'\n'"$(printf '%s\n' "$reused_list" | sed 's/^/- /')"
 export PR_EXTRA
-echo "PR: bash scripts/pr.sh $IBN $N $TGT --temp $CB (머지는 하지 않음 — dev 는 지침 3.3 · qa 는 릴리스 담당 브리핑 3.10)"
+echo "PR: bash $(scr pr.sh) $IBN $N $TGT --temp $CB (머지는 하지 않음 — dev 는 지침 3.3 · qa 는 릴리스 담당 브리핑 3.10)"
 bash "$HERE/pr.sh" "$IBN" "$N" "$TGT" --temp "$CB"; rc=$?
 [ "$rc" = 0 ] || { echo "PR 단계 실패(종료 코드 $rc) — 위 출력 확인 (혼입 검사 4.2 · 보안 검사 · GitHub)" >&2; exit 2; }
