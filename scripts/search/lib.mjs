@@ -121,19 +121,31 @@ const MARK = /사람 결정|사람 확인|사람 지시|사람이 정함|사람�
 const SAME = [['우분투', 'wsl', '리눅스'], ['창', '세션'], ['개발', 'dev'], ['검수', 'qa'], ['운영', 'prod'], ['닫', '종료', '닫기']];
 export const expand = (q) => SAME.reduce((out, g) => (g.some((w) => q.toLowerCase().includes(w)) ? `${out} ${g.join(' ')}` : out), q);
 const usable = (line) => line.length >= 12 && !line.includes(HIDDEN) && redact(line) === line; // 비밀값 모양의 줄은 보이지 않는다
+// 결정이 아닌 줄 — 표 구분줄 · 빈 칸 · 일정표(「- 단계 : 시작 ~ 종료」) · 접기 표시
+const TABLE_RULE = /^\|[\s:|-]*-[\s:|-]*$/;
+const NOISE = /^(?:[|\s]*$|<\/?(?:details|summary)|~~~|```|[-*] [^:|]{1,30}: *\d{4}-\d\d-\d\d *~)/;
 // 사본에서 정한 줄만 뽑은 작은 사본 — 줄 하나가 조각 하나. 찾을 때 뽑는다
 export function decidedStore(store) {
   const out = { ...store, issues: {}, comments: {} };
   let k = 0;
   const add = (n, kind, date, url, text) => {
+    const lines = String(text).replace(/\r/g, '').split('\n').map((l) => l.trim());
+    const marked = []; // 표시 낱말이 든 제목의 절 — 그 아래 줄은 모두 정한 줄
     let no = false;
-    for (const raw of String(text).replace(/\r/g, '').split('\n')) {
-      const line = raw.trim();
-      if (/^#{1,3} /.test(line)) no = kind === '본문' && /하지 않는 것/.test(line);
-      if (line.length > 600 || !usable(line) || !(MARK.test(line) || (no && /^[-*] /.test(line)))) continue;
+    lines.forEach((line, at) => {
+      const h = line.match(/^(#{1,6}) +(.*)/);
+      if (h) { // 제목 줄만 따로 뽑지 않는다
+        if (h[1].length <= 3) no = kind === '본문' && /하지 않는 것/.test(line);
+        while (marked.length && marked.at(-1).level >= h[1].length) marked.pop();
+        if (MARK.test(h[2])) marked.push({ level: h[1].length, title: redact(h[2]) });
+        return;
+      }
+      if (!usable(line) || NOISE.test(line) || TABLE_RULE.test(line) || TABLE_RULE.test(lines[at + 1] ?? '')) return; // 마지막 조건 = 표 머리줄
+      const title = marked.at(-1)?.title;
+      if (!(title || MARK.test(line) || (no && /^(?:[-*]|\d+\.) /.test(line)))) return;
       out.issues[n] ??= { ...store.issues[n], body: '' };
-      out.comments[k++] = { n, kind, createdAt: date, url, body: line };
-    }
+      out.comments[k++] = { n, kind, createdAt: date, url, head: title, body: line }; // 제목은 보일 때만 붙인다 — 점수에 넣으면 순위가 밀렸다
+    });
   };
   for (const [n, i] of Object.entries(store.issues)) add(Number(n), '본문', i.createdAt, i.url, i.body);
   for (const c of Object.values(store.comments)) if (store.issues[c.n]) add(c.n, '댓글', c.createdAt, c.url, c.body);
@@ -161,8 +173,8 @@ export function docStore(root) {
       if (h) { section = heading = h[1]; continue; }
       const sub = line.match(/^\*\*(\d+)\. +(.+?)\*\*$/); // 「### 3.16 …」 안의 「**5. 수명**」 = 3.16-5
       if (sub) { section = `${heading.split(' ')[0]}-${sub[1]} ${sub[2]}`; continue; }
-      if (!usable(line)) continue;
-      const name = `${path} § ${section.slice(0, 40)}`;
+      if (!usable(line) || TABLE_RULE.test(line)) continue;
+      const name = `${path} § ${redact(section).slice(0, 40)}`;
       if (!ids.has(name)) ids.set(name, ids.size + 1);
       const n = ids.get(name);
       out.issues[n] ??= { title: name, body: '', createdAt: '', url: '' };
@@ -201,7 +213,7 @@ export function records(store, { exclude = [], until = null } = {}) {
   const cs = Object.values(store.comments).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   for (const c of cs) {
     if (until && day(c.createdAt) >= until) continue;
-    byIssue.get(c.n)?.push({ n: c.n, kind: c.kind ?? '댓글', date: c.createdAt, url: c.url, text: c.body });
+    byIssue.get(c.n)?.push({ n: c.n, kind: c.kind ?? '댓글', head: c.head, date: c.createdAt, url: c.url, text: c.body });
   }
   return byIssue;
 }
@@ -217,8 +229,8 @@ export function tokenize(text) {
   return out;
 }
 // BM25(k1 1.2 · b 0.75). 이슈의 점수 = 그 이슈 조각 중 가장 높은 것
-// bare = false 면 글이 없는 본문을 제목만으로 견주지 않는다 · width = 보이는 글의 길이
-export function search(store, query, { top = 5, exclude, until, bare = true, width } = {}) {
+// bare = false 면 글이 없는 본문을 제목만으로 견주지 않는다 · width = 보이는 글의 길이 · titleWeight = 제목 낱말을 세는 횟수
+export function search(store, query, { top = 5, exclude, until, bare = true, width, titleWeight = TITLE_WEIGHT } = {}) {
   const terms = new Set(tokenize(query));
   const byIssue = records(store, { exclude, until });
   const docs = [];
@@ -227,7 +239,7 @@ export function search(store, query, { top = 5, exclude, until, bare = true, wid
   for (const [n, recs] of byIssue) {
     const title = tokenize(store.issues[n].title);
     const head = [];
-    for (let k = 0; k < TITLE_WEIGHT; k++) head.push(...title);
+    for (let k = 0; k < titleWeight; k++) head.push(...title);
     head.push(`#${n}`);
     recs.forEach((rec, at) => {
       for (const part of split(rec.text).concat(bare && !rec.text.trim() && at === 0 ? [''] : [])) {
@@ -256,7 +268,7 @@ export function search(store, query, { top = 5, exclude, until, bare = true, wid
     const recs = byIssue.get(d.n), rec = recs[d.at], issue = store.issues[d.n];
     return {
       n: d.n, title: issue.title, state: issue.state, score: d.score,
-      date: rec.date, kind: rec.kind, url: rec.url, excerpt: excerpt(d.part, terms, width),
+      date: rec.date, kind: rec.kind, url: rec.url, excerpt: (rec.head ? `${rec.head} — ` : '') + excerpt(d.part, terms, width),
       before: recs[d.at - 1] ?? null, after: recs[d.at + 1] ?? null,
     };
   });
@@ -322,11 +334,11 @@ export function renderDocs({ store, failed }, queries, top = 3) {
   const out = ['── 지금 지침의 줄 (기록과 따로 매긴 순위)'];
   if (failed) out.push(`⚠ 지침 파일을 읽지 못한 것이 있습니다(${failed}곳) — 아래에 빠졌을 수 있습니다.`);
   queries.forEach((query, q) => {
-    const hits = search(store, expand(query), { top, bare: false, width: 160 });
+    const hits = search(store, expand(query), { top, bare: false, width: 160, titleWeight: 1 }); // 절 이름은 한 번만 센다
     if (queries.length > 1) out.push(`말 ${q + 1}: 「${clean(query)}」`);
     if (!hits.length) out.push('- 겹치는 낱말이 있는 지침 줄을 찾지 못했습니다.');
     for (const h of hits) out.push(`- ${clean(h.title)}`, `   ${clean(h.excerpt)}`);
   });
   return out.join('\n');
 }
-export const FOOTER = '조건이 달라졌으면 무엇이 달라졌는지 말하고 제안한다.';
+export const FOOTER = '조건이 달라졌으면 무엇이 달라졌는지 말하고 제안한다. 안 나왔다고 정한 적이 없는 것은 아니니 말을 바꿔 다시 찾는다.';
