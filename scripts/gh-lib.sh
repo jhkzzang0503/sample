@@ -750,6 +750,26 @@ gh_board_add() {
   rm -f "$err"; return 0
 }
 
+# ---------------------------------------------------------------- 목록 쪽을 나란히 읽기 (issues.sh 상황판 · epic.sh · #890 · #1288)
+#   gh_pages_par <경로(? 없이)> <state> <jq(항목마다)> — 부르는 쪽의 $TMP 를 쓴다 · 쪽 크기 PP(없으면 100) · PAR_ERR=1 이면 실패한 쪽의 오류를 stderr 에
+#   번호 최댓값(이슈 · PR 번호는 한 줄로 셈)으로 쪽 수를 정한다(딱 떨어지면 한 쪽 더 — 읽는 사이 생긴 것에 밀린 마지막 줄을 놓치지 않게).
+#   최댓값이나 한 쪽이라도 읽지 못하면 실패 — 일부만 받은 것을 「없음」으로 읽지 않는다 · 결과 순서는 순차 읽기와 같다
+BODY_ROW='"B\t\(.number)\t\(.body // "" | gsub("\r"; "") | gsub("\n"; "\u001f"))"'   # 본문을 목록 응답에서 함께 받는 jq — 「B<TAB>번호<TAB>본문(줄바꿈 = \037)」
+gh_pages_par() {
+  local top pages i pp="${PP:-100}"
+  top="$(gh_ api "$1?state=$2&per_page=1&page=1" --jq '.[0].number // 0' 2>/dev/null | head -1)" || { [ "${PAR_ERR:-0}" != 1 ] || echo "목록의 마지막 번호를 읽지 못함 ($1)" >&2; return 1; }
+  top="${top%%$'\t'*}"; top="${top%$'\r'}"; [[ "$top" =~ ^[0-9]+$ ]] || return 1
+  pages=$(( top / pp + 1 ))
+  for ((i = 1; i <= pages; i++)); do
+    ( gh_ api "$1?state=$2&per_page=$pp&page=$i" --jq ".[] | ($3)" > "$TMP/pg-$i" 2> "$TMP/pg-$i.err" || : > "$TMP/pg-$i.fail" ) &
+  done
+  wait
+  for ((i = 1; i <= pages; i++)); do
+    [ ! -e "$TMP/pg-$i.fail" ] || { [ "${PAR_ERR:-0}" != 1 ] || cat "$TMP/pg-$i.err" >&2; return 1; }
+  done
+  for ((i = 1; i <= pages; i++)); do cat "$TMP/pg-$i"; done
+}
+
 # ---- 앞 이슈 위에 이어 쌓기 (#1141 · 지침 3.2-3 · 4.1) ----
 # 본문 「선행: #n」 에 적은 이슈의 브랜치만 혼입 검사에서 허용한다. 선행마다 그 이슈의 번호 · 그 이슈의 선행으로 같은 ① ~ ③ 을 통과해야 허용 집합에 넣는다(dev · qa 가 섞인 선행은 허용하지 않음).
 # 실제로 이 브랜치에 그 선행 이슈의 커밋이 든 선행만 확인한다 — 브랜치가 아직 없거나(시작 전 · 이미 prod 에 들어가 지워짐) 이 브랜치가 받지 않은 선행은 허용할 것이 없을 뿐 실패가 아니다.

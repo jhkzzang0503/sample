@@ -182,22 +182,7 @@ ROW='[.number, .state, .user.login, ((.assignees // []) | map(.login) | join(","
   (.updated_at | fromdateiso8601 + 32400 | strftime("%Y-%m-%d")), (.milestone.title // ""), (.title | gsub("[\t\r\n]"; " ")),
   (((.body // "") | capture("(^|\\n)에픽:[ \\t]*#(?<e>[0-9]+)")? | .e) // "")] | map(tostring) | join("\t")'
 
-# (#890) now 는 느린 쪽 읽기를 줄이려고 쪽을 동시에 읽는다 — 번호 최댓값(이슈 · PR 번호는 한 줄로 셈)으로 쪽 수를 정하고, 한 쪽이라도 실패하면 실패 · 결과 순서는 순차 읽기와 같다
-gh_pages_par() {   # gh_pages_par <경로(? 없이)> <state> <jq>
-  local top pages i f
-  top="$(gh_ api "$1?state=$2&per_page=1&page=1" --jq '.[0].number // 0' 2>/dev/null | head -1)" || return 1
-  top="${top%%$'\t'*}"; [[ "$top" =~ ^[0-9]+$ ]] || return 1
-  pages=$(( (top + PP - 1) / PP )); [ "$pages" -ge 1 ] || pages=1
-  for ((i = 1; i <= pages; i++)); do
-    ( gh_ api "$1?state=$2&per_page=$PP&page=$i" --jq ".[] | ($3)" > "$TMP/pg-$i" 2>/dev/null || : > "$TMP/pg-$i.fail" ) &
-  done
-  wait
-  for ((i = 1; i <= pages; i++)); do [ ! -e "$TMP/pg-$i.fail" ] || return 1; done
-  for ((i = 1; i <= pages; i++)); do cat "$TMP/pg-$i"; done
-}
-
-# (#1288) 상황판은 본문도 같은 목록 응답에서 함께 받는다(이슈마다 다시 묻지 않음) — WITH_BODY=1 이면 $TMP/bodies.tsv = 번호<TAB>본문(CR 없음 · 줄바꿈 = \037)
-BODY_ROW='"B\t\(.number)\t\(.body // "" | gsub("\r"; "") | gsub("\n"; "\u001f"))"'
+# (#1288) 상황판은 본문도 같은 목록 응답에서 함께 받는다(이슈마다 다시 묻지 않음 · BODY_ROW 는 gh-lib.sh) — WITH_BODY=1 이면 $TMP/bodies.tsv = 번호<TAB>본문(CR 없음 · 줄바꿈 = \037)
 fetch_issues() {   # fetch_issues [all|open] — 이슈(PR 제외) → $TMP/issues.tsv
   local out st="${1:-all}" item="$ROW"
   [ "${WITH_BODY:-0}" != 1 ] || item="($ROW), $BODY_ROW"
