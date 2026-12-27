@@ -24,6 +24,7 @@
 # 실패 로그 보존 (#472): 실패한 사례가 있거나 끝까지 못 돈 묶음의 로그를 git 공용 폴더(tool-tests-logs/)에 남기고 경로를 stderr 에 출력 — 최근 20개만(TOOL_TESTS_LOG_KEEP) · PR 본문에는 넣지 않음.
 # 종료 코드: 0 줄을 만듦(처음 난 새 실패는 있어도 0 — 판정은 tool_tests_ok) · 1 직전 새 실패 묶음이 또 새 실패 · 2 인자 · git · 시험 실행 오류
 set -uo pipefail
+# 종류: 시험
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
 B="" BASE="origin/prod" BUNDLES="" PRINT=0 DEVVER=0 DEVREF="origin/dev"
 while [ $# -gt 0 ]; do
@@ -69,6 +70,8 @@ bundles_for() {
     build.sh) echo "judge check brief" ;;
     check-build.sh) echo "judge check" ;;
     check-mix.sh) echo "check thread stack" ;;
+    check-vuln.sh) echo "vuln" ;;
+    tools.sh|tools.list|use-tools.sh) echo "tools vuln pccheck" ;;
     check-security.sh) echo "check thread" ;;
     conflict-merge.sh) echo "conflict stack" ;;
     gate-log.sh) echo "gatelog" ;;
@@ -90,10 +93,11 @@ bundles_for() {
     pc-check.sh) echo "pccheck init" ;;
     init.sh|init.list) echo "init" ;;
     guide-check.sh) echo "guide" ;;
+    pg-local.sh) echo "pglocal" ;;
     test-scripts.sh|tests/common.sh) echo "$ALL" ;;
     tests/*.sh) local t="${1#tests/}"; echo "${t%.sh}" ;;   # 묶음 파일 → 그 묶음
     search/*) echo "search" ;;
-    *) echo "judge" ;;   # sh.cmd · use-tools.sh 처럼 시험이 부르지 않는 파일 — 가장 가벼운 묶음으로 시험 도구가 도는지만 본다
+    *) echo "judge" ;;   # sh.cmd 처럼 시험이 부르지 않는 파일 — 가장 가벼운 묶음으로 시험 도구가 도는지만 본다
   esac
 }
 if [ -z "$BUNDLES" ]; then

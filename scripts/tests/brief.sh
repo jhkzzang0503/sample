@@ -674,7 +674,7 @@ t_toolpick() {
     check "묶음 고르기 — (정상 #1141) review.sh 를 바꾸면 이어 쌓기 승인 시험이 든 stack 묶음도" 0 "brief stack" "" -- bash scripts/tool-tests.sh issue/74-r --print-bundles
     check "묶음 고르기 — (정상 #1141) check-mix.sh 를 바꾸면 stack 묶음도" 0 "stack" "" -- bash scripts/tool-tests.sh issue/75-m --print-bundles
     check "묶음 고르기 — (정상) 스크립트도 바뀌면 그 스크립트의 묶음을 더함" 0 "wiki thread" "brief" -- bash scripts/tool-tests.sh issue/72-b --print-bundles
-    check "묶음 고르기 — (예외) tests/common.sh 가 바뀌면 전체" 0 "judge check release brief wiki issues conflict handoff thread" "" -- bash scripts/tool-tests.sh issue/73-c --print-bundles
+    check "묶음 고르기 — (예외) tests/common.sh 가 바뀌면 전체" 0 "" "" -- bash -c 'o=" $(bash scripts/tool-tests.sh issue/73-c --print-bundles) " || exit 1; for b in judge check release brief wiki issues conflict handoff thread; do case "$o" in *" $b "*) ;; *) echo "빠짐: $b"; exit 1 ;; esac; done'   # 순서는 보지 않고 이름이 모두 있는지만(#1290 — 새 묶음이 끼어도 그대로)
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/pick/pass"
   ) || { bad "tool-tests.sh 묶음 고르기 시험"; return; }
   PASS="$(cat "$W/pick/pass")"
@@ -1521,6 +1521,12 @@ STUBEOF
     check "카드 — (예외) HEAD 가 이미 prod 에 있으면 「라이브러리 변경」을 지우지 않음" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
     pr_kv5 conflict/53-qa "$pj" "충돌 임시"
     check "카드 — (예외) 먼저 prod 에 든 이슈의 충돌 임시 PR 도 「라이브러리 변경」" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
+    # 충돌 임시 PR 의 두 칸이 비면 처음 PR 의 칸 (#1364)
+    pr_kv5 issue/53-in docs/a.md "처음"; sed 's/^removed=.*//' "$STUB_PRS" > "$W/cardfix/orig.txt"; printf 'decided=처음 PR 의 정한 것\nremoved=처음 PR 의 지운 것\n' >> "$W/cardfix/orig.txt"
+    pr_kv5 conflict/53-qa docs/a.md "임시"; sed 's/qa 43/qa 44/; s#pull/43#pull/44#' "$STUB_PRS" > "$W/cardfix/temp.txt"; cat "$W/cardfix/orig.txt" "$W/cardfix/temp.txt" > "$STUB_PRS"
+    check "카드 — (정상) 충돌 임시 PR 의 두 칸이 비면 처음 PR 의 칸을 씀" 0 "(처음 PR #43) 처음 PR 의 정한 것" "⚠ 비어 있음" -- bash scripts/review.sh brief qa
+    sed -i "0,/^sha=/s/^sha=.*/sha=$(git rev-parse origin/prod)/" "$STUB_PRS"
+    check "카드 — (예외) 처음 PR 의 HEAD 가 임시 PR 의 이슈 HEAD 와 다르면 대신 보이지 않음" 0 "⚠ 비어 있음" "처음 PR 의 정한 것" -- bash scripts/review.sh brief qa
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/cardfix/pass"
   ) || { bad "카드 고침 시험"; return; }
   PASS="$(cat "$W/cardfix/pass")"

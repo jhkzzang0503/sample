@@ -1,4 +1,5 @@
 // 지난 결정 · 기록 찾기 (#1262) — 사본 만들기 · 비밀값 거르기 · 낱말 순위. Node 내장 기능만 쓴다.
+// 종류: 안쪽
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
