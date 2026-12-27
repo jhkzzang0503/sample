@@ -1,11 +1,12 @@
 package demo.board.member;
 
+import demo.board.Times;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 /** 회원 (#1071). 비밀번호는 BCrypt 해시만 저장한다 (SEC-011). */
 @Entity
@@ -33,7 +34,7 @@ public class Member {
     private String passwordHash;
 
     @Column(nullable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
     /** 이용 정지 (#1128) — 기간 없이 켜고 끈다. 바꾸는 것은 MemberRepository.setSuspended 뿐이다. */
     @Column(nullable = false, insertable = false, updatable = false)
@@ -46,7 +47,7 @@ public class Member {
         this.loginId = loginId;
         this.nickname = nickname;
         this.passwordHash = passwordHash;
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = Times.now();
     }
 
     public Long getId() { return id; }
@@ -64,5 +65,5 @@ public class Member {
 
     public boolean isSuspended() { return suspended; }
     public String getPasswordHash() { return passwordHash; }
-    public LocalDateTime getCreatedAt() { return createdAt; }
+    public Instant getCreatedAt() { return createdAt; }
 }

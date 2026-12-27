@@ -1,11 +1,12 @@
 package demo.board.admin;
 
+import demo.board.Times;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 /**
  * 신고 한 건 (#1127) — 글(postId) 또는 댓글(commentId) 하나를 사유 코드와 함께. 신고자는 어떤 응답에도 내려가지 않는다.
@@ -36,8 +37,9 @@ public class Report {
     @Column(length = 400, updatable = false)
     private String detail;
 
-    @Column(nullable = false, insertable = false, updatable = false)
-    private LocalDateTime createdAt;
+    /** 접수 시각 — 서버 시계로 넣는다 (#1300 · DB 기본값은 남아 있다). */
+    @Column(nullable = false, updatable = false)
+    private Instant createdAt;
 
     /** POST · COMMENT — 대상이 지워져 postId · commentId 가 비어도 무엇을 신고한 것인지 남는다. */
     @Column(nullable = false, length = 10, updatable = false)
@@ -64,7 +66,7 @@ public class Report {
     private Long handledBy;
 
     @Column(insertable = false, updatable = false)
-    private LocalDateTime handledAt;
+    private Instant handledAt;
 
     protected Report() {
     }
@@ -81,6 +83,7 @@ public class Report {
         this.targetContent = targetContent;
         this.targetAuthorId = targetAuthorId;
         this.targetAuthor = targetAuthor;
+        this.createdAt = Times.now();
     }
 
     public Long getId() { return id; }
@@ -89,7 +92,7 @@ public class Report {
     public Long getCommentId() { return commentId; }
     public String getReason() { return reason; }
     public String getDetail() { return detail; }
-    public LocalDateTime getCreatedAt() { return createdAt; }
+    public Instant getCreatedAt() { return createdAt; }
     public String getTargetKind() { return targetKind; }
     public String getTargetTitle() { return targetTitle; }
     public String getTargetContent() { return targetContent; }
@@ -97,5 +100,5 @@ public class Report {
     public String getTargetAuthor() { return targetAuthor; }
     public String getStatus() { return status; }
     public Long getHandledBy() { return handledBy; }
-    public LocalDateTime getHandledAt() { return handledAt; }
+    public Instant getHandledAt() { return handledAt; }
 }
