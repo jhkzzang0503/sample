@@ -193,6 +193,11 @@ t_stack() {
   check "pr.sh qa — 선행이 qa 에 없어도 PR 은 미리 올림(#1205) · 충돌 확인 · 빌드 확인은 「승인 때 확인」" 0 "미리 올림" "멈춤" -- bash scripts/pr.sh issue/21-b 21 qa --dry-run
   grep -qF "빌드 확인: 승인 때 확인 (앞 장 #20 이 qa 에 든 뒤" <<< "$OUT" && ok "pr.sh qa — 본문에 「빌드 확인: 승인 때 확인」 줄(앞 장 번호 포함)" || bad "본문에 승인 때 확인 줄이 없음" "$(printf '%s' "$OUT" | tail -8)"
   grep -qF "충돌 사전 확인: 건너뜀 — 승인 때 확인" <<< "$OUT" && ok "pr.sh qa — 앞 장이 빠진 qa 와의 충돌 사전 확인은 건너뜀" || bad "충돌 사전 확인을 건너뛰지 않음" "$(printf '%s' "$OUT" | tail -8)"
+  # pr.sh 가 보안 검사에 앞 이슈 끝을 실제로 넘기는지(--prior · #1284) — 앞 이슈(#70)에 「확인」 줄 하나 · 그 위의 #71 은 문서만
+  body 70 "목적"; body 71 "선행: #70"
+  git checkout -q -b issue/70-s prod && printf 'class S70 { void up(MultipartFile f) {} }\n' > backend/src/main/java/S70.java && git add -A && git commit -q -m "#70 s" && git push -q origin issue/70-s 2>/dev/null \
+    && mk issue/71-t origin/issue/70-s "#71 t" docs/t71.md || bad "--prior 시험 브랜치 준비 실패"
+  check "pr.sh qa — (정상 #1284) 이어 쌓은 이슈의 보안 검사에 앞 이슈 끝을 넘겨 본문 보안 줄에 「앞 이슈에서 본 것」이 따로 나옴" 0 "확인 0건 · 앞 이슈에서 본 것 1건" "확인 1건" -- bash scripts/pr.sh issue/71-t 71 qa --dry-run
   check "pr.sh prod — 선행이 prod 에 없으면 멈춤" 1 "선행 #20" "[--dry-run] PR:" -- bash scripts/pr.sh issue/21-b 21 prod --dry-run
   check "pr.sh qa+prod — 쌓은 AI 도구 변경은 선행이 prod 에 없으면 시작할 때 멈추고 qa PR 도 만들지 않음(#1205)" 1 "qa · prod PR 을 만들지 않고 멈춤" "qa PR 은 이미 올라감" -- bash scripts/pr.sh issue/21-b 21 qa+prod --dry-run
   PATH="$OLDPATH"; unset FAKE_BODY_DIR NO_FETCH
@@ -542,7 +547,8 @@ case "\$1 \$2" in
   "api graphql")
     case "\$*" in
       *issueOrPullRequest*) printf '@@@@ISS 21\nititle=뒤\n@@\n목적\n선행: #20\n@@@@ISS 31\nititle=뒤 문서\n@@\n목적\n선행: #30\n' ;;
-      *pullRequests*) printf '@@@@PR qa 21\ntitle=#21 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/21\ndemo=false\nmix=혼입 검사: 통과%s\nsec=%s\nbuild=빌드 확인: 승인 때 확인 (앞 장 #20 이 qa 에 든 뒤)\nhold=\ncommits=변경\nfile=backend/src/main/java/api/New.java\n' "\${STUB_HEAD:-issue/21-b}" "\${STUB_SHA:-$sha}" "\$STUB_MIXX" "\${STUB_SEC:-보안 검사: 통과 · 실패 0건 · 확인 0건}" ;;
+      *pullRequests*) printf '@@@@PR qa 21\ntitle=#21 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/21\ndemo=false\nmix=혼입 검사: 통과%s\nsec=%s\nbuild=빌드 확인: 승인 때 확인 (앞 장 #20 이 qa 에 든 뒤)\nhold=\ncommits=변경\nfile=backend/src/main/java/api/New.java\n' "\${STUB_HEAD:-issue/21-b}" "\${STUB_SHA:-$sha}" "\$STUB_MIXX" "\${STUB_SEC:-보안 검사: 통과 · 실패 0건 · 확인 0건}"
+        [ -z "\$STUB_CONF" ] || printf '@@@@PR qa 99\ntitle=#31 제목\nauthor=dev\ndate=12/16\nhead=conflict/31-qa\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/99\ndemo=false\nmix=혼입 검사: 통과\nsec=%s\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/q31.md\n' "\$STUB_CONF" "\$STUB_SEC" ;;
     esac ;;
   "pr diff") : ;;
   *) exit 1 ;;
@@ -571,6 +577,15 @@ STUBEOF
     check "카드 — (예외 #1284) 이 이슈가 더한 「확인」이 하나라도 있으면 🟡 · 앞 이슈 것도 함께 보임" 0 "🟡 확인 후" "" -- "${P31[@]}" STUB_SEC='보안 검사: 통과 (실패 0건 · 확인 1건: SEC-003 · 앞 이슈에서 본 것 3건)' bash scripts/review.sh brief qa
     grep -qF "⚠ 보안 「확인」 항목" <<< "$OUT" && grep -qF "ℹ 보안 「확인」 가운데 앞 이슈에서 본 것 3건" <<< "$OUT" && ok "카드 — (예외 #1284) 이 이슈 것 ⚠ 줄과 앞 이슈 것 ℹ 줄이 따로" || bad "두 줄이 따로 보이지 않음" "$OUT"
     check "카드 — (예외 #1284) 나누지 못한 옛 모양의 줄(확인 4건)은 지금처럼 🟡" 0 "🟡 확인 후" "앞 이슈에서 본 것" -- "${P31[@]}" STUB_SEC='보안 검사: 통과 (실패 0건 · 확인 4건: SEC-010 · SEC-003 · SEC-020)' bash scripts/review.sh brief qa
+    # 충돌 임시 PR(conflict/31-qa = 이슈 HEAD + qa 머지) — 원 PR 의 브랜치로 판정해 앞 이슈가 qa 에 있으면 ⚠ 가 아님 (#1284 재작업)
+    git checkout -q -b conflict/31-qa origin/issue/31-b && git merge -q --no-ff origin/qa -m "#31 qa 받음" && git push -q origin conflict/31-qa 2>/dev/null || exit 1
+    check "카드 — (정상 #1284) 충돌 임시 PR 도 앞 이슈가 qa 에 있으면 「앞 이슈에서 본 것」만으로 ⚠ 가 아님" 0 "ℹ 보안 「확인」 가운데 앞 이슈에서 본 것 3건" "⚠ 보안 「확인」 가운데" -- "${P31[@]}" STUB_SEC="$SECP" STUB_CONF="$(git rev-parse origin/conflict/31-qa)" bash scripts/review.sh brief qa
+    # 앞 이슈가 prod 까지 들어감 — 이 브랜치가 쌓은 것으로 안 보여도 ⚠ 가 아님
+    git checkout -q prod && git merge -q --no-ff -m "#30 prod" origin/issue/30-a && git push -q origin prod 2>/dev/null || exit 1
+    check "카드 — (정상 #1284) 앞 이슈가 prod 까지 들어간 뒤에도 「앞 이슈에서 본 것」만으로 🟡 이 아님" 0 "ℹ 보안 「확인」 가운데 앞 이슈에서 본 것 3건" "⚠ 보안 「확인」 가운데" -- "${P31[@]}" STUB_SEC="$SECP" bash scripts/review.sh brief qa
+    grep -qF "🟢 승인 권장" <<< "$OUT" && ok "카드 — (정상 #1284) 앞 이슈가 prod 에 든 카드는 🟢 승인 권장" || bad "앞 이슈가 prod 에 들었는데 🟢 이 아님" "$OUT"
+    mkdir -p "$d/gitbin0"; printf '#!/usr/bin/env bash\nif [[ "$*" == *"--format=%%H|%%P|%%s"* ]]; then echo "fatal: fake git failure" >&2; exit 128; fi\nexec "$REAL_GIT" "$@"\n' > "$d/gitbin0/git"; chmod +x "$d/gitbin0/git"
+    check "카드 — (예외 #1284) 커밋 목록을 읽지 못하면 지금처럼 ⚠(노란색)" 0 "⚠ 보안 「확인」 가운데 앞 이슈에서 본 것 3건" "ℹ 보안 「확인」 가운데" -- "${P31[@]}" STUB_SEC="$SECP" REAL_GIT="$(command -v git)" PATH="$d/gitbin0:$PATH" bash scripts/review.sh brief qa
     git checkout -q qa && git merge -q --no-ff -m "#20 qa" origin/issue/20-a && git push -q origin qa 2>/dev/null || exit 1
     check "카드 — 선행이 qa 에 들어가면 ℹ · ❌ 없음" 0 "ℹ 앞 이슈 위에 이어 쌓음" "❌ 이어 쌓음" -- bash scripts/review.sh brief qa
     check "카드 — 선행을 qa 로 받은 뒤에도 파일 · 새 API 는 이 이슈 것만" 0 "/new/b" "/old/a" -- bash scripts/review.sh brief qa

@@ -75,13 +75,18 @@ fi
 NEWFILES="$(git -c core.quotePath=false diff --name-only --diff-filter=AR "$BASE...$REF")"
 CHANGED="$(git -c core.quotePath=false diff --name-only "$BASE...$REF")"
 
-# 앞 이슈에서 본 「확인」 나누기 (#1284) — 앞 이슈 끝마다 기준에서 갈라진 뒤 추가된 줄(파일<TAB>내용)을 세어, 같은 줄의 개수는 끝들 가운데 가장 큰 값으로 둔다(끝이 서로를 품어도 두 번 세지 않음).
+# 앞 이슈에서 본 「확인」 나누기 (#1284) — 앞 이슈 끝(하나로 정한 것)이 기준에서 갈라진 뒤 추가한 줄(파일<TAB>내용)을 센다.
 # PRIORMAX: 「개수<TAB>파일<TAB>내용」. 끝 커밋을 읽지 못하면 나누지 않는다(PRIOR_ON=0 — 모두 이 이슈 것으로 셈).
 PRIOR_ON=0 PRIORMAX="$TMP/prior-max" NPRIOR=0
 if [ "${#PRIOR[@]}" -gt 0 ]; then
   PRIOR_ON=1; : > "$TMP/prior-all"
+  # 견줄 끝은 하나로 — 끝마다 이 브랜치가 실제로 받은 데까지(merge-base)로 바꾸고(앞 이슈가 나중에 받은 커밋은 이 브랜치에 없다), 그 가운데 맨 위 것만 남긴다(merge-base --independent).
+  # 아래 단까지 견주면 앞 이슈가 지운 줄을 이 이슈가 되살려도 「앞 이슈에서 본 것」이 된다. 하나로 정할 수 없으면(읽지 못함 · 맨 위가 둘 이상) 나누지 않는다.
+  # 한계: 줄의 글로만 견준다 — 같은 파일에서 앞 이슈 줄을 지우고 같은 글을 다른 자리에 넣으면 앞 이슈 것으로 센다.
+  _eff=(); for p in "${PRIOR[@]}"; do ref_ok "$p" && p="$(git merge-base "$p" "$REF" 2>/dev/null)" && [ -n "$p" ] || { PRIOR_ON=0; break; }; _eff+=("$p"); done
+  if [ "$PRIOR_ON" = 1 ]; then p="$(git merge-base --independent "${_eff[@]}" 2>/dev/null)" && [ -n "$p" ] && [[ "$p" != *$'\n'* ]] && PRIOR=("$p") || PRIOR_ON=0; fi
   for p in "${PRIOR[@]}"; do
-    ref_ok "$p" || { PRIOR_ON=0; break; }
+    [ "$PRIOR_ON" = 1 ] || break
     { echo "@@TIP"; git -c core.quotePath=false diff -U0 --no-color --no-ext-diff "$BASE...$p" | awk '
         /^\+\+\+ /   { f = ($0 == "+++ /dev/null") ? "" : substr($0, 7); next }
         /^@@/        { next }
@@ -91,7 +96,7 @@ if [ "${#PRIOR[@]}" -gt 0 ]; then
     awk '$0 == "@@TIP" { for (k in c) { if (c[k] > m[k]) m[k] = c[k] } split("", c); next } { c[$0]++ }
          END { for (k in c) { if (c[k] > m[k]) m[k] = c[k] } for (k in m) printf "%d\t%s\n", m[k], k }' "$TMP/prior-all" > "$PRIORMAX" || PRIOR_ON=0
   fi
-  [ "$PRIOR_ON" = 1 ] || printf '주의: 앞 이슈 끝 커밋을 읽지 못해 「확인」을 나누지 않음 — 모두 이 이슈 것으로 셈\n' >&2
+  [ "$PRIOR_ON" = 1 ] || printf '주의: 앞 이슈 끝 커밋을 읽지 못했거나 하나로 정하지 못해 「확인」을 나누지 않음 — 모두 이 이슈 것으로 셈\n' >&2
 fi
 # split_prior <걸린 줄(파일<TAB>줄<TAB>내용)> → OWN_HITS(이 이슈 것) · PRIOR_HITS(앞 이슈에서 본 것) — 같은 줄은 앞 이슈에 있던 개수만큼만 앞 이슈 것
 split_prior() {

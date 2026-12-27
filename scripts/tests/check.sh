@@ -222,6 +222,21 @@ t_prior() {
   git checkout -q -b issue/3-c prod && printf 'class D { void f() { e.printStackTrace(); } }\n' > backend/src/main/java/D.java && git add -A && git commit -qm "#3 c" && tip3="$(git rev-parse HEAD)" \
     && git checkout -q -b issue/4-d && echo "class E {}" > backend/src/main/java/E.java && git add -A && git commit -qm "#4 d" || bad "준비 실패"
   check "(예외) 앞 이슈에 있던 줄이어도 「실패」는 그대로 실패" 1 "[실패] SEC-015" "앞 이슈에서 본 것" -- bash scripts/check-security.sh HEAD --base prod --prior "$tip3"
+  # 세 단(#5 더함 → #6 지움 → #7 다시 넣음) — 앞 이슈(#6)가 지운 줄을 이 이슈가 되살리면 이 이슈 것 · build.gradle 을 옛 값(#5 의 값)으로 되돌려도 이 이슈 것
+  local t5 t6 t8
+  git checkout -q -b issue/5-e prod && printf 'class F { void up(MultipartFile f) {} }\n' > backend/src/main/java/F.java && echo "dep five" > build.gradle && git add -A && git commit -qm "#5 e" && t5="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/6-f && echo "class F {}" > backend/src/main/java/F.java && echo "dep six" > build.gradle && git add -A && git commit -qm "#6 f" && t6="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/7-g && printf 'class F { void up(MultipartFile f) {} }\n' > backend/src/main/java/F.java && echo "dep five" > build.gradle && git add -A && git commit -qm "#7 g" || bad "준비 실패"
+  check "(예외 #1284) 세 단 — 앞 이슈가 지운 줄을 되살리고 라이브러리 파일을 옛 값으로 되돌리면 모두 이 이슈 것" 0 "확인 2건: SEC-003 · SEC-020)" "앞 이슈에서 본 것" -- bash scripts/check-security.sh HEAD --base prod --prior "$t5 $t6"
+  # 앞 이슈(#8)가 나중에 새 커밋을 받음 — 이 이슈(#9)가 받은 데까지만 견준다(받지 않은 커밋의 같은 줄은 이 이슈 것)
+  git checkout -q -b issue/8-h prod && echo "class H {}" > backend/src/main/java/H.java && git add -A && git commit -qm "#8 h" \
+    && git checkout -q -b issue/9-i && printf 'class I { void up(MultipartFile f) {} }\n' > backend/src/main/java/I.java && git add -A && git commit -qm "#9 i" \
+    && git checkout -q issue/8-h && printf 'class I { void up(MultipartFile f) {} }\n' > backend/src/main/java/I.java && git add -A && git commit -qm "#8 나중 커밋" && t8="$(git rev-parse HEAD)" && git checkout -q issue/9-i || bad "준비 실패"
+  check "(예외 #1284) 앞 이슈가 나중에 받은 커밋(이 브랜치에 없음)의 같은 줄은 이 이슈 것" 0 "확인 1건: SEC-003)" "앞 이슈에서 본 것" -- bash scripts/check-security.sh HEAD --base prod --prior "$t8"
+  # 맨 위가 둘(서로 품지 않는 앞 이슈 둘을 받음) — 하나로 정할 수 없어 나누지 않음
+  git checkout -q -b issue/10-j prod && printf 'class J { void up(MultipartFile f) {} }\n' > backend/src/main/java/J.java && git add -A && git commit -qm "#10 j" \
+    && git checkout -q -b issue/11-k "$tip" && git merge -q --no-ff issue/10-j -m "#11 선행 #10 받음" && echo "class K {}" > backend/src/main/java/K.java && git add -A && git commit -qm "#11 k" || bad "준비 실패"
+  check "(예외 #1284) 앞 이슈 끝을 하나로 정할 수 없으면(서로 품지 않는 둘) 나누지 않음 — 모두 이 이슈 것" 0 "확인 3건: SEC-003 · SEC-020)" "앞 이슈에서 본 것 " -- bash scripts/check-security.sh HEAD --base prod --prior "$tip $(git rev-parse issue/10-j)"
   git checkout -q prod
   unset NO_FETCH
   cd "$HERE" || true

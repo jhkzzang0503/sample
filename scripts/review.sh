@@ -428,10 +428,10 @@ is_revert_head() {
 fetch_pr_commit() { git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true; }   # <PR> <SHA>
 # 새 API 주소 (#1284) — api_new <PR> <SHA> → API_NEW(쉼표로 이은 주소 · 없으면 빈 값) · API_MOVED(자리만 옮긴 것으로 뺀 줄 수). 입력은 $TMP/diff-<PR>
 # diff 의 + 주소 줄에서 같은 글(빈칸 무시)의 - 주소 줄을 개수까지 맞춰 뺀다. 빼는 때는 하나뿐 — 주소 줄이 바뀐 파일들의 클래스 앞부분(@RequestMapping("…") 한 줄)이 기준 쪽 · 끝 쪽을 통틀어 한 가지일 때
-# (이때는 새로 생긴 @RequestMapping 줄도 같은 앞부분이라 뺀다 · 그쪽 커밋에 없는 경로는 건너뛰고 있는 쪽만 읽음). 앞부분이 둘 이상 · 없는 파일이 섞임 · 못 읽는 표기(상수 · value= · 여러 줄) · git 실패면 빼지 않고 + 주소 줄을 전부 띄운다. + 주소 줄이 없으면 바로 끝.
+# (이때는 새로 생긴 @RequestMapping 줄도 같은 앞부분이라 뺀다 · 기준 쪽 파일에서 그 앞부분을 실제로 읽었을 때만 — 기준에 없는 경로는 이름 바꿈의 옛 경로로 읽고, 기준 쪽을 하나도 못 읽으면 빼지 않음). 앞부분이 둘 이상 · 없는 파일이 섞임 · 못 읽는 표기(상수 · value= · 여러 줄) · git 실패면 빼지 않고 + 주소 줄을 전부 띄운다. + 주소 줄이 없으면 바로 끝.
 API_NEW="" API_MOVED=0
 api_new() {
-  local n="$1" sha="$2" d="$TMP/diff-$1" a="$TMP/api-$1" base pf="" one=1 k o nw side v
+  local n="$1" sha="$2" d="$TMP/diff-$1" a="$TMP/api-$1" base pf="" one=1 bp=0 k o nw side v
   API_NEW="" API_MOVED=0
   [ -s "$d" ] && grep -qE '^\+.*@(Get|Post|Put|Delete|Patch|Request)Mapping' "$d" || return 0
   awk '/^diff --git /{o=""; w=""} /^--- /{o=substr($0,5); next} /^\+\+\+ /{w=substr($0,5); next}
@@ -443,11 +443,17 @@ api_new() {
     [ "$k" = F ] || continue
     for side in "$base:${o#a/}" "$sha:${nw#b/}"; do
       case "$side" in *:/dev/null) continue ;; esac
-      git cat-file -e "$side" 2>/dev/null || continue   # 그쪽에는 그 경로가 없음(이 이슈 안에서 생기거나 옮겨진 파일) — 있는 쪽만 읽는다 · 그 사이 앞부분이 바뀌었으면 아래에서 diff 의 @RequestMapping 줄로 걸린다
+      if [ "${side%%:*}" = "$base" ] && ! git cat-file -e "$side" 2>/dev/null; then   # 기준에는 그 경로가 없음 — 이 이슈가 옮긴 파일이면 옛 경로로 읽는다(이름 바꿈으로 잡힐 때만)
+        v="$(git -c core.quotePath=false diff -M --name-status --diff-filter=R "$base" "$sha" 2>/dev/null | awk -F'\t' -v p="${side#*:}" '$3 == p { print $2; exit }')" || v=""
+        [ -n "$v" ] || continue; side="$base:$v"
+      fi
+      git cat-file -e "$side" 2>/dev/null || continue   # 그쪽에는 그 경로가 없음(이 이슈 안에서 생겼다 없어진 파일) — 있는 쪽만 읽는다
       v="$(git show "$side" 2>/dev/null | grep -F '@RequestMapping' | tr -d ' \t\r')" || v=""
       [[ "$v" =~ ^@RequestMapping\(\"[^\"]*\"\)$ ]] && { [ -n "$pf" ] || pf="$v"; [ "$pf" = "$v" ]; } || { one=0; break; }
+      [ "${side%%:*}" != "$base" ] || bp=1
     done
   done < "$a"
+  [ "$bp" = 1 ] || one=0   # 기준 쪽 앞부분을 하나도 못 읽음(새 컨트롤러만 더함 등) — 원래 있던 주소라고 볼 근거가 없어 아무것도 빼지 않는다
   # 앞부분을 하나도 못 읽었거나, diff 에 그 앞부분과 다른 @RequestMapping 줄(+ · -)이 하나라도 있으면 빼지 않는다
   [ -n "$pf" ] && awk -F'\t' -v pf="$pf" '$1 != "F" && $2 ~ /^@RequestMapping/ && $2 != pf { b = 1 } END { exit b }' "$a" || one=0
   v="$(awk -F'\t' -v one="$one" '$1=="-"{m[$2]++} $1=="+"{p[++c]=$2}
@@ -456,10 +462,11 @@ api_new() {
   API_NEW="$(grep -v '^=' <<< "$v" | grep -oE '"[^"]*"' | tr -d '"' | paste -sd, - || true)"
 }
 # 옮기기만 한 파일 (#1284) — moved_only <PR> <SHA> → $TMP/moved-<PR> 에 새 경로를 한 줄에 하나. 0 · 판정하지 못하면 1(부르는 곳은 「옮긴 것 아님」으로 받는다 — 경고가 그대로 뜸)
+# 부르는 곳은 **내용** 패턴에만 걸린 파일에 쓴다 — **경로** 패턴(*.sql · 마이그레이션 폴더 등)에 걸린 파일은 이름만 바뀌어도 실제 DB 변경일 수 있어(V1__init.sql → V2__init.sql) 빼지 않는다.
 # 옮기기만 = git 이 이름 바꿈으로 알아본 파일이면서 바뀐 줄이 없거나(100%) package · import · 빈 줄뿐. 내용도 바꿨거나 이름 바꿈으로 안 잡히면(새 파일로 보임) 넣지 않는다.
 # 기준은 이 이슈가 갈라진 지점(origin/prod 와의 공통 조상) · 이어 쌓은 이슈는 이 이슈 첫 커밋의 부모(MOVEBASE). 카드 하나에 한 번만 계산한다.
 moved_only() {
-  local n="$1" s="$2" b st a c d rest out="$TMP/moved-$1"
+  local n="$1" s="$2" b st a c d rest ra out="$TMP/moved-$1"
   [ ! -e "$out" ] || return 0
   [ ! -e "$out.fail" ] || return 1
   fetch_pr_commit "$n" "$s"
@@ -469,6 +476,8 @@ moved_only() {
   : > "$out.tmp"
   while IFS=$'\t' read -r a c d; do
     [ -n "$d" ] || continue
+    # 옛 경로와 새 경로가 같은 소스 뿌리(…/src/<main 등>/)일 때만 — 시험 폴더에서 main 으로 옮긴 엔티티는 실제 변경이다
+    [[ "$c" =~ ^(.*/)?src/[^/]+/ ]] && ra="${BASH_REMATCH[0]}" && [[ "$d" =~ ^(.*/)?src/[^/]+/ ]] && [ "$ra" = "${BASH_REMATCH[0]}" ] || continue
     if [ "$a" != R100 ]; then
       rest="$(git -c core.quotePath=false diff -M -U0 --no-color --no-ext-diff "$b" "$s" -- "$c" "$d" 2>/dev/null)" || continue
       grep -q '^rename from ' <<< "$rest" || continue   # 두 경로만으로는 이름 바꿈으로 안 보임 — 옮긴 것으로 치지 않음
@@ -1056,7 +1065,7 @@ if [ "$CMD" = brief ]; then
         dbf=""
         while IFS= read -r f; do
           [ -n "$f" ] || continue; hit=0
-          for re in "${DBP_PATH[@]+"${DBP_PATH[@]}"}"; do [[ "$f" =~ $re ]] && { hit=1; break; }; done
+          for re in "${DBP_PATH[@]+"${DBP_PATH[@]}"}"; do [[ "$f" =~ $re ]] && { hit=2; break; }; done   # 2 = 경로 패턴 — 옮기기만 했어도 빼지 않음
           if [ "$hit" = 0 ]; then
             for i in "${!DBP_CONT_P[@]}"; do
               [[ "$f" =~ ${DBP_CONT_P[$i]} ]] || continue
@@ -1064,7 +1073,7 @@ if [ "$CMD" = brief ]; then
               fc="$(git show "$sha:$f" 2>/dev/null)"; grep -qE -- "${DBP_CONT_C[$i]}" <<<"$fc" && { hit=1; break; }   # 변수에 받은 뒤 판정 — | grep -q 는 pipefail 에서 SIGPIPE 로 거짓(#1245)
             done
           fi
-          # 내용은 그대로 두고 옮기기만 한 파일은 DB 변경이 아니다(#1284) — 판정하지 못하면 그대로 뜬다
+          # 내용 패턴에만 걸린 파일을 같은 소스 뿌리 안에서 내용 그대로 옮기기만 했으면 DB 변경이 아니다(#1284) — 경로 패턴에 걸렸거나 판정하지 못하면 그대로 뜬다
           if [ "$hit" = 1 ] && moved_only "$n" "$sha" && grep -qxF -- "$f" "$TMP/moved-$n"; then hit=0; fi
           [ "$hit" = 0 ] || dbf="$dbf${dbf:+, }$f"
         done <<<"$files"
@@ -1094,7 +1103,7 @@ if [ "$CMD" = brief ]; then
         elif [ "$sfr" = 0 ]; then
           sp="$(stack_call stack_pending "$head" "$iss" "$t" 2>/dev/null)"; spr=$?
           case "$spr" in
-            0) stk_in=1; add_chk "ℹ 앞 이슈 위에 이어 쌓음 — 선행 이슈 커밋은 $t 에 이미 있음" ;;
+            0) add_chk "ℹ 앞 이슈 위에 이어 쌓음 — 선행 이슈 커밋은 $t 에 이미 있음" ;;
             4) ;;
             1) if [ "$t" = qa ] && [ -n "${WAITPRE[$n]:-}" ]; then   # 앞 장만 기다리는 qa 카드(#1205) — 고를 수 있다 · 머지는 approve 가 앞 장이 qa 에 든 뒤에만(승인 직전 재확인은 그대로)
                  add_chk "ℹ 앞 장 #${WAITPRE[$n]// / #} 다음에 들어감 — 앞 장이 qa 에 든 뒤에만 승인 · 머지됨(그 전에는 멈춤)"
@@ -1111,6 +1120,16 @@ if [ "$CMD" = brief ]; then
         fi
       fi
       if [ "$sec_prior" -gt 0 ] 2>/dev/null; then
+        # 앞 이슈가 이 대상에 있는지 — 이 이슈 브랜치의 커밋으로 본다. 충돌 임시 PR(conflict/<번호>-qa)은 qa 를 머지한 것이라 원 PR 의 브랜치 · 커밋으로.
+        # prod 뒤에 다른 이슈 커밋이 없음(앞 이슈가 prod 까지 듦 · 1) 또는 있어도 모두 대상에 있음(stack_pending 0)이면 있음. 읽지 못하면(2 · 원 PR 없음) 없음으로 — 노란색 그대로
+        ph="$head" ps="$sha"
+        if [[ "$head" =~ ^conflict/ ]]; then
+          ph="" ps=""; [ -z "${ORIG[$iss]:-}" ] || { ph="$(grep -m1 '^head=' "$TMP/pr-${ORIG[$iss]}.kv" 2>/dev/null | cut -d= -f2-)"; ps="$(grep -m1 '^sha=' "$TMP/pr-${ORIG[$iss]}.kv" 2>/dev/null | cut -d= -f2-)"; }
+        fi
+        if [ -n "$iss" ] && [ -n "$ps" ] && [ "${ph#issue/}" != "$ph" ]; then
+          fetch_pr_commit "${ORIG[$iss]:-$n}" "$ps"; sfr=0; stack_foreign "$ps" origin/prod "$iss" || sfr=$?
+          case "$sfr" in 1) stk_in=1 ;; 0) stack_call stack_pending "$ph" "$iss" "$t" >/dev/null 2>&1 && stk_in=1 ;; esac
+        fi
         if [ "$stk_in" = 1 ]; then add_chk "ℹ 보안 「확인」 가운데 앞 이슈에서 본 것 ${sec_prior}건 — 앞 이슈가 $t 에 이미 있음(그 카드에서 본 것)"
         else ck="${ck/✅ 보안/⚠ 보안}"; add_chk "⚠ 보안 「확인」 가운데 앞 이슈에서 본 것 ${sec_prior}건 — 앞 이슈가 $t 에 아직 없거나 확인 못 함 · 앞 장과 함께 확인"; warn=1; fi
       fi
