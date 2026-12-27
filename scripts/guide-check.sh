@@ -8,6 +8,7 @@
 #   bash scripts/guide-check.sh cmd                 지침 · 스크립트 안내문에 적힌 스크립트 · 하위 명령 · 옵션이 실제로 없는 것
 #   bash scripts/guide-check.sh refs                가리킨 절 번호(3.15-6 · AGENTS 9) · 파일(docs/… · scripts/…)이 없는 것
 #   bash scripts/guide-check.sh unused              지침에 언급 없는 하위 명령 · 옵션 (삭제 후보)
+#   bash scripts/guide-check.sh map                 scripts/ 지도 (#1364) — 파일을 머리의 「종류:」 줄로 묶어 이름 · 첫 설명 줄을 보임 · 종류 없음이 맨 앞 · tests/ 는 「시험」 (막지 않음 · 전부 점검에는 넣지 않음)
 #   --ref <브랜치 · 태그 · 커밋>   작업 폴더 대신 그 커밋의 내용을 본다 (체크아웃하지 않음)
 #   bash scripts/guide-check.sh core                핵심 규칙 목록(scripts/core-rules.list · #678) — ① 문구가 그 파일에 있는가 ② 그 파일이 그 세션이 항상 읽는 파일인가 ③ 목록이 기준과 달라졌나. 없음 · 읽는 파일 밖이 1 이상이면 종료 1 (전부 · 다른 점검에는 넣지 않음)
 #   --against <기준>               core 의 ③ 비교 기준 (기본 origin/prod · 못 찾으면 목록 변경은 세지 않음)
@@ -19,7 +20,7 @@
 # 종료 코드: 0 점검함 (후보가 있어도) · 1 core 만 — 핵심 규칙이 없거나 읽는 파일 밖 · 2 인자 · git 오류
 set -uo pipefail
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
-usage() { sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 
 WHAT=all REF="" BASE="" TOP=20 AGAINST=origin/prod
 while [ $# -gt 0 ]; do
@@ -33,7 +34,7 @@ while [ $# -gt 0 ]; do
     *) WHAT="$1"; shift ;;
   esac
 done
-case "$WHAT" in all|size|dup|cmd|refs|unused|core) ;; *) die "점검은 size · dup · cmd · refs · unused · core 중 하나: $WHAT" ;; esac
+case "$WHAT" in all|size|dup|cmd|refs|unused|core|map) ;; *) die "점검은 size · dup · cmd · refs · unused · core · map 중 하나: $WHAT" ;; esac
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git 레포 안에서 실행하세요"
 TMP="$(mktemp -d)" || exit 2
 trap 'rm -rf "$TMP"' EXIT
@@ -389,6 +390,38 @@ guide_change_line() {   # guide_change_line <기준> <후>
     }'
 }
 
+# ---- 지도 (#1364) — scripts/ 의 파일을 종류별로. 종류는 파일 머리의 「# 종류: …」(rem · // 도 같음) · tests/ 는 폴더로 「시험」 · 설명은 첫 설명 주석 줄(tests/ 는 「# 설명:」) ----
+KINDS="종류 없음|일하는 명령|검사|시험|안쪽|PC 차리기|설정"   # 「종류 없음」이 맨 앞 · 목록에 없는 이름도 여기로
+show_map() {   # show_map <폴더>
+  local fs
+  if [ -z "$REF" ]; then mapfile -t fs < <(git -C "$1" -c core.quotePath=false ls-files --cached --others --exclude-standard -- scripts | LC_ALL=C sort -u)
+  else mapfile -t fs < <(cd "$1" && find scripts -type f | LC_ALL=C sort); fi
+  local f have=()
+  for f in "${fs[@]}"; do [ -f "$1/$f" ] && have+=("$f"); done
+  [ "${#have[@]}" -gt 0 ] || die "scripts/ 에 파일이 없습니다"
+  ( cd "$1" && awk -v kinds="$KINDS" '
+    function cut(t,   i, c, n) { for (i = 1; i <= length(t); i++) { c = substr(t, i, 1); if (c !~ /[\200-\277]/ && ++n > 30) return substr(t, 1, i - 1) "…" } return t }
+    function done_file(   k, d) {
+      if (f == "") return
+      k = tst ? "시험" : kind; if (!(k in ok)) k = "종류 없음"
+      d = (tst && desc2 != "") ? desc2 : desc; gsub(/ *\([^()]*#[0-9][^()]*\)/, "", d)
+      sub(/^[A-Za-z0-9._-]+\.sh — /, "", d); if (index(d, " — ") > 1) d = substr(d, 1, index(d, " — ") - 1)   # 휴대폰에서 한 줄 — 「제목 — 긴 설명」은 제목만
+      if (d == "") d = "(설명 없음)"
+      cnt[k]++; out[k] = out[k] "  " name " — " cut(d) "\n"; total++
+    }
+    BEGIN { m = split(kinds, order, "|"); for (i = 1; i <= m; i++) ok[order[i]] = 1 }
+    FNR == 1 { done_file(); f = FILENAME; name = f; sub(/^scripts\//, "", name); tst = (name ~ /^tests\//); kind = desc = desc2 = ""; n = 0 }
+    { sub(/\r$/, ""); l = $0
+      if (FNR == 1 && l ~ /^#!/) next
+      if (!sub(/^(#|\/\/|rem |REM |::)[ \t]*/, "", l)) next
+      if (l ~ /^종류:/) { if (kind == "") { kind = l; sub(/^종류:[ \t]*/, "", kind); sub(/[ \t]+$/, "", kind) } next }
+      if (l ~ /^설명:/) { if (desc2 == "") { desc2 = l; sub(/^설명:[ \t]*/, "", desc2) } next }
+      if (desc == "" && l != "" && l !~ /^(shellcheck|묶음순서:)/ && FNR <= 15) desc = l }
+    END { done_file()
+      printf "scripts/ 지도 — 파일 %d개\n", total
+      for (i = 1; i <= m; i++) { k = order[i]; if (cnt[k]) printf "\n[%s] %d\n%s", k, cnt[k], out[k] } }' "${have[@]}" )
+}
+
 # ---- PR 본문용 줄 (지침 크기 · 지침 점검 · 핵심 규칙 · 지침 변경) ----
 if [ -n "$BASE" ]; then
   tree "$BASE" base; size_data "$TREE" > "$TMP/size.old" || exit 2
@@ -407,6 +440,7 @@ if [ "$WHAT" = core ]; then
   echo "핵심 규칙 점검 — ${REF:-작업 폴더 $(git rev-parse --short=9 HEAD 2>/dev/null)} · 기준 $AGAINST"
   show_core "$AGAINST" "$REF"; exit "$CORE_RC"
 fi
+if [ "$WHAT" = map ]; then tree "$REF" head; show_map "$TREE"; exit $?; fi
 tree "$REF" head   # core 는 core_prepare 가 필요한 것만 꺼냄 — 전체를 미리 꺼내지 않음 (#696)
 SUM=()
 echo "지침 점검 — ${REF:-작업 폴더 $(git rev-parse --short=9 HEAD 2>/dev/null)} · 모두 후보이며 사람이 판단"

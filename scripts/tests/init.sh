@@ -66,7 +66,7 @@ t_init() {
   local R="$d/work" S="$d/stub"; mkinit_stub "$S"
   cp "$HERE/init.list" "$R/scripts/"
   git -C "$R" remote set-url origin https://github.com/test/sample.git
-  run() { ( cd "$R" && env WORKTREE_DIR="$d/ax-wt" PATH="$S:$PATH" NO_WSL=1 bash scripts/init.sh "$@" ); }
+  run() { ( cd "$R" && env WORKTREE_DIR="$d/ax-wt" PATH="$S:$PATH" _AX_GITBASH_INNER=1 bash scripts/init.sh "$@" ); }
   reset() {   # reset — 아무것도 없는 레포(브랜치 · 권한은 정상)
     rm -f "$S/log" "$S/calls" "$S/nologin" "$S/epic.md"; : > "$S/items"; : > "$S/labels.tsv"; : > "$S/pf"; : > "$S/records"
     printf 'prod\nqa\ndev\n' > "$S/branches"; echo prod > "$S/default"; echo maintain > "$S/perm"
@@ -183,7 +183,7 @@ t_init() {
 
   # ---- 에픽을 보드에 넣기 (#815) — epic.sh new 와 에픽으로 바꾼 이슈(gh_board_add) ----
   full; : > "$S/records"
-  check "(정상) epic.sh new 로 만든 에픽이 보드에 들어감" 0 "보드: #50 넣음" "" -- bash -c "cd '$R' && env PATH='$S:$PATH' WORKTREE_DIR='$d/ax-wt' NO_WSL=1 bash scripts/epic.sh new --title 시험 --body-file '$d/epic-body.md' --yes"
+  check "(정상) epic.sh new 로 만든 에픽이 보드에 들어감" 0 "보드: #50 넣음" "" -- bash -c "cd '$R' && env PATH='$S:$PATH' WORKTREE_DIR='$d/ax-wt' _AX_GITBASH_INNER=1 bash scripts/epic.sh new --title 시험 --body-file '$d/epic-body.md' --yes"
   [ "$(addlog)" = 1 ] && ok "(정상) 넣기 호출 1건" || bad "(정상) 넣기 호출 수 이상" "$(cat "$S/log")"
   gadd() { ( cd "$R" && . scripts/gh-lib.sh && WORKTREE_DIR="$d/ax-wt" PATH="$S:$PATH" gh_board_add "$1" ); }
   : > "$S/log"; : > "$S/items"
@@ -216,7 +216,7 @@ echo "없음: 가짜 항목"
 [ -z "${FAKE_UNDECIDED:-}" ] || echo "정할 것: $FAKE_UNDECIDED"
 exit "${FAKE_RC:-0}"
 FAKE
-  run() { ( cd "$R" && env WORKTREE_DIR="${WT:-$W2}" NO_WSL=1 bash scripts/init.sh pc "$@" ); }
+  run() { ( cd "$R" && env WORKTREE_DIR="${WT:-$W2}" _AX_GITBASH_INNER=1 bash scripts/init.sh pc "$@" ); }
   FAKE_UNDECIDED="BOARD WIKI" FAKE_RC=1 check "(정상) 미정이 있으면 pc-check 결과를 그대로 보이고 「정할 것: BOARD WIKI」 · 종료 4" 4 "정할 것: BOARD WIKI" "" -- run
   grep -qF "없음: 가짜 항목" <<< "$OUT" && ok "(정상) pc-check 출력을 다시 쓰지 않고 그대로" || bad "(정상) pc-check 출력 이상" "$OUT"
   FAKE_RC=1 check "(정상) 정할 것이 없으면 「정할 것 없음」 · pc-check 의 종료 코드 그대로(1)" 1 "정할 것 없음" "" -- run

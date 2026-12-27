@@ -147,7 +147,7 @@ NPMC="$(. "$HERE/use-tools.sh" "$MAIN" >/dev/null 2>&1; command -v npm >/dev/nul
 [ -z "$NPMC" ] || [ -d "$NPMC/_cacache" ] || miss "npm 캐시 — 처음 한 번: OFFLINE=0 bash scripts/build.sh prod --fe"
 
 # WSL — 선택(스크립트 시험을 빠르게)이라 빠진 것으로 세지 않음
-if [ "${NO_WSL:-0}" != 1 ] && . "$HERE/wsl-run.sh" && _wsl_platform && [ -z "$(_wsl_distro 2>/dev/null)" ]; then
+if [ "${_AX_GITBASH_INNER:-0}" != 1 ] && . "$HERE/wsl-run.sh" && _wsl_platform && [ -z "$(_wsl_distro 2>/dev/null)" ]; then
   echo "참고: WSL 없음(선택 · 없어도 됨) — 자세히: bash scripts/wsl-run.sh check"
 fi
 

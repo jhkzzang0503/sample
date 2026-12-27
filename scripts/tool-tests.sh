@@ -83,6 +83,7 @@ bundles_for() {
     review.sh) echo "brief stack" ;;
     start.sh) echo "handoff brief stack" ;;
     thread.sh) echo "thread" ;;
+    card-ready.sh) echo "cardready" ;;
     test-cache.sh) echo "brief gatelog" ;;
     tool-tests.sh|test-change.sh) echo "brief" ;;
     wsl-run.sh) echo "runner" ;;
@@ -91,6 +92,7 @@ bundles_for() {
     guide-check.sh) echo "guide" ;;
     test-scripts.sh|tests/common.sh) echo "$ALL" ;;
     tests/*.sh) local t="${1#tests/}"; echo "${t%.sh}" ;;   # 묶음 파일 → 그 묶음
+    search/*) echo "search" ;;
     *) echo "judge" ;;   # sh.cmd · use-tools.sh 처럼 시험이 부르지 않는 파일 — 가장 가벼운 묶음으로 시험 도구가 도는지만 본다
   esac
 }
@@ -176,7 +178,7 @@ run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>
     fi
     grep -cE '^  ✅ ' "$lg" > "$TMP/$side.$b.pass"
     fails_of "$lg" > "$TMP/$side.$b.fails"
-    tc_ledger "$CALLER$([ "$side" = branch ] || echo '(기준)')" "$b" "$(cat "$TMP/$side.$b.sec" 2>/dev/null || echo 0)" "$([ -s "$TMP/$side.$b.fails" ] && echo 실패 || echo 통과)" "$(grep -q '^실행: WSL' "$lg" && echo wsl || echo gitbash)" 아니오
+    tc_ledger "$CALLER$([ "$side" = branch ] || echo '(기준)')" "$b" "$(cat "$TMP/$side.$b.sec" 2>/dev/null || echo 0)" "$([ -s "$TMP/$side.$b.fails" ] && echo 실패 || echo 통과)" "$(tc_log_env "$lg")" 아니오
     if [ -s "$TMP/$side.$b.fails" ] || ! grep -q '^결과: ' "$lg" || ! grep -qx 0 "$TMP/$side.$b.rc" 2>/dev/null; then save_log "$side" "$b"; fi
     # 끝까지 돈 것(마지막 「결과:」 줄 · 종료 0 또는 1)만 저장 — 중간에 끊긴 실행을 통과로 재사용하지 않는다
     if grep -q '^결과: ' "$lg" && grep -qx '[01]' "$TMP/$side.$b.rc" 2>/dev/null; then cache_write "$side" "$b"; fi
