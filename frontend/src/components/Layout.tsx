@@ -184,8 +184,9 @@ function Frame() {
           </p>
         )}
         <nav aria-label="메뉴" className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] max-xs:hidden md:hidden [&::-webkit-scrollbar]:hidden">
+          {/* 관리자는 칸이 하나 더 있어 560px 에서 넘친다 — 칸 안의 여백을 줄인다 (#1457) */}
           {menu.map((it) => (
-            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className="flex-1" />
+            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className={cn('flex-1', member?.admin && 'gap-1.5 px-2')} />
           ))}
         </nav>
       </header>
