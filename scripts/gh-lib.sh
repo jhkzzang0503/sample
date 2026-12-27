@@ -756,14 +756,15 @@ gh_board_add() {
 #   최댓값이나 한 쪽이라도 읽지 못하면 실패 — 일부만 받은 것을 「없음」으로 읽지 않는다 · 결과 순서는 순차 읽기와 같다
 BODY_ROW='"B\t\(.number)\t\(.body // "" | gsub("\r"; "") | gsub("\n"; "\u001f"))"'   # 본문을 목록 응답에서 함께 받는 jq — 「B<TAB>번호<TAB>본문(줄바꿈 = \037)」
 gh_pages_par() {
-  local top pages i pp="${PP:-100}"
+  local top pages i pp="${PP:-100}" pids=()
   top="$(gh_ api "$1?state=$2&per_page=1&page=1" --jq '.[0].number // 0' 2>/dev/null | head -1)" || { [ "${PAR_ERR:-0}" != 1 ] || echo "목록의 마지막 번호를 읽지 못함 ($1)" >&2; return 1; }
   top="${top%%$'\t'*}"; top="${top%$'\r'}"; [[ "$top" =~ ^[0-9]+$ ]] || return 1
   pages=$(( top / pp + 1 ))
   for ((i = 1; i <= pages; i++)); do
-    ( gh_ api "$1?state=$2&per_page=$pp&page=$i" --jq ".[] | ($3)" > "$TMP/pg-$i" 2> "$TMP/pg-$i.err" || : > "$TMP/pg-$i.fail" ) &
+    ( gh_ api "$1?state=$2&per_page=$pp&page=$i" --jq ".[] | ($3)" > "$TMP/pg-$i" 2> "$TMP/pg-$i.err" || : > "$TMP/pg-$i.fail" ) & pids+=($!)
+    [ $(( i % 8 )) != 0 ] || { wait "${pids[@]}"; pids=(); }   # 8쪽씩 — 번호가 커져도 한꺼번에 띄우는 조회는 늘지 않음(조회 제한)
   done
-  wait
+  [ "${#pids[@]}" = 0 ] || wait "${pids[@]}"
   for ((i = 1; i <= pages; i++)); do
     [ ! -e "$TMP/pg-$i.fail" ] || { [ "${PAR_ERR:-0}" != 1 ] || cat "$TMP/pg-$i.err" >&2; return 1; }
   done

@@ -495,7 +495,7 @@ status|now)
   SB=(); for b in dev qa prod; do if git rev-parse --verify --quiet "origin/$b" >/dev/null; then SB+=("origin/$b"); else echo "주의: origin/$b 없음 — 그 단계는 ❌ 로 표시" >&2; fi; done
   # (#1288) 번호로 꺼내는 표(연관 배열)를 쓴다 — 옛 bash 에서 조용히 틀리지 않게 먼저 알린다
   { [ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" = 4 ] && [ "${BASH_VERSINFO[1]}" -ge 2 ]; }; } || conn "bash 4.2 이상이 필요합니다 (지금 ${BASH_VERSION})"
-  WITH_BODY=$((1 - NOW))
+  WITH_BODY=$((1 - NOW)); [ "$STAGE" = 0 ] || WITH_BODY=0   # --stage · now 는 본문을 쓰지 않음
   if ! ( fetch_issues && fetch_ms ) 2>"$TMP/err"; then
     if [ "$NOW" = 1 ]; then echo "확인 못 함 — GitHub 에서 이슈 · 마일스톤을 읽지 못했습니다 (잠시 뒤 다시 · 자세히: issues.sh status)"; exit 0; fi
     echo "확인 못 함 — GitHub 에서 이슈 · 마일스톤을 읽지 못했습니다. 잠시 뒤 다시 실행하세요."; sed 's/^/  /' "$TMP/err"; exit 0
@@ -512,7 +512,6 @@ status|now)
   # (#1288) 이슈 · 본문 · 열린 PR · 작업 폴더 표를 셸 안에 한 번 올린다 — 이슈마다 awk 를 띄워 표를 다시 훑지 않는다(이슈가 늘어도 띄우는 프로그램 수가 따라 늘지 않게)
   declare -A ROWS=() BODY=() PRS_OF=() WT=()
   while IFS= read -r l; do n="${l%%$'\t'*}"; [ -z "$n" ] || ROWS[$n]="$l"; done < "$TMP/issues.tsv"
-  if [ -f "$TMP/bodies.tsv" ]; then while IFS= read -r l; do n="${l%%$'\t'*}"; l="${l#*$'\t'}"; [ -z "$n" ] || BODY[$n]="${l//$'\x1f'/$'\n'}"; done < "$TMP/bodies.tsv"; fi
   re_pr='^[^'$'\t'']*'$'\t''[^'$'\t'']*'$'\t''(issue|hotfix|conflict)/([0-9]+)-'
   while IFS= read -r l; do [[ "$l" =~ $re_pr ]] || continue; n=$((10#${BASH_REMATCH[2]})); PRS_OF[$n]="${PRS_OF[$n]:-}${PRS_OF[$n]:+$'\n'}$l"; done < "$TMP/prs.tsv"
   while IFS=$'\t' read -r n w; do [ -z "$n" ] || [ -n "${WT[$n]:-}" ] || WT[$n]="$w"; done < "$TMP/wts.tsv"
@@ -697,11 +696,11 @@ status|now)
     [ -n "$pnote" ] && next="$next ⚠ $pnote"
     # 선행 관계 (#637) — 본문 「선행: #n」 인 이슈가 다음 PR 대상(dev · qa · prod)에 아직 없으면 경고(막지 않음). 아직 prod 에 안 간 열린 이슈만 본문을 읽고, 읽지 못하면 조용히 건너뜀
     if [ "$NOW" = 0 ] && [ -n "$tip" ] && [ "$p" = ❌ ] && [ "$st" = open ]; then
-      local tgt=prod body pre m miss=""
+      local tgt=prod pre m miss=""
       [ "$q" = ❌ ] && tgt=qa; [ "$d" = ❌ ] && tgt=dev
-      if body="$(body_cached "$n")"; then
+      if body_get "$n"; then
         pre=""
-        while IFS= read -r m; do if [[ "$m" =~ ^[[:space:]]*선행[[:space:]]*: ]]; then pre_numbers_line "$m" "$n"; pre="${STACK_PREV//$'\n'/ }"; break; fi; done <<< "$body"
+        while IFS= read -r m; do if [[ "$m" =~ ^[[:space:]]*선행[[:space:]]*: ]]; then pre_numbers_line "$m" "$n"; pre="${STACK_PREV//$'\n'/ }"; break; fi; done <<< "$body_v"
         for m in $pre; do
           case "$tgt" in dev) [ -n "${INDEV[$m]:-}" ] ;; qa) [ -n "${INQA[$m]:-}" ] ;; *) [ -n "${INPROD[$m]:-}" ] ;; esac || miss="$miss${miss:+ }#$m"
         done
@@ -727,8 +726,21 @@ status|now)
     [ "$NOW" = 0 ] || printf '#%s\t%s\t%s\t%s\n' "$n" "$ti" "${as%%,*}" "$next" >> "$TMP/now-rows"
     printf '#%s %s · 담당 %s · %s | dev %s | qa %s | QAS %s | prod %s | PROD %s | 다음: %s\n' "$n" "$ti" "${as:-미지정}" "$([ "$st" = open ] && echo 열림 || echo 닫힘)" "$d" "$q" "$qt" "$p" "$pt" "$next"
   }
-  # 이슈 본문 — 목록 응답에서 함께 받은 것(BODY)을 쓴다(#1288). 거기 없는 번호만 하나씩 읽는다(실패 표시도 그대로)
-  body_cached() { if [ -n "${BODY[$1]+x}" ]; then printf '%s' "${BODY[$1]}"; else body_fetch "$1"; fi; }
+  # 이슈 본문 — 목록 응답에서 함께 받은 것 중 이번에 쓸 번호만 셸에 올린다(#1288 · 닫힌 이슈의 본문은 이슈가 쌓일수록 늘어남):
+  #   열린 이슈(선행 줄 · 에픽) · 마지막 PROD- 태그 뒤 prod 에 든 앱 이슈(완료 조건 미체크). 거기 없는 번호만 하나씩 읽는다(실패 표시도 그대로)
+  ptag=""; : > "$TMP/since"
+  if [ "${#ARGS[@]}" = 0 ] && [ "$NOW" = 0 ]; then
+    ptag="$(git tag -l 'PROD-*' 2>/dev/null | grep -E '^PROD-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
+    [ -z "$ptag" ] || for n in $(git log --no-merges --format=%s "$ptag..origin/prod" 2>/dev/null | grep -oE '^#[0-9]+' | tr -d '#' | sort -un); do
+      tool_in_prod "$n" "$ptag" || echo "$n"   # AI 도구 변경은 미체크 대상이 아님(체크 시점이 다름 · 3.14-7)
+    done > "$TMP/since"
+  fi
+  if [ -f "$TMP/bodies.tsv" ]; then
+    while IFS= read -r l; do n="${l%%$'\t'*}"; l="${l#*$'\t'}"; [ -z "$n" ] || BODY[$n]="${l//$'\x1f'/$'\n'}"; done < <(
+      awk -F'\t' 'FILENAME == ARGV[1] { if ($2 == "open") w[$1] = 1; next } FILENAME == ARGV[2] { w[$1] = 1; next } $1 in w' "$TMP/issues.tsv" "$TMP/since" "$TMP/bodies.tsv")
+  fi
+  # body_get <번호> → body_v (하위 셸을 띄우지 않음) · 읽지 못하면 1
+  body_get() { if [ -n "${BODY[$1]+x}" ]; then body_v="${BODY[$1]}"; else body_v="$(body_fetch "$1")"; fi; }
   [ "$NOW" = 0 ] || exec 1>/dev/null   # now: 아래 상황판 출력은 버리고 재료 파일(w-win · w-done · stale.tsv · now-rows)만 쓴다
   echo "요청자 $ME($ROLE) · 읽기 전용 · origin/dev · qa · prod 와 태그 기준"
   [ "$PRS_OK" = 1 ] || echo "주의: 열린 PR 을 읽지 못함(확인 못 함) — PR 열림 · 충돌 · 초안 · 보류 표시 없음"
@@ -774,7 +786,6 @@ status|now)
   fi
   if [ "${#ARGS[@]}" = 0 ] && [ "$NOW" = 0 ]; then   # prod 머지 · 완료 조건 미체크 (#618) — 기준은 마일스톤이 아니라 마지막 PROD- 태그 뒤 origin/prod 의 앱 이슈 · AI 도구 변경 제외
     echo; echo "[prod 머지 · 완료 조건 미체크 — 마지막 PROD- 태그 뒤 앱 이슈 (체크는 원래 세션 · 지침 9장 「진척」)]"
-    ptag="$(git tag -l 'PROD-*' 2>/dev/null | grep -E '^PROD-[0-9]{8}-[0-9]{2}$' | sort | tail -1)"
     if ! git rev-parse --verify --quiet origin/prod >/dev/null; then echo "  확인 못 함 — origin/prod 없음"
     elif [ -z "$ptag" ]; then echo "  PROD 태그 없음 — 확인 못 함"
     else
@@ -783,17 +794,16 @@ status|now)
         [ -n "$n" ] || continue
         row="${ROWS[$n]:-}"
         [ -n "$row" ] && can_change "$row" || continue
-        ! tool_in_prod "$n" "$ptag" || continue   # AI 도구 변경은 대상 아님(체크 시점이 다름 · 3.14-7)
-        if ! body="$(body_cached "$n")"; then echo "  #$n $(col "$row" 12) — 확인 못 함 (이슈 본문을 읽지 못함)"; unc=$((unc+1)); continue; fi
+        if ! body_get "$n"; then echo "  #$n $(col "$row" 12) — 확인 못 함 (이슈 본문을 읽지 못함)"; unc=$((unc+1)); continue; fi
         k=0; sec=0
         while IFS= read -r l; do
           l="${l//$'\r'/}"
           case "$l" in "## "*) sec=0; case "$l" in "## 완료 조건"*) sec=1 ;; esac ;; esac
           [ "$sec" = 0 ] || ! [[ "$l" =~ $re_box ]] || k=$((k+1))
-        done <<< "$body"
+        done <<< "$body_v"
         [ "$k" -gt 0 ] || continue
         echo "  #$n $(col "$row" 12) — 미체크 ${k}개$([ "$(col "$row" 2)" = closed ] && echo ' · 닫힘')"; unc=$((unc+1))
-      done < <(git log --no-merges --format=%s "$ptag..origin/prod" 2>/dev/null | grep -oE '^#[0-9]+' | tr -d '#' | sort -un)
+      done < "$TMP/since"
       [ "$unc" -gt 0 ] || echo "  없음"
     fi
   fi
@@ -906,8 +916,8 @@ status|now)
       echo; echo "[에픽] 열린 에픽 ${ecount}건 — 「남은 일」 줄과 지금 단계(줄의 이슈 칸 기준 · 읽기만)"
       while IFS=$'\t' read -r en et; do
         [ -n "$en" ] || continue
-        if ! eb="$(body_cached "$en")"; then echo "#$en $et — 확인 못 함 (본문을 읽지 못함)"; continue; fi
-        eb="${eb//$'\r'/}"
+        if ! body_get "$en"; then echo "#$en $et — 확인 못 함 (본문을 읽지 못함)"; continue; fi
+        eb="${body_v//$'\r'/}"
         ek=""
         while IFS= read -r l; do if [[ "$l" =~ ^종류:[[:space:]]*(.*)$ ]]; then ek="${BASH_REMATCH[1]}"; break; fi; done <<< "$eb"
         printf '%s\n' "$eb" | awk -F'|' '

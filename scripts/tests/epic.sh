@@ -25,7 +25,7 @@ esac
 shift; m=GET; [ "$1" = -X ] && { m="$2"; shift 2; }
 p="$1"; shift; case "$*" in *"-f body="*) [ "$m" != GET ] || m=POST ;; esac
 case "$m $p" in
-  "GET repos/test/sample/issues?state=all"*) [[ "$p" != *"&page=${STUB_PAGE_FAIL:-none}" ]] || { echo "gh: 가짜 쪽 읽기 실패" >&2; exit 1; }; cat "$D/all.tsv"
+  "GET repos/test/sample/issues?state=all"*) [[ "$p" != *"per_page=100&page=${STUB_PAGE_FAIL:-none}" ]] || { echo "gh: 가짜 쪽 읽기 실패" >&2; exit 1; }; cat "$D/all.tsv"
     # 본문도 함께 받는 읽기(#1288) — STUB_BODY=1 일 때만 「B<TAB>번호<TAB>본문(줄바꿈 \037)」 · 아니면 하나씩 읽는 길
     case "$*" in *u001f*) [ "${STUB_BODY:-0}" != 1 ] || while IFS=$'\t' read -r n _; do [ ! -f "$D/body-$n.md" ] || printf 'B\t%s\t%s\n' "$n" "$(awk '{ printf "%s%s", (NR > 1 ? "\037" : ""), $0 }' "$D/body-$n.md")"; done < "$D/all.tsv" ;; esac ;;
   "GET repos/test/sample/issues?state=open"*) cat "$D/hasline.tsv" ;;

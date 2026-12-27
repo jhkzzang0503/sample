@@ -150,15 +150,16 @@ ISSUE_TSV_JQ='[.number,.state,((.closed_at//"-")|.[0:10]),(try (((.body // "")|[
 declare -A BODY=()
 all_issues() {
   [ -s "$TMP/all.tsv" ] && return 0
-  local out l n
-  out="$(PAR_ERR=1 gh_pages_par "repos/$REPO/issues" all "select(.pull_request|not) | ($ISSUE_TSV_JQ), $BODY_ROW")" || return 1
-  while IFS= read -r l; do
-    l="${l%$'\r'}"
-    case "$l" in
-      B$'\t'*) l="${l#B$'\t'}"; n="${l%%$'\t'*}"; [ -z "$n" ] || BODY[$n]="${l#*$'\t'}" ;;
-      ?*) printf '%s\n' "$l" ;;
-    esac
-  done <<< "$out" > "$TMP/all.tsv"
+  local out l n item="$ISSUE_TSV_JQ"
+  case "$CMD" in list|show|check|gather) item="($ISSUE_TSV_JQ), $BODY_ROW" ;; esac   # 그 밖의 명령은 본문을 쓰지 않음
+  out="$(PAR_ERR=1 gh_pages_par "repos/$REPO/issues" all "select(.pull_request|not) | $item")" || return 1
+  # 본문은 이번에 쓸 번호만 올린다(닫힌 이슈의 본문은 쌓일수록 늘어남) — 열린 에픽 · 인자로 받은 번호 · gather --epic 의 하위. 본문 줄은 그 이슈 줄 뒤에 온다
+  : > "$TMP/all.tsv"; : > "$TMP/all.bodies"
+  printf '%s\n' "$out" | awk -F'\t' -v args=" ${ARGS[*]:-} " -v by="$BYEPIC" -v all="$TMP/all.tsv" -v bod="$TMP/all.bodies" '
+    { sub(/\r$/, "") }
+    /^B\t/ { if ($2 in w) print substr($0, 3) > bod; next }
+    $0 != "" { print > all; if (($2 == "open" && index("," $5 ",", ",에픽,")) || index(args, " " $1 " ") || (by != "" && $4 == by)) w[$1] = 1 }' || return 1
+  while IFS= read -r l; do n="${l%%$'\t'*}"; [ -z "$n" ] || BODY[$n]="${l#*$'\t'}"; done < "$TMP/all.bodies"
 }
 # 목록에 아직 안 잡힌 이슈(만든 직후 — #780) — 단건 조회로 같은 모양의 줄을 all.tsv 에 붙인다. 0 붙임 · 1 못 읽음(또는 PR)
 issue_row_direct() {   # issue_row_direct <번호> — 0 읽음 · 1 없음(404 · PR · 빈 답) · 2 읽지 못함(연결 · 권한 등 — 없다고 단정하지 않음 · #977)
