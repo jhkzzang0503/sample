@@ -141,6 +141,13 @@ EOF
   check "check 자료 이름을 주면 없을 때 말하고 종료 1" 1 "취약점 자료 없음" "" -- tl check fakedb
   tl get --vuln-db fakedb >/dev/null 2>&1; printf 'x' >> "$R/tools/vulndb/osv-scalibr/Maven/all.zip"
   check "check --full 은 취약점 자료가 받은 기록의 해시와 다르면 종료 1" 1 "해시가 다름" "" -- tl check --full
+  local BB="$W/broken.tar.gz"
+  check "bundle --vuln-db 는 받은 기록과 다른 취약점 자료를 묶지 않음(종료 2)" 2 "해시가 다름" "묶음 만듦" -- tl bundle "$BB" --vuln-db fakea
+  [ ! -e "$BB" ] && ok "망가진 자료로는 묶음 파일이 생기지 않음" || bad "묶음이 생김" "$BB"
+  printf '#!/bin/sh\nprintf half\nkill -TERM $PPID\nexit 1\n' > "$ST/tar"; chmod +x "$ST/tar"; rm -f "$BB"
+  PATH="$ST:$PATH" check "bundle 은 TERM 을 받으면 바로 끝냄(종료 143)" 143 "" "묶음 만듦" -- tl bundle "$BB" fakea
+  [ ! -e "$BB.part" ] && [ ! -e "$BB" ] && ok "끊긴 bundle 은 .part 를 남기지 않음" || bad ".part 가 남음" "$(ls "$W"/broken*)"
+  rm -f "$ST/tar"
   rm -rf "$R2/tools"; cp "$LST" "$W/tools.list.keep"; mklist a.bin "0000000000000000000000000000000000000000000000000000000000000000"
   check "unpack 은 지금 목록과 다른 묶음이면 --overwrite 여도 두지 않음(종료 2)" 2 "아무것도 두지 않음" "풀었음" -- tl2 unpack --overwrite "$B"
   [ -z "$(find "$R2/tools" -type f 2>/dev/null)" ] && ok "목록과 다른 묶음에서 tools/ 에 파일이 생기지 않음" || bad "파일이 생김" "$(find "$R2/tools" -type f)"

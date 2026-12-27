@@ -237,10 +237,12 @@ cmd_bundle() {
   if [ "$db" = 1 ]; then
     for i in "${!N[@]}"; do [ "${K[$i]}" = data ] && { [ -f "$TD/${P[$i]}" ] && [ -f "$INFO" ] || get_data "$i" || die "취약점 자료를 받지 못해 묶지 못함"; }; done
     for i in "${!N[@]}"; do [ "${K[$i]}" = data ] || continue
+      line="$(check_data "$i" 1 1)" || die "$line — 망가진 자료는 묶지 않음(다시 받기: bash scripts/tools.sh get --vuln-db)"
       printf '%s\t%s\t%s\t%s\n' vulndb - "${P[$i]}" "$(sha_of "$TD/${P[$i]}")" >> "$mf"; printf '%s\0' "${P[$i]}" >> "$flist"; done
     printf '%s\t%s\t%s\t%s\n' vulndb - vulndb/INFO.tsv "$(sha_of "$INFO")" >> "$mf"; printf '%s\0' vulndb/INFO.tsv >> "$flist"
   fi
   [ "$(grep -vc '^#' "$mf")" -gt 0 ] || die "묶을 것이 없음(tools/ 에 목록의 도구가 하나도 없음)"
+  TMPS+=("$out.part")   # 끊겨도 반쪽 묶음을 남기지 않음
   tar -czf - -C "$t" MANIFEST.tsv -C "$TD" --null -T "$flist" > "$out.part" || { rm -f "$out.part"; die "묶음을 만들지 못함"; }
   mv -f "$out.part" "$out" || { rm -f "$out.part"; die "묶음을 제자리에 두지 못함: $out"; }
   echo "✅ 묶음 만듦: $out ($(size_of "$out") 바이트 · 파일 $(grep -vc '^#' "$mf")개)"
