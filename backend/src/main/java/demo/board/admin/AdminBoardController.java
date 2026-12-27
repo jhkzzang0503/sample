@@ -14,13 +14,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -120,12 +117,6 @@ public class AdminBoardController {
                     was ? "숨김" : "보임", req.hidden() ? "숨김" : "보임");
         }
         return view(boards.save(b), postCount);
-    }
-
-    /** 잠금을 못 얻거나 교착으로 밀린 처리 — 서버 오류가 아니라 「다시 해 보세요」다(신고 처리와 같은 답). */
-    @ExceptionHandler(PessimisticLockingFailureException.class)
-    public ResponseEntity<Map<String, String>> collided() {
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", AdminModerationController.COLLIDED));
     }
 
     private static AdminBoardView view(Board b, long postCount) {

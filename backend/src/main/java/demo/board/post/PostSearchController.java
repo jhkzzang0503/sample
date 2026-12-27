@@ -1,5 +1,6 @@
 package demo.board.post;
 
+import demo.board.TextRules;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -33,6 +34,9 @@ public class PostSearchController {
                            @RequestParam(required = false) Long board,
                            @RequestParam(defaultValue = "0") int page,
                            @RequestParam(defaultValue = "10") int size) {
+        if (TextRules.hasNul(q)) { // DB 가 받지 못하는 글자 — 질의 전에 막는다 (#1295)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, TextRules.NUL_MESSAGE);
+        }
         String word = q == null ? "" : q.strip();
         if (word.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "검색어를 한 글자 이상 적어 주세요");

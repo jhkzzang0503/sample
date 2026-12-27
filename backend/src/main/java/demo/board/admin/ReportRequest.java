@@ -1,5 +1,6 @@
 package demo.board.admin;
 
+import demo.board.TextRules;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -23,6 +24,12 @@ public record ReportRequest(
         String t = detail.strip();
         // DB 칸이 UTF-16 단위(400)라 length() 도 함께 본다
         return t.codePointCount(0, t.length()) <= MAX && t.length() <= MAX * 2;
+    }
+
+    /** NUL 이 든 내용은 DB 에 닿기 전에 막는다 (#1295). */
+    @AssertTrue(message = TextRules.NUL_MESSAGE)
+    boolean isDetailWithoutNul() {
+        return !TextRules.hasNul(detail);
     }
 
     /** 저장할 자세한 내용 — 앞뒤 공백을 지우고, 비었으면 없는 것으로 둔다. */
