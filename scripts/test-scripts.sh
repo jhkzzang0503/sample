@@ -26,11 +26,11 @@ if [ "${_AX_FROM_RUNNER:-}" != 1 ]; then
   [ -z "$drop" ] || echo "바깥의${drop} 은(는) 무시합니다 — Git Bash 로 돌려야 하면 test-scripts.sh --gitbash" >&2
   unset NO_WSL AX_RUNNER
 fi
-WHAT=all FULL=0 GITBASH=0 ONLY="" WANT_ONLY=0
+WHAT=all FULL=0 GITBASH=0 ONLY="" WANT_ONLY=0 ONLY_GIVEN=0
 SEL=()
-for a in "$@"; do [ "$WANT_ONLY" = 0 ] || { ONLY="$a"; WANT_ONLY=0; continue; }; case "$a" in --only) WANT_ONLY=1 ;; --full) FULL=1 ;; --gitbash) GITBASH=1 ;; -h|--help) HELP=1 ;; *) WHAT="$a"; case " ${SEL[*]:-} " in *" $a "*) ;; *) SEL+=("$a") ;; esac ;; esac; done
+for a in "$@"; do [ "$WANT_ONLY" = 0 ] || { ONLY="$a"; WANT_ONLY=0; continue; }; case "$a" in --only) WANT_ONLY=1 ONLY_GIVEN=1 ;; --full) FULL=1 ;; --gitbash) GITBASH=1 ;; -h|--help) HELP=1 ;; *) WHAT="$a"; case " ${SEL[*]:-} " in *" $a "*) ;; *) SEL+=("$a") ;; esac ;; esac; done
 [ "${HELP:-0}" = 1 ] && WHAT=-h     # -h 가 있으면 도움말 우선
-[ "$WANT_ONLY" = 0 ] || { echo "ERROR: --only 뒤에 사례 함수 이름을 적으세요" >&2; exit 2; }
+[ "$WANT_ONLY" = 0 ] && { [ "$ONLY_GIVEN" = 0 ] || [ -n "$ONLY" ]; } || { echo "ERROR: --only 뒤에 사례 함수 이름을 적으세요" >&2; exit 2; }
 bundles() {   # tests/ 의 묶음 이름 — 「묶음순서」 작은 것부터 · 같거나 없으면 이름순
   local f b n
   for f in "$HERE"/tests/*.sh; do
@@ -150,5 +150,6 @@ if declare -F counted >/dev/null; then   # 하위 셸에서 센 것까지 (#1364
   if [ -d "$CNTD" ] && [ -f "$CNTOK" ]; then PASS="$p"; FAIL="$f"
   else echo "  ❌ 사례 수를 세지 못함 — 실패로 끝냅니다"; [ "$PASS" -ge "$p" ] || PASS="$p"; [ "$FAIL" -ge "$f" ] || FAIL="$f"; FAIL=$((FAIL+1)); fi
 fi
+[ -z "$ONLY" ] || [ $((PASS + FAIL)) -gt 0 ] || { echo "  ❌ 돈 사례가 없음: $ONLY"; FAIL=1; }
 echo; echo "결과: 통과 $PASS · 실패 $FAIL$([ "$SK" -gt 0 ] && echo " · 기본 제외 $SK (--full 에서 실행)")${ONLY:+ (사례 하나: $ONLY — 묶음을 통과한 것이 아님)}"
 [ "$FAIL" = 0 ]

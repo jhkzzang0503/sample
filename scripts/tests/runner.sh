@@ -107,7 +107,7 @@ EOF
   [ "$(cut -f6 "$R/ledger.tsv" 2>/dev/null)" = "Git Bash(지정)" ] && ok "--gitbash 로 돈 것은 장부에 Git Bash(지정)" || bad "--gitbash 장부 이상" "$(cat "$R/ledger.tsv" 2>/dev/null)"
   check "실행기 없이 시험 공용 파일을 직접 읽으면 까닭 · 옳은 명령을 알리고 멈춤" 2 "bash scripts/test-scripts.sh <묶음>" "읽은 뒤" -- env -u _AX_FROM_RUNNER bash -c '. "$1"; echo "읽은 뒤"' _ "$HERE/tests/common.sh"
   # --only (#1364) — 사례 함수 하나만 WSL 에서 · 저장 결과를 읽지도 남기지도 않음 · 장부에 사례 이름
-  printf 't_one() { ok "하나 ran"; }\nt_two() { ok "둘 ran"; }\nbundle_g3() { t_one; t_two; }\n' > "$S/tests/g3.sh"
+  printf 't_one() { ok "하나 ran"; }\nt_two() { ok "둘 ran"; }\nt_empty() { :; }\nbundle_g3() { t_one; t_two; }\n' > "$S/tests/g3.sh"
   git -C "$R" init -q && git -C "$R" add scripts && git -C "$R" -c user.name=t -c user.email=t@t commit -qm s || bad "--only 시험 레포 준비 실패"
   only() { gb FAKE_DISTROS=Ubuntu TEST_LEDGER_FILE="$R/only.tsv" env -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE bash "$S/test-scripts.sh" g3 "$@"; }
   reset; rm -rf "$R/only.tsv" "$R/.git/tool-tests-cache"
@@ -116,6 +116,8 @@ EOF
   only >/dev/null 2>&1
   check "--only — 묶음의 저장 결과가 있어도 재사용하지 않고 돌림" 0 "둘 ran" "(재사용)" -- only --only t_two
   check "--only — 없는 이름이면 있는 이름을 보이고 실패" 2 "t_one" "ran" -- only --only t_none
+  check "--only — 이름이 비면 전체를 돌지 않고 실패" 2 "--only 뒤에" "ran" -- only --only ""
+  check "--only — 돈 사례가 없으면 실패" 1 "돈 사례가 없음" "" -- only --only t_empty
   unset FAKE_LOG TOOL_TESTS_RUNS
 }
 
