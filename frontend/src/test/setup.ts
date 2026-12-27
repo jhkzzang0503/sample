@@ -1,3 +1,4 @@
+// 표시 낱말 [--test-canary-setup:1129] — 운영 스타일에 들어가면 build.test.mjs 가 잡는다 (#1129)
 // 부품 시험 준비 (#1253) — 시험에서만 쓰이고 빌드 산출물에는 들어가지 않는다.
 import { afterAll, afterEach, beforeAll } from 'vitest';
 import { cleanup } from '@testing-library/react';

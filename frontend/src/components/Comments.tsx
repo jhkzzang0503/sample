@@ -294,7 +294,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       <section className="glass-card flex flex-col gap-4 rounded-[28px] px-[18px] py-5 xs:px-8 xs:py-[26px]" aria-label="댓글">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-black tracking-[-0.02em]">
-            댓글 <span className="text-accent">{total}</span>
+            댓글 <span className="text-accent-text">{total}</span>
           </h2>
           <div role="group" aria-label="댓글 정렬" className="inline-flex rounded-xl bg-ink/5 p-[3px]">
             {(['인기', '최신'] as const).map((label) => (
@@ -307,7 +307,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                   setSort(label);
                   load(label, true); // 새 목록이 오면 한 번만 다시 줄을 세운다 — 그 전에는 지금 차례 그대로
                 }}
-                className={cn('h-[34px] rounded-[9px] px-3.5 text-sm', sort === label ? 'bg-white font-extrabold shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'font-medium text-ink')}
+                className={cn('h-[34px] rounded-[9px] px-3.5 text-sm', sort === label ? 'bg-raised font-extrabold shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'font-medium text-ink')}
               >
                 {label}
               </button>
@@ -319,7 +319,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
           <Avatar name={me || '?'} photo={member?.photo} className="size-10 text-[15px]" />
           <div
             className={cn(
-              'flex min-w-0 flex-1 flex-col gap-2 rounded-[18px] border-[1.5px] bg-white px-3.5 py-3 transition-all duration-200',
+              'flex min-w-0 flex-1 flex-col gap-2 rounded-[18px] border-[1.5px] bg-surface px-3.5 py-3 transition-all duration-200',
               focus ? 'border-accent shadow-[0_0_0_4px_rgba(91,91,247,0.13)]' : 'border-ink/10',
             )}
           >
@@ -360,9 +360,9 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         )}
 
         {loadError && (
-          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-danger">
             <span className="min-w-0 flex-1 break-words">{loadError}</span>
-            <button type="button" onClick={() => load()} className="h-9 rounded-lg bg-white px-3 text-sm font-bold text-ink">
+            <button type="button" onClick={() => load()} className="h-9 rounded-lg bg-surface px-3 text-sm font-bold text-ink">
               다시 시도
             </button>
           </div>
@@ -401,7 +401,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                         {formatAgo(c.createdAt)}
                       </span>
                     </div>
-                    <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.65] text-[#333d4b]">{c.content}</p>
+                    <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.65] text-ink-body">{c.content}</p>
                     <div className="-ml-2.5 flex gap-0.5">
                       <CommentLikeButton commentId={c.id} liked={c.liked} count={c.likeCount} source={list} onNotice={say} onTouch={onLikeTouch} onTimeout={() => load()} />
                       {!reply && (
@@ -419,7 +419,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                       {c.mine ? (
                         <button
                           type="button"
-                          className={cn(textBtn, 'hover:text-[#b4232f]')}
+                          className={cn(textBtn, 'hover:text-bad')}
                           onClick={() => {
                             setAskError('');
                             setAsking(c);
@@ -443,7 +443,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                 {replyTo === c.id && !c.deleted && (
                   <>
                     <div className="pop mt-1 flex gap-2">
-                      <label className="flex h-11 flex-1 items-center rounded-xl border-[1.5px] border-accent bg-white px-3">
+                      <label className="flex h-11 flex-1 items-center rounded-xl border-[1.5px] border-accent bg-surface px-3">
                         <input
                           autoFocus
                           aria-label="답글 쓰기"
@@ -477,7 +477,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       </section>
 
       {/* 좁은 화면 아래에 붙는 입력줄 — 시안의 모바일 바(공감 · 입력 · 보내기). 공감 단추는 시안대로 공감 전용이고 본문의 공감 단추와 같은 상태를 나눈다 */}
-      <div className="glass-card fixed inset-x-0 bottom-[var(--dock)] z-[5] flex items-center gap-2 !rounded-none border-0 border-t !border-[rgba(25,31,40,0.08)] !bg-[rgba(255,255,255,0.88)] px-3.5 pb-[18px] pt-2.5 fold:hidden">
+      <div className="glass-card fixed inset-x-0 bottom-[var(--dock)] z-[5] flex items-center gap-2 !rounded-none border-0 border-t !border-[var(--reply-bar-line)] !bg-[var(--reply-bar-bg)] px-3.5 pb-[18px] pt-2.5 fold:hidden">
         <LikeButton kind="LIKE" size="md" />
         <label className="flex h-12 min-w-0 flex-1 items-center rounded-[14px] bg-ink/5 px-3.5">
           {/* 위 칸과 같은 글을 담으므로 줄바꿈을 담는 칸이어야 한다 (#1287) — 한 줄 높이 · Enter 는 등록, Shift+Enter 는 줄바꿈 */}

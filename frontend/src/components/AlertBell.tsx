@@ -14,7 +14,7 @@ export function AlertBell() {
       aria-current={here ? 'page' : undefined}
       className={cn(
         'relative inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] text-ink-sub transition-colors',
-        here ? 'bg-white text-ink shadow-sm' : 'bg-ink/5 hover:bg-white/80',
+        here ? 'bg-raised text-ink shadow-sm' : 'bg-ink/5 hover:bg-surface/80',
       )}
     >
       <Bell size={20} strokeWidth={2.2} aria-hidden="true" />

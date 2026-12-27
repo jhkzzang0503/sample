@@ -27,7 +27,7 @@ type Data = { tab: Tab; page: number; rows: Row[]; totalPages: number };
 // 쪽 번호가 너무 크면 서버 · 계산이 못 다루니 여기서 자른다 — 넘으면 첫 쪽으로 본다.
 const PAGE_CAP = 1_000_000;
 // 시안의 카드 — 프로필 카드와 같은 반투명 흰 바탕 · 흐림 · 24px. 안쪽 여백은 시안대로(휴대폰 20/18 · 넓으면 24/28).
-const CARD = '!rounded-3xl border-white/95 bg-white/80 px-[18px] py-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-7 xs:py-6';
+const CARD = '!rounded-3xl border-edge/95 bg-surface/80 px-[18px] py-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-7 xs:py-6';
 // 쪽 단추 — 시안: 44px 칸 · 모서리 12
 const pg = 'inline-flex h-11 min-w-11 items-center justify-center rounded-xl px-2 text-sm';
 
@@ -134,7 +134,7 @@ export function MyActivity() {
               onClick={() => t.key !== tab && go(t.key, 0)}
               className={cn(
                 'h-11 rounded-[11px] px-4 text-sm max-xs:flex-1 max-xs:whitespace-nowrap max-xs:px-1',
-                t.key === tab ? 'bg-white font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,.08)]' : 'font-medium text-ink-sub',
+                t.key === tab ? 'bg-raised font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,.08)]' : 'font-medium text-ink-sub',
               )}
             >
               {t.label}
@@ -192,7 +192,7 @@ export function MyActivity() {
               <button
                 key={it}
                 type="button"
-                className={cn(pg, it === page ? 'pointer-events-none bg-ink font-extrabold text-white' : 'bg-white/70')}
+                className={cn(pg, it === page ? 'pointer-events-none bg-ink font-extrabold text-on-ink' : 'bg-surface/70')}
                 aria-current={it === page ? 'page' : undefined}
                 onClick={() => go(tab, it)}
               >

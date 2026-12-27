@@ -265,7 +265,7 @@ export default function PostDetailPage() {
                       disabled={solveBusy}
                       aria-pressed={post.solved}
                       onClick={toggleSolved}
-                      className={`h-10 rounded-xl px-4 text-sm font-extrabold disabled:opacity-50 ${post.solved ? 'border-[1.5px] border-ink/12 bg-white' : 'bg-[#e5fbf1] text-[#0b7a54]'}`}
+                      className={`h-10 rounded-xl px-4 text-sm font-extrabold disabled:opacity-50 ${post.solved ? 'border-[1.5px] border-ink/12 bg-surface' : 'bg-[#e5fbf1] text-[#0b7a54]'}`}
                     >
                       {post.solved ? '해결 취소' : '해결'}
                     </button>
@@ -273,7 +273,7 @@ export default function PostDetailPage() {
                   <Link
                     to={`/posts/${post.id}/edit`}
                     state={{ from: back }}
-                    className="inline-flex h-10 items-center rounded-xl border-[1.5px] border-ink/12 bg-white px-4 text-sm font-extrabold hover:bg-accent-soft"
+                    className="inline-flex h-10 items-center rounded-xl border-[1.5px] border-ink/12 bg-surface px-4 text-sm font-extrabold hover:bg-accent-soft"
                   >
                     수정
                   </Link>
@@ -284,7 +284,7 @@ export default function PostDetailPage() {
                       setAskError('');
                       setAsking(true);
                     }}
-                    className="h-10 rounded-xl bg-[#ffeef0] px-4 text-sm font-extrabold text-[#b4232f] disabled:opacity-50"
+                    className="h-10 rounded-xl bg-bad-soft px-4 text-sm font-extrabold text-bad disabled:opacity-50"
                   >
                     삭제
                   </button>
@@ -296,7 +296,7 @@ export default function PostDetailPage() {
                 {error}
               </p>
             )}
-            <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-[#333d4b]">{post.content}</p>
+            <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-ink-body">{post.content}</p>
             {post.images && post.images.length > 0 && (
               // 글에 붙은 사진 (#1118) — 누르면 원본을 새 창에서 연다
               <div className="flex flex-col gap-3">
@@ -321,7 +321,7 @@ export default function PostDetailPage() {
         <aside className="sticky top-20 hidden w-full flex-row flex-wrap gap-4 fold:flex lg:w-auto lg:max-w-[320px] lg:flex-[1_1_280px] lg:flex-col lg:flex-nowrap">
           {/* 아래로 내려온 폭에서는 두 카드가 나란히 폭을 채우고, 옆에 놓이는 폭에서는 위아래로 쌓는다 */}
           <section className={`${glass} flex flex-[1_1_240px] flex-col items-center gap-2 p-[22px] text-center !rounded-3xl lg:flex-none`}>
-            <Avatar name={post.author} photo={post.authorPhoto} className="size-16 text-2xl font-black shadow-[0_0_0_4px_#fff,0_0_0_6px_#e5e8ef]" />
+            <Avatar name={post.author} photo={post.authorPhoto} className="size-16 text-2xl font-black shadow-[0_0_0_4px_var(--color-surface),0_0_0_6px_var(--color-line)]" />
             <b className="break-words text-[17px]">{post.author}</b>
             {post.authorPostCount !== undefined && (
               <span className="text-[13px] text-ink-mute">
@@ -395,7 +395,7 @@ export default function PostDetailPage() {
       )}
       {toast && (
         <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-[calc(6rem+var(--dock))] z-20 fold:bottom-9 flex justify-center">
-          <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
+          <span className="rounded-[14px] bg-toast/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
         </div>
       )}
     </LikeScope>

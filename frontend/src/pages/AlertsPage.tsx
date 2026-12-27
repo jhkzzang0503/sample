@@ -139,7 +139,7 @@ export default function AlertsPage() {
             type="button"
             aria-pressed={filter === f}
             onClick={() => setFilter(f)}
-            className={cn('h-11 rounded-[11px] border-0 px-4 text-sm', filter === f ? 'bg-white font-extrabold text-ink shadow-sm' : 'bg-transparent font-medium text-ink-sub')}
+            className={cn('h-11 rounded-[11px] border-0 px-4 text-sm', filter === f ? 'bg-raised font-extrabold text-ink shadow-sm' : 'bg-transparent font-medium text-ink-sub')}
           >
             {f}
           </button>
@@ -180,7 +180,7 @@ export default function AlertsPage() {
                   <span
                     aria-hidden="true"
                     className={cn(
-                      'absolute -bottom-[5px] -right-[7px] box-border inline-flex size-[22px] items-center justify-center rounded-full border-2 border-white',
+                      'absolute -bottom-[5px] -right-[7px] box-border inline-flex size-[22px] items-center justify-center rounded-full border-2 border-surface',
                       like ? 'bg-[#f04452]' : 'bg-[#3182f6]',
                     )}
                   >
@@ -195,11 +195,11 @@ export default function AlertsPage() {
                     {WHAT[a.kind] ?? '님이 알림을 남겼어요'}
                   </span>
                   <span className="truncate text-sm text-ink-sub">{quoted ? `「${a.quote}」` : a.quote}</span>
-                  <span className="text-[13px] text-[#5a6472]" title={formatDate(a.createdAt).full}>
+                  <span className="text-[13px] text-ink-soft" title={formatDate(a.createdAt).full}>
                     {alertTime(a.createdAt)}
                   </span>
                 </span>
-                <span className={cn('shrink-0 text-xs font-extrabold', a.read ? 'text-[#5a6472]' : 'text-[#4338ca]')}>{a.read ? '읽음' : '새 알림'}</span>
+                <span className={cn('shrink-0 text-xs font-extrabold', a.read ? 'text-ink-soft' : 'text-accent-deep')}>{a.read ? '읽음' : '새 알림'}</span>
               </button>
             );
           })}

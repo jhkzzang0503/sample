@@ -68,7 +68,7 @@ export function SaveButton({ postId, initial, className, onNotice }: { postId: n
       onClick={toggle}
       aria-pressed={saved}
       aria-label={saved ? '저장 취소' : '저장'}
-      className={cn('inline-flex size-11 items-center justify-center rounded-[14px]', saved ? 'bg-accent/15 text-accent' : 'bg-ink/5 hover:bg-ink/10', className)}
+      className={cn('inline-flex size-11 items-center justify-center rounded-[14px]', saved ? 'bg-accent/15 text-accent-text' : 'bg-ink/5 hover:bg-ink/10', className)}
     >
       <Bookmark size={20} strokeWidth={2.2} fill={saved ? 'currentColor' : 'none'} aria-hidden="true" />
     </button>

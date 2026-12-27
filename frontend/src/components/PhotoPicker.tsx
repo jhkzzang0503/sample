@@ -196,7 +196,7 @@ export function PhotoPicker({ photos, disabled }: { photos: ReturnType<typeof us
         <span className="font-bold">
           사진 {photos.items.length} / {PHOTO_MAX}
         </span>
-        <span className="text-[#5a6472]">jpg · png · webp, 한 장에 5MB까지</span>
+        <span className="text-ink-soft">jpg · png · webp, 한 장에 5MB까지</span>
       </div>
       <div className="flex flex-wrap gap-2.5">
         {photos.items.map((p, i) => (
@@ -214,7 +214,7 @@ export function PhotoPicker({ photos, disabled }: { photos: ReturnType<typeof us
               onClick={() => photos.remove(p.key)}
               className="absolute right-0 top-0 inline-flex size-11 items-center justify-center disabled:opacity-40"
             >
-              <span className="inline-flex size-7 items-center justify-center rounded-full bg-ink/75">
+              <span className="inline-flex size-7 items-center justify-center rounded-full bg-scrim/75">
                 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M6 6l12 12M18 6L6 18" />
                 </svg>
@@ -227,7 +227,7 @@ export function PhotoPicker({ photos, disabled }: { photos: ReturnType<typeof us
             type="button"
             disabled={disabled}
             onClick={() => input.current?.click()}
-            className="flex size-[116px] flex-col items-center justify-center gap-2 rounded-[18px] border-2 border-dashed border-ink/20 bg-white/60 text-[13px] font-bold text-[#4e5968] disabled:opacity-50"
+            className="flex size-[116px] flex-col items-center justify-center gap-2 rounded-[18px] border-2 border-dashed border-ink/20 bg-surface/60 text-[13px] font-bold text-ink-sub disabled:opacity-50"
           >
             {IMG_ICON}
             사진 넣기
@@ -236,7 +236,7 @@ export function PhotoPicker({ photos, disabled }: { photos: ReturnType<typeof us
         <input ref={input} type="file" accept={PHOTO_ACCEPT} multiple hidden onChange={pick} />
       </div>
       {photos.error && (
-        <span role="alert" className="text-[13px] font-bold text-[#b4232f]">
+        <span role="alert" className="text-[13px] font-bold text-bad">
           {photos.error}
         </span>
       )}
@@ -244,7 +244,7 @@ export function PhotoPicker({ photos, disabled }: { photos: ReturnType<typeof us
         // 카드(흐림 효과가 걸린 상자) 안에 두면 「화면 아래」 기준이 카드로 바뀌어 갇힌다 — 문서 맨 바깥에 그린다
         createPortal(
           <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-[calc(2.25rem+var(--dock))] z-50 flex justify-center px-4">
-            <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{photos.notice}</span>
+            <span className="rounded-[14px] bg-toast/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{photos.notice}</span>
           </div>,
           document.body,
         )}
