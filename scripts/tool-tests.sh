@@ -69,6 +69,8 @@ bundles_for() {
     build.sh) echo "judge check brief" ;;
     check-build.sh) echo "judge check" ;;
     check-mix.sh) echo "check thread stack" ;;
+    check-vuln.sh) echo "vuln" ;;
+    tools.sh|tools.list|use-tools.sh) echo "tools vuln pccheck" ;;
     check-security.sh) echo "check thread" ;;
     conflict-merge.sh) echo "conflict stack" ;;
     gate-log.sh) echo "gatelog" ;;
@@ -89,10 +91,11 @@ bundles_for() {
     pc-check.sh) echo "pccheck init" ;;
     init.sh|init.list) echo "init" ;;
     guide-check.sh) echo "guide" ;;
+    pg-local.sh) echo "pglocal" ;;
     test-scripts.sh|tests/common.sh) echo "$ALL" ;;
     tests/*.sh) local t="${1#tests/}"; echo "${t%.sh}" ;;   # 묶음 파일 → 그 묶음
     search/*) echo "search" ;;
-    *) echo "judge" ;;   # sh.cmd · use-tools.sh 처럼 시험이 부르지 않는 파일 — 가장 가벼운 묶음으로 시험 도구가 도는지만 본다
+    *) echo "judge" ;;   # sh.cmd 처럼 시험이 부르지 않는 파일 — 가장 가벼운 묶음으로 시험 도구가 도는지만 본다
   esac
 }
 if [ -z "$BUNDLES" ]; then
