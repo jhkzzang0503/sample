@@ -7,7 +7,7 @@
 #   shellcheck 찾는 순서: 환경 변수 SHELLCHECK_BIN(시험용 · 지정했는데 없으면 확인 못 함) → PATH → 레포 최상위 tools/shellcheck 아래
 #     (작업 폴더 · WSL · 레포 밖에 풀어 돌리는 시험에서도 원래 레포 폴더의 tools/ 를 찾음 — TOOL_TESTS_TOOLS_DIR 는 tool-tests.sh 가 정함)
 #   매번 검사 전에 일부러 틀린 짧은 샘플을 같은 실행에 넣어 SC2337 이 나오는지 본다 — 안 나오면(옛 shellcheck) 확인 못 함.
-#   파일에 pipefail 설정이 없으면(다른 스크립트가 읽어 들이는 파일) 설정 한 줄을 앞에 붙여 검사하고 줄 번호는 원래대로 맞춘다.
+#   모든 파일에 pipefail 설정 한 줄을 첫 명령 앞에 붙여 검사하고 줄 번호는 원래대로 맞춘다(다른 스크립트가 읽어 들이는 파일도 같은 모양으로 검사).
 #   매번 도는 시험(shellcheck 묶음)에는 레포 전체 검사를 넣지 않는다 — 전체는 수 분이 걸린다(#1260).
 set -uo pipefail
 
@@ -33,7 +33,7 @@ tools_dirs() {   # 원래 레포 폴더의 tools/ 후보 — 한 줄에 하나
   gf="$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)/.git"
   if [ -f "$gf" ]; then
     gd="$(sed -n 's/^gitdir: *//p' "$gf" | head -1 | tr -d '\r')"; gd="$(to_unix "$gd")"
-    [ -z "$gd" ] || echo "$(dirname "${gd%%/worktrees/*}")/tools"
+    [ -z "$gd" ] || echo "$(dirname "${gd%/worktrees/*}")/tools"
   fi
 }
 find_sc() {
@@ -58,22 +58,21 @@ if [ -z "$SC" ]; then
   exit 3
 fi
 
-# 검사할 사본 — 이름은 f<번호>-<파일 이름>(경로 변환 없이 줄 번호만 맞추려고) · pipefail 설정이 없으면 첫 명령 앞에 한 줄 붙이고 그 줄 번호를 기록
+# 검사할 사본 — 이름은 f<번호>-<파일 이름>(경로 변환 없이 줄 번호만 맞추려고) · 모든 파일의 첫 명령 앞에 pipefail 한 줄을 붙이고(이미 켠 파일도 똑같이 — 글자로 가리지 않음) 그 줄 번호를 기록
 tmp="$(mktemp -d)" || { echo "확인 못 함: 임시 폴더를 만들지 못함 — 「문제 없음」이 아님"; exit 3; }
 trap 'rm -rf "$tmp"' EXIT
 map="$tmp/map.tsv"; : > "$map"; i=0
 for f in "$@"; do
   i=$((i+1)); c="f$i-$(basename "$f")"
-  if grep -qE '^[[:space:]]*set[[:space:]].*pipefail' "$f"; then cp "$f" "$tmp/$c"; ins=0
-  else
-    ins="$(awk '!/^[[:space:]]*(#|$)/ { print NR; exit }' "$f")"; [ -n "$ins" ] || ins=$(( $(wc -l < "$f") + 1 ))
-    awk -v n="$ins" 'NR == n { print "set -o pipefail" } { print } END { if (NR < n) print "set -o pipefail" }' "$f" > "$tmp/$c"
-  fi
+  ins="$(awk '!/^[[:space:]]*(#|$)/ { print NR; exit }' "$f")"; [ -n "$ins" ] || ins=$(( $(wc -l < "$f") + 1 ))
+  awk -v n="$ins" 'NR == n { print "set -o pipefail" } { print } END { if (NR < n) print "set -o pipefail" }' "$f" > "$tmp/$c"
   printf '%s\t%s\t%s\n' "$c" "$f" "$ins" >> "$map"
 done
 printf '#!/usr/bin/env bash\nset -uo pipefail\nif git log | grep -q foo; then echo y; fi\n' > "$tmp/sanity.sh"
 
 out="$(cd "$tmp" && "$SC" -i SC2337 -f gcc sanity.sh f*-* 2>&1)"; rc=$?
+# 샘플 때문에 정상 종료 값은 늘 1 이다 — 1 이 아니면(중간에 죽음 · 137 등) 읽은 결과가 온전하지 않으니 문제 없음으로 읽지 않는다
+if [ "$rc" != 1 ]; then echo "확인 못 함: shellcheck 가 정상으로 끝나지 않음(종료 $rc) — 「문제 없음」이 아님"; exit 3; fi
 # 일부러 틀린 샘플에서 SC2337 이 안 나오면 이 shellcheck 는 이 규칙을 모른다(또는 규칙이 꺼져 있다) — 아무것도 못 찾은 것을 「문제 없음」으로 읽지 않는다
 if ! grep -q '^sanity\.sh:.*SC2337' <<< "$out"; then
   echo "확인 못 함: 이 shellcheck 는 SC2337 을 모르거나 켜지 못함(옛 판?) — 「문제 없음」이 아님 (경로: $SC)"

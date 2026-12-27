@@ -21,10 +21,12 @@ t_shellcheck() {
   check "결과를 읽지 못하면 확인 못 함 · 종료 3" 3 "확인 못 함" "SC2337: 문제 없음" -- env SHELLCHECK_BIN="$d/odd-sc" bash "$g" "$d/good.sh"
   printf '#!/bin/sh\nexit 0\n' > "$d/always0-sc"; chmod +x "$d/always0-sc"
   check "항상 0 으로 끝나는 가짜(이 규칙을 모르는 옛 shellcheck)는 확인 못 함 · 종료 3" 3 "확인 못 함" "SC2337: 문제 없음" -- env SHELLCHECK_BIN="$d/always0-sc" bash "$g" "$d/bad.sh"
+  printf '#!/bin/sh\n[ "$1" != --version ] || exit 0\necho "sanity.sh:3:14: warning: fake [SC2337]"; exit 137\n' > "$d/killed-sc"; chmod +x "$d/killed-sc"
+  check "샘플 결과만 내고 죽으면(137) 확인 못 함 · 종료 3" 3 "확인 못 함" "SC2337: 문제 없음" -- env SHELLCHECK_BIN="$d/killed-sc" bash "$g" "$d/good.sh"
   check "문법 오류 파일은 문제 없음으로 읽지 않음 · 종료 3" 3 "확인 못 함" "SC2337: 문제 없음" -- bash "$g" "$d/broken.sh"
   # 실제 shellcheck 가 필요한 사례 — 이 PC 에서 못 찾으면 통과로 세지 않고 「확인 못 함 n」으로 알린다
   OUT="$(bash "$g" "$d/good.sh" 2>&1)"; local rc=$?
-  if [ "$rc" = 3 ]; then
+  if [ "$rc" = 3 ] && grep -qF "찾지 못했거나" <<< "$OUT"; then   # 못 찾은 경우만 건너뜀 — 그 밖의 3(옛 판 · 죽음 · 읽기 실패)은 아래 사례가 실패로 센다
     echo "  ⚠ 확인 못 함 3 — 이 PC 에서 shellcheck 를 못 찾아 실제 shellcheck 사례 3건을 돌리지 못함(통과로 세지 않음)"
   else
     check "고친 모양(here-string)은 문제 없음 · 종료 0" 0 "문제 없음" "" -- bash "$g" "$d/good.sh"
