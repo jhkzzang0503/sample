@@ -18,8 +18,7 @@ export const listMyLikes = (page = 0, size = PAGE_SIZE) => call<PostPage>(`/api/
 
 export type SignupForm = { loginId: string; nickname: string; password: string };
 export const signup = (f: SignupForm) => call<Member>('/api/auth/signup', { method: 'POST', body: JSON.stringify(f) });
-export const login = (loginId: string, password: string) =>
-  call<Member>('/api/auth/login', { method: 'POST', body: JSON.stringify({ loginId, password }) });
+export const login = (loginId: string, password: string) => call<Member>('/api/auth/login', { method: 'POST', body: JSON.stringify({ loginId, password }) });
 export const logout = () => call<void>('/api/auth/logout', { method: 'POST' });
 export const me = () => call<Member>('/api/auth/me');
 

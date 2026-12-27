@@ -43,10 +43,7 @@ export function ConfirmDialog(props: {
     }
   };
   return (
-    <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-ink/45 p-5"
-      onMouseDown={(e) => e.target === e.currentTarget && !busy && onCancel()}
-    >
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-ink/45 p-5" onMouseDown={(e) => e.target === e.currentTarget && !busy && onCancel()}>
       <div
         role="dialog"
         aria-modal="true"
@@ -55,9 +52,17 @@ export function ConfirmDialog(props: {
         onKeyDown={onKeyDown}
         className="pop flex w-full max-w-[360px] flex-col gap-2.5 rounded-3xl bg-white p-7"
       >
-        <h2 id="confirm-title" className="text-xl font-black">{title}</h2>
-        <p id="confirm-text" className="text-[15px] leading-relaxed text-ink-sub">{text}</p>
-        {error && <p role="alert" className="break-words text-sm text-danger">{error}</p>}
+        <h2 id="confirm-title" className="text-xl font-black">
+          {title}
+        </h2>
+        <p id="confirm-text" className="text-[15px] leading-relaxed text-ink-sub">
+          {text}
+        </p>
+        {error && (
+          <p role="alert" className="break-words text-sm text-danger">
+            {error}
+          </p>
+        )}
         <div className="mt-2.5 flex gap-2.5">
           <button
             ref={cancelRef}
@@ -68,13 +73,7 @@ export function ConfirmDialog(props: {
           >
             {cancelLabel}
           </button>
-          <button
-            ref={okRef}
-            type="button"
-            disabled={busy}
-            onClick={onOk}
-            className="h-[50px] flex-1 rounded-[14px] bg-[#d92d3c] font-extrabold text-white disabled:opacity-50"
-          >
+          <button ref={okRef} type="button" disabled={busy} onClick={onOk} className="h-[50px] flex-1 rounded-[14px] bg-[#d92d3c] font-extrabold text-white disabled:opacity-50">
             {okLabel}
           </button>
         </div>

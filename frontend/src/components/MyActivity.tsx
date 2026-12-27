@@ -123,7 +123,7 @@ export function MyActivity() {
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 탭 · 쪽 · 다시 시도 · 닉네임이 바뀔 때만 불러온다 — 안에서 읽는 다른 값 때문에 다시 부르면 요청이 되풀이된다
   }, [tab, page, tick, nickname]);
 
   // 다른 탭의 줄은 가린다 — 같은 탭에서 쪽만 넘길 때만 앞 쪽을 흐리게 둔다(빈 화면이 번쩍이지 않게)

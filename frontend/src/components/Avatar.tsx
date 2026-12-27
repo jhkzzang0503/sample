@@ -24,20 +24,11 @@ export function Avatar({ name, className, photo }: { name: string; className?: s
   useEffect(() => setBroken(false), [photo]);
   if (photo && !broken) {
     return (
-      <img
-        src={photo}
-        alt=""
-        aria-hidden="true"
-        onError={() => setBroken(true)}
-        className={cn('inline-block size-6 shrink-0 rounded-full bg-ink/5 object-cover', className)}
-      />
+      <img src={photo} alt="" aria-hidden="true" onError={() => setBroken(true)} className={cn('inline-block size-6 shrink-0 rounded-full bg-ink/5 object-cover', className)} />
     );
   }
   return (
-    <span
-      aria-hidden="true"
-      className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-extrabold', colorOf(name), className)}
-    >
+    <span aria-hidden="true" className={cn('inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-extrabold', colorOf(name), className)}>
       {first}
     </span>
   );
