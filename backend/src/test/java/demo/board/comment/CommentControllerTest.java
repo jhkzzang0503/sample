@@ -400,4 +400,17 @@ class CommentControllerTest {
             }
         }
     }
+
+    /** 전각 공백(U+3000)만 있는 댓글 · 답글은 @NotBlank 가 못 걸러 빈 댓글이 저장되던 것 (#1244). */
+    @Test
+    void 전각_공백만_있는_댓글과_답글은_400_안내이고_저장되지_않는다() throws Exception {
+        Post p = 글(자유);
+        long 부모 = 쓰기(내, p, "부모", null);
+        long 전 = comments.count();
+        for (Long parent : new Long[] {null, 부모}) {
+            내.perform(post("/api/posts/" + p.getId() + "/comments").contentType(MediaType.APPLICATION_JSON).content(본문("\u3000\u3000", parent)))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("댓글을 입력하세요"));
+        }
+        assertThat(comments.count()).isEqualTo(전);
+    }
 }

@@ -38,13 +38,7 @@ public class MyActivityController {
     }
 
     private static PageRequest paging(int page, int size) {
-        if (page < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 는 0 이상이어야 합니다");
-        }
-        if (size < 1 || size > PostController.MAX_SIZE) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 는 1~" + PostController.MAX_SIZE + " 이어야 합니다");
-        }
-        return PageRequest.of(page, size);
+        return PostController.paging(page, size);
     }
 
     /** 내가 쓴 글 — 최신 글부터. */
