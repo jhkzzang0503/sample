@@ -12,7 +12,9 @@
 #       --add    꺼낸 사본의 화면 시험 뒤에 그 파일을 덧붙여 돌림       --rerun  같은 dev 판의 통과 기록이 있어도 다시 돌림
 # 화면 시험 통과는 dev 커밋마다 적어 두고 다시 쓴다(실패 · --add 실행은 다시 쓰지 않음).
 # 결과: git 공용 폴더의 card-ready/<번호>/ — card.json(질문 창에 그대로) · basis.txt(만든 기준) · 로그 · shots/
-#   시작할 때 그 번호의 앞 결과를 지운다. 꺼낸 사본(임시 폴더)은 링크를 만들지 않고 npm ci 로 채운 뒤 끝나면 지운다.
+#   시작할 때 그 번호의 앞 결과를 지운다. 꺼낸 사본(임시 폴더)은 끝나면 지운다.
+#   화면 라이브러리(node_modules)는 링크하지 않는다 — card-ready/lib/ 에 한 벌(잠금 파일 · Node 판)을 두고 이름 바꾸기로 옮겨 왔다가 되돌린다.
+#   한 벌이 없으면(처음 · 잠금 파일이 바뀜 · 다른 실행이 쓰는 중 · 임시 폴더가 다른 드라이브) npm ci 로 새로 설치한다.
 #   강제로 끊으면(작업 관리자 · kill -9) 임시 폴더(card-ready-*)와 시험이 띄운 것이 남을 수 있다 — 이 명령은 남의 것을 끄지 않는다.
 # 종료 코드: 0 안 됨 없음 · 1 안 됨 있음(--check: 달라짐) · 2 쓰는 법 · 준비 오류
 set -uo pipefail
@@ -79,11 +81,36 @@ mkdir -p "$OUT" || die "결과 폴더를 만들지 못함: $OUT"
 gh_auth_check || exit 2
 
 T="" BG=()
+DEPS="" KEY=""
+# 결과 폴더와 임시 폴더가 같은 드라이브일 때만 옮긴다 — 다르면 mv 가 복사 · 삭제가 되어 반쯤 된 것이 남을 수 있다
+same_disk() { local a b; a="$(stat -c %d "$CR" 2>/dev/null)" && b="$(stat -c %d "$T" 2>/dev/null)" && [ "$a" = "$b" ]; }
+# 폴더 밖을 가리키는 링크가 없는지 (설치가 만드는 .bin 링크는 안을 가리킨다)
+inside_only() {
+  local d l r
+  d="$(cd "$1" && pwd -P)" || return 1
+  while IFS= read -r l; do
+    r="$(readlink -f "$l")"; case "$r" in "$d"/*) ;; *) return 1 ;; esac
+  done < <(find "$d" -type l)
+}
+# 쓴 라이브러리를 한 벌로 되돌린다 — 설치가 끝까지 된 것만. 못 하면 임시 폴더와 함께 지워진다
+keep_deps() {
+  local m="$T/dev/frontend/node_modules" d n=0
+  [ "$DEPS" = ok ] && [ -n "$KEY" ] && [ -f "$m/.package-lock.json" ] && same_disk || return 0
+  rm -rf "$m/.vite" "$m/.vite-temp"
+  mkdir -p "$T/lib" "$CR/lib" && mv -T "$m" "$T/lib/node_modules" 2>/dev/null && echo "$KEY" > "$T/lib/stamp" || return 0
+  mv -T "$T/lib" "$CR/lib/$KEY" 2>/dev/null || return 0   # 다른 실행이 먼저 두었으면 내 것은 버린다
+  for d in "$CR"/lib/*/; do   # 한 벌만 — 이 명령이 만든 것(stamp)만 임시 폴더로 옮겨 함께 지움
+    d="${d%/}"; [ "$d" != "$CR/lib/$KEY" ] && [ -f "$d/stamp" ] || continue
+    if inside_only "$d"; then n=$((n + 1)); mv -T "$d" "$T/old$n" 2>/dev/null
+    else echo "주의: 밖을 가리키는 링크가 있어 옛 라이브러리를 지우지 않음: $d" >&2; fi
+  done
+}
 cleanup() {
   local p i
   for p in ${BG[@]+"${BG[@]}"}; do kill "$p" 2>/dev/null; done   # 이 명령이 띄운 것만
   wait 2>/dev/null
   [ -n "$T" ] || return 0
+  keep_deps
   for i in 1 2 3 4 5 6 7 8 9 10; do rm -rf "$T" 2>/dev/null; [ -e "$T" ] || return 0; sleep 0.5; done
   return 1
 }
@@ -170,21 +197,28 @@ get_dev() {   # dev 판 꺼내기 (한 번) — 0 됨 · 1 못 꺼냄
   VSTATE=ok
 }
 has_script() { get_dev && grep -qE "\"$1\"[[:space:]]*:" "$V/frontend/package.json" 2>/dev/null; }
-DEPS=""
-get_deps() {   # 화면 라이브러리 — 링크하지 않고 새로 설치(지울 때 원본이 지워질 길이 없다)
+get_deps() {   # 화면 라이브러리 — 링크하지 않는다(지울 때 원본이 지워질 길이 없다): 보관한 한 벌을 옮겨 오거나 새로 설치
   [ -z "$DEPS" ] || { [ "$DEPS" = ok ]; return; }
   DEPS=fail
-  local t0=$SECONDS
+  local t0=$SECONDS lock node m="$V/frontend/node_modules"
   # shellcheck disable=SC1091
   . "$HERE/use-tools.sh" "$ROOT" >/dev/null || return 1
   # 꺼낸 사본에는 tools/ 가 없다 — 이 레포(작업 폴더면 원래 레포 폴더)의 임시 DB 프로그램을 알려 준다
   local td="$ROOT/tools"
   [ -d "$td" ] || td="$(dirname "${CR%/card-ready}")/tools"
   if [ -z "${BOARD_PG_HOME:-}" ] && [ -d "$td/pgsql" ]; then export BOARD_PG_HOME="$td/pgsql"; fi
+  lock="$(git rev-parse --verify --quiet "$DEV:frontend/package-lock.json")" && node="$(node -v 2>/dev/null)" && [ -n "$node" ] && KEY="$lock-$node"
+  # 이름 바꾸기 한 번으로 가져온다 — 두 실행이 겹치면 하나만 성공하고 나머지는 설치
+  if [ -n "$KEY" ] && same_disk && mv -T "$CR/lib/$KEY" "$T/lib" 2>/dev/null; then
+    if [ "$(cat "$T/lib/stamp" 2>/dev/null)" = "$KEY" ] && [ -f "$T/lib/node_modules/.package-lock.json" ] && mv -T "$T/lib/node_modules" "$m" 2>/dev/null; then
+      rm -rf "$T/lib"; DEPS=ok; DEPS_MSG="라이브러리 보관분 $((SECONDS - t0))초"; return
+    fi
+    rm -rf "$T/lib"   # 반쯤 된 것은 쓰지 않는다
+  fi
   ( cd "$V/frontend" && npm ci --prefer-offline --no-audit --no-fund ) > "$OUT/npm.log" 2>&1 || return 1
-  DEPS=ok; NPM_SEC=$((SECONDS - t0))
+  DEPS=ok; DEPS_MSG="npm ci $((SECONDS - t0))초"
 }
-NPM_SEC=""
+DEPS_MSG=""
 
 E2E_ST="안 함" E2E_MSG="" E2E_MORE=""
 e2e_step() {
@@ -263,7 +297,7 @@ line() {   # line <이름> <상태> <설명>
   printf '  %s: %s — %s\n' "$1" "$2" "$3"
 }
 echo "== #$NUM 카드 준비"
-line "화면 시험" "$E2E_ST" "$E2E_MSG${NPM_SEC:+ · npm ci ${NPM_SEC}초}"
+line "화면 시험" "$E2E_ST" "$E2E_MSG${DEPS_MSG:+ · $DEPS_MSG}"
 [ -z "$E2E_MORE" ] || printf '%s\n' "$E2E_MORE" | sed 's/^/      /'
 line "합친 판" "$MERGE_ST" "$MERGE_MSG"
 line "빌드" "$BUILD_ST" "$BUILD_MSG"

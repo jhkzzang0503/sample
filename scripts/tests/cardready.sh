@@ -38,7 +38,7 @@ EOF
 #!/usr/bin/env bash
 echo "npm \$*" >> "$stub/calls"
 case "\$1 \$2" in
-  "ci "*) mkdir -p node_modules ;;
+  "ci "*) mkdir -p node_modules; : > node_modules/.package-lock.json ;;
   "run e2e")
     grep -q ADDED e2e/screens.test.mjs && echo "덧붙임 보임" >> "$stub/calls"
     [ -z "\${STUB_SLEEP:-}" ] || { : > "$stub/started"; sleep "\$STUB_SLEEP"; }
@@ -46,7 +46,8 @@ case "\$1 \$2" in
     echo "ok 1 - 핵심 길" ;;
 esac
 EOF
-  chmod +x "$stub/gh" "$stub/npm"
+  printf '#!/bin/sh\necho v22.0.0\n' > "$stub/node"   # Node 판(보관 열쇠) — WSL 에 node 가 없어도 같게
+  chmod +x "$stub/gh" "$stub/npm" "$stub/node"
   printf '11\tissue/60-a\t%s\n12\tissue/61-b\t%s\n13\tissue/62-c\t%s\n' "$sha60" "$sha61" "$sha62" > "$stub/qa.tsv"
   printf 'echo ADDED\n' > "$d/my.mjs"; echo '// ADDED' >> "$d/my.mjs"
   out="$work/.git/card-ready/60"
@@ -77,6 +78,17 @@ EOF
   check "실패한 이름 · 카드 됨 · 실패 로그에도 비밀번호 없음" 0 "" "" -- bash -c '[ -s "$1/card.json" ] && grep -q "not ok 3" "$1/e2e.log" && ! grep -q Pwabc "$1/e2e.log"' _ "$out"
   unset STUB_E2E_FAIL
   check "실패 뒤에는 옛 통과 기록을 쓰지 않음" 0 "화면 시험: 됨" "같은 dev 판" -- run 60
+
+  local lib="$work/.git/card-ready/lib"
+  [ "$(ls "$lib" | wc -l)" = 1 ] && ok "라이브러리 한 벌을 보관" || bad "보관한 벌 수" "$(ls "$lib")"
+  check "보관분 — 다시 설치하지 않음" 0 "라이브러리 보관분" "npm ci" -- run 60 --rerun
+  check "npm ci 를 부르지 않고 시험은 돌림" 0 "" "" -- bash -c 'grep -q "npm run e2e" "$1" && ! grep -q "npm ci" "$1"' _ "$stub/calls"
+  rm -f "$lib"/*/node_modules/.package-lock.json
+  check "반쯤 된 한 벌은 쓰지 않고 새로 설치" 0 "npm ci" "라이브러리 보관분" -- run 60 --rerun
+  mkdir -p "$lib/남의것"
+  git checkout -q dev; echo ' ' >> frontend/package-lock.json; git add frontend/package-lock.json; git commit -qm "#9 잠금 파일"; git push -q origin dev; git checkout -q prod
+  check "잠금 파일이 바뀌면 새로 설치" 0 "npm ci" "라이브러리 보관분" -- run 60
+  [ "$(ls "$lib" | wc -l)" = 2 ] && [ -d "$lib/남의것" ] && ok "옛 벌은 지우고 한 벌만 · 이 명령이 만들지 않은 폴더는 그대로" || bad "보관 폴더" "$(ls "$lib")"
 
   export STUB_CARD_FAIL=1
   check "카드 실패 — 안 됨 · 종료 1 · 나머지는 끝까지" 1 "카드: 안 됨 — review.sh 종료 1" "" -- run 60
