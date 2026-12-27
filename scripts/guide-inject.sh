@@ -41,6 +41,7 @@
 # 막기를 푸는 길은 사람뿐이다: 사람이 터미널에서 직접 실행하거나, 도구 앱을 시작하는 환경에 GUIDE_INJECT_OFF=1 을 둔다(이 스크립트가 받은 환경에서만 읽는다 — 명령 줄 앞에 붙인 변수는 무효). AI 가 쓰는 한 번 통과는 없다.
 # 막지 않는다(실패는 통과): 목록 · 지침 파일 · 절 · 본 기록 · 판정이 오류이거나 읽지 못하면 조용히 종료 0 으로 통과한다 (종료 10 은 보여 줄 글을 실제로 만들고 본 기록을 남긴 뒤에만).
 # 종료 코드: show 0 · 2 · 10 · 11 / msg-in · msg-out 0 · 11 / turn-human 0 / open-check 0 · 2 / send-check · ask-check 0 · 2 / check 0 · 1 / 그 밖 0 (오류도 0)
+# 종류: 안쪽
 set -u
 HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || exit 0
 ROOT="$(cd "$HERE/.." 2>/dev/null && pwd)" || exit 0

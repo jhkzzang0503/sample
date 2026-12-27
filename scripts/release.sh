@@ -24,6 +24,7 @@
 # Release 는 초안으로 만들고 산출물을 하나씩 올린 뒤(실패하면 3번까지 다시) 크기를 확인하고 공개한다.
 #   끝내 실패하면 초안을 남기고 이어서 할 명령을 출력한다. 공개할 때 PROD 는 Latest · QAS 는 Latest 아님.
 # 종료 코드: 0 성공 · 1 확인 · 머지 · 태그 · 빌드 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
+# 종류: 일하는 명령
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then

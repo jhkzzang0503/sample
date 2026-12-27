@@ -18,6 +18,7 @@
 # 묶음 = tests/<이름>.sh 파일 (common.sh 제외 · 파일을 넣으면 실행 · 전체 · tool-tests.sh 에 나옴 — 이름을 적는 목록은 없음 · #470). 파일 안에 bundle_<이름> 함수.
 #   파일 머리의 「# 묶음순서: N」 = 시작 · 결과 표 순서(작은 것부터 · 없으면 맨 뒤) · 「# 설명: …」 = -h 에 나오는 설명
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
+# 종류: 시험
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # 맨 위 실행(실행기가 스스로 다시 부른 것 · WSL 안쪽이 아님)에서는 바깥에서 붙인 NO_WSL · AX_RUNNER 를 지운다 — Git Bash 로 새는 길 (#1364)
@@ -96,7 +97,8 @@ if [ "$MULTI" = 0 ] && [ "$WHAT" != -h ] && [ -z "${TEST_SCRIPTS_INNER:-}" ] && 
   res=통과; [ "$rc" = 0 ] || res=실패
   grep -E '^  ❌ ' "$LT/log" | sed 's/^  ❌ //' | sort -u > "$LT/f"; grep -cE '^  ✅ ' "$LT/log" > "$LT/p"
   if [ -n "$CF" ] && grep -q '^결과: ' "$LT/log" && { [ "$rc" = 0 ] || [ "$rc" = 1 ]; }; then tc_write "$CF" "$LT/p" "$LT/f"; fi
-  tc_ledger "${TEST_CALLER:-직접}" "$WHAT${ONLY:+:$ONLY}" "$((SECONDS - t0))" "$res" "$(tc_log_env "$LT/log")" 아니오
+  # git 레포가 아닌 사본(옛 코드 확인용)의 실행은 진짜 장부에 남기지 않음 (#1364)
+  [ -z "$TOP" ] && [ -z "${TEST_LEDGER_FILE:-}" ] || tc_ledger "${TEST_CALLER:-직접}" "$WHAT${ONLY:+:$ONLY}" "$((SECONDS - t0))" "$res" "$(tc_log_env "$LT/log")" 아니오
   rm -rf "$LT"; exit "$rc"
 fi
 

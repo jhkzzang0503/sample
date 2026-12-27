@@ -5,6 +5,7 @@
 #   . scripts/use-tools.sh [<레포 폴더>]
 #   tools/ 예: tools/jdk-21…/bin/java(.exe) · tools/node-v22…/node(.exe)  — 공유 폴더의 tools.zip 을 풀어 둔다
 #   tools/ 는 git 에 올리지 않는다(.gitignore).
+# 종류: 안쪽
 use_tools() {
   local root="${1:-$(git rev-parse --show-toplevel 2>/dev/null)}" tools common d
   tools="$root/tools"

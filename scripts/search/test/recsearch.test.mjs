@@ -1,4 +1,6 @@
+// 지난 결정 · 기록 찾기 시험
 // 실행: node --test scripts/search/test/recsearch.test.mjs — 가짜 자료만 쓴다(네트워크 없음)
+// 종류: 시험
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
