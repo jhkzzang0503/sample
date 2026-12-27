@@ -12,8 +12,8 @@
 # 종류: 설정
 scripts/start\.sh +((-[^h -]|--[^h ])[^ ]*( +([^-a ][^ ]*|a|a[^c ][^ ]*|ac|ac[^k ][^ ]*|ack[^ ]+))? +)*(new|next|open|[0-9]+)( +([^- ]|-[^h-]|--[^h])[^ ]*)* *$ :: record:origin :: origin
 scripts/epic\.sh +start( +([^- ]|-[^h-]|--[^h])[^ ]*)* *$ :: record:origin :: origin
-scripts/start\.sh +next :: docs/guide/origin-session.md :: 3.16-3 :: origin
-scripts/start\.sh :: docs/guide/origin-session.md :: 3.16-1 :: origin
+scripts/start\.sh +next :: docs/guide/origin-start.md :: 3.16-3 :: origin
+scripts/start\.sh :: docs/guide/origin-start.md :: 3.16-1 :: origin
 scripts/review\.sh +approve :: block :: issue :: 이슈 세션은 승인하지 않는다 — 원래 세션에 보고한다 :: docs/ai-work-guide.md 1장 11
 scripts/review\.sh +approve :: need:brief :: origin :: 같은 세션에서 bash scripts/review.sh brief --dialog 로 브리핑을 띄우고 릴리스 담당이 고른 PR 만 승인한다 :: docs/guide/release.md 3.10
 scripts/review\.sh +brief :: record:brief :: origin
@@ -46,7 +46,7 @@ gh +issue +close :: note :: origin :: 닫기는 완료 처리(issues.sh mileston
 gh +issue +list :: note :: all :: 이슈 조회는 손으로 치지 않고 bash scripts/issues.sh list 로 :: docs/guide/issue-admin.md 3.11
 scripts/issues\.sh +.*--yes :: note :: all :: --yes 는 같은 명령의 미리보기를 본 뒤에만 :: docs/guide/issue-admin.md 3.11
 git +(-C +[^ ]+ +)?(rebase|reset +--hard)|git +(-C +[^ ]+ +)?commit +.*--amend :: note :: all :: push 된 커밋이면 금지(히스토리 재작성) :: docs/ai-work-guide.md 1장 4
-git +(-C +[^ ]+ +)?(switch|checkout) +[^- ] :: note :: origin :: 원래 레포 폴더에서는 브랜치를 바꾸지 않는다 — 작업은 이슈 작업 폴더에서 :: docs/guide/origin-session.md 3.16-1
+git +(-C +[^ ]+ +)?(switch|checkout) +[^- ] :: note :: origin :: 원래 레포 폴더에서는 브랜치를 바꾸지 않는다 — 작업은 이슈 작업 폴더에서 :: docs/guide/origin-start.md 3.16-1
 @compact :: origin :: docs/ai-work-guide.md docs/guide/origin-session.md
 @compact :: issue :: first-<번호>.txt · prompt-<번호>.txt 와 거기 적힌 「읽을 파일」
 # 메시지 층 (#679) — 줄 모양: @종류 :: 쓰는 세션 :: 낱말(' · ' 로 나눔 · 없으면 -) :: 안내 :: 근거. 연결이 msg-in · msg-out · send-check · ask-check 로 부른다.

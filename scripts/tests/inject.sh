@@ -126,6 +126,13 @@ X
   check "한글 절 — UTF-8 로캘에서도 끝줄까지"           10 "한글 끝줄표시" "원문:" -- env LC_ALL=C.UTF-8 bash "$g" show --session k2 --cmd "bash scripts/kor.sh" --role origin
   check "실제 목록 — reset 의 원래 세션 읽을 목록에 issue-admin 없음" 0 "origin-session.md" "issue-admin" -- env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" reset --session m1 --role origin
   check "실제 목록 — 이슈 세션 reset 목록은 그대로"        0  "first-<번호>.txt" "origin-session" -- env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" reset --session m9 --role issue
+  # #1425 — 옮긴 절(origin-start.md)이 실제 레포에서 명령 직전에 끝 줄까지 보이고 · 압축 뒤 다시 보이고 · 압축 뒤 읽을 목록에는 없음
+  local real="$HERE/guide-inject.sh"
+  check "실제 레포 — start.sh 직전 3.16-1 은 origin-start.md"   10 "원문 docs/guide/origin-start.md" "원문:" -- bash "$real" show --session z1 --cmd "bash scripts/start.sh 5 x" --role origin
+  check "실제 레포 — 3.16-1 끝 줄까지"                         10 "\`WORKTREE_DIR\`)로 다시 만든다." "원문:" -- bash "$real" show --session z2 --cmd "bash scripts/start.sh 5 x" --role origin
+  check "실제 레포 — start.sh next 직전 3.16-3 끝 줄까지"      10 "그 줄의 \`start.sh next\` 로 만든다." "원문:" -- bash "$real" show --session z3 --cmd "bash scripts/start.sh next 5 dev" --role origin
+  check "실제 레포 — 압축 뒤 읽을 목록에 origin-start 없음"    0  "docs/guide/origin-session.md" "origin-start" -- bash "$real" reset --session z1 --role origin
+  check "실제 레포 — reset 뒤 3.16-1 이 다시 보임"             10 "원문 docs/guide/origin-start.md" "" -- bash "$real" show --session z1 --cmd "bash scripts/start.sh 5 x" --role origin
   check "긴 절 — 9500자까지만 · 원문 위치"           10 "원문: docs/guide/big.md 3.99" "아주 긴 줄 400 " -- show s5 "bash scripts/big.sh" all
 
   # ---- 깨져도 막지 않는다 — 모두 종료 0 · 출력 없음 ----
