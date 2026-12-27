@@ -66,23 +66,31 @@ echo "[혼입 검사] 이슈 브랜치 origin/$B · #$N · 기준 $BASE"
 EX=() ; TIPS=()
 mixeval() {
   # ① 머지가 아닌 커밋은 전부 이 이슈 번호 (#81 이 #810 과 섞이지 않게 숫자 경계)
-  O1="$(git log --format='%h %s' --no-merges "origin/$B" "^$BASE" "${EX[@]}" | grep -vE "#$N([^0-9]|$)" || true)"
+  # 판정에 쓰는 git 이 실패하면 빈 출력을 「문제 없음」으로 읽지 않고 git 오류(2)로 끝낸다(#1236)
+  L1="$(git log --format='%h %s' --no-merges "origin/$B" "^$BASE" "${EX[@]}")" || die "커밋 목록을 읽지 못했습니다(git 오류): origin/$B"
+  O1="$(printf '%s\n' "$L1" | { grep -vE "#$N([^0-9]|$)" || true; })"
   C1=0; [ -z "$O1" ] || C1="$(printf '%s\n' "$O1" | wc -l | tr -d ' ')"
   # ② 머지 커밋은 기준(이어 쌓기면 허용한 선행 끝도)을 받아 온 것만
   O2=""
+  M2="$(git log --merges --format='%H %P' "origin/$B" "^$BASE" "${EX[@]}")" || die "머지 목록을 읽지 못했습니다(git 오류): origin/$B"
   while read -r c p1 p2 rest; do
     [ -n "${c:-}" ] || continue
-    if [ -n "${rest:-}" ] || ! { git merge-base --is-ancestor "$p2" "$BASE" || stack_in "$p2" "${TIPS[@]}"; }; then O2="$O2$(git log -1 --format='%h %s' "$c")"$'\n'; fi
-  done < <(git log --merges --format='%H %P' "origin/$B" "^$BASE" "${EX[@]}")
+    arc=0; anc_in "$p2" "$BASE" "${TIPS[@]}" || arc=$?
+    [ "$arc" != 2 ] || die "머지의 부모를 받은 커밋 관계에서 찾지 못했습니다(git 오류): origin/$B"
+    if [ -n "${rest:-}" ] || [ "$arc" != 0 ]; then O2="$O2$(git log -1 --format='%h %s' "$c")"$'\n'; fi
+  done <<< "$M2"
   O2="${O2%$'\n'}"
   C2=0; [ -z "$O2" ] || C2="$(printf '%s\n' "$O2" | wc -l | tr -d ' ')"
   # ③ 시작점 — 첫 커밋의 부모가 기준(또는 허용한 선행 끝) 안 · 선행을 받은 머지는 첫째 부모로 건너 본다(#1160 · gh-lib.sh stack_start_ok)
   # 목록을 다 받은 뒤 첫 줄 — 「| head -1」 은 git 이 SIGPIPE(141)로 멈춤 (#469). 「-n 1」 은 --reverse 보다 먼저 적용돼 쓰지 않음
-  F="$(git rev-list --reverse --no-merges "origin/$B" "^$BASE" "${EX[@]}")"; F="${F%%$'\n'*}"
+  RL="$(git rev-list --reverse --no-merges "origin/$B" "^$BASE" "${EX[@]}")" || die "시작점을 읽지 못했습니다(git 오류): origin/$B"
+  F="${RL%%$'\n'*}"
   if [ -z "$F" ]; then R3="커밋 없음"
   elif stack_start_ok "$F^" "$BASE" "${TIPS[@]}"; then R3="OK"
   else R3="기준 밖"; fi
 }
+# 조상 · 시작점 판정은 받은 커밋 관계(gh-lib.sh)에서 한다 — 검사할 브랜치 끝을 먼저 받는다(이슈 브랜치가 아닌 핫픽스 · 임시 브랜치도). 못 받으면 통과로 읽지 않고 멈춘다(#1246)
+stack_load_branch "$BASE" "origin/$B" || die "커밋 관계를 읽지 못했습니다(git 오류): origin/$B · 기준 $BASE"
 mixeval
 STACKLINE=""
 if [ "$C1" != 0 ] || [ "$C2" != 0 ] || [ "$R3" != OK ]; then
@@ -109,10 +117,10 @@ case "$R3" in OK) ok "③ 시작점 OK" ;; 커밋\ 없음) bad "③ 이 이슈�
 # ④ 바뀐 파일 — 판단은 사람이 (목록을 보고에 붙임) · 이어 쌓기면 이 이슈의 커밋이 바꾼 파일 + 선행을 받은 머지 커밋이 자동 머지와 다르게 만든 파일(앞 이슈의 변경은 뺌)
 MERGEF=""; NM=0
 if [ "${#EX[@]}" = 0 ]; then
-  FILES="$(git diff --name-only "$BASE...origin/$B")"
+  FILES="$(git diff --name-only "$BASE...origin/$B")" || die "바뀐 파일 목록을 읽지 못했습니다(git 오류): origin/$B"
 else
-  FILES="$(stack_commit_files "origin/$B" "$BASE" "${TIPS[@]}")"
-  MERGEF="$(stack_merge_files "origin/$B" "$BASE" "${TIPS[@]}")"
+  FILES="$(stack_commit_files "origin/$B" "$BASE" "${TIPS[@]}")" || die "이 이슈가 바꾼 파일 목록을 읽지 못했습니다(git 오류): origin/$B"
+  MERGEF="$(stack_merge_files "origin/$B" "$BASE" "${TIPS[@]}")" || die "선행을 받은 머지의 파일 목록을 읽지 못했습니다(git 오류): origin/$B"
   [ -z "$MERGEF" ] || FILES="$(printf '%s\n%s\n' "$FILES" "$MERGEF" | sed '/^$/d' | sort -u)"
   [ -z "$MERGEF" ] || NM="$(printf '%s\n' "$MERGEF" | wc -l | tr -d ' ')"
 fi
@@ -192,8 +200,8 @@ fi
 #    기준(prod · 분기 태그)에 이미 있는 커밋은 보지 않는다 — 이 PR 이 새로 들여오는 커밋만.
 # 규칙은 gh-lib.sh 한 곳(GH_SIGRE) — 작업 폴더의 commit-msg 훅과 같다(#343)
 SIGRE="$GH_SIGRE"
-SIGC="$(git rev-list "origin/$B" "^$BASE" "${EX[@]}")"
-[ -z "$T" ] || SIGC="$SIGC $(git rev-list "origin/$T" "^origin/$B" "^origin/$TGT")"
+SIGC="$(git rev-list "origin/$B" "^$BASE" "${EX[@]}")" || die "커밋 목록을 읽지 못했습니다(git 오류): origin/$B"
+if [ -n "$T" ]; then SIG2="$(git rev-list "origin/$T" "^origin/$B" "^origin/$TGT")" || die "임시 브랜치 커밋 목록을 읽지 못했습니다(git 오류): origin/$T"; SIGC="$SIGC $SIG2"; fi
 O6=""
 for c in $SIGC; do
   # 메시지를 다 받은 뒤 찾는다 — 파이프로 넘기면 SIGPIPE 로 서명 줄을 놓침 (#469)
