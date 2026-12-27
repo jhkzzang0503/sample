@@ -34,6 +34,6 @@ export function useScrollMemory(ready: boolean) {
     if (!ready || navType !== 'POP') return;
     const y = positions.get(key);
     if (y !== undefined) window.scrollTo(0, y);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 뒤로 가기로 온 화면이 준비됐을 때(ready · key)만 되돌린다 — navType · positions 가 바뀌었다고 다시 되돌리지 않는다
   }, [ready, key]);
 }

@@ -68,7 +68,77 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 
 처음 관리자 만들기: ① 화면에서 관리자가 쓸 아이디로 먼저 가입한다 → ② 그 아이디를 환경변수 `BOARD_ADMIN_LOGIN_IDS`(쉼표로 여럿)에 넣고 서버를 다시 띄운다 → ③ 다시 로그인하면 관리자다. 목록에 넣은 아이디는 그 뒤로 가입할 수 없으므로(쓰는 아이디와 같은 답) 차례를 바꿔 목록에 먼저 넣으면 그 아이디로는 가입하지 못한다 — 목록에서 빼고 다시 띄운 뒤 ① 부터 한다.
 
+### 화면 자동 시험 (#1242)
+
+핵심 길을 브라우저로 눌러 보는 시험이다 — 화면을 고친 뒤 명령 하나로 확인한다. `cd frontend && npm ci && npm run e2e`
+
+- 하는 일: 백엔드 jar 를 빌드해(`gradlew bootJar`) 임시 DB · 사진 폴더(레포 밖 임시 폴더)와 **운영체제가 주는 빈 포트**로 백엔드와 `vite` 를 띄우고, 시험한 뒤 **자기가 띄운 것만** 끄고 임시 폴더를 지운다(중간에 실패하거나 Ctrl+C 로 끊어도 같다). 5173 · 8080 에 떠 있는 서버는 쓰지도 끄지도 않는다.
+- 시험(9): 가입 → 로그인 → 글쓰기 → 상세 → 댓글 · 답글 → 공감 · 저장 → 검색 → 내 활동 → 로그아웃 · 다른 사람 글 신고 · 로그인 없이 막힌 화면에 가면 로그인으로 갔다가 돌아옴 · 폭 390px · 1280px 에서 주요 화면(그 화면이 맞게 뜬 것을 확인한 뒤)이 가로로 넘치지 않음 · `vite build` 산출물에 시험 코드 · 도구 없음(playwright · vitest · msw · testing-library · axe) · 화면 소스가 e2e 폴더 · `src/test` · 시험 도구를 가져오지 않음 · 접근성(axe) 검사(#1253 · 로그인 · 홈 · 글 보기 · 글쓰기 — 걸린 것은 실패시키지 않고 `[axe]` 줄로 보임). 시험마다 따로 돌 수 있다(`E2E_ONLY`).
+- 브라우저: PC 에 설치된 Edge · Chrome 을 찾아 쓴다(`playwright-core` 만 개발용으로 설치 · 브라우저는 내려받지 않는다). 못 찾으면 실패하고 안내한다 — `E2E_BROWSER_PATH` 에 실행 파일 경로를 적으면 그것을 쓴다. 이미 빌드한 jar 는 `E2E_BACKEND_JAR` · 시험만 고르려면 `E2E_ONLY=<이름 일부>`(예: `폭 390` — 맞는 시험이 없으면 0개를 돌린 것이라 실패) · 임시 폴더를 남기려면 `E2E_KEEP=1`. gradle 은 `--no-daemon` 으로 돌려 데몬이 남지 않고, 개발자의 `SPRING_DATASOURCE_*` · `BOARD_*` 환경변수는 자식에게 넘기지 않는다.
+- 걸린 시간(2026-12-27 · 이 PC · PC 에서 다른 작업이 돌아 바쁜 때 값 — 한가하면 더 짧다): 전체를 돌리면 한가한 때 약 80초(jar 빌드 18 · 백엔드 뜨기 12 · 화면 서버 2 · 시험 7개 47), 바쁜 때 약 210초(jar 빌드 5 ~ 41 · 백엔드 뜨기 약 20 · 시험 약 140). gradle 이 이미 받아 둔 것이 없는 PC 는 jar 빌드가 더 걸린다. 끝에 단계별 시간이 찍힌다. 접근성 검사 · 산출물 검사를 더한 시험 9개(#1253 · 2026-12-27 · 이 PC)는 전체 약 131초(jar 빌드 28 · 백엔드 뜨기 23 · 화면 서버 2 · 시험 78), 접근성(axe) 시험은 약 12초이다.
+- 요소는 화면 글자 · 역할로 잡는다 — 화면 문구를 바꾸면 `frontend/e2e/screens.test.mjs` 를 같이 고친다. PR · 머지 · 릴리스 스크립트에는 자동으로 걸지 않았다(걸린 시간을 본 뒤 사람이 따로 정한다).
+
+### WEB 개발 도구 (#1253)
+
+`cd frontend && npm ci` 뒤에 명령마다 하나씩 돈다. 모두 개발용이라 `npm run build` 산출물에는 들어가지 않는다(앞뒤 빌드 파일 이름 · 크기가 같음을 확인했다).
+
+| 명령 | 하는 일 | 걸리는 시간(이 PC · 2026-12-27) |
+|---|---|---|
+| `npm run lint` | ESLint — typescript-eslint 권장 규칙 + 훅 규칙 둘(`rules-of-hooks` · `exhaustive-deps`). 걸리는 것 0 이어야 한다 | 약 8초 |
+| `npm run format:check` | Prettier 모양 검사(고치지 않고 알리기만). 고치려면 `npm run format` | 약 6초 |
+| `npm test` | Vitest · Testing Library · MSW 부품 시험(`src/**/*.test.ts(x)`) — 서버는 MSW 로 흉내 낸다 | 약 10초 |
+| `E2E_ONLY=접근성 npm run e2e` | 화면 자동 시험(#1242)에 붙은 axe — 로그인 · 홈 · 글 보기 · 글쓰기. 걸린 것은 실패시키지 않고 시험 출력의 `[axe]` 줄로 보여 준다 | 전체 e2e 와 같다(약 200초 · 바쁜 때) |
+| `npm run knip` | 안 쓰는 파일 · 내보내기 목록(필요할 때만 · 지금 코드에는 목록이 있어 0 이 아니다) | 약 6초 |
+| `npm run analyze` | 빌드 크기 그림 `frontend/stats.html` (git 에 올리지 않음) | 빌드와 같다 |
+
+- 매번 도는 자리(`scripts/check-build.sh` · PR)에는 걸지 않았다 — 지금 PR 검사는 `tsc` 타입 검사만이다. 거는 일은 따로 이슈로 정한다. 화면을 고친 PR 은 위 `lint` · `format:check` 를 손으로 한 번 돌린다.
+- 규칙 · 설정은 `frontend/eslint.config.js` · `.prettierrc.json`(작은따옴표 · 한 줄 180자) · `vitest.config.ts` · `knip.jsonc`. 검사를 끄는 줄에는 이유를 `-- 이유` 로 적는다.
+- 모양만 바꾼 커밋은 `.git-blame-ignore-revs` 에 있다 — `git config blame.ignoreRevsFile .git-blame-ignore-revs` 를 한 번 해 두면 `git blame` 이 건너뛴다.
+- `jsdom` 31 은 Node 22.22.2 이상을 요구한다(그 아래 PC 는 `npm test` 가 안 돈다).
+
 빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
+
+## 취약점 확인
+
+검수 릴리스 전(보안 개발 지침 3장 · SEC-020)에 **사람이 요청할 때 한 번** 돌린다. PR · 머지 · 릴리스 스크립트가 자동으로 돌리지 않는다. 찾은 취약점을 고치는 일은 이 명령이 하지 않는다(서버 버전은 별도 이슈).
+
+```bash
+bash scripts/check-vuln.sh
+```
+
+- 서버는 `backend/gradle.lockfile`(실행에 쓰는 라이브러리 · 시험 · 도구 라이브러리는 잠그지 않음), 화면은 `frontend/package-lock.json` 의 실제 버전을 [OSV-Scanner](https://github.com/google/osv-scanner)로 본다.
+- 종료 코드: **0** 취약점 없음 · **1** 취약점 있음(표를 본다) · **2** 검사하지 못함(실행 파일 없음 · 해시가 다름 · 잠금 · 화면 파일이 없거나 비었음 · 잠금이 지금 푼 목록과 다름 · 인터넷 · 검사 실패 · 검사할 것 없음). **2 는 「문제 없음」이 아니다.**
+
+### 처음 한 번 — 실행 파일 받기
+
+```bash
+bash scripts/check-vuln.sh --get
+```
+
+`tools/osv-scanner/`(레포 최상위 · git 에 올리지 않음)에 받는다 — 작업 폴더에서 해도 원래 레포 폴더의 `tools/` 다. 스크립트에 적힌 주소 · 해시로만 받고 **해시가 맞을 때만** 제자리에 둔다(다르면 받은 파일을 지우고 종료 2 · 이미 있고 해시가 맞으면 다시 받지 않음). 평소 검사는 실행 파일이 없어도 저절로 받지 않고 「없음 — 이 명령으로 받기」만 알린다(종료 2). Windows 파일(`osv-scanner_windows_amd64.exe`)만 다루며, 다른 운영체제는 [공식 릴리스](https://github.com/google/osv-scanner/releases/tag/v2.7.1)에서 받아 **해시를 직접 확인한 뒤** `OSV_SCANNER_BIN=<경로>` 로 주거나 `PATH` 에 둔다(`tools/` 에서는 위 Windows 이름만 찾는다 · 직접 준 것은 스크립트가 해시를 보지 않는다).
+
+| 이름 | 출처 | 크기 | SHA-256 (공식 릴리스 `osv-scanner_SHA256SUMS`) |
+|---|---|---|---|
+| `osv-scanner_windows_amd64.exe` v2.7.1 | `https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_windows_amd64.exe` | 59,462,656 바이트 | `7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800` |
+
+걸린 시간(이 PC · 2026-12-27 · 인터넷 연결 · 네 번 잼): 받기 약 11초 · 검사 8~34초(서버 잠금 확인 약 5~10초 + OSV-Scanner 가 osv.dev 에 묻는 2~18초 — 인터넷 상태에 따라 · 서버 라이브러리 75개 · 화면 172개).
+
+### 서버 잠금 파일
+
+`backend/build.gradle` 의 의존성 잠금이 실행 라이브러리 버전을 `backend/gradle.lockfile` 에 고정한다. **라이브러리 버전을 바꾸면 잠금 파일도 함께 고친다**:
+
+```bash
+cd backend && ./gradlew dependencies --configuration runtimeClasspath --write-locks
+```
+
+고치지 않으면 `bootJar` · `bootRun` 이 `Did not resolve '<라이브러리>' which has been forced / substituted to a different version` 로 멈추고, `check-vuln.sh` 도 지금 gradle 이 푼 실행 라이브러리 목록(`./gradlew printRuntimeLibs`)과 잠금 파일을 견줘 다르면 멈춘다(옛 버전을 검사하지 않게 · `build.gradle` 의 잠금 설정이 빠져도 같다). 서버 잠금 · 화면 `package-lock.json` 에 라이브러리가 하나도 없어도 멈추고, 통과하면 「서버 n개 · 화면 n개」를 보인다.
+
+### 밖으로 보내는 것 · 인터넷 없이 돌리기
+
+- 공식 안내(OSV-Scanner README 「Data Sources and Privacy」)로 인터넷을 쓰는 검사가 osv.dev 에 보내는 것은 **패키지 이름 · 버전 · 생태계**(와 C/C++ 소스 폴더를 볼 때의 파일 해시)다. 소스 코드는 보내지 않는다. 이 명령은 잠금 파일만 읽고 `--no-resolve` 로 의존성 풀이를 꺼 둔다.
+- 실제로 한 번 봤다(2026-12-27): 접속을 기록하는 프록시를 거쳐 돌리니 접속은 `api.osv.dev:443` 한 곳뿐이었다(deps.dev 등 다른 곳 없음). 암호화된 내용은 보지 않았으므로 「이름 · 버전 · 생태계」는 공식 안내를 따른다.
+- 인터넷이 막히면 OSV-Scanner 가 종료 코드 127 로 끝나고 「0 known vulnerabilities」를 출력하지만, 이 명령은 그 코드를 읽어 종료 2(「검사하지 못함」)로 끝낸다 — 확인함(없는 프록시로 막고 실행 · 약 18초).
+- 인터넷 없이: 인터넷이 되는 PC 에서 취약점 목록을 한 번 받아 두고(`OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY` 폴더 · 공식 「Offline Mode」), 이 명령에 `--offline` 을 준다. 공식 설명은 `--offline` 이 목록을 받지도 어디로 보내지도 않고 목록이 없으면 오류로 끝난다는 것이다. 이 레포에서 직접 돌려 보지는 않았다.
 
 ## Windows 에서 실행
 

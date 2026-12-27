@@ -36,8 +36,7 @@ const theadCls = 'max-xs:sr-only';
 const th = 'bg-ink/[0.03] px-4 py-3.5 text-left text-[13px] font-bold text-ink-sub';
 const rowCls = 'group row max-xs:block max-xs:border-b max-xs:border-ink/[0.07] max-xs:px-4 max-xs:py-3 max-xs:last:border-b-0';
 const td = 'border-b border-ink/[0.07] px-4 py-3.5 align-middle group-last:border-b-0 max-xs:block max-xs:border-b-0 max-xs:px-0 max-xs:py-1.5';
-const act =
-  'h-11 whitespace-nowrap rounded-xl border-[1.5px] border-ink/[0.12] bg-white px-3.5 text-sm font-bold hover:bg-accent-soft disabled:opacity-50';
+const act = 'h-11 whitespace-nowrap rounded-xl border-[1.5px] border-ink/[0.12] bg-white px-3.5 text-sm font-bold hover:bg-accent-soft disabled:opacity-50';
 const wrap = 'overflow-x-auto rounded-[18px] border border-ink/[0.07] bg-white';
 
 const CHIP: Record<string, string> = {
@@ -77,9 +76,7 @@ function Admin() {
     <div className="flex flex-col gap-4">
       {toast && (
         <div role="status" className="pop pointer-events-none fixed inset-x-0 bottom-[calc(2.25rem+var(--dock))] z-50 flex justify-center px-4">
-          <span className="rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">
-            {toast}
-          </span>
+          <span className="rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">{toast}</span>
         </div>
       )}
       <div className="flex flex-wrap items-center gap-3">
@@ -144,7 +141,7 @@ function useList<T>(load: () => Promise<T>, deps: unknown[]) {
     load()
       .then((r) => mounted.current && my === seq.current && setData(r))
       .catch((e) => mounted.current && my === seq.current && setError(e.message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick · deps 가 바뀔 때만 불러온다 — load 는 부르는 쪽이 매번 새로 만든 함수라 넣으면 요청이 되풀이된다
   }, [tick, ...deps]);
   return { data, error, reload: () => setTick((t) => t + 1) };
 }
@@ -200,7 +197,9 @@ function Pager({ page, totalPages, go }: { page: number; totalPages: number; go:
       </button>
       {pageItems(page, totalPages).map((it, i) =>
         it === '…' ? (
-          <span key={`gap${i}`} className="px-1 text-ink-mute">…</span>
+          <span key={`gap${i}`} className="px-1 text-ink-mute">
+            …
+          </span>
         ) : (
           <button
             key={it}
@@ -254,10 +253,18 @@ function Reports({ say }: { say: (t: string) => void }) {
           <table className={tableCls}>
             <thead className={theadCls}>
               <tr>
-                <th scope="col" className={cn(th, 'w-[38%]')}>신고된 글 · 댓글</th>
-                <th scope="col" className={cn(th, 'w-[20%]')}>사유</th>
-                <th scope="col" className={cn(th, 'w-[14%]')}>상태</th>
-                <th scope="col" className={cn(th, 'w-[28%]')}>처리</th>
+                <th scope="col" className={cn(th, 'w-[38%]')}>
+                  신고된 글 · 댓글
+                </th>
+                <th scope="col" className={cn(th, 'w-[20%]')}>
+                  사유
+                </th>
+                <th scope="col" className={cn(th, 'w-[14%]')}>
+                  상태
+                </th>
+                <th scope="col" className={cn(th, 'w-[28%]')}>
+                  처리
+                </th>
               </tr>
             </thead>
             <tbody className="max-xs:block">
@@ -388,10 +395,18 @@ function Members({ say }: { say: (t: string) => void }) {
           <table className={tableCls}>
             <thead className={theadCls}>
               <tr>
-                <th scope="col" className={cn(th, 'w-[34%]')}>닉네임</th>
-                <th scope="col" className={cn(th, 'w-[18%]')}>받은 신고</th>
-                <th scope="col" className={cn(th, 'w-[20%]')}>상태</th>
-                <th scope="col" className={cn(th, 'w-[28%]')}>처리</th>
+                <th scope="col" className={cn(th, 'w-[34%]')}>
+                  닉네임
+                </th>
+                <th scope="col" className={cn(th, 'w-[18%]')}>
+                  받은 신고
+                </th>
+                <th scope="col" className={cn(th, 'w-[20%]')}>
+                  상태
+                </th>
+                <th scope="col" className={cn(th, 'w-[28%]')}>
+                  처리
+                </th>
               </tr>
             </thead>
             <tbody className="max-xs:block">
@@ -438,10 +453,18 @@ function Log() {
           <table className={tableCls}>
             <thead className={theadCls}>
               <tr>
-                <th scope="col" className={cn(th, 'w-[18%]')}>언제</th>
-                <th scope="col" className={cn(th, 'w-[16%]')}>누가</th>
-                <th scope="col" className={cn(th, 'w-[40%]')}>무엇을</th>
-                <th scope="col" className={cn(th, 'w-[26%]')}>바뀐 것</th>
+                <th scope="col" className={cn(th, 'w-[18%]')}>
+                  언제
+                </th>
+                <th scope="col" className={cn(th, 'w-[16%]')}>
+                  누가
+                </th>
+                <th scope="col" className={cn(th, 'w-[40%]')}>
+                  무엇을
+                </th>
+                <th scope="col" className={cn(th, 'w-[26%]')}>
+                  바뀐 것
+                </th>
               </tr>
             </thead>
             <tbody className="max-xs:block">
@@ -589,10 +612,18 @@ function Boards({ say }: { say: (t: string) => void }) {
           <table className={tableCls}>
             <thead className={theadCls}>
               <tr>
-                <th scope="col" className={cn(th, 'w-[30%]')}>게시판</th>
-                <th scope="col" className={cn(th, 'w-[14%]')}>글</th>
-                <th scope="col" className={cn(th, 'w-[28%]')}>상태</th>
-                <th scope="col" className={cn(th, 'w-[28%]')}>처리</th>
+                <th scope="col" className={cn(th, 'w-[30%]')}>
+                  게시판
+                </th>
+                <th scope="col" className={cn(th, 'w-[14%]')}>
+                  글
+                </th>
+                <th scope="col" className={cn(th, 'w-[28%]')}>
+                  상태
+                </th>
+                <th scope="col" className={cn(th, 'w-[28%]')}>
+                  처리
+                </th>
               </tr>
             </thead>
             <tbody className="max-xs:block">
