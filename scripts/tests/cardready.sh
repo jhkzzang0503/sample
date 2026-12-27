@@ -23,7 +23,8 @@ t_cardready() {
   git checkout -q prod
   cat > scripts/review.sh <<'EOF'
 [ -z "${STUB_CARD_FAIL:-}" ] || { echo "ERROR: 가짜 카드 실패" >&2; exit 1; }
-echo '{"questions":[{"header":"qa · #60","options":[{"preview":"카드 본문"}]}]}'
+[ -z "${STUB_CARD_NOTE:-}" ] || echo "$STUB_CARD_NOTE" >&2
+echo '{"questions":[{"header":"qa · #60","options":[{"preview":"카드 본문"}]}],"run":"'"${STUB_CARD_TAG:-}"'"}'
 EOF
   printf 'echo BUILD >> "%s/calls"\n' "$stub" > scripts/build.sh
   cat > "$stub/gh" <<EOF
@@ -40,6 +41,7 @@ echo "npm \$*" >> "$stub/calls"
 case "\$1 \$2" in
   "ci "*) mkdir -p node_modules; : > node_modules/.package-lock.json ;;
   "run e2e")
+    echo "ENV[\${E2E_ONLY:-}\${E2E_BACKEND_JAR:-}]" >> "$stub/calls"
     grep -q ADDED e2e/screens.test.mjs && echo "덧붙임 보임" >> "$stub/calls"
     [ -z "\${STUB_SLEEP:-}" ] || { : > "$stub/started"; sleep "\$STUB_SLEEP"; }
     [ -z "\${STUB_E2E_FAIL:-}" ] || { printf 'not ok 3 - 홈 숫자\n  [화면] http://x/ — 새 글 0 · 입력 Pwabc123def9\n'; exit 1; }
@@ -94,6 +96,25 @@ EOF
   check "카드 실패 — 안 됨 · 종료 1 · 나머지는 끝까지" 1 "카드: 안 됨 — review.sh 종료 1" "" -- run 60
   [ ! -e "$out/card.json" ] && ok "옛 카드를 남기지 않음" || bad "옛 카드가 남음"
   unset STUB_CARD_FAIL
+
+  export E2E_ONLY=x E2E_BACKEND_JAR=y
+  check "E2E_ONLY · E2E_BACKEND_JAR 은 비우고 돌림" 0 "화면 시험: 됨" "" -- run 60 --rerun
+  check "시험에 넘어간 값이 비어 있음" 0 "" "" -- grep -qxF 'ENV[]' "$stub/calls"
+  unset E2E_ONLY E2E_BACKEND_JAR
+  export STUB_CARD_NOTE="주의: 가짜 안내"
+  check "brief 의 주의 줄을 결과에 보임" 0 "주의: 가짜 안내" "" -- run 60
+  export STUB_CARD_NOTE="PR #11: 읽지 못함"
+  check "읽지 못한 PR 이 있으면 카드는 안 됨" 1 "카드: 안 됨 — 읽지 못한 PR" "" -- run 60
+  [ ! -e "$out/card.json" ] && ok "그 카드를 넣지 않음" || bad "카드가 남음"
+  unset STUB_CARD_NOTE
+  # 겹쳐 돌리기 — 먼저 시작한 것(시험이 오래 걸림)이 나중에 끝나도 뒤 실행의 결과를 덮지 않음
+  rm -f "$stub/started"
+  env PATH="$stub:$PATH" TMPDIR="$tmp" STUB_SLEEP=4 STUB_CARD_TAG=first bash "$work/scripts/card-ready.sh" 60 --rerun --add "$d/my.mjs" > "$d/first.log" 2>&1 & pid=$!
+  for ((i = 0; i < 100; i++)); do [ -e "$stub/started" ] && break; sleep 0.2; done
+  run 60 > /dev/null 2>&1
+  wait "$pid"; i=$?
+  [ "$i" = 1 ] && grep -q "카드: 안 됨 — 겹침" "$d/first.log" && ok "겹치면 먼저 것은 안 됨 — 겹침" || bad "겹침 알림" "$i $(cat "$d/first.log")"
+  [ -s "$out/card.json" ] && ! grep -q "first" "$out/card.json" && ! grep -q "덧붙인" "$out/basis.txt" && ok "남은 기준 · 카드는 뒤 실행의 것" || bad "결과가 섞임" "$(cat "$out/basis.txt")"
 
   printf '14\tissue/63-d\t%s\n' "$sha63" > "$stub/qa.tsv"
   check "AI 도구 이슈 — 화면 시험 안 함" 0 "화면 시험: 안 함 — AI 도구 변경" "" -- run 63

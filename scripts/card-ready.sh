@@ -12,7 +12,8 @@
 #       --add    꺼낸 사본의 화면 시험 뒤에 그 파일을 덧붙여 돌림       --rerun  같은 dev 판의 통과 기록이 있어도 다시 돌림
 # 화면 시험 통과는 dev 커밋마다 적어 두고 다시 쓴다(실패 · --add 실행은 다시 쓰지 않음).
 # 결과: git 공용 폴더의 card-ready/<번호>/ — card.json(질문 창에 그대로) · basis.txt(만든 기준) · 로그 · shots/
-#   시작할 때 그 번호의 앞 결과를 지운다. 꺼낸 사본(임시 폴더)은 끝나면 지운다.
+#   시작할 때 그 번호의 앞 결과를 지우고, 결과는 임시 폴더에 만들어 끝에 함께 넣는다 — 그 사이 같은 번호의 다른 실행이 시작됐으면 넣지 않는다.
+#   꺼낸 사본(임시 폴더)은 끝나면 지운다.
 #   화면 라이브러리(node_modules)는 링크하지 않는다 — card-ready/lib/ 에 한 벌(잠금 파일 · Node 판)을 두고 이름 바꾸기로 옮겨 왔다가 되돌린다.
 #   한 벌이 없으면(처음 · 잠금 파일이 바뀜 · 다른 실행이 쓰는 중 · 임시 폴더가 다른 드라이브) npm ci 로 새로 설치한다.
 #   강제로 끊으면(작업 관리자 · kill -9) 임시 폴더(card-ready-*)와 시험이 띄운 것이 남을 수 있다 — 이 명령은 남의 것을 끄지 않는다.
@@ -45,6 +46,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git 레포 안에서 실행하세요"
 CR="$(git rev-parse --path-format=absolute --git-common-dir)/card-ready" || die "git 공용 폴더를 찾지 못했습니다"
 OUT="$CR/$NUM"
+unset E2E_ONLY E2E_BACKEND_JAR   # 일부만 돌거나 다른 jar 로 돈 것이 「dev 판 통과」로 적히지 않게
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
 
@@ -76,8 +78,10 @@ if [ "$CHECK" = 1 ]; then
 fi
 
 # 앞 결과는 먼저 지운다 — 이번에 못 만들면 옛 카드가 새것처럼 남지 않게 (이 번호의 결과 폴더만)
+# 내 실행 표 — 끝에 결과를 넣기 전에 그대로인지 본다(다르면 뒤에 시작한 실행이 있음)
+RUN="$$-$RANDOM$RANDOM"
+mkdir -p "$CR" && echo "$RUN" > "$CR/$NUM.run" || die "결과 폴더를 만들지 못함: $CR"
 rm -rf "$OUT" || die "앞 결과를 지우지 못함: $OUT"
-mkdir -p "$OUT" || die "결과 폴더를 만들지 못함: $OUT"
 gh_auth_check || exit 2
 
 T="" BG=()
@@ -123,12 +127,13 @@ for d in "${TMPDIR:-/tmp}"/card-ready-*/; do
 done
 T="$(mktemp -d "${TMPDIR:-/tmp}/card-ready-XXXXXX")" || die "임시 폴더를 만들지 못함"
 echo $$ > "$T/pid"
+W="$T/out"; mkdir "$W" || die "임시 폴더를 만들지 못함"   # 결과는 여기 만들고 끝에 $OUT 으로
 
 git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
 DEV="$(git rev-parse --verify --quiet origin/dev)" || die "origin/dev 가 없습니다"
 list_prs > "$T/prs" || die "열린 PR 목록을 읽지 못함"
-basis "$T/prs" > "$OUT/basis.txt" || die "기준을 적지 못함"
-[ -z "$ADD" ] || echo "덧붙인 시험 있음 — $(basename "$ADD")" >> "$OUT/basis.txt"
+basis "$T/prs" > "$W/basis.txt" || die "기준을 적지 못함"
+[ -z "$ADD" ] || echo "덧붙인 시험 있음 — $(basename "$ADD")" >> "$W/basis.txt"
 # 대기 PR 의 HEAD 를 여기서 받아 둔다 — 나란히 도는 일이 fetch 를 겹치지 않게
 while IFS=$'\t' read -r _ n _ sha; do git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null || true; done < "$T/prs"
 
@@ -152,7 +157,7 @@ merge_check() {   # merged.txt 에 내용 · merged.st 에 「상태<TAB>한 줄
   awk -F'\t' '$1 == "qa"' "$T/prs" > "$T/qa"
   # 같은 이슈의 충돌 임시 PR 이 있으면 원 PR 대신
   awk -F'\t' '{ n = $3; sub(/^[a-z]+\//, "", n); sub(/-.*/, "", n) } NR == FNR { if ($3 ~ /^conflict\//) c[n] = 1; next } $3 ~ /^conflict\// || !(n in c)' "$T/qa" "$T/qa" > "$T/qa2"
-  [ -s "$T/qa2" ] || { printf '안 함\t대기 중인 qa PR 없음\n' > "$OUT/merged.st"; return; }
+  [ -s "$T/qa2" ] || { printf '안 함\t대기 중인 qa PR 없음\n' > "$W/merged.st"; return; }
   mapfile -t FP < <(git rev-list --first-parent --reverse origin/dev)
   while IFS=$'\t' read -r _ n br sha; do
     key="$sha"
@@ -173,16 +178,16 @@ merge_check() {   # merged.txt 에 내용 · merged.st 에 「상태<TAB>한 줄
     else
       echo "  합치지 못함 PR #$n $br — $(head -1 "$T/mt.err")"; bad+=("#$n: git 오류")
     fi
-  done < "$T/order" > "$OUT/merged.txt"
-  if ! files="$(git -c core.quotePath=false diff --no-renames --name-only origin/dev "$c")"; then printf '안 됨\tdev 와 견주지 못함\n' > "$OUT/merged.st"; return; fi
+  done < "$T/order" > "$W/merged.txt"
+  if ! files="$(git -c core.quotePath=false diff --no-renames --name-only origin/dev "$c")"; then printf '안 됨\tdev 와 견주지 못함\n' > "$W/merged.st"; return; fi
   while IFS= read -r f; do [ -z "$f" ] || tool_only_files <<< "$f" || app+=("$f"); done <<< "$files"
-  { echo "  qa + 합친 $done_n 장과 dev 의 다른 앱 파일 ${#app[@]}개"; for f in ${app[@]+"${app[@]}"}; do echo "    $f"; done; } >> "$OUT/merged.txt"
-  if [ "${#bad[@]}" -gt 0 ]; then printf '안 됨\t부딪힘 %s\n' "$(IFS=';'; echo "${bad[*]}")" > "$OUT/merged.st"
-  else printf '됨\t%s장 부딪힘 없음 · dev 와 다른 앱 파일 %s개\n' "$done_n" "${#app[@]}" > "$OUT/merged.st"; fi
+  { echo "  qa + 합친 $done_n 장과 dev 의 다른 앱 파일 ${#app[@]}개"; for f in ${app[@]+"${app[@]}"}; do echo "    $f"; done; } >> "$W/merged.txt"
+  if [ "${#bad[@]}" -gt 0 ]; then printf '안 됨\t부딪힘 %s\n' "$(IFS=';'; echo "${bad[*]}")" > "$W/merged.st"
+  else printf '됨\t%s장 부딪힘 없음 · dev 와 다른 앱 파일 %s개\n' "$done_n" "${#app[@]}" > "$W/merged.st"; fi
 }
 merge_check &
 BG+=($!)
-bash "$HERE/review.sh" brief "$NUM" --dialog questions > "$T/card.raw" 2> "$OUT/card.log" &
+bash "$HERE/review.sh" brief "$NUM" --dialog questions > "$T/card.raw" 2> "$W/card.log" &
 CARD_PID=$!; BG+=($CARD_PID)
 
 # ---- dev 판 화면 시험 · 빌드 · 그림 ----
@@ -215,7 +220,7 @@ get_deps() {   # 화면 라이브러리 — 링크하지 않는다(지울 때 �
     fi
     rm -rf "$T/lib"   # 반쯤 된 것은 쓰지 않는다
   fi
-  ( cd "$V/frontend" && npm ci --prefer-offline --no-audit --no-fund ) > "$OUT/npm.log" 2>&1 || return 1
+  ( cd "$V/frontend" && npm ci --prefer-offline --no-audit --no-fund ) > "$W/npm.log" 2>&1 || return 1
   DEPS=ok; DEPS_MSG="npm ci $((SECONDS - t0))초"
 }
 DEPS_MSG=""
@@ -233,7 +238,7 @@ e2e_step() {
   fi
   get_deps || { E2E_ST="안 됨"; E2E_MSG="화면 라이브러리 설치(npm ci) 실패 — 로그 $OUT/npm.log"; return; }
   t0=$SECONDS
-  ( cd "$V/frontend" && npm run e2e ) 2>&1 | mask > "$OUT/e2e.log"; rc=${PIPESTATUS[0]}
+  ( cd "$V/frontend" && npm run e2e ) 2>&1 | mask > "$W/e2e.log"; rc=${PIPESTATUS[0]}
   sec=$((SECONDS - t0))
   # 통과 기록 — 덧붙인 시험이 있는 실행은 남기지도 지우지도 않는다
   if [ -z "$ADD" ]; then
@@ -243,8 +248,8 @@ e2e_step() {
   else
     E2E_ST="안 됨"; E2E_MSG="종료 $rc · ${sec}초 · 로그 $OUT/e2e.log"
     # 실패한 시험 이름과 그때의 화면 글(dump 가 붙인 줄) · 없으면 끝 몇 줄
-    E2E_MORE="$(grep -E '^[[:space:]]*not ok |\[화면\]' "$OUT/e2e.log" | cut -c1-300 | head -12)"
-    [ -n "$E2E_MORE" ] || E2E_MORE="$(tail -8 "$OUT/e2e.log" | cut -c1-300)"
+    E2E_MORE="$(grep -E '^[[:space:]]*not ok |\[화면\]' "$W/e2e.log" | cut -c1-300 | head -12)"
+    [ -n "$E2E_MORE" ] || E2E_MORE="$(tail -8 "$W/e2e.log" | cut -c1-300)"
   fi
   [ -z "$ADD" ] || E2E_MSG="$E2E_MSG · 덧붙인 시험 있음 — $(basename "$ADD")"
 }
@@ -257,7 +262,7 @@ wait; BG=()
 BUILD_ST="안 함" BUILD_MSG="옵션 없음 (--build)"
 if [ "$BUILD" = 1 ]; then
   t0=$SECONDS
-  if OUT_DIR="$T/build" bash "$HERE/build.sh" "$DEV" 2>&1 | mask > "$OUT/build.log"; then BUILD_ST="됨"; BUILD_MSG="$((SECONDS - t0))초 (산출물은 남기지 않음)"
+  if OUT_DIR="$T/build" bash "$HERE/build.sh" "$DEV" 2>&1 | mask > "$W/build.log"; then BUILD_ST="됨"; BUILD_MSG="$((SECONDS - t0))초 (산출물은 남기지 않음)"
   else BUILD_ST="안 됨"; BUILD_MSG="로그 $OUT/build.log"; fi
 fi
 
@@ -268,28 +273,41 @@ shot_step() {
   has_script app || { SHOT_MSG="없음 — 이 dev 판에 npm run app 이 없음"; return; }
   get_deps || { SHOT_ST="안 됨"; SHOT_MSG="화면 라이브러리 설치(npm ci) 실패 — 로그 $OUT/npm.log"; return; }
   t0=$SECONDS
-  ( cd "$V/frontend" && npm run app -- "--shot=$OUT/shots" ) 2>&1 | mask > "$OUT/shot.log"; rc=${PIPESTATUS[0]}
+  ( cd "$V/frontend" && npm run app -- "--shot=$W/shots" ) 2>&1 | mask > "$W/shot.log"; rc=${PIPESTATUS[0]}
   if [ "$rc" = 0 ]; then SHOT_ST="됨"; SHOT_MSG="$((SECONDS - t0))초 · $OUT/shots"
   else SHOT_ST="안 됨"; SHOT_MSG="종료 $rc · 로그 $OUT/shot.log"; fi
 }
 [ "$SHOT" = 0 ] || shot_step
 
 CARD_ST="안 됨"
-if [ "$CARD_RC" = 0 ] && grep -q '^{"questions"' "$T/card.raw"; then
-  if cp "$T/card.raw" "$OUT/card.json"; then CARD_ST="됨"; CARD_MSG="$OUT/card.json (질문 창에 그대로)"; else CARD_MSG="카드를 저장하지 못함"; fi
+NOTES="$(grep -E '주의|읽지 못' "$W/card.log" 2>/dev/null)"
+if [ "$CARD_RC" = 0 ] && grep -qE '^PR #[0-9]+: 읽지 못함' "$W/card.log"; then CARD_MSG="읽지 못한 PR 이 있음 — 카드를 넣지 않음"
+elif [ "$CARD_RC" = 0 ] && grep -q '^{"questions"' "$T/card.raw"; then
+  if cp "$T/card.raw" "$W/card.json"; then CARD_ST="됨"; CARD_MSG="$OUT/card.json (질문 창에 그대로)"; else CARD_MSG="카드를 저장하지 못함"; fi
 elif [ "$CARD_RC" = 0 ]; then CARD_MSG="카드 없음 — #$NUM 의 열린 qa · prod PR 이 없음"
-else CARD_MSG="review.sh 종료 $CARD_RC — $(grep -m1 'ERROR' "$OUT/card.log" || tail -1 "$OUT/card.log")"; fi
+else CARD_MSG="review.sh 종료 $CARD_RC — $(grep -m1 'ERROR' "$W/card.log" || tail -1 "$W/card.log")"; fi
+
+# 결과를 넣기 전에 읽어 둘 것
+IFS=$'\t' read -r MERGE_ST MERGE_MSG < "$W/merged.st" 2>/dev/null || { MERGE_ST="안 됨"; MERGE_MSG="합쳐 보기가 끝나지 않음"; }
+MERGED="$(cat "$W/merged.txt" 2>/dev/null)"
+MADE="$(awk '{ if ($1 == "PR") printf "PR %s %s %.8s · ", $2, $4, $5; else if ($1 ~ /^(qa|dev|prod)$/) printf "%s %.8s · ", $1, $2; else printf "%s · ", $0 }' "$W/basis.txt" | sed 's/ · $//')"
+PREVIEW=""
+if [ "$CARD_ST" = 됨 ] && command -v node >/dev/null 2>&1; then
+  PREVIEW="$(node -e 'for (const l of require("fs").readFileSync(0, "utf8").split("\n")) if (l.startsWith("{")) for (const q of JSON.parse(l).questions) console.log(q.header + "\n" + q.options[0].preview + "\n")' < "$W/card.json")" || PREVIEW=""
+fi
+# 기준 · 카드 · 로그를 함께 넣는다
+if [ "$(cat "$CR/$NUM.run" 2>/dev/null)" != "$RUN" ]; then
+  CARD_ST="안 됨"; CARD_MSG="겹침 — 그 사이 같은 번호의 다른 실행이 시작됨 (이 결과 · 로그는 넣지 않음)"
+elif ! { rm -rf "$OUT" && mv -T "$W" "$OUT"; }; then
+  CARD_ST="안 됨"; CARD_MSG="결과를 저장하지 못함: $OUT"
+fi
 
 CLEAN_ST="됨" CLEAN_MSG="임시 폴더 지움"
 cleanup || { CLEAN_ST="안 됨"; CLEAN_MSG="남음: $T"; }
 T=""
 
-IFS=$'\t' read -r MERGE_ST MERGE_MSG < "$OUT/merged.st" 2>/dev/null || { MERGE_ST="안 됨"; MERGE_MSG="합쳐 보기가 끝나지 않음"; }
-if [ -s "$OUT/merged.txt" ]; then echo "== 합쳐 보기 (dev 에 들어간 차례)"; cat "$OUT/merged.txt"; fi
-if [ "$CARD_ST" = 됨 ] && command -v node >/dev/null 2>&1; then
-  echo "== 카드 (읽기용)"
-  node -e 'for (const l of require("fs").readFileSync(0, "utf8").split("\n")) if (l.startsWith("{")) for (const q of JSON.parse(l).questions) console.log(q.header + "\n" + q.options[0].preview + "\n")' < "$OUT/card.json" || true
-fi
+if [ -n "$MERGED" ]; then echo "== 합쳐 보기 (dev 에 들어간 차례)"; printf '%s\n' "$MERGED"; fi
+if [ -n "$PREVIEW" ]; then echo "== 카드 (읽기용)"; printf '%s\n\n' "$PREVIEW"; fi
 
 FAILN=0 OKN=0 SKIPN=0
 line() {   # line <이름> <상태> <설명>
@@ -303,8 +321,9 @@ line "합친 판" "$MERGE_ST" "$MERGE_MSG"
 line "빌드" "$BUILD_ST" "$BUILD_MSG"
 line "화면 그림" "$SHOT_ST" "$SHOT_MSG"
 line "카드" "$CARD_ST" "$CARD_MSG"
+[ -z "$NOTES" ] || printf '%s\n' "$NOTES" | sed 's/^/      /'
 line "치우기" "$CLEAN_ST" "$CLEAN_MSG"
 echo "결과: 됨 $OKN · 안 됨 $FAILN · 안 함 $SKIPN · ${SECONDS}초"
-echo "기준: $(awk '{ if ($1 == "PR") printf "PR %s %s %.8s · ", $2, $4, $5; else if ($1 ~ /^(qa|dev|prod)$/) printf "%s %.8s · ", $1, $2; else printf "%s · ", $0 }' "$OUT/basis.txt" | sed 's/ · $//')"
+echo "기준: $MADE"
 [ "$CARD_ST" != 됨 ] || echo "달라졌는지: bash scripts/card-ready.sh $NUM --check"
 [ "$FAILN" = 0 ]
