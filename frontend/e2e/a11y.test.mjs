@@ -1,6 +1,6 @@
 // 접근성 검사 (#1253) — 홈 · 글 보기 · 글쓰기 · 로그인 화면에 axe 를 돌린다. 실행은 `npm run e2e` (run.mjs 가 서버를 띄운다).
 // 걸린 것은 고치지 않고 목록으로 보여 줄 뿐 시험을 실패시키지 않는다(목록은 사람이 보고 이슈로 정한다). 검사가 돌지 못하면(브라우저 · 화면 오류) 실패한다.
-// 예외: 어두운 테마의 글자 대비는 걸리면 실패다 (#1129) — 밝은 테마의 대비는 글자색이 정해지기 전까지 알림이다. 화면을 연 채 테마만 바꿔 잰다.
+// 예외: 글자 대비는 밝은 · 어두운 테마 모두 걸리면 실패다 (#1129). 화면을 연 채 테마만 바꿔 잰다.
 // 나머지 화면(가입 · 게시판 · 내 정보 · 알림 · 검색 · 없는 주소)까지 보려면 환경변수 `E2E_A11Y_ALL=1` — 시간이 더 걸려 늘 돌리지는 않는다. 관리자 화면은 여기서 열 수 없다.
 // 이 파일만 돌리려면 `E2E_ONLY=접근성 npm run e2e` (Windows PowerShell 은 `$env:E2E_ONLY='접근성'; npm run e2e`).
 import { test, after } from 'node:test';
@@ -43,13 +43,16 @@ async function prepare(ctx) {
 
 let darkMs = 0; // 어두운 테마를 재는 데 더 든 시간
 const failures = [];
+function addContrast(where, violations) {
+  for (const v of violations.filter((x) => x.id === 'color-contrast')) for (const n of v.nodes) failures.push(`${where}: ${n.target.join(' ')} (${n.any[0]?.data?.contrastRatio})`);
+}
 /** 열려 있는 화면을 어두운 테마로 바꿔 글자 대비만 잰다 — 고른 값이 없으면 기기 설정을 따른다 */
 async function scanDark(page, name) {
   const t0 = Date.now();
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark' && !document.documentElement.classList.contains('theme-switching'));
   const { violations } = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
-  for (const v of violations) for (const n of v.nodes) failures.push(`${name}: ${n.target.join(' ')} (${n.any[0]?.data?.contrastRatio})`);
+  addContrast(`${name}(어두운)`, violations);
   darkMs += Date.now() - t0;
 }
 
@@ -66,6 +69,7 @@ async function scan(ctx, t, name, path, ready) {
   for (const el of [ready(page)].flat()) await expect(el).toBeVisible();
   const { violations } = await new AxeBuilder({ page }).analyze();
   t.diagnostic(`[axe] ${name} ${path} — 걸린 것 ${violations.length}건`);
+  addContrast(`${name}(밝은)`, violations);
   for (const v of violations) {
     t.diagnostic(`[axe]   ${v.impact ?? '-'} · ${v.id} · ${v.help} · 해당 ${v.nodes.length}곳 (예: ${v.nodes[0].target.join(' ')})`);
   }
@@ -95,7 +99,7 @@ test('접근성(axe) — 홈 · 글 보기 · 글쓰기 · 로그인 (밝은 · 
       t.diagnostic(`[axe] 나머지 화면에 든 시간 ${Date.now() - t0}ms`);
     }
     t.diagnostic(`[axe] 어두운 테마 대비에 더 든 시간 ${darkMs}ms`);
-    assert.deepEqual(failures, [], '어두운 테마에서 글자 대비가 모자란다');
+    assert.deepEqual(failures, [], '글자 대비가 모자란다');
   } finally {
     await anon.close();
     await authed.close();

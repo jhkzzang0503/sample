@@ -8,8 +8,8 @@
   --font-sans: system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
   --color-page: #f3f4f8;
   --color-ink: #191f28;
-  --color-ink-sub: #4e5968;
-  --color-ink-mute: #6b7686;
+  --color-ink-sub: #404957;
+  --color-ink-mute: #5f6979;
   --color-line: #e5e8ef;
   --color-accent: #5b5bf7;
   --color-accent-strong: #4646d8;
@@ -117,7 +117,7 @@
 /* 늘 어두운 로그인 · 가입 왼쪽 판 위의 흰 카드 — 테마와 상관없이 밝은 글자색 (@theme 의 값과 같게 둔다) */
 .on-light {
   --color-ink: #191f28;
-  --color-ink-sub: #4e5968;
+  --color-ink-sub: #404957;
 }
 .theme-switching,
 .theme-switching * {
