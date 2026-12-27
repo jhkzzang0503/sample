@@ -139,9 +139,9 @@ cache_write() { tc_write "$(cache_file "$1" "$2")" "$TMP/$1.$2.pass" "$TMP/$1.$2
 
 # 묶음 안에서 하위 셸이 센 합계는 실패가 있으면 사라지므로(결과 줄 신뢰 불가) ✅ · ❌ 줄을 직접 센다
 fails_of() { grep -E '^  ❌ ' "$1" | sed 's/^  ❌ //' | sort -u; }
-# 동시 수의 기본은 test-scripts.sh 의 default_jobs 한 줄 (#1395) · 그 줄을 못 읽으면 차례로
-eval "$(grep '^default_jobs() ' "$(dirname "$0")/test-scripts.sh" 2>/dev/null)"
-JOBS="$(default_jobs "${TOOL_TESTS_JOBS:-}" 2>/dev/null)" || JOBS=1
+# 동시 수 (#1395) — 아래 함수 줄은 test-scripts.sh 에도 똑같이 있다 — 함께 고친다(다르면 brief 묶음이 실패)
+default_jobs() { local n; if [[ "${1:-}" =~ ^[1-9][0-9]*$ ]]; then echo "$1"; else n="$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")"; if [ "$n" -lt 4 ]; then echo "$n"; else echo 4; fi; fi; }
+JOBS="$(default_jobs "${TOOL_TESTS_JOBS:-}")"
 run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>.<묶음>.pass · .fails 를 만든다 (저장해 둔 결과가 없는 것만 돌림)
   local side="$1" b lg ref="$BASE" run="" what="기준 prod $BSHA · 실패한 묶음만"
   shift

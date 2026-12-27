@@ -68,7 +68,7 @@ if [ -n "$ONLY" ] && [ "$WHAT" != -h ]; then
   CASES="$(sed -n 's/^\(t_[A-Za-z0-9_-]*\)().*/\1/p' "$HERE/tests/$WHAT.sh")"
   grep -qxF -- "$ONLY" <<< "$CASES" || { echo "ERROR: $WHAT 묶음에 없는 사례: $ONLY — 있는 이름:" >&2; printf '  %s\n' $CASES >&2; exit 2; }
 fi
-# 동시 수 (#1395) — 준 값이 1 이상의 숫자면 그 값 · 아니면 기본 4(코어가 더 적으면 코어 수). tool-tests.sh 도 이 한 줄을 읽어 쓴다 — 여러 줄로 나누지 않는다
+# 동시 수 (#1395) — 준 값이 1 이상의 숫자면 그 값 · 아니면 기본 4(코어가 더 적으면 코어 수). 아래 함수 줄은 tool-tests.sh 에도 똑같이 있다 — 함께 고친다(다르면 brief 묶음이 실패)
 default_jobs() { local n; if [[ "${1:-}" =~ ^[1-9][0-9]*$ ]]; then echo "$1"; else n="$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")"; if [ "$n" -lt 4 ]; then echo "$n"; else echo 4; fi; fi; }
 JOBS="$(default_jobs "${TEST_SCRIPTS_JOBS:-}")"
 
