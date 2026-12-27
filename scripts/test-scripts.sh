@@ -10,7 +10,7 @@
 #   묶음을 돌리면(#1012 · 하나 · 여럿 · 전체 — 여럿 · 전체는 묶음마다) 같은 열쇠로 통과한 저장 결과는 「(재사용)」 한 줄로 대신하고 시험 장부(gate-log.sh ledger)에 한 줄을 남긴다 — 부른 곳 TEST_CALLER(기본 직접) · 다시 돌리기 TOOL_TESTS_NO_CACHE=1
 #   TEST_SCRIPTS_JOBS=<수>                       동시에 돌릴 묶음 수 한도 (정하지 않으면 제한 없음 = 전체 실행이 하던 대로 · 1 이면 차례로 · 숫자가 아니면 제한 없음) — 묶음 여럿 · 전체일 때만 뜻이 있음
 #   bash scripts/test-scripts.sh [<이름>] --full  기본에서 뺀 사례까지 전부 (사례를 지우지 않고 --full 에 남김 · #266)
-#   bash scripts/test-scripts.sh --gitbash [<이름>…]  Git Bash 로만 돌림 (#1011 · PROD 릴리스 뒤 한 번 · release.md 3.7-6) — WSL 이 있는 PC 에서만 뜻이 있고, 없으면 「건너뜀」을 알리고 종료 0 · 바깥의 NO_WSL 은 무시(#1364)
+#   bash scripts/test-scripts.sh --gitbash [<이름>…]  Git Bash 로만 돌림 (#1011 · PROD 릴리스 뒤 한 번 · release.md 3.7-6) — WSL 이 있는 PC 에서만 뜻이 있고, 없으면 「건너뜀」을 알리고 종료 0 · 바깥의 NO_WSL · AX_RUNNER 는 무시(#1364)
 # 기본 = 명령(하위 명령)마다 정상 한 번 · 닫기 · 지우기 · 머지 · 승인을 막는 거부 · 실제 겪은 버그의 회귀. 문구 · 출력 모양만 보는 사례는 두지 않는다 — 기준 한 줄은 지침 3.18.
 #   지금 있는 사례는 모두 기본 시험이다(#385). 변형을 새로 더할 때만 fcheck · 「if F; then … else skip N; fi」 로 --full 에 둔다
 #
@@ -19,6 +19,12 @@
 # 종료 코드: 0 모두 통과 · 1 실패 있음 · 2 준비 오류
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# 맨 위 실행(실행기가 스스로 다시 부른 것 · WSL 안쪽이 아님)에서는 바깥에서 붙인 NO_WSL · AX_RUNNER 를 지운다 — Git Bash 로 새는 길 (#1364)
+if [ "${_AX_FROM_RUNNER:-}" != 1 ]; then
+  drop="${NO_WSL:+ NO_WSL}${AX_RUNNER:+ AX_RUNNER}"
+  [ -z "$drop" ] || echo "바깥의${drop} 은(는) 무시합니다 — Git Bash 로 돌려야 하면 test-scripts.sh --gitbash" >&2
+  unset NO_WSL AX_RUNNER
+fi
 WHAT=all FULL=0 GITBASH=0
 SEL=()
 for a in "$@"; do case "$a" in --full) FULL=1 ;; --gitbash) GITBASH=1 ;; -h|--help) HELP=1 ;; *) WHAT="$a"; case " ${SEL[*]:-} " in *" $a "*) ;; *) SEL+=("$a") ;; esac ;; esac; done

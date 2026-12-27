@@ -60,9 +60,6 @@ EOF
     && ok "환경 실패 — Git Bash 로 1번 · ALLOW_WSL 없음 · 저장값 지움(다음에 다시 점검)" || bad "환경 실패 뒤 처리 이상" "$OUT"
 
   reset
-  check "바깥의 NO_WSL=1 은 무시 — WSL 로 돌고 한 줄 알림 (#1364)" 0 "NO_WSL 은 무시합니다" "실행: Git Bash" -- drv FAKE_DISTROS=Ubuntu NO_WSL=1
-  grep -q '^실행: WSL (Ubuntu)$' <<< "$OUT" && grep -q 'inner allow=1 runner=wsl' <<< "$OUT" && ok "NO_WSL=1 — 안쪽이 WSL 에서 돎" || bad "NO_WSL=1 인데 WSL 로 안 돎" "$OUT"
-
   reset
   check "WSL 배포가 없으면 Git Bash 로 지금처럼" 0 "실행: Git Bash (WSL 없음" "실행: WSL" -- drv FAKE_DISTROS=
   [ "$(cat "$R/probe")" = none ] && ok "배포 없음 — 저장(none)" || bad "배포 없음 저장 이상" "$(cat "$R/probe" 2>/dev/null)"
@@ -98,6 +95,13 @@ EOF
   cp "$HERE/test-cache.sh" "$HERE/gate-log.sh" "$S/"; reset; echo "ok Ubuntu" > "$R/probe"
   gb FAKE_DISTROS=Ubuntu FAKE_BROKEN=1 TEST_LEDGER_FILE="$R/ledger.tsv" env -u TEST_SCRIPTS_INNER bash "$S/test-scripts.sh" g1 >/dev/null 2>&1
   [ "$(cut -f6 "$R/ledger.tsv" 2>/dev/null)" = "Git Bash(자동)" ] && ok "환경 실패 뒤 장부의 실행 환경 = Git Bash(자동)" || bad "장부의 실행 환경 이상" "$(cat "$R/ledger.tsv" 2>/dev/null)"
+  # 바깥의 NO_WSL · AX_RUNNER — 맨 위 실행에서 지우고 WSL 로 돈다 (#1364)
+  local v
+  for v in NO_WSL=1 AX_RUNNER=gitbash; do
+    reset
+    check "바깥의 $v 은 무시 — WSL 로 돌고 한 줄 알림" 0 "바깥의 ${v%=*} 은(는) 무시합니다" "실행: Git Bash" -- gb FAKE_DISTROS=Ubuntu "$v" env -u _AX_FROM_RUNNER -u TEST_SCRIPTS_INNER TEST_LEDGER_FILE="$R/l-$v" bash "$S/test-scripts.sh" g1
+    [ "$(cut -f6 "$R/l-$v" 2>/dev/null)" = WSL ] && grep -q '^실행: WSL (Ubuntu)$' <<< "$OUT" && ok "$v — 안쪽이 WSL 에서 돌고 장부 한 줄" || bad "$v — WSL 로 안 돌거나 장부 이상" "$OUT"$'\n'"$(cat "$R/l-$v" 2>/dev/null)"
+  done
   rm -f "$R/ledger.tsv"; reset
   gb FAKE_DISTROS=Ubuntu TEST_LEDGER_FILE="$R/ledger.tsv" env -u TEST_SCRIPTS_INNER bash "$S/test-scripts.sh" --gitbash g1 >/dev/null 2>&1
   [ "$(cut -f6 "$R/ledger.tsv" 2>/dev/null)" = "Git Bash(지정)" ] && ok "--gitbash 로 돈 것은 장부에 Git Bash(지정)" || bad "--gitbash 장부 이상" "$(cat "$R/ledger.tsv" 2>/dev/null)"
