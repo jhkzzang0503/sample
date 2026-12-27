@@ -16,7 +16,6 @@
 # 실패하면 직전 결과 폴더는 그대로 남는다. 결과 파일 교체 중 실패하면 직전 결과로 되돌린다.
 # 결과 폴더에 산출물이 아닌 파일이 있으면 경고만 한다(지우지 않음).
 # 종료 코드: 0 성공 · 1 준비 단계 오류 · 2 빌드 · 검증 실패
-# 종류: 일하는 명령
 set -euo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then

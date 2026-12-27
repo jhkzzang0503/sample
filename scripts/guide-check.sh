@@ -404,7 +404,9 @@ show_map() {   # show_map <폴더>
     function cut(t,   i, c, n) { for (i = 1; i <= length(t); i++) { c = substr(t, i, 1); if (c !~ /[\200-\277]/ && ++n > 30) return substr(t, 1, i - 1) "…" } return t }
     function done_file(   k, d) {
       if (f == "") return
-      k = tst ? "시험" : kind; if (!(k in ok)) k = "종류 없음"
+      k = tst ? "시험" : kind
+      if (k == "" && name == "build.sh") k = "일하는 명령"   # 산출물을 만드는 파일이라 종류 줄만 더해도 릴리스가 필요한 이슈가 됨 — 이 파일 하나만 (#1364)
+      if (!(k in ok)) k = "종류 없음"
       d = (tst && desc2 != "") ? desc2 : desc; gsub(/ *\([^()]*#[0-9][^()]*\)/, "", d)
       sub(/^[A-Za-z0-9._-]+\.sh — /, "", d); if (index(d, " — ") > 1) d = substr(d, 1, index(d, " — ") - 1)   # 휴대폰에서 한 줄 — 「제목 — 긴 설명」은 제목만
       if (d == "") d = "(설명 없음)"
