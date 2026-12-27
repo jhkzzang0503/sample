@@ -30,7 +30,7 @@ get_bin() {
   dir="$top/tools/osv-scanner"; dest="$dir/$OSV_FILE"
   case "$(uname -s 2>/dev/null)" in
     MINGW*|MSYS*|CYGWIN*) ;;
-    *) [ "${GH_LIB_TEST:-}" = 1 ] || fail "이 도구는 Windows 파일만 받습니다 — 다른 운영체제는 https://github.com/google/osv-scanner/releases/tag/$OSV_VERSION 에서 받아 tools/osv-scanner/ 에 두세요(README)" ;;
+    *) [ "${GH_LIB_TEST:-}" = 1 ] || fail "이 도구는 Windows 파일만 받습니다 — 다른 운영체제는 https://github.com/google/osv-scanner/releases/tag/$OSV_VERSION 에서 받아 해시를 직접 확인한 뒤, OSV_SCANNER_BIN=<경로> 로 주거나 PATH 에 두세요(README)" ;;
   esac
   if [ -f "$dest" ] && [ "$(sha256sum "$dest" | cut -d' ' -f1)" = "$OSV_SHA256" ]; then
     echo "이미 있음 — 해시가 맞아 다시 받지 않음: $dest"; exit 0

@@ -85,7 +85,7 @@ bash scripts/check-vuln.sh
 bash scripts/check-vuln.sh --get
 ```
 
-`tools/osv-scanner/`(레포 최상위 · git 에 올리지 않음)에 받는다 — 작업 폴더에서 해도 원래 레포 폴더의 `tools/` 다. 스크립트에 적힌 주소 · 해시로만 받고 **해시가 맞을 때만** 제자리에 둔다(다르면 받은 파일을 지우고 종료 2 · 이미 있고 해시가 맞으면 다시 받지 않음). 평소 검사는 실행 파일이 없어도 저절로 받지 않고 「없음 — 이 명령으로 받기」만 알린다(종료 2). Windows 파일(`osv-scanner_windows_amd64.exe`)만 다루며, 다른 운영체제는 [공식 릴리스](https://github.com/google/osv-scanner/releases/tag/v2.7.1)에서 받아 `tools/osv-scanner/` 에 둔다.
+`tools/osv-scanner/`(레포 최상위 · git 에 올리지 않음)에 받는다 — 작업 폴더에서 해도 원래 레포 폴더의 `tools/` 다. 스크립트에 적힌 주소 · 해시로만 받고 **해시가 맞을 때만** 제자리에 둔다(다르면 받은 파일을 지우고 종료 2 · 이미 있고 해시가 맞으면 다시 받지 않음). 평소 검사는 실행 파일이 없어도 저절로 받지 않고 「없음 — 이 명령으로 받기」만 알린다(종료 2). Windows 파일(`osv-scanner_windows_amd64.exe`)만 다루며, 다른 운영체제는 [공식 릴리스](https://github.com/google/osv-scanner/releases/tag/v2.7.1)에서 받아 **해시를 직접 확인한 뒤** `OSV_SCANNER_BIN=<경로>` 로 주거나 `PATH` 에 둔다(`tools/` 에서는 위 Windows 이름만 찾는다 · 직접 준 것은 스크립트가 해시를 보지 않는다).
 
 | 이름 | 출처 | 크기 | SHA-256 (공식 릴리스 `osv-scanner_SHA256SUMS`) |
 |---|---|---|---|

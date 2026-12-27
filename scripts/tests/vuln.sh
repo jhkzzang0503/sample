@@ -41,26 +41,29 @@ t_vuln() {
   unset OSV_SCANNER_BIN
   # --get : 해시 맞음 · 틀림 · 이미 있음 (가짜 파일 · file:// 주소 — 시험 모드에서만 주소 · 해시를 바꿀 수 있음)
   printf 'FAKE-EXE\n' > "$W/fake-dl.bin"
+  local WD U; WD="$(cd "$W" && { cygpath -m "$PWD" 2>/dev/null || pwd; })"; case "$WD" in /*) U="file://$WD" ;; *) U="file:///$WD" ;; esac   # Git Bash 의 curl 은 C:/… 모양이 필요
   local H D="$R/tools/osv-scanner/osv-scanner_windows_amd64.exe"; H="$(sha256sum "$W/fake-dl.bin" | cut -d' ' -f1)"
-  CHECK_VULN_TEST_URL="file://$(cd "$W" && pwd)/fake-dl.bin" CHECK_VULN_TEST_SHA256="0000000000000000000000000000000000000000000000000000000000000000" check "--get 해시가 다르면 종료 2 · 파일을 두지 않음" 2 "해시가 다름" "받음" -- bash "$c" --get
-  [ ! -e "$D" ] && ls "$R/tools/osv-scanner" 2>/dev/null | grep -q . && bad "해시가 다른데 파일이 남음" || ok "해시가 다르면 받은 파일이 남지 않음"
-  CHECK_VULN_TEST_URL="file://$(cd "$W" && pwd)/fake-dl.bin" CHECK_VULN_TEST_SHA256="$H" check "--get 해시가 맞으면 받아서 둠" 0 "해시 일치" "" -- bash "$c" --get
+  CHECK_VULN_TEST_URL="$U/fake-dl.bin" CHECK_VULN_TEST_SHA256="0000000000000000000000000000000000000000000000000000000000000000" check "--get 해시가 다르면 종료 2 · 파일을 두지 않음" 2 "해시가 다름" "받음" -- bash "$c" --get
+  [ -z "$(ls -A "$R/tools/osv-scanner" 2>/dev/null)" ] && ok "해시가 다르면 tools/osv-scanner/ 에 아무것도 남지 않음" || bad "해시가 다른데 파일이 남음: $(ls -A "$R/tools/osv-scanner")"
+  CHECK_VULN_TEST_URL="$U/fake-dl.bin" CHECK_VULN_TEST_SHA256="$H" check "--get 해시가 맞으면 받아서 둠" 0 "해시 일치" "" -- bash "$c" --get
   [ -f "$D" ] && ok "받은 파일이 tools/osv-scanner/ 에 있음" || bad "받은 파일이 없음"
-  CHECK_VULN_TEST_URL="file://$W/없는.bin" CHECK_VULN_TEST_SHA256="$H" check "--get 이미 있고 해시가 맞으면 다시 받지 않음(주소가 틀려도 성공)" 0 "이미 있음" "" -- bash "$c" --get
+  CHECK_VULN_TEST_URL="$U/없는.bin" CHECK_VULN_TEST_SHA256="$H" check "--get 이미 있고 해시가 맞으면 다시 받지 않음(주소가 틀려도 성공)" 0 "이미 있음" "" -- bash "$c" --get
   rm -f "$D"
-  CHECK_VULN_TEST_URL="file://$W/없는.bin" CHECK_VULN_TEST_SHA256="$H" check "--get 받기가 실패하면 종료 2 · 임시 파일을 남기지 않음" 2 "받지 못함" "받음" -- bash "$c" --get
+  CHECK_VULN_TEST_URL="$U/없는.bin" CHECK_VULN_TEST_SHA256="$H" check "--get 받기가 실패하면 종료 2 · 임시 파일을 남기지 않음" 2 "받지 못함" "받음" -- bash "$c" --get
   ls "$R/tools/osv-scanner/" 2>/dev/null | grep -q . && bad "받기 실패 뒤 파일이 남음" || ok "받기 실패 뒤 tools/osv-scanner/ 가 비어 있음"
   # 받다 만 파일 · 바뀐 파일은 실행하지 않는다
   printf 'partial' > "$R/tools/osv-scanner/osv-scanner_windows_amd64.exe.part"; printf 'partial' > "$R/tools/osv-scanner/download.part"
-  FAKE_RC=0 check "받다 만 파일만 있음 → 실행하지 않고 종료 2" 2 "실행 파일이 없음" "fake osv-scanner" -- env -u OSV_SCANNER_BIN PATH="/usr/bin:/bin" bash "$c"
+  FAKE_RC=0 check "받다 만 파일만 있음 → 실행하지 않고 종료 2" 2 "실행 파일이 없음" "fake osv-scanner" -- env -u OSV_SCANNER_BIN PATH="$(dirname "$(command -v git)"):/usr/bin:/bin" "$BASH" "$c"
   rm -f "$R/tools/osv-scanner/"*.part
   cp "$FB" "$D"
   GH_LIB_TEST=1 CHECK_VULN_TEST_SHA256="$FH" FAKE_RC=0 check "tools/ 의 파일 해시가 맞으면 실행" 0 "fake osv-scanner scan source" "" -- env -u OSV_SCANNER_BIN bash "$c"
   printf '#!/bin/sh\necho 바뀐파일\n' > "$D"
   GH_LIB_TEST=1 CHECK_VULN_TEST_SHA256="$FH" FAKE_RC=0 check "tools/ 의 파일이 바뀜 → 실행하지 않고 종료 2" 2 "해시가 다름" "바뀐파일" -- env -u OSV_SCANNER_BIN bash "$c"
-  # 작업 폴더(worktree)에서 돌려도 원래 레포 폴더의 tools/osv-scanner/ 를 찾는다
-  cp "$FB" "$D"
+  # 작업 폴더(worktree)에서 돌려도 원래 레포 폴더의 tools/osv-scanner/ 를 찾는다 — 작업 폴더를 먼저 만들고 그 뒤에 원래 레포에만 가짜 파일을 둔다(작업 폴더 안에는 없다)
+  rm -rf "$R/tools"
   git -C "$R" add -A && git -C "$R" commit -qm init && git -C "$R" worktree add -q "$W/vuln-wt" -b wt 2>/dev/null || { bad "시험 worktree 준비 실패"; return; }
+  mkdir -p "$R/tools/osv-scanner"; cp "$FB" "$D"
+  [ ! -e "$W/vuln-wt/tools" ] && ok "작업 폴더 안에는 tools/ 가 없음(시험 준비 확인)" || bad "작업 폴더 안에 tools/ 가 있음 — 시험이 원래 레포를 찾는지 증명하지 못함"
   GH_LIB_TEST=1 CHECK_VULN_TEST_SHA256="$FH" FAKE_RC=0 check "작업 폴더에서 돌려도 원래 레포의 tools/osv-scanner/ 를 씀" 0 "fake osv-scanner scan source" "" -- env -u OSV_SCANNER_BIN bash "$W/vuln-wt/scripts/check-vuln.sh"
 }
 
