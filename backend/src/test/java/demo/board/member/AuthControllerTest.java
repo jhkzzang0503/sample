@@ -521,4 +521,32 @@ class AuthControllerTest {
         assertThat(created).isEqualTo(1);
         assertThat(members.count()).isEqualTo(1);
     }
+
+    // ── 로그아웃이 겹칠 때 (#1285) ──
+
+    /** 다른 요청이 먼저 끝낸 세션 — 세션을 꺼낼 때는 살아 있었고 끝내려는 순간 이미 끝나 있다(실제 서버에서는 IllegalStateException). */
+    static class EndedMeanwhile extends MockHttpSession {
+        EndedMeanwhile(MockHttpSession from) {
+            for (var names = from.getAttributeNames(); names.hasMoreElements(); ) {
+                String n = names.nextElement();
+                setAttribute(n, from.getAttribute(n));
+            }
+        }
+
+        @Override
+        public void invalidate() {
+            super.invalidate();
+            throw new IllegalStateException("Session already invalidated");
+        }
+    }
+
+    @Test
+    void 로그아웃이_겹쳐_세션이_이미_끝났어도_500이_아니라_204다() throws Exception {
+        가입_성공("logout02", "겹침");
+        MockHttpSession s = new EndedMeanwhile(로그인_성공("logout02"));
+        MvcResult r = mvc.perform(post("/api/auth/logout").with(token()).session(s)).andReturn();
+        assertThat(r.getResponse().getStatus()).isEqualTo(204);
+        assertThat(r.getResponse().getCookie("XSRF-TOKEN")).as("새 CSRF 토큰").isNotNull();
+        assertThat(s.isInvalid()).isTrue();
+    }
 }
