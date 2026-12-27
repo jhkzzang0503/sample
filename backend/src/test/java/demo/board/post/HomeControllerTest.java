@@ -48,6 +48,7 @@ class HomeControllerTest {
 
     @BeforeEach
     void 비우기() {
+        jdbc.update("delete from post where hidden"); // 숨긴 글은 deleteAll 이 읽지 못한다
         posts.deleteAll();
         members.deleteAll();
         boards.findAll().stream().filter(Board::isHidden).forEach(b -> boards.delete(b));
@@ -336,6 +337,123 @@ class HomeControllerTest {
         long many = 질의_수(stats);
         stats.setStatisticsEnabled(false);
         assertThat(many).isEqualTo(few);
+    }
+
+    private static List<Integer> 번호(Post... ps) {
+        List<Integer> ids = new ArrayList<>();
+        for (Post p : ps) ids.add(p.getId().intValue());
+        return ids;
+    }
+
+    @Test
+    void 새_글_확인은_기준_번호_뒤의_남의_글만_최신부터_돌려준다() throws Exception {
+        Member w = 회원();
+        Post old = 글(자유, w, "기준 글");
+        Post a = 글(자유, w, "새 글 1");
+        Post b = 글(질문, w, "새 글 2");
+        글(자유, me, "내 글");
+        mvc.perform(get("/api/home/new").param("after", String.valueOf(old.getId()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.posts[*].id").value(org.hamcrest.Matchers.contains(번호(b, a).toArray())))
+                .andExpect(jsonPath("$.posts[0].author").value(w.getNickname()))
+                .andExpect(jsonPath("$.posts[0].title").doesNotExist());
+        mvc.perform(get("/api/home/posts").param("after", String.valueOf(old.getId()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.posts[*].id").value(org.hamcrest.Matchers.contains(번호(b, a).toArray())))
+                .andExpect(jsonPath("$.posts[0].preview").value("내용 새 글 2"));
+    }
+
+    @Test
+    void 새_글_확인에는_숨긴_게시판_숨긴_글_공지의_번호와_닉네임이_나오지_않는다() throws Exception {
+        Board 숨김 = boards.save(new Board("숨김판", true, false));
+        Member secret = 회원();
+        글(숨김, secret, "숨긴 게시판 글");
+        Post hidden = 글(자유, secret, "숨긴 글");
+        posts.setHidden(hidden.getId(), true);
+        글(공지, secret, "새 공지");
+        for (String url : new String[] {"/api/home/new", "/api/home/posts"}) {
+            mvc.perform(get(url).param("after", "0")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.posts.length()").value(0));
+        }
+        mvc.perform(get("/api/home/posts")).andExpect(status().isOk()).andExpect(jsonPath("$.latestId").value(0));
+    }
+
+    @Test
+    void 목록의_latestId는_홈에_나올_수_있는_가장_큰_번호다() throws Exception {
+        Member w = 회원();
+        Post a = 글(자유, w, "보이는 글");
+        글(공지, w, "공지");
+        for (String sort : new String[] {"popular", "latest", "comments"}) {
+            mvc.perform(get("/api/home/posts").param("sort", sort)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.latestId").value(a.getId().intValue()));
+        }
+    }
+
+    @Test
+    void 그사이_지워진_글은_더할_때_빠지고_정지된_글쓴이의_글은_남는다() throws Exception {
+        Member w = 회원();
+        Post gone = 글(자유, w, "지울 글");
+        Post stays = 글(자유, w, "남는 글");
+        글(자유, me, "내 글"); // 더할 때는 내 글이 빠진다 — 보통 목록과 다른 답이어야 한다
+        members.setSuspended(w.getId(), true); // 정지는 글을 숨기지 않는다
+        posts.delete(gone);
+        mvc.perform(get("/api/home/posts").param("after", "0")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.posts[*].id").value(org.hamcrest.Matchers.contains(번호(stays).toArray())));
+        posts.delete(stays);
+        mvc.perform(get("/api/home/posts").param("after", "0")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.posts.length()").value(0));
+    }
+
+    @Test
+    void 정지된_회원의_새_글_확인은_401이다() throws Exception {
+        members.setSuspended(me.getId(), true);
+        mvc.perform(get("/api/home/new").param("after", "0")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void 새_글은_한_번에_20개까지다() throws Exception {
+        Member w = 회원();
+        for (int i = 0; i < HomeController.NEW_MAX + 3; i++) 글(자유, w, "글 " + i);
+        for (String url : new String[] {"/api/home/new", "/api/home/posts"}) {
+            mvc.perform(get(url).param("after", "0")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.posts.length()").value(HomeController.NEW_MAX));
+        }
+    }
+
+    @Test
+    void 기준_번호가_숫자가_아니거나_음수거나_너무_크면_400이다() throws Exception {
+        for (String url : new String[] {"/api/home/new", "/api/home/posts"}) {
+            for (String bad : new String[] {"abc", "", "-1", "1.5", "9007199254740992", "99999999999999999999"}) {
+                mvc.perform(get(url).param("after", bad)).andExpect(status().isBadRequest());
+            }
+            mvc.perform(get(url).param("after", "9007199254740991")).andExpect(status().isOk());
+        }
+        mvc.perform(get("/api/home/new")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 로그인하지_않은_새_글_요청은_401이다() throws Exception {
+        MockMvc anonymous = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(context)
+                .apply(org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity()).build();
+        anonymous.perform(get("/api/home/new").param("after", "0")).andExpect(status().isUnauthorized());
+        anonymous.perform(get("/api/home/posts").param("after", "0")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void 새_글_확인은_조회가_하나_더해질_뿐이고_글이_늘어도_그대로다() throws Exception {
+        Member w = 회원();
+        Post first = 글(자유, w, "하나");
+        org.hibernate.stat.Statistics stats = emf.unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        stats.setStatisticsEnabled(true);
+        long few = 확인_질의_수(stats, first.getId());
+        for (int i = 0; i < 12; i++) 글(자유, 회원(), "글 " + i);
+        long many = 확인_질의_수(stats, first.getId());
+        stats.setStatisticsEnabled(false);
+        assertThat(many).isEqualTo(few).isEqualTo(2); // 정지 확인 1 + 새 글 1
+    }
+
+    private long 확인_질의_수(org.hibernate.stat.Statistics stats, long after) throws Exception {
+        stats.clear();
+        mvc.perform(get("/api/home/new").param("after", String.valueOf(after))).andExpect(status().isOk());
+        return stats.getPrepareStatementCount();
     }
 
     private long 질의_수(org.hibernate.stat.Statistics stats) throws Exception {
