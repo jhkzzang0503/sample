@@ -185,3 +185,41 @@ describe('글쓰기의 맡긴 글', () => {
     }
   });
 });
+
+// 고치기 화면에서 지운 뒤 돌아갈 곳 (#1243 에서 된 것 · #1354 에서 시험)
+describe('고치기 화면에서 글을 지운 뒤 「목록으로」', () => {
+  beforeEach(() => {
+    forgetDrafts();
+    dropDraftExcept('kim');
+  });
+
+  it.each([
+    ['홈', 3, '/', '/'],
+    ['검색', 4, '/search?q=a', '/search?q=a'],
+    ['내 활동', 5, '/profile?tab=saves', '/profile?tab=saves'],
+    ['온 곳을 모름', 6, undefined, '/boards'],
+  ])('%s', async (_, id, from, to) => {
+    // 지운 글 번호는 기억되므로(뒤로 가기) 경우마다 다른 번호를 쓴다
+    server.use(
+      ...basic(),
+      http.get(`*/api/posts/${id}`, () => HttpResponse.json({ id, boardId: 1, boardName: '자유', title: '지울 글', content: '본문', mine: true, images: [] })),
+      http.delete(`*/api/posts/${id}`, () => new HttpResponse(null, { status: 204 })),
+    );
+    render(
+      <MemoryRouter initialEntries={[{ pathname: `/posts/${id}/edit`, state: from ? { from } : undefined }]}>
+        <QueryClientProvider client={createQueryClient()}>
+          <AuthProvider>
+            <Routes>
+              <Route element={<RequireAuth />}>
+                <Route path="/posts/:id/edit" element={<PostWritePage />} />
+              </Route>
+            </Routes>
+          </AuthProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '글 삭제' }));
+    fireEvent.click(screen.getByRole('button', { name: /^(삭제|지우기|삭제하기)$/ }));
+    expect((await screen.findByRole('link', { name: '목록으로' })).getAttribute('href')).toBe(to);
+  });
+});
