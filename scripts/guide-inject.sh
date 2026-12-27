@@ -293,6 +293,8 @@ case "$sub" in
       rest="${line#@compact :: }"; who="${rest%% :: *}"; files="${rest#* :: }"
       [ "$who" = "$ROLE" ] || continue
       [ -z "$n" ] || files="${files//<번호>/$n}"
+      # 첫 지시 파일이 없는 세션(start.sh 로 열지 않은 핫픽스 작업 폴더 등 · #1291)에는 없는 파일을 가리키지 않고 읽을 지침을 바로 안내한다 — 첫 지시 파일은 작업 폴더 자리(작업 폴더의 위)에 있다
+      if [ "$ROLE" = issue ] && [ -n "$n" ] && [ ! -e "$ROOT/../first-$n.txt" ]; then files="docs/ai-work-guide.md · docs/guide/issue-session.md (첫 지시 파일 first-$n.txt 없음)"; fi
       echo "대화가 압축됐다 — 지침을 다시 읽고 일을 잇는다(AGENTS 17): $files"
       break
     done < "$LIST"

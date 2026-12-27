@@ -84,7 +84,9 @@ if [ "${#PRIOR[@]}" -gt 0 ]; then
   # 끝마다 이 브랜치가 실제로 받은 데까지(merge-base)로 바꾸고(앞 이슈가 나중에 받은 커밋은 이 브랜치에 없다), 그 가운데 맨 위 것만 남긴다(merge-base --independent).
   # 아래 단까지 견주면 앞 이슈가 지운 줄을 이 이슈가 되살려도 「앞 이슈에서 본 것」이 된다. 끝을 읽지 못하면 나누지 않는다.
   # 한계: 줄의 글로만 견준다 — 같은 파일에서 앞 이슈 줄을 지우고 같은 글을 다른 자리에 넣으면 앞 이슈 것으로 센다.
-  _eff=(); for p in "${PRIOR[@]}"; do ref_ok "$p" && p="$(git merge-base "$p" "$REF" 2>/dev/null)" && [ -n "$p" ] || { PRIOR_ON=0; break; }; _eff+=("$p"); done
+  # 앞 이슈 끝이 이 브랜치의 끝을 품고 있으면(공통 조상 = 이 브랜치 끝 · 앞 이슈가 이 이슈를 받았거나 같은 커밋) 이 이슈의 줄이 모두 「앞 이슈 것」이 되므로 나누지 않는다(#1291 · pr.sh 가 보통 막지만 여기서도).
+  _head="$(git rev-parse --verify --quiet "$REF^{commit}" 2>/dev/null)" || _head=""
+  _eff=(); for p in "${PRIOR[@]}"; do ref_ok "$p" && p="$(git merge-base "$p" "$REF" 2>/dev/null)" && [ -n "$p" ] && [ -n "$_head" ] && [ "$p" != "$_head" ] || { PRIOR_ON=0; break; }; _eff+=("$p"); done
   # PRIOR_ALL — 이 브랜치가 받은 앞 이슈 끝 전부(모두 읽었을 때만). 커밋 이력에만 남은 「확인」을 넣은 커밋이 이 가운데 하나의 조상이면 앞 이슈의 커밋이다(#1291).
   [ "$PRIOR_ON" = 0 ] || PRIOR_ALL=("${_eff[@]}")
   # 맨 위 끝(서로 품지 않는 것)만 남긴다. 둘 이상이면(앞 이슈가 갈라짐 · #1291) 「다른 끝이 지운 줄」을 모아 둔다 — 줄(파일 · 글)이 두 끝의 공통 조상에 있었는데 한 끝에서 없어졌으면 지움이다
@@ -121,7 +123,7 @@ if [ "${#PRIOR[@]}" -gt 0 ]; then
          $0 == "@@TIP" { for (k in c) { if (c[k] > m[k]) m[k] = c[k] } split("", c); next } { c[$0]++ }
          END { for (k in c) { if (c[k] > m[k]) m[k] = c[k] } for (k in m) if (!(k in del)) printf "%d\t%s\n", m[k], k }' "$TMP/prior-del" "$TMP/prior-all" > "$PRIORMAX" || PRIOR_ON=0
   fi
-  [ "$PRIOR_ON" = 1 ] || printf '주의: 앞 이슈 끝 커밋을 읽지 못했거나 갈라진 끝의 공통 조상을 읽지 못해 「확인」을 나누지 않음 — 커밋 이력에만 남은 것 말고는 모두 이 이슈 것으로 셈\n' >&2
+  [ "$PRIOR_ON" = 1 ] || printf '주의: 앞 이슈 끝 커밋을 읽지 못했거나 갈라진 끝의 공통 조상을 읽지 못했거나 앞 이슈 끝이 이 브랜치의 끝을 품고 있어 「확인」을 나누지 않음 — 커밋 이력에만 남은 것 말고는 모두 이 이슈 것으로 셈\n' >&2
 fi
 # split_prior <걸린 줄(파일<TAB>줄<TAB>내용)> → OWN_HITS(이 이슈 것) · PRIOR_HITS(앞 이슈에서 본 것) — 같은 줄은 앞 이슈에 있던 개수만큼만 앞 이슈 것
 split_prior() {

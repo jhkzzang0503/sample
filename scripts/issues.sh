@@ -286,7 +286,8 @@ fetch_done() {
 # 헛도는 프로그램 보이기 (#1291) — 한 시간 넘게 돌며 쓴 CPU 시간이 지난 시간의 절반 이상인 셸 도구(bash · node · java 등)를 한 줄씩 보인다. 읽기만 — 어떤 프로그램도 끄지 않는다.
 #   없으면 아무것도 내지 않음 · 목록을 읽지 못하면 「확인 못 함」 한 줄 · 언제나 0 으로 끝남 · Windows(Git Bash)가 아니면 조용히 건너뜀.
 #   잣대: 켜 둔 개발 서버 · 백신 · 앱은 평소 0.3 아래(잰 값 0.02 ~ 0.22)이고 빈 명령이 코어 하나를 내내 쓰면 1.0 이다. 평생 평균이라 방금 헛돌기 시작한 것은 늦게 보인다.
-#   명령줄은 비밀값이 섞일 수 있어(지침 1장 8) 앞 60자만 · token · password 류 낱말부터는 가린다.
+#   명령줄은 비밀값이 섞일 수 있어(지침 1장 8 · 주소 안의 토큰 · -p값 · -u 이름:값 등) 그대로 보이지 않는다 — 프로그램 이름과 스크립트 파일 이름(경로 뺀 이름)만 보인다.
+#   스크립트 파일은 옵션(-로 시작) 뒤 첫 낱말이 파일 이름 모양(글자 · 숫자 · . _ - 와 .sh · .py · .js · .jar 등)일 때만이고, 아니면(`python -` · `bash -c …` 포함) 「(글 생략)」.
 #   BUSY_PROCS_FILE=<파일> — 목록을 그 파일에서 읽는다(시험용 · 줄 모양: 번호<TAB>지난 초<TAB>쓴 CPU 초<TAB>시작 MM-DD HH:MM<TAB>이름<TAB>명령줄)
 busy_procs() {
   local raw out
@@ -297,11 +298,21 @@ busy_procs() {
   fi
   if [ -z "$raw" ]; then echo "한 시간 넘게 CPU 를 쓰는 프로그램: 확인 못 함 (프로그램 목록을 읽지 못함)"; return 0; fi
   out="$(printf '%s\n' "$raw" | tr -d '\r' | awk -F'\t' '
+    function script(c,   n, t, i, b) {   # 명령줄 → 스크립트 파일 이름 또는 「(글 생략)」 · 인자가 없으면 빈 값
+      if (c ~ /^"/) sub(/^"[^"]*" */, "", c); else sub(/^[^ ]+ */, "", c)
+      if (c == "") return ""
+      n = split(c, t, " ")
+      for (i = 1; i <= n; i++) {
+        if (t[i] == "") continue
+        if (t[i] ~ /^-/) { if (tolower(t[i]) ~ /^(-|-c|-e|-m|-p|--eval|--print|-command|-encodedcommand|-enc)$/) return "(글 생략)"; continue }
+        b = t[i]; gsub(/["\047]/, "", b); sub(/^.*[\/\\]/, "", b)
+        return (b ~ /^[A-Za-z0-9._-]+\.(sh|bash|py|js|mjs|cjs|ts|jar|ps1|cmd|bat)$/) ? b : "(글 생략)"
+      }
+      return "(글 생략)"
+    }
     $1 + 0 > 4 && $2 + 0 > 3600 && $3 + 0 >= ($2 + 0) / 2 && tolower($5) ~ /^(bash|sh|node|java|javaw|python|python3|py|git|powershell|pwsh|cmd)(\.exe)?$/ {
-      c = $6; if (c == "") c = $5
-      l = tolower(c); if (match(l, /token|password|passwd|pwd|secret|authorization|bearer|api[_-]?key|private[_-]?key/)) c = substr(c, 1, RSTART - 1) "…(가림)"
-      else if (length(c) > 60) c = substr(c, 1, 60) "…"
-      printf "  번호 %s · 시작 %s · CPU %.1f시간 · %s\n", $1, $4, $3 / 3600, c
+      s = script($6)
+      printf "  번호 %s · 시작 %s · CPU %.1f시간 · %s%s\n", $1, $4, $3 / 3600, $5, (s == "" ? "" : " " s)
     }' 2>/dev/null)" || { echo "한 시간 넘게 CPU 를 쓰는 프로그램: 확인 못 함 (목록을 읽다 실패)"; return 0; }
   [ -n "$out" ] || return 0
   echo "⚠ 한 시간 넘게 CPU 를 쓰는 프로그램 $(printf '%s\n' "$out" | grep -c .)개 — 끄지 않음 · 끝난 일의 것이면 사람이 확인하고 끈다"
@@ -565,7 +576,7 @@ status|now)
     if [ -z "$row" ]; then echo "확인 못 함"; else stage_of "$n" "$(col "$row" 2)"; fi
     exit 0
   fi
-  : > "$TMP/w-qas"; : > "$TMP/w-prod"; : > "$TMP/w-win"; : > "$TMP/w-done"; : > "$TMP/w-close"; : > "$TMP/w-prs"
+  : > "$TMP/w-qas"; : > "$TMP/w-prod"; : > "$TMP/w-win"; : > "$TMP/w-unk"; : > "$TMP/w-done"; : > "$TMP/w-close"; : > "$TMP/w-prs"
   BUSY_PID=""; if [ "$NOW" = 0 ]; then busy_procs > "$TMP/busy" 2>/dev/null & BUSY_PID=$!; fi   # 헛도는 프로그램(#1291) — 이슈 줄을 계산하는 동안 나란히 읽는다(약 1초 · 상황판에 더하는 시간을 줄임)
   # 운영 · 검수 릴리스 준비 (#852) — release.sh --dry-run 판정을 그대로 읽는다(판정을 두 벌로 만들지 않음 · 읽기만).
   # 이슈 줄을 계산하는 동안 백그라운드로 돌려 늘어나는 시간을 줄인다. 시간 초과(RELEASE_TIMEOUT · 기본 60초) · 실패는 「확인 못 함」.
@@ -699,6 +710,7 @@ status|now)
       tg="$(pr_note "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$pn" "$pb" "$ph" "$pd" "$pm" "$pk")")"
       printf '#%s %s ← %s (이슈 #%s)%s\n' "$pn" "$pb" "$ph" "$n" "${tg:+ — $tg}" >> "$TMP/w-prs"
       if { [ "$pb" = qa ] || [ "$pb" = prod ]; } && [ -z "$tg" ]; then printf '#%s (이슈 #%s) %s 선택 창\n' "$pn" "$n" "$pb" >> "$TMP/w-win"; fi
+      if { [ "$pb" = qa ] || [ "$pb" = prod ]; } && [ "$tg" = "충돌확인중" ]; then printf '#%s (이슈 #%s) %s\n' "$pn" "$n" "$pb" >> "$TMP/w-unk"; fi   # GitHub 가 충돌 여부를 아직 계산 중 — 카드 수에 따로 보임(#1291)
     done < <(awk -F'\t' -v n="$n" 'match($3, /^(issue|hotfix|conflict)\/[0-9]+-/) { s = substr($3, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); if (s == n) print }' "$TMP/prs.tsv")
     # 세션 닫기 대상 (지침 3.14-9 · #559) — 작업 폴더가 남은 것 중: 일반 이슈는 prod 머지(열려 있어도) · AI 도구 변경은 이슈 닫힘(완료 처리 뒤)
     if [ "$p" = ✅ ]; then
@@ -931,20 +943,32 @@ status|now)
     # 열린 qa · prod PR 은 이슈가 배포 마일스톤 안에 있는지와 상관없이 본다(AI 도구 변경 · 마일스톤 없는 이슈의 PR 도) — 상황판 st_one 이 이미 올린 PR 은 건너뜀 · 초안 · 충돌 · 보류 표시 판정은 pr_note 그대로
     while IFS=$'\t' read -r pn pb ph pd pm pk pu; do
       [ "$pb" = qa ] || [ "$pb" = prod ] || continue
-      grep -q "^#$pn " "$TMP/w-win" 2>/dev/null && continue
-      [ -z "$(pr_note "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$pn" "$pb" "$ph" "$pd" "$pm" "$pk")")" ] || continue
+      grep -q "^#$pn " "$TMP/w-win" "$TMP/w-unk" 2>/dev/null && continue
+      pnote="$(pr_note "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$pn" "$pb" "$ph" "$pd" "$pm" "$pk")")"
+      [ -z "$pnote" ] || [ "$pnote" = "충돌확인중" ] || continue
       pin="$(printf '%s' "$ph" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
       if [ -n "$pin" ]; then prow="$(awk -F'\t' -v n="$pin" '$1 == n' "$TMP/issues.tsv")"; if [ -n "$prow" ]; then can_change "$prow" || continue; fi; fi
+      if [ -n "$pnote" ]; then printf '#%s%s %s\n' "$pn" "${pin:+ (이슈 #$pin)}" "$pb" >> "$TMP/w-unk"; continue; fi
       printf '#%s%s %s 선택 창\n' "$pn" "${pin:+ (이슈 #$pin)}" "$pb" >> "$TMP/w-win"
     done < "$TMP/prs.tsv"
     [ ! -s "$TMP/w-win" ] || sed 's/^/승인 대기 — /' "$TMP/w-win" >> "$TMP/now-mine"
     [ ! -s "$TMP/w-done" ] || sed 's/^/완료 처리 대기 — /' "$TMP/w-done" >> "$TMP/now-mine"
-    awk -F'\t' -v me="$ME" '$4 ~ /^확인 필요/ { l = "확인 필요 — " $1 " " $2; if ($3 == me) print l > "'"$TMP/now-mine"'"; else print l > "'"$TMP/now-other"'" }' "$TMP/now-rows" 2>/dev/null || true
+    awk -F'\t' -v me="$ME" '$4 ~ /^확인 필요/ { l = "확인 필요 — " $1 " " $2; if ($3 == me) print l >> "'"$TMP/now-mine"'"; else print l >> "'"$TMP/now-other"'" }' "$TMP/now-rows" 2>/dev/null || true
     if [ -s "$TMP/stale.tsv" ]; then
-      awk -F'\t' -v me="$ME" '$3 !~ /릴리스 대기/ { l = "오래 멈춤 — " $3; if ($1 == me) print l > "'"$TMP/now-mine"'"; else print l > "'"$TMP/now-other"'" }' "$TMP/stale.tsv"
+      awk -F'\t' -v me="$ME" '$3 !~ /릴리스 대기/ { l = "오래 멈춤 — " $3; if ($1 == me) print l >> "'"$TMP/now-mine"'"; else print l >> "'"$TMP/now-other"'" }' "$TMP/stale.tsv"
     fi
-    # 카드 대기 수 (#1291 · 지침 3.16-4 「쌓아 두기」) — 세 줄에 잘려도 장수는 늘 보인다. 한 이슈의 qa · prod PR 은 카드 한 장으로 센다 · 조회 실패는 위에서 「확인 못 함」으로 끝나 0 이 나오지 않는다
-    echo "카드 대기 $(sed -E 's/^#([0-9]+) \(이슈 #([0-9]+)\).*/i\2/; s/^#([0-9]+) .*/p\1/' "$TMP/w-win" | sort -u | grep -c . || true)장 (승인 대기 PR $(grep -c . "$TMP/w-win" || true)건)"
+    # 카드 대기 수 (#1291 · 지침 3.16-4 「쌓아 두기」) — 세 줄에 잘려도 장수는 늘 보인다 · 조회 실패는 위에서 「확인 못 함」으로 끝나 0 이 나오지 않는다.
+    #   PR 하나가 카드 한 장이고, 한 이슈의 qa · prod PR 을 한 장으로 세는 것은 카드와 같게 AI 도구 변경일 때만(두 PR 이 같은 이슈 브랜치이고 prod 와의 차이가 모두 AI 도구 파일 — gh-lib 의 tool_only_files · GitHub 을 더 부르지 않음).
+    #   앱 이슈 · hotfix · 임시 브랜치 · 브랜치를 읽지 못하면 두 장. GitHub 가 충돌 여부를 아직 계산 중인 PR 은 장수에 넣지 않고 「+ 충돌 확인 중 n건」으로 따로 보인다(0장으로 보이지 않게).
+    ncard="$(grep -c . "$TMP/w-win" || true)"; npr="$ncard"
+    for ci in $(sed -nE 's/^#[0-9]+ \(이슈 #([0-9]+)\) (qa|prod) .*/\1/p' "$TMP/w-win" | sort | uniq -d); do
+      ch="$(for cp in $(sed -nE "s/^#([0-9]+) \\(이슈 #$ci\\) .*/\\1/p" "$TMP/w-win"); do awk -F'\t' -v n="$cp" '$1 == n { print $3 }' "$TMP/prs.tsv"; done | sort -u)"
+      case "$ch" in issue/*) ;; *) continue ;; esac
+      [[ "$ch" != *$'\n'* ]] && git rev-parse --verify --quiet "origin/$ch" >/dev/null && tool_only_files < <(git diff --name-only "origin/prod...origin/$ch" 2>/dev/null) || continue
+      ncard=$((ncard - 1))
+    done
+    nunk="$(grep -c . "$TMP/w-unk" || true)"
+    echo "카드 대기 ${ncard}장 (승인 대기 PR ${npr}건)$([ "$nunk" = 0 ] || printf ' + 충돌 확인 중 %s건' "$nunk")"
     nm="$(grep -c . "$TMP/now-mine" || true)"; no="$(grep -c . "$TMP/now-other" || true)"
     if [ "$nm" = 0 ]; then echo "지금 할 일 없음"; extra="$no"
     else head -3 "$TMP/now-mine" | sed 's/^/· /'; extra=$(( (nm > 3 ? nm - 3 : 0) + no )); fi

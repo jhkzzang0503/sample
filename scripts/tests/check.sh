@@ -260,6 +260,7 @@ t_prior() {
   check "(정상 #1291) 두 앞 이슈의 공통 조상이 둘이어도 앞 이슈가 넣은 줄은 앞 이슈에서 본 것" 0 "확인 0건 · 앞 이슈에서 본 것 3건" "[확인]" -- bash scripts/check-security.sh HEAD --base prod --prior "$p1 $p2 $x2 $y2"
   printf 'class R { void up(MultipartFile f) {} }\n' > backend/src/main/java/R.java && git add -A && git commit -qm "#34 지운 줄 되살림" || bad "준비 실패"
   check "(예외 #1291) 공통 조상 가운데 하나(#31)에만 있던 줄을 한 끝(#33)이 지웠고 이 이슈가 되살리면 이 이슈 것" 0 "확인 1건: SEC-003 · 앞 이슈에서 본 것 3건" "" -- bash scripts/check-security.sh HEAD --base prod --prior "$p1 $p2 $x2 $y2"
+  check "(예외 #1291) 앞 이슈 끝이 이 브랜치의 끝을 품고 있으면(같은 커밋) 나누지 않음 — 모두 이 이슈 것" 0 "확인 4건: SEC-003)" "앞 이슈에서 본 것 " -- bash scripts/check-security.sh HEAD --base prod --prior "$p1 $p2 $(git rev-parse HEAD)"
   # 커밋 이력에만 남은 「확인」(#1291) — 넣었다 지운 시험 코드의 비밀값 형태: 넣은 커밋이 앞 이슈 끝의 조상이면 앞 이슈 것 · 이 이슈의 커밋이면 이 이슈 것
   local t12
   git checkout -q -b issue/12-l prod && mkdir -p backend/src/test/java && printf 'class T { String password = "abcdef123"; }\n' > backend/src/test/java/T.java && git add -A && git commit -qm "#12 시험에 가짜 값" \
