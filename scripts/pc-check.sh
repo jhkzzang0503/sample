@@ -40,7 +40,7 @@ cfg_file() {   # cfg_file <KEY> — local.env 의 값(경로)을 출력. 없으�
   done < "$le"
   return 1
 }
-cfg_has() { grep -Ei -- "$2" "$1" 2>/dev/null | grep -Eqi -- "$3"; }   # cfg_has <파일> <줄 패턴> <같은 줄의 둘째 패턴>
+cfg_has() { grep -Eqi -- "$3" <<< "$(grep -Ei -- "$2" "$1" 2>/dev/null)"; }   # cfg_has <파일> <줄 패턴> <같은 줄의 둘째 패턴>
 # 권한 묶음의 정한 것(#728 · #815) — 판정 순서: local.env 의 USE_<묶음> > init.list 의 use 줄(board · wiki 만) > 미정. 0 안 씀 · 1 씀 · 그 밖 · 없음 미정 (사람 결정만 · 사실은 적지 않음)
 list_use() {   # list_use <묶음> — init.list 의 「use :: board|wiki :: 0|1」 값. 없으면 빈 글
   case "$1" in BOARD|WIKI) ;; *) return 0 ;; esac
