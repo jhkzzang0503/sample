@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 지난 결정 · 기록 찾기 (#1262) — 이슈 · 댓글의 사본을 이 PC 에 두고 낱말 순위로 찾는다. GitHub 은 읽기만 한다.
 //
-//   node scripts/search/recsearch.mjs "<말>"          위 다섯 건 (GitHub 을 부르지 않음)
+//   node scripts/search/recsearch.mjs "<말>" ["<바꾼 말>" …]   말마다 위 다섯 건 · 겹친 이슈는 한 번만 (GitHub 을 부르지 않음)
 //   node scripts/search/recsearch.mjs --update        사본 만들기 · 고치기 (--full 처음부터 다시)
 //   옵션: --exclude <번호[,번호]> 그 이슈를 빼고 · --until <YYYY-MM-DD> 그날 전에 쓴 것만
 //   사본 자리: 원래 레포 폴더의 tools/recsearch/ (git 에 올리지 않음) · 환경 변수 RECSEARCH_DIR 로 바꿈
@@ -11,21 +11,25 @@ import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { StoreError, loadStore, render, saveStore, search, sync } from './lib.mjs';
 
-const USAGE = '쓰는 법: node scripts/search/recsearch.mjs "<말>" [--exclude 번호] [--until YYYY-MM-DD]  |  --update [--full]';
+const USAGE = `쓰는 법: node scripts/search/recsearch.mjs "<말>" ["<바꾼 말>" …] [--exclude 번호] [--until YYYY-MM-DD]  |  --update [--full]
+- 문장보다 짧은 낱말 두세 가지로 바꿔 찾는다 (따옴표 하나 = 말 하나)
+- 결과가 없어도 기록이 없다는 뜻은 아니고, 있어도 찾던 기록이 있다는 증명은 아니다
+- 뒤에 바뀐 결정이 있을 수 있으니 날짜를 본다`;
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 
 export function parseArgs(argv) {
-  const o = { update: false, full: false, exclude: [], until: null, words: [] };
+  const o = { help: false, update: false, full: false, exclude: [], until: null, words: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--update') o.update = true;
+    if (a === '-h' || a === '--help') o.help = true;
+    else if (a === '--update') o.update = true;
     else if (a === '--full') o.full = true;
     else if (a === '--exclude' && argv[i + 1]) o.exclude.push(...argv[++i].split(',').map((n) => Number(n.replace('#', ''))));
     else if (a === '--until' && /^\d{4}-\d\d-\d\d$/.test(argv[i + 1] ?? '')) o.until = argv[++i];
     else if (a.startsWith('--')) return null;
     else o.words.push(a);
   }
-  return o.update === (o.words.length > 0) ? null : o;
+  return !o.help && o.update === (o.words.length > 0) ? null : o;
 }
 
 export function storeDir(env = process.env) {
@@ -76,6 +80,7 @@ function github() {
 export async function main(argv, { env = process.env, api = null, log = console.log } = {}) {
   const o = parseArgs(argv);
   if (!o) { log(USAGE); return 2; }
+  if (o.help) { log(USAGE); return 0; }
   const dir = storeDir(env);
   let store = null;
   try { store = loadStore(dir); }
@@ -87,7 +92,7 @@ export async function main(argv, { env = process.env, api = null, log = console.
     }
     if (e.kind === 'broken') log(`⚠ ${e.message} — 처음부터 다시 만듭니다`);
   }
-  if (!o.update) { log(render(store, search(store, o.words.join(' '), o))); return 0; }
+  if (!o.update) { log(render(store, o.words.map((query) => ({ query, hits: search(store, query, o) })))); return 0; }
 
   assertIgnored(dir);
   const source = api ?? github();

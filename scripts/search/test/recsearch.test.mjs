@@ -52,6 +52,20 @@ test('말로 물으면 번호 · 날짜 · 주소 · 앞뒤 글이 나오고 자
   assert.match(r.text, /앞: \(2026-12-01 본문\) ## 목적 dev 자동 빌드/);
 });
 
+test('말을 여럿 주면 말마다 보이고 겹친 이슈는 한 번만 · 몇 개의 말에서 나왔는지 적는다', async () => {
+  const d = dir('m');
+  await call(['--update'], d, sample());
+  const r = await call(['자동 빌드', '빌드 검토', '사진 위치'], d);
+  assert.match(r.text, /── 말 1: 「자동 빌드」[\s\S]*── 말 2: 「빌드 검토」[\s\S]*── 말 3: 「사진 위치」/);
+  assert.equal(r.text.match(/#1 \[열림\]/g).length, 1);
+  assert.match(r.text, /#1 \[열림\] 개발 환경 빌드 — 말 3개 중 2개에서 나옴/);
+  assert.match(r.text, /위에서 이미 보인 것: #1\(1위\)/);
+  assert.match(r.text, /#3 \[닫힘\] 사진 올리기 — 말 3개 중 1개에서 나옴/);
+  const help = await call(['--help'], d);
+  assert.equal(help.code, 0);
+  assert.match(help.text, /짧은 낱말 두세 가지/);
+});
+
 test('닫힌 이슈도 나오고, 조사가 붙거나 붙여 써도 찾는다', async () => {
   const d = dir('b');
   await call(['--update'], d, sample());
