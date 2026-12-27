@@ -89,22 +89,23 @@ if [ "${#PRIOR[@]}" -gt 0 ]; then
   [ "$PRIOR_ON" = 0 ] || PRIOR_ALL=("${_eff[@]}")
   # 맨 위 끝(서로 품지 않는 것)만 남긴다. 둘 이상이면(앞 이슈가 갈라짐 · #1291) 「다른 끝이 지운 줄」을 모아 둔다 — 줄(파일 · 글)이 두 끝의 공통 조상에 있었는데 한 끝에서 없어졌으면 지움이다
   # (파일을 통째로 지움 · 이름 바꿈도 옛 자리에서는 지움 — --no-renames). 지운 끝이 하나라도 있는 줄은 이 이슈가 되살린 것일 수 있어 앞 이슈 것으로 세지 않는다.
-  # 공통 조상을 하나로 정하지 못하면 나누지 않는다. 끝이 하나면 지움 목록이 비어 전과 같은 결과다(같은 길).
+  # 공통 조상이 여럿이면(두 끝이 같은 이슈들을 따로 받음) 전부 본다 — 어느 공통 조상에서든 한 끝으로 오며 없어진 줄은 지움이다(지움이 늘 뿐이라 이 이슈 쪽으로만 기운다).
+  # 공통 조상을 읽지 못하면 나누지 않는다. 끝이 하나면 지움 목록이 비어 전과 같은 결과다(같은 길).
   : > "$TMP/prior-del"
   if [ "$PRIOR_ON" = 1 ]; then
     p="$(git merge-base --independent "${_eff[@]}" 2>/dev/null)" && [ -n "$p" ] && mapfile -t PRIOR <<< "$p" || PRIOR_ON=0
   fi
   if [ "$PRIOR_ON" = 1 ] && [ "${#PRIOR[@]}" -gt 1 ]; then
     for ((_i = 0; _i < ${#PRIOR[@]} && PRIOR_ON == 1; _i++)); do for ((_j = _i + 1; _j < ${#PRIOR[@]}; _j++)); do
-      _a="$(git merge-base --all "${PRIOR[_i]}" "${PRIOR[_j]}" 2>/dev/null)" && [ -n "$_a" ] && [[ "$_a" != *$'\n'* ]] || { PRIOR_ON=0; break; }
-      for t in "${PRIOR[_i]}" "${PRIOR[_j]}"; do
+      _all="$(git merge-base --all "${PRIOR[_i]}" "${PRIOR[_j]}" 2>/dev/null)" && [ -n "$_all" ] || { PRIOR_ON=0; break; }
+      for _a in $_all; do for t in "${PRIOR[_i]}" "${PRIOR[_j]}"; do
         { git -c core.quotePath=false diff -U0 --no-color --no-ext-diff --no-renames "$_a" "$t" | awk '
             /^diff /         { h = 1; next }
             h && /^--- /     { f = ($0 == "--- /dev/null") ? "" : substr($0, 7); next }
             h && /^\+\+\+ / { h = 0; next }
             /^@@/            { next }
-            /^-/             { if (f != "") printf "%s\t%s\n", f, substr($0, 2) }'; [ "${PIPESTATUS[0]}" = 0 ]; } >> "$TMP/prior-del" || { PRIOR_ON=0; break 2; }
-      done
+            /^-/             { if (f != "") printf "%s\t%s\n", f, substr($0, 2) }'; [ "${PIPESTATUS[0]}" = 0 ]; } >> "$TMP/prior-del" || { PRIOR_ON=0; break 4; }
+      done; done
     done; done
   fi
   for p in "${PRIOR[@]}"; do
@@ -120,7 +121,7 @@ if [ "${#PRIOR[@]}" -gt 0 ]; then
          $0 == "@@TIP" { for (k in c) { if (c[k] > m[k]) m[k] = c[k] } split("", c); next } { c[$0]++ }
          END { for (k in c) { if (c[k] > m[k]) m[k] = c[k] } for (k in m) if (!(k in del)) printf "%d\t%s\n", m[k], k }' "$TMP/prior-del" "$TMP/prior-all" > "$PRIORMAX" || PRIOR_ON=0
   fi
-  [ "$PRIOR_ON" = 1 ] || printf '주의: 앞 이슈 끝 커밋을 읽지 못했거나 갈라진 끝의 공통 조상을 하나로 정하지 못해 「확인」을 나누지 않음 — 커밋 이력에만 남은 것 말고는 모두 이 이슈 것으로 셈\n' >&2
+  [ "$PRIOR_ON" = 1 ] || printf '주의: 앞 이슈 끝 커밋을 읽지 못했거나 갈라진 끝의 공통 조상을 읽지 못해 「확인」을 나누지 않음 — 커밋 이력에만 남은 것 말고는 모두 이 이슈 것으로 셈\n' >&2
 fi
 # split_prior <걸린 줄(파일<TAB>줄<TAB>내용)> → OWN_HITS(이 이슈 것) · PRIOR_HITS(앞 이슈에서 본 것) — 같은 줄은 앞 이슈에 있던 개수만큼만 앞 이슈 것
 split_prior() {
@@ -294,7 +295,7 @@ scan 확인 SEC-017 "운영 코드에 개발 · 로컬 주소" "$MAIN" "$TEST" '
 scan 확인 SEC-017 "디버그 출력" "$MAIN" "$TEST" 'System\.(out|err)\.print|console\.(log|debug)\('
 scan 확인 SEC-018 "브라우저로 내려가는 config.js 주석" '(^|/)config\.js$' "" '^[ \t]*(//|/\*|\*)'
 DEPF="$(printf '%s\n' "$CHANGED" | grep -E '(^|/)(build\.gradle(\.kts)?|settings\.gradle(\.kts)?|package\.json|gradle/libs\.versions\.toml)$' || true)"
-# 앞 이슈 끝의 그 파일과 내용이 같으면(이 이슈가 바꾸지 않음) 앞 이슈에서 본 것 (#1284) — 끝이 둘 이상이면 한 끝의 내용과 같고 다른 끝들은 그 파일을 건드리지 않았을 때만(#1291 · 둘이 모두 건드렸으면 이 이슈 것)
+# 앞 이슈 끝의 그 파일과 내용이 같으면(이 이슈가 바꾸지 않음) 앞 이슈에서 본 것 (#1284) — 끝이 둘 이상이면 한 끝의 내용과 같고 다른 끝들은 그 파일을 건드리지 않았을 때만(#1291 · 다른 끝의 그 파일이 모든 공통 조상의 것과 같아야 함 · 둘이 모두 건드렸으면 이 이슈 것)
 blob_at() { git rev-parse --verify --quiet "$1:$2" 2>/dev/null || echo -; }
 if [ -n "$DEPF" ] && [ "$PRIOR_ON" = 1 ]; then
   DEPOWN="" DEPPRI=""
@@ -306,7 +307,9 @@ if [ -n "$DEPF" ] && [ "$PRIOR_ON" = 1 ]; then
         same=1
         for q in "${PRIOR[@]}"; do
           [ "$q" != "$p" ] || continue
-          _a="$(git merge-base "$p" "$q" 2>/dev/null)" && [ -n "$_a" ] && [ "$(blob_at "$q" "$f")" = "$(blob_at "$_a" "$f")" ] || { same=0; break; }
+          _all="$(git merge-base --all "$p" "$q" 2>/dev/null)" && [ -n "$_all" ] || { same=0; break; }
+          for _a in $_all; do [ "$(blob_at "$q" "$f")" = "$(blob_at "$_a" "$f")" ] || { same=0; break; }; done
+          [ "$same" = 1 ] || break
         done
         [ "$same" = 0 ] || break
       done

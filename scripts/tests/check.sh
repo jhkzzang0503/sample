@@ -249,6 +249,17 @@ t_prior() {
   grep -qE '^      backend/src/main/java/S\.java:1' <<< "$(sed -n '/\[확인\] SEC-003/,/\[/p' <<< "$OUT")" && grep -qE '^      build\.gradle$' <<< "$(sed -n '/\[확인\] SEC-020/,$p' <<< "$OUT")" && ok "(예외 #1291) 이 이슈 것으로 남은 것은 손으로 푼 S.java 줄과 두 끝이 모두 바꾼 build.gradle" || bad "(#1291) 이 이슈 것으로 남은 항목이 다름" "$OUT"
   printf 'class Z { void up(MultipartFile f) {} }\n' > backend/src/main/java/Z.java && printf 'class X { void up(MultipartFile f) {} }\n' >> backend/src/main/java/X.java && git add -A && git commit -qm "#22 지운 줄 되살림 · 같은 글 한 줄 더" || bad "준비 실패"
   check "(예외 #1291) 앞 이슈 하나(#21)가 지운 줄을 되살린 것 · 같은 글을 하나 더 넣은 것은 이 이슈 것" 0 "확인 4건: SEC-003 · SEC-020 · 앞 이슈에서 본 것 3건" "" -- bash scripts/check-security.sh HEAD --base prod --prior "$tc $tx $ty"
+  # 공통 조상이 둘(#1291 · 실제 #1244 모양) — 앞 이슈 #32 · #33 이 같은 두 이슈(#30 · #31)를 서로 다른 순서로 따로 받음. #31 에만 있던 R 줄을 #33 이 지움. #34 가 #32 위에서 #33 을 받음
+  local p1 p2 x2 y2
+  git checkout -q -b issue/30-p prod && printf 'class P { void up(MultipartFile f) {} }\n' > backend/src/main/java/P.java && git add -A && git commit -qm "#30 p" && p1="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/31-q prod && printf 'class Q { void up(MultipartFile f) {} }\n' > backend/src/main/java/Q.java && printf 'class R { void up(MultipartFile f) {} }\n' > backend/src/main/java/R.java && git add -A && git commit -qm "#31 q" && p2="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/32-x "$p1" && git merge -q --no-ff "$p2" -m "#32 선행 #31 받음" && printf 'class X2 { void up(MultipartFile f) {} }\n' > backend/src/main/java/X2.java && git add -A && git commit -qm "#32 x" && x2="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/33-y "$p2" && git merge -q --no-ff "$p1" -m "#33 선행 #30 받음" && echo "class R {}" > backend/src/main/java/R.java && git add -A && git commit -qm "#33 y" && y2="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/34-w "$x2" && git merge -q --no-ff "$y2" -m "#34 선행 #33 받음" && echo "class W {}" > backend/src/main/java/W.java && git add -A && git commit -qm "#34 w" || bad "준비 실패"
+  [ "$(git merge-base --all "$x2" "$y2" | grep -c .)" = 2 ] || bad "준비 실패 — 공통 조상이 둘이어야 함" "$(git merge-base --all "$x2" "$y2")"
+  check "(정상 #1291) 두 앞 이슈의 공통 조상이 둘이어도 앞 이슈가 넣은 줄은 앞 이슈에서 본 것" 0 "확인 0건 · 앞 이슈에서 본 것 3건" "[확인]" -- bash scripts/check-security.sh HEAD --base prod --prior "$p1 $p2 $x2 $y2"
+  printf 'class R { void up(MultipartFile f) {} }\n' > backend/src/main/java/R.java && git add -A && git commit -qm "#34 지운 줄 되살림" || bad "준비 실패"
+  check "(예외 #1291) 공통 조상 가운데 하나(#31)에만 있던 줄을 한 끝(#33)이 지웠고 이 이슈가 되살리면 이 이슈 것" 0 "확인 1건: SEC-003 · 앞 이슈에서 본 것 3건" "" -- bash scripts/check-security.sh HEAD --base prod --prior "$p1 $p2 $x2 $y2"
   # 커밋 이력에만 남은 「확인」(#1291) — 넣었다 지운 시험 코드의 비밀값 형태: 넣은 커밋이 앞 이슈 끝의 조상이면 앞 이슈 것 · 이 이슈의 커밋이면 이 이슈 것
   local t12
   git checkout -q -b issue/12-l prod && mkdir -p backend/src/test/java && printf 'class T { String password = "abcdef123"; }\n' > backend/src/test/java/T.java && git add -A && git commit -qm "#12 시험에 가짜 값" \
