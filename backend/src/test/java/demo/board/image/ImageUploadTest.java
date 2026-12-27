@@ -28,7 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockMultipartFile;
@@ -55,7 +55,7 @@ class ImageUploadTest {
     @Autowired ImageSweeper sweeper;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
-    @SpyBean PostRepository spyPosts;
+    @MockitoSpyBean PostRepository spyPosts;
     @Autowired jakarta.persistence.EntityManagerFactory emf;
     @Value("${board.upload-dir}") String uploadDir;
 
