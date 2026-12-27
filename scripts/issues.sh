@@ -58,6 +58,7 @@
 # 상태 칸: 완료(배포-YYYYMMDD) — 배포 완료 처리로 닫힘 · 닫힘(그 밖의 이유) · prod 반영 · qa 반영 · dev 반영 · 작업 중(이슈 브랜치 있음) · 미착수
 #   prod · qa · dev 에 「#<번호> …」 비머지 커밋이 들어갔는지로 본다. prod 반영만으로는 완료가 아니다 — 완료 처리 전까지 열려 있다.
 # 종료 코드: 0 성공 · 1 사용법 · 입력 오류(멤버 아님 · 후보 여럿 포함) · 2 GitHub · git 연결 · 조회 실패 · 3 권한 없음(조회 범위 밖 포함) · 4 확인 필요(미리보기만 함)
+# 종류: 일하는 명령
 set -uo pipefail
 STALE_DAYS="${STALE_DAYS:-3}"; [[ "$STALE_DAYS" =~ ^[0-9]+$ ]] || { printf 'ERROR: STALE_DAYS 는 숫자: %s\n' "$STALE_DAYS" >&2; exit 1; }   # 상황판 「오래 멈춘 것」 기준 일수 — 한 곳 설정 (#869)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
@@ -1102,7 +1103,7 @@ scope)
   : >> "$TMP/changed"; : >> "$TMP/prev"
   sects="$(tr '\n' ',' < "$TMP/changed" | sed 's/,$//; s/,/ · /g')"; sects="${sects:-빈 줄 · 순서만}"
   why="${REASON:-(사유를 적지 않음)}"
-  echo "[범위 변경 미리보기] #$NUM $(col "$row" 12)"
+  echo "[범위 변경$([ "$YES" = 1 ] || echo ' 미리보기')] #$NUM $(col "$row" 12)"
   echo "  사유: $why"
   echo "  바뀐 절: $sects"
   if [ "$YES" = 0 ]; then echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; fi

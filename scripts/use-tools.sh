@@ -6,6 +6,7 @@
 #   TOOLS_LIB_ONLY=1 . scripts/use-tools.sh   PATH 를 건드리지 않고 tools_dir 함수만 불러옴(tools.sh · check-vuln.sh)
 #   tools/ 예: tools/jdk-21…/bin/java(.exe) · tools/node-v22…/node(.exe)  — 공유 폴더의 tools.zip 을 풀어 둔다
 #   tools/ 는 git 에 올리지 않는다(.gitignore). 어느 도구가 무엇이고 어떻게 갖추는지는 scripts/tools.list · scripts/tools.sh (#1290).
+# 종류: 안쪽
 
 # tools_dir [<레포 폴더>] — tools/ 폴더 경로를 출력한다(폴더가 없어도 자리를 알려 줌 · 만들지 않음).
 # 이 폴더에 tools/ 가 있으면 그것, 없으면 원래 레포 폴더(작업 폴더에서 돌릴 때)의 것 — 도구 하나를 PC 의 모든 작업 폴더가 함께 쓴다.

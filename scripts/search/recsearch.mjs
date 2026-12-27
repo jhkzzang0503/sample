@@ -6,6 +6,7 @@
 //   옵션: --exclude <번호[,번호]> 그 이슈를 빼고 · --until <YYYY-MM-DD> 그날 전에 쓴 것만
 //   사본 자리: 원래 레포 폴더의 tools/recsearch/ (git 에 올리지 않음) · 환경 변수 RECSEARCH_DIR 로 바꿈
 // 종료 코드: 0 됨 · 1 못 함(사본 없음 · 깨짐 · GitHub 오류) · 2 쓰는 법이 틀림
+// 종류: 일하는 명령
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
