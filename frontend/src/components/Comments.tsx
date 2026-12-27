@@ -332,7 +332,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
               onChange={(e) => setDraft(clamp(e.target.value))}
               onFocus={() => setFocus(true)}
               onBlur={() => setFocus(false)}
-              className="resize-none border-0 bg-transparent text-[15px] leading-[1.6] outline-none"
+              className="resize-none border-0 bg-transparent text-[15px] leading-[1.6] outline-none max-xs:text-base"
             />
             <div className="flex items-center gap-2.5">
               <span className="text-xs text-ink-mute">
@@ -451,7 +451,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                           value={replyDraft}
                           onChange={(e) => setReplyDrafts((d) => ({ ...d, [c.id]: clamp(e.target.value) }))}
                           onKeyDown={enter(() => send(replyDraft, c.id))}
-                          className="w-full min-w-0 scroll-mb-28 border-0 bg-transparent text-sm outline-none"
+                          className="w-full min-w-0 scroll-mb-28 border-0 bg-transparent text-sm outline-none max-xs:text-base"
                         />
                       </label>
                       <button
@@ -490,7 +490,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
             disabled={list === null}
             onChange={(e) => setDraft(clamp(e.target.value))}
             onKeyDown={(e) => !e.shiftKey && enter(() => send(draft))(e)}
-            className="h-6 w-full min-w-0 resize-none border-0 bg-transparent text-[15px] leading-6 outline-none"
+            className="h-6 w-full min-w-0 resize-none border-0 bg-transparent text-[15px] leading-6 outline-none max-xs:text-base"
           />
         </label>
         <button

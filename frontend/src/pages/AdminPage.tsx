@@ -386,7 +386,7 @@ function Members({ say }: { say: (t: string) => void }) {
           onChange={(e) => setInput(e.target.value)}
           placeholder="닉네임으로 찾기"
           aria-label="닉네임으로 찾기"
-          className="h-11 min-w-0 flex-1 rounded-xl border-[1.5px] border-ink/[0.12] bg-white px-3.5 text-[15px]"
+          className="h-11 min-w-0 flex-1 rounded-xl border-[1.5px] border-ink/[0.12] bg-white px-3.5 text-[15px] max-xs:text-base"
         />
         <button type="submit" className={act}>
           찾기
@@ -596,7 +596,7 @@ function Boards({ say }: { say: (t: string) => void }) {
               setMsg('');
             }}
             placeholder="새 게시판 이름"
-            className="w-full bg-transparent text-[15px] outline-none"
+            className="w-full bg-transparent text-[15px] outline-none max-xs:text-base"
           />
         </div>
         <button
