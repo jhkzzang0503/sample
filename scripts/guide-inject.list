@@ -15,6 +15,9 @@ scripts/review\.sh +approve :: block :: issue :: 이슈 세션은 승인하지 �
 scripts/review\.sh +approve :: need:brief :: origin :: 같은 세션에서 bash scripts/review.sh brief --dialog 로 브리핑을 띄우고 릴리스 담당이 고른 PR 만 승인한다 :: docs/guide/release.md 3.10
 scripts/review\.sh +brief :: record:brief :: origin
 scripts/review\.sh +brief :: docs/guide/release.md :: 3.10 :: origin
+scripts/card-ready\.sh( +[^ ]+)* +(--check|-h|--help)( |$) :: pass :: origin
+scripts/card-ready\.sh :: record:brief :: origin
+scripts/card-ready\.sh :: docs/guide/release.md :: 3.10 :: origin
 scripts/release\.sh +QAS :: docs/guide/release.md :: 3.5 :: origin
 scripts/release\.sh +PROD :: docs/guide/release.md :: 3.7 :: origin
 scripts/issues\.sh +(tool-done|finish|milestone +close) :: docs/guide/issue-admin.md :: 3.14 :: origin

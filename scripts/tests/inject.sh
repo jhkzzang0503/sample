@@ -192,6 +192,13 @@ X
   check "다른 세션 approve — 기록 없어 막음"             2 "[block]" "" -- show a2 'bash scripts/review.sh approve qa pr:1' origin
   bash "$g" reset --session a1 --role origin >/dev/null
   check "압축 뒤에도 brief 기록은 남음"                  0 "" "[" -- show a1 'bash scripts/review.sh approve qa pr:1' origin
+  # 카드 준비 명령(#1355)이 만든 카드도 브리핑함 — 실제 목록 · --check · -h 만으로는 아님
+  real() { env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" show --session "$1" --cmd "$2" --role origin; }
+  real c1 'bash scripts/card-ready.sh 5 --check' >/dev/null 2>&1; real c1 'bash scripts/card-ready.sh -h' >/dev/null 2>&1
+  check "card-ready --check · -h 만 → approve 막음"       2 "[block]" "" -- real c1 'bash scripts/review.sh approve qa pr:1'
+  real c2 'bash scripts/card-ready.sh 5 --shot' >/dev/null 2>&1
+  check "card-ready 로 카드 → approve 통과"                0 "" "[block]" -- real c2 'bash scripts/review.sh approve qa pr:1'
+  unset -f real
   # 알림
   check "알림 줄 — 막지 않고 한 줄 · 종료 11"            11 "[note] scripts/issues.sh list 로" "" -- show n1 'gh issue list --limit 3' origin
   check "알림과 막기가 함께면 막기가 이김"               2 "[block]" "" -- show n1 'gh issue list && gh pr merge 5' origin
