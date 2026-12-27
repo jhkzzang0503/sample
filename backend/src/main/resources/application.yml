@@ -30,6 +30,11 @@ board:
   # 로그인할 때 목록과 맞춰 관리자 역할을 준다 — 목록을 바꾸면 다음 로그인부터 반영된다(서버를 다시 띄워야 읽는다).
   admin-login-ids: ${BOARD_ADMIN_LOGIN_IDS:}
 
+logging:
+  level:
+    # 접속 정보 줄(HHH10001005)은 접속 주소를 그대로 찍는다 — 주소에 비밀번호를 넣은 경우 로그에 남지 않게 끈다 (#1299). 비밀번호는 BOARD_DB_PASSWORD 로 준다
+    org.hibernate.orm.connections.pooling: WARN
+
 server:
   port: 8080
   servlet:

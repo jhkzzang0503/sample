@@ -86,30 +86,38 @@ public final class PgTestServer {
         sweepLeftovers(bin, tmp);
 
         Path work = Files.createTempDirectory(tmp, DIR_PREFIX);
-        Files.writeString(work.resolve(OWNER_FILE), Long.toString(ProcessHandle.current().pid()));
-        Path data = work.resolve("data");
-        run(work.resolve("initdb.out"), exe(bin, "initdb"), "-D", data.toString(), "-U", USER, "-A", "trust",
-                "-E", "UTF8", "--locale-provider=builtin", "--builtin-locale=C.UTF-8", "--locale=C");
+        try {
+            Files.writeString(work.resolve(OWNER_FILE), Long.toString(ProcessHandle.current().pid()));
+            Path data = work.resolve("data");
+            run(work.resolve("initdb.out"), exe(bin, "initdb"), "-D", data.toString(), "-U", USER, "-A", "trust",
+                    "-E", "UTF8", "--locale-provider=builtin", "--builtin-locale=C.UTF-8", "--locale=C");
 
-        // 빈 포트를 받아 띄운다 — 받은 뒤 띄우기 전에 남이 가져갈 수 있어 몇 번 다시 한다
-        IOException last = null;
-        for (int i = 0; i < 3; i++) {
-            int port = freePort();
-            // 스프링 문맥마다 접속 풀이 따로라 접속 한도를 넉넉히 둔다. fsync 는 버릴 자료라 끈다(동작은 같고 빠르다).
-            String opts = "-p " + port + " -c listen_addresses=127.0.0.1 -c max_connections=300 -c fsync=off";
-            try {
-                run(work.resolve("pg_ctl.out"), exe(bin, "pg_ctl"), "-D", data.toString(), "-l", work.resolve("pg.log").toString(),
-                        "-o", opts, "-w", "start");
-            } catch (IOException e) {
-                last = e;
-                continue;
+            // 빈 포트를 받아 띄운다 — 받은 뒤 띄우기 전에 남이 가져갈 수 있어 몇 번 다시 한다
+            IOException last = null;
+            for (int i = 0; i < 3; i++) {
+                int port = freePort();
+                // 스프링 문맥마다 접속 풀이 따로라 접속 한도를 넉넉히 둔다. fsync 는 버릴 자료라 끈다(동작은 같고 빠르다).
+                String opts = "-p " + port + " -c listen_addresses=127.0.0.1 -c max_connections=300 -c fsync=off";
+                try {
+                    run(work.resolve("pg_ctl.out"), exe(bin, "pg_ctl"), "-D", data.toString(), "-l", work.resolve("pg.log").toString(),
+                            "-o", opts, "-w", "start");
+                } catch (IOException e) {
+                    // 원인(서버 로그 끝)은 폴더를 지우기 전에 문구에 싣는다. 반쯤 뜬 서버가 있으면 다시 하기 전에 끈다
+                    last = new IOException(e.getMessage() + tail("서버 로그", work.resolve("pg.log")), e);
+                    stop(bin, work);
+                    continue;
+                }
+                PgTestServer server = new PgTestServer(bin, work, port);
+                Runtime.getRuntime().addShutdownHook(new Thread(server::stopAndDelete, "pg-test-stop"));
+                return server;
             }
-            PgTestServer server = new PgTestServer(bin, work, port);
-            Runtime.getRuntime().addShutdownHook(new Thread(server::stopAndDelete, "pg-test-stop"));
-            return server;
+            throw last;
+        } catch (IOException | InterruptedException | RuntimeException e) {
+            // 못 띄운 길에서도 먼저 끄고 지운다 — 서버를 남긴 채 자료 폴더만 지우지 않는다
+            stop(bin, work);
+            deleteTree(work);
+            throw e;
         }
-        deleteTree(work);
-        throw last;
     }
 
     private void stopAndDelete() {
@@ -230,7 +238,9 @@ public final class PgTestServer {
         List<String> cmd = new ArrayList<>();
         cmd.add(exe.toString());
         cmd.addAll(List.of(args));
-        Process p = new ProcessBuilder(cmd)
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.environment().put("LC_MESSAGES", "C"); // 메시지를 영문으로 — PC 언어(예: CP949)로 나오면 실패 문구에서 글자가 깨진다
+        Process p = pb
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(out.toFile()))
                 .redirectInput(ProcessBuilder.Redirect.from(NULL_FILE))
@@ -240,7 +250,19 @@ public final class PgTestServer {
             throw new IOException(exe.getFileName() + " 이 120초 안에 끝나지 않았습니다");
         }
         if (p.exitValue() != 0) {
-            throw new IOException(exe.getFileName() + " 종료 코드 " + p.exitValue() + " — 출력: " + out);
+            throw new IOException(exe.getFileName() + " 종료 코드 " + p.exitValue() + tail("출력", out));
+        }
+    }
+
+    /** 파일 끝 몇 줄 — 실패 문구에 싣는다(임시 폴더는 곧 지워지므로 경로만 적으면 원인을 볼 수 없다). */
+    private static String tail(String label, Path file) {
+        try {
+            // PC 언어로 적힌 줄이 섞일 수 있다 — 글자가 깨져도 읽기는 실패하지 않게 바이트로 읽어 푼다
+            List<String> lines = new String(Files.readAllBytes(file), StandardCharsets.UTF_8).lines().toList();
+            int from = Math.max(0, lines.size() - 15);
+            return lines.isEmpty() ? "" : "\n--- " + label + " 끝 ---\n" + String.join("\n", lines.subList(from, lines.size()));
+        } catch (IOException | RuntimeException e) {
+            return "";
         }
     }
 }

@@ -70,10 +70,10 @@ bash scripts/pg-local.sh start    # 띄우기 (127.0.0.1:5432) · 끄기는 stop
 
 - **갖추기**: 받는 명령은 없다 — `tools/pgsql` 이 있는 PC 에서 폴더를 통째로 옮긴다(104MB · PostgreSQL 17.12 Windows 64비트). 다른 자리에 두었거나 설치판을 쓰면 환경 변수 `BOARD_PG_HOME` 으로 그 폴더(`bin/` 에 `initdb` · `pg_ctl` · `postgres`)를 가리킨다.
 - **한글 경로**: 실행 파일 폴더의 경로에 한글 등 영문이 아닌 글자가 있으면 뜨지 않는다 — 스크립트와 서버 시험이 띄우기 전에 알리고 멈춘다. 영문 경로로 옮기거나 `BOARD_PG_HOME` 을 쓴다. 자료 폴더는 한글 경로여도 된다.
-- **서버 접속 값**(환경 변수 · 키 이름): `BOARD_DB_URL`(기본 `jdbc:postgresql://localhost:5432/board`) · `BOARD_DB_USER`(기본 `board`) · `BOARD_DB_PASSWORD`(기본 비움). 포트를 바꿔 띄웠으면(`--port` · `BOARD_PG_PORT`) `BOARD_DB_URL` 도 그 포트로 준다. DB 가 꺼져 있으면 서버는 뜨지 않고 로그에 접속 실패가 남는다.
+- **서버 접속 값**(환경 변수 · 키 이름): `BOARD_DB_URL`(기본 `jdbc:postgresql://localhost:5432/board`) · `BOARD_DB_USER`(기본 `board`) · `BOARD_DB_PASSWORD`(기본 비움). 포트를 바꿔 띄웠으면(`--port` · `BOARD_PG_PORT`) `BOARD_DB_URL` 도 그 포트로 준다. DB 가 꺼져 있으면 서버는 뜨지 않고 로그에 접속 실패가 남는다. **비밀번호는 주소(`BOARD_DB_URL`)에 넣지 않고 `BOARD_DB_PASSWORD` 로 준다** — 주소는 로그에 찍힐 수 있다.
 - **`BOARD_DB_PATH` 는 없어졌다**(H2 파일 경로였다). 올린 사진 폴더는 `BOARD_UPLOAD_PATH`(기본 `./data/board-images` — 전과 같은 자리). 옛 H2 파일(`backend/data/board.mv.db`)은 쓰이지 않고, 지우지 않고 둔다 — 자료는 옮기지 않고 빈 DB 로 시작한다.
 - **개발 PC 전용이다**: `pg-local.sh` 가 만든 DB 는 주인 계정(`board`)이 관리자 권한이고 비밀번호 없이 `127.0.0.1` 에서만 받는다. 운영에서는 권한을 줄인 계정과 비밀번호(`BOARD_DB_PASSWORD`)로 따로 만든다(#1301).
-- **백업**: 묶음에 `psql` · `pg_dump` 가 없다 — `pg-local.sh backup` 은 꺼져 있을 때 자료 폴더를 통째로 복사한다(같은 큰 판 · 같은 종류의 PC 로만 되살릴 수 있다). 사진 폴더는 따로 복사한다.
+- **백업**: 묶음에 `psql` · `pg_dump` 가 없다 — `pg-local.sh backup` 은 꺼져 있을 때 자료 폴더를 통째로 복사한다 · `restore <백업 폴더>` 는 옆에 먼저 복사한 뒤 바꿔 끼운다(백업 폴더가 지금 자료 폴더이거나 켜져 있으면 멈춘다)(같은 큰 판 · 같은 종류의 PC 로만 되살릴 수 있다). 사진 폴더는 따로 복사한다.
 - **서버 시험 · 빌드**: `./gradlew test` · `build`(= `scripts/build.sh`)는 `tools/pgsql` 을 직접 띄운다 — 시험 한 번에 임시 서버 하나(빈 포트 · 임시 자료 폴더 · `127.0.0.1`)를 띄워 쓰고 끝나면 끄고 지운다. 개발 DB(`backend/data/pg`)에는 닿지 않는다. `tools/pgsql` 이 없으면 건너뛰지 않고 이유를 알리며 실패한다.
 - **라이선스**: PostgreSQL 은 PostgreSQL License(BSD 계열 · 허가 없이 쓰고 고치고 나눠 줄 수 있고, 저작권 표시와 이 허가 글을 사본에 함께 둔다)다. 묶음에 글 파일이 들어 있지 않으므로 나눠 줄 때는 원문을 함께 둔다 — https://www.postgresql.org/about/licence/
 
