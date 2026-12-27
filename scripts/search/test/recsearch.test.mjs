@@ -1,11 +1,11 @@
 // 실행: node --test scripts/search/test/recsearch.test.mjs — 가짜 자료만 쓴다(네트워크 없음)
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { FILE, loadStore, redact, saveStore, search, split, tokenize } from '../lib.mjs';
+import { FILE, loadStore, normalizeRepo, redact, saveStore, search, split, tokenize } from '../lib.mjs';
 import { assertIgnored, main, parseArgs } from '../recsearch.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'recsearch-'));
@@ -25,9 +25,9 @@ function fake(data) {
   };
 }
 const comment = (id, n, body, updatedAt = '2026-12-01T00:00:00Z') => ({ id, n, body, url: `u/${n}#${id}`, createdAt: '2026-12-01T00:00:00Z', updatedAt });
-async function call(argv, where, data) {
+async function call(argv, where, data, repo = 'example.test/fake/one') {
   const out = [];
-  const code = await main(argv, { env: { RECSEARCH_DIR: where }, api: data && fake(data), log: (s) => out.push(s) });
+  const code = await main(argv, { env: { RECSEARCH_DIR: where }, api: data && fake(data), log: (s) => out.push(s), repo });
   return { code, text: out.join('\n') };
 }
 const sample = () => ({
@@ -146,6 +146,82 @@ test('사본 자리가 git 에 올라갈 수 있으면 만들지 않는다', () 
   assert.throws(() => assertIgnored(join(repo, 'tools', 'recsearch')), /gitignore/);
   writeFileSync(join(repo, '.gitignore'), 'tools/\n');
   assert.doesNotThrow(() => assertIgnored(join(repo, 'tools', 'recsearch')));
+});
+
+test('레포 바로 아래이거나 중간 폴더가 아직 없어도 git 에 올라갈 자리면 만들지 않는다', () => {
+  const repo = dir('repo2');
+  execFileSync('git', ['init', '-q', repo]);
+  writeFileSync(join(repo, '.gitignore'), 'tools/\n');
+  assert.throws(() => assertIgnored(join(repo, 'cache')), /gitignore/);
+  assert.throws(() => assertIgnored(join(repo, 'a', 'b', 'c', 'cache')), /gitignore/);
+  assert.throws(() => assertIgnored(repo), /gitignore/);
+});
+
+test('다른 레포의 사본은 이어받지 않고, 찾을 때 그 사실을 알린다', async () => {
+  const d = dir('r');
+  await call(['--update'], d, sample());
+  assert.match((await call(['빌드'], d, undefined, 'example.test/fake/two')).text, /다른 레포의 것/);
+  assert.match((await call(['빌드'], d, undefined, null)).text, /레포를 알 수 없어/);
+  assert.ok(!(await call(['빌드'], d)).text.includes('⚠'));
+  // 댓글 수가 같아 그냥 이어받으면 앞 레포의 댓글이 남는 자리
+  const other = { issues: [{ number: 1, title: '다른 레포', body: '' }], comments: [comment(91, 1, '다른 레포의 댓글')] };
+  const r = await call(['--update'], d, other, 'example.test/fake/two');
+  assert.match(r.text, /처음부터 다시 받습니다/);
+  assert.deepEqual(Object.keys(loadStore(d).comments), ['91']);
+});
+
+test('레포가 안 적힌 옛 사본은 처음부터 다시 받는다', async () => {
+  const d = dir('o');
+  await call(['--update'], d, sample());
+  const old = loadStore(d);
+  delete old.repo;
+  writeFileSync(join(d, FILE), JSON.stringify({ ...old, format: 1 }));
+  assert.equal((await call(['빌드'], d)).code, 1);
+  assert.match((await call(['--update'], d, sample())).text, /처음부터 다시 만듭니다[\s\S]*새 것 5/);
+});
+
+test('주소에 든 계정 · 토큰은 레포 이름에 남지 않는다', () => {
+  const want = 'example.test/fake/one';
+  for (const url of ['https://user:pw@Example.test/fake/one.git', 'git@example.test:fake/one.git', 'ssh://git@example.test/fake/one/']) assert.equal(normalizeRepo(url), want);
+  assert.equal(normalizeRepo(''), null);
+});
+
+test('굵게 · 표 · 코드 표시가 낀 비밀값도 가리고, 값을 가져오는 코드는 둔다', () => {
+  const fakeValue = 'FAKE-' + 'not-a-real-value';
+  for (const text of [`**비밀번호**: ${fakeValue}`, `**비밀번호:** ${fakeValue}`, `| 비밀번호 | ${fakeValue} |`,
+    `| DB password | \`${fakeValue}\` |`, `\`DB_PASSWORD\`: \`${fakeValue}\``]) {
+    assert.ok(!redact(text).includes(fakeValue), text);
+    assert.match(redact(text), /비밀값 모양/, text);
+  }
+  for (const text of ['token = getToken()', 'password: process.env.PW', 'token: github.event', '**token**: getToken()',
+    '| token | process.env.PW |', '\`DB_PASSWORD\`: \`process.env.PW\`', '| \`pwd\` | \`C:/work/sample\` |', '| 비밀번호 | 키 이름만 |']) assert.equal(redact(text), text);
+});
+
+test('--until 은 화면에 보이는 날짜(PC 시간)로 센다', async () => {
+  const before = process.env.TZ;
+  process.env.TZ = 'Asia/Seoul';
+  try {
+    const d = dir('t');
+    const late = { issues: [{ number: 1, title: '밤', body: '', createdAt: '2026-12-01T20:00:00Z' }], comments: [] };
+    await call(['--update'], d, late);
+    assert.match((await call(['밤'], d)).text, /2026-12-02 · 본문/);
+    assert.deepEqual(search(loadStore(d), '밤', { until: '2026-12-02' }), []);
+    assert.equal(search(loadStore(d), '밤', { until: '2026-12-03' }).length, 1);
+  } finally {
+    if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
+  }
+});
+
+test('받다가 실패하면 앞의 사본이 그대로 남는다', async () => {
+  const d = dir('x');
+  const data = sample();
+  await call(['--update'], d, data);
+  const kept = readFileSync(join(d, FILE), 'utf8');
+  data.comments.push(comment(12, 1, '더한 댓글', '2026-12-05T00:00:00Z'));
+  const broken = { ...fake(data), commentsSince: () => { throw new Error('2쪽에서 끊김'); } };
+  await assert.rejects(main(['--update'], { env: { RECSEARCH_DIR: d }, api: broken, log: () => {}, repo: 'example.test/fake/one' }), /끊김/);
+  assert.equal(readFileSync(join(d, FILE), 'utf8'), kept);
+  assert.deepEqual(readdirSync(d), [FILE]);
 });
 
 test('남의 글의 제어 문자는 화면에 보내지 않는다', async () => {

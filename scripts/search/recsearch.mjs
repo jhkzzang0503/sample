@@ -7,9 +7,10 @@
 //   사본 자리: 원래 레포 폴더의 tools/recsearch/ (git 에 올리지 않음) · 환경 변수 RECSEARCH_DIR 로 바꿈
 // 종료 코드: 0 됨 · 1 못 함(사본 없음 · 깨짐 · GitHub 오류) · 2 쓰는 법이 틀림
 import { execFileSync } from 'node:child_process';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { StoreError, loadStore, render, saveStore, search, sync } from './lib.mjs';
+import { StoreError, loadStore, normalizeRepo, render, saveStore, search, sync } from './lib.mjs';
 
 const USAGE = `쓰는 법: node scripts/search/recsearch.mjs "<말>" ["<바꾼 말>" …] [--exclude 번호] [--until YYYY-MM-DD]  |  --update [--full]
 - 문장보다 짧은 낱말 두세 가지로 바꿔 찾는다 (따옴표 하나 = 말 하나)
@@ -38,12 +39,18 @@ export function storeDir(env = process.env) {
   return join(dirname(common), 'tools', 'recsearch');
 }
 
+// 지금 레포 — GitHub 을 부르지 않고 이 PC 의 git 설정에서 읽는다 (GH_REPO 를 주면 gh 가 그쪽을 읽으므로 그것)
+export function repoId(env = process.env) {
+  if (env.GH_REPO) return normalizeRepo(env.GH_REPO);
+  try { return normalizeRepo(run('git', ['remote', 'get-url', 'origin'])); } catch { return null; }
+}
+
 // 사본이 git 에 올라갈 자리면 만들지 않는다 (다른 레포는 tools/ 를 안 빼 두었을 수 있다)
 export function assertIgnored(dir) {
-  let top;
-  try { top = run('git', ['-C', dirname(dirname(dir)), 'rev-parse', '--show-toplevel']).trim(); } catch { return; } // git 폴더 밖
-  if (!resolve(dir).toLowerCase().startsWith(resolve(top).toLowerCase())) return;
-  try { run('git', ['-C', top, 'check-ignore', '-q', join(dir, 'records.json')]); }
+  let at = resolve(dir);
+  while (!existsSync(at) && dirname(at) !== at) at = dirname(at); // 아직 없는 폴더는 올라가며 실제로 있는 첫 폴더에서 묻는다
+  try { run('git', ['-C', at, 'rev-parse', '--show-toplevel']); } catch { return; } // git 작업 폴더 밖
+  try { run('git', ['-C', at, 'check-ignore', '-q', join(relative(at, resolve(dir)), 'records.json')]); }
   catch { throw new Error(`사본 자리가 .gitignore 에 없습니다: ${dir} — git 에 올라갈 수 있어 만들지 않습니다(.gitignore 에 tools/ 를 넣거나 RECSEARCH_DIR 로 레포 밖을 가리키세요)`); }
 }
 
@@ -77,11 +84,12 @@ function github() {
   };
 }
 
-export async function main(argv, { env = process.env, api = null, log = console.log } = {}) {
+export async function main(argv, { env = process.env, api = null, log = console.log, repo = undefined } = {}) {
   const o = parseArgs(argv);
   if (!o) { log(USAGE); return 2; }
   if (o.help) { log(USAGE); return 0; }
   const dir = storeDir(env);
+  const here = repo === undefined ? repoId(env) : repo;
   let store = null;
   try { store = loadStore(dir); }
   catch (e) {
@@ -92,12 +100,13 @@ export async function main(argv, { env = process.env, api = null, log = console.
     }
     if (e.kind === 'broken') log(`⚠ ${e.message} — 처음부터 다시 만듭니다`);
   }
-  if (!o.update) { log(render(store, o.words.map((query) => ({ query, hits: search(store, query, o) })))); return 0; }
+  if (!o.update) { log(render(store, o.words.map((query) => ({ query, hits: search(store, query, o) })), here)); return 0; }
 
   assertIgnored(dir);
   const source = api ?? github();
   const t0 = Date.now();
-  const { store: next, changes } = await sync(o.full ? null : store, source);
+  if (store && !o.full && (!here || store.repo !== here)) log('⚠ 앞의 사본이 이 레포의 것인지 알 수 없어 처음부터 다시 받습니다');
+  const { store: next, changes } = await sync(o.full ? null : store, source, here);
   saveStore(dir, next);
   log(`✅ 사본을 ${store && !o.full ? '고쳤습니다' : '만들었습니다'}: 이슈 ${Object.keys(next.issues).length} · 댓글 ${Object.keys(next.comments).length}`);
   log(`   새 것 ${changes.added} · 바뀐 것 ${changes.changed} · 없어진 것 ${changes.removed} · GitHub 조회 ${source.calls?.() ?? '?'}번 · ${((Date.now() - t0) / 1000).toFixed(1)}초`);
