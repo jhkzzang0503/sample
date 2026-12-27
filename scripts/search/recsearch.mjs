@@ -2,6 +2,7 @@
 // 지난 결정 · 기록 찾기 (#1262) — 이슈 · 댓글의 사본을 이 PC 에 두고 낱말 순위로 찾는다. GitHub 은 읽기만 한다.
 //
 //   node scripts/search/recsearch.mjs "<말>" ["<바꾼 말>" …]   말마다 위 다섯 건 · 겹친 이슈는 한 번만 (GitHub 을 부르지 않음)
+//     --decided = 사람이 정했다 · 안 한다고 적힌 줄(제목에 적혔으면 그 절)과 이슈 본문 「하지 않는 것」 줄에서만 · 어느 쪽이든 지금 지침의 줄을 따로 붙임 (#1409)
 //   node scripts/search/recsearch.mjs --update        사본 만들기 · 고치기 (--full 처음부터 다시)
 //   옵션: --exclude <번호[,번호]> 그 이슈를 빼고 · --until <YYYY-MM-DD> 그날 전에 쓴 것만
 //   사본 자리: 원래 레포 폴더의 tools/recsearch/ (git 에 올리지 않음) · 환경 변수 RECSEARCH_DIR 로 바꿈
@@ -10,28 +11,34 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { StoreError, loadStore, normalizeRepo, render, saveStore, search, sync } from './lib.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { FOOTER, StoreError, decidedStore, docStore, expand, loadStore, normalizeRepo, render, renderDocs, saveStore, search, sync } from './lib.mjs';
 
-const USAGE = `쓰는 법: node scripts/search/recsearch.mjs "<말>" ["<바꾼 말>" …] [--exclude 번호] [--until YYYY-MM-DD]  |  --update [--full]
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..'); // 지침을 읽는 레포 = 이 스크립트가 있는 곳
+
+const USAGE = `쓰는 법: node scripts/search/recsearch.mjs "<말>" ["<바꾼 말>" …] [--exclude 번호] [--until YYYY-MM-DD] [--decided]  |  --update [--full]
+- --decided = 사람이 정했다 · 안 한다고 적힌 줄만 본다 (제안하기 전에)
+- 지침 줄은 이 스크립트가 있는 폴더의 것을 읽는다
+- 안 나왔다고 정한 적이 없는 것은 아니니 말을 바꿔 다시 찾는다
 - 문장보다 짧은 낱말 두세 가지로 바꿔 찾는다 (따옴표 하나 = 말 하나)
 - 결과가 없어도 기록이 없다는 뜻은 아니고, 있어도 찾던 기록이 있다는 증명은 아니다
 - 뒤에 바뀐 결정이 있을 수 있으니 날짜를 본다`;
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 
 export function parseArgs(argv) {
-  const o = { help: false, update: false, full: false, exclude: [], until: null, words: [] };
+  const o = { help: false, update: false, full: false, decided: false, exclude: [], until: null, words: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '-h' || a === '--help') o.help = true;
     else if (a === '--update') o.update = true;
     else if (a === '--full') o.full = true;
+    else if (a === '--decided') o.decided = true;
     else if (a === '--exclude' && argv[i + 1]) o.exclude.push(...argv[++i].split(',').map((n) => Number(n.replace('#', ''))));
     else if (a === '--until' && /^\d{4}-\d\d-\d\d$/.test(argv[i + 1] ?? '')) o.until = argv[++i];
     else if (a.startsWith('--')) return null;
     else o.words.push(a);
   }
-  return !o.help && o.update === (o.words.length > 0) ? null : o;
+  return !o.help && (o.update === (o.words.length > 0) || (o.update && o.decided)) ? null : o;
 }
 
 export function storeDir(env = process.env) {
@@ -85,7 +92,7 @@ function github() {
   };
 }
 
-export async function main(argv, { env = process.env, api = null, log = console.log, repo = undefined } = {}) {
+export async function main(argv, { env = process.env, api = null, log = console.log, repo = undefined, root = ROOT } = {}) {
   const o = parseArgs(argv);
   if (!o) { log(USAGE); return 2; }
   if (o.help) { log(USAGE); return 0; }
@@ -97,11 +104,18 @@ export async function main(argv, { env = process.env, api = null, log = console.
     if (!(e instanceof StoreError)) throw e;
     if (!o.update) {
       log(`❌ ${e.message}\n   「기록이 없다」는 뜻이 아닙니다 — 찾지 못했습니다. 먼저 node scripts/search/recsearch.mjs --update${e.kind === 'broken' ? ' --full' : ''}`);
+      log(`\n${renderDocs(docStore(root), o.words)}\n\n${FOOTER}`); // 사본이 없어도 지침 줄은 보인다
       return 1;
     }
     if (e.kind === 'broken') log(`⚠ ${e.message} — 처음부터 다시 만듭니다`);
   }
-  if (!o.update) { log(render(store, o.words.map((query) => ({ query, hits: search(store, query, o) })), here)); return 0; }
+  if (!o.update) {
+    const from = o.decided ? decidedStore(store) : store;
+    const how = o.decided ? { exclude: o.exclude, until: o.until, bare: false } : { exclude: o.exclude, until: o.until };
+    const results = o.words.map((query) => ({ query, hits: search(from, o.decided ? expand(query) : query, how) }));
+    log(`${render(store, results, here, new Date(), { decided: o.decided })}\n\n${renderDocs(docStore(root), o.words)}\n\n${FOOTER}`);
+    return 0;
+  }
 
   assertIgnored(dir);
   const source = api ?? github();
