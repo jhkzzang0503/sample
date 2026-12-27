@@ -100,12 +100,12 @@ trap rm_tmp EXIT
 # qa 이슈 PR 의 파일 · +/− · 변경 내용은 이슈가 바꾼 것(origin/prod...HEAD) 기준 (#459 · #473) — qa 와는 공통 조상이 여럿이라 GitHub 값에 다른 이슈 변경이 섞인다.
 # own_summary <PR 번호> <HEAD SHA> <머리 브랜치> — 0: $TMP/own-files · own-stat 에 씀 · 1: GitHub 값 그대로(대상 아님 · 이미 prod 에 있음) · 2: 확인 못 함
 # conflict/ 는 qa 를 받아 온 브랜치라 GitHub 값 그대로. 부르기 전에 origin/prod 를 fetch 하고 그 성공 여부를 local_ok 에 둔다.
-OWN_STACKED=0
+OWN_STACKED=0 OWN_BASE=""   # OWN_BASE — 이어 쌓은 이슈의 「이 이슈 첫 커밋의 부모」(옮기기만 한 파일 판정의 기준 · #1284)
 # 이어 쌓기 판정 함수는 origin/prod 판 gh-lib.sh 로 하위 셸에서 부른다 — 이슈 브랜치가 고친 판정으로 자기를 통과시키지 않는다. 그 판에 함수가 없으면 2
 stack_call() { prod_tools || return 2; ( . "$TMP/prod-tools/gh-lib.sh" >/dev/null 2>&1 || exit 2; type "$1" >/dev/null 2>&1 || exit 2; "$@" ); }
 own_summary() {
   local inum fr=1
-  OWN_STACKED=0
+  OWN_STACKED=0 OWN_BASE=""
   [[ "$3" =~ ^(issue|hotfix)/([0-9]+)- ]] || return 1
   inum="${BASH_REMATCH[2]}"
   git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true
@@ -125,6 +125,7 @@ own_summary() {
       for t in $tips; do ex+=("^$t"); done
       fo="$(git rev-list --reverse --no-merges "$2" "^origin/prod" "${ex[@]}")"; fo="${fo%%$'\n'*}"
       : > "$TMP/own-stat"
+      OWN_BASE=""; [ -z "$fo" ] || OWN_BASE="$(git rev-parse --verify --quiet "$fo^" 2>/dev/null)" || OWN_BASE=""
       if [ -n "$fo" ]; then
         while IFS= read -r p; do [ -z "$p" ] || git -c core.quotePath=false diff --numstat "$fo^" "$2" -- "$p" >> "$TMP/own-stat" 2>/dev/null || return 2; done < "$TMP/own-files"
       fi
@@ -161,10 +162,17 @@ temp_pair_ok() {
 # PAIRDRY=1 — qa+prod 의 사전 점검(--dry-run)에서만: 같은 실행이 qa 를 먼저 머지하므로 「qa 에 있음」을 아직 보지 않는다
 PAIRDRY=0; [ "$DRY" != 1 ] || PAIRDRY="${REVIEW_PAIR_DRY:-0}"
 # 검사 스크립트는 origin/prod 판을 꺼내 쓴다 (check-mix 는 같은 폴더의 gh-lib.sh 를 불러 씀)
+# 같은 실행에서 origin/prod 커밋이 같으면 다시 꺼내지 않는다(#1284 · 카드마다 여러 번 불림) — 꺼낸 커밋은 파일(.sha)에 적는다(하위 셸에서 불려도 이어 쓰도록).
+# 승인 중 prod 가 바뀌면(커밋이 다름) 새로 꺼낸다. 꺼내다 실패하면 표식이 없어 다음에 처음부터 다시 꺼낸다.
 prod_tools() {
-  local f d="$TMP/prod-tools"
+  local f d="$TMP/prod-tools" s
+  s="$(git rev-parse --verify --quiet "origin/prod^{commit}" 2>/dev/null)" || return 1
+  [ -n "$s" ] || return 1
+  if [ -s "$d/.sha" ] && [ "$(cat "$d/.sha" 2>/dev/null)" = "$s" ]; then return 0; fi
   mkdir -p "$d" || return 1
-  for f in check-mix.sh check-security.sh gh-lib.sh; do git show "origin/prod:scripts/$f" > "$d/$f" 2>/dev/null || return 1; done
+  rm -f "$d/.sha"
+  for f in check-mix.sh check-security.sh gh-lib.sh; do git show "$s:scripts/$f" > "$d/$f" 2>/dev/null || return 1; done
+  printf '%s\n' "$s" > "$d/.sha"
 }
 # 검사 결과 재사용은 qa+prod 부모 실행이 만든 캐시 폴더일 때만 (1장 9 — 밖에서 환경변수로 폴더를 넣어 검사를 건너뛰게 못 하도록)
 # 부모가 폴더에 표식($$)을 쓰고, 하위 실행은 표식이 자기 부모 프로세스($PPID · $(…) 안이면 그 위)와 같을 때만 쓴다. 아니면 무시하고 검사한다.
@@ -246,9 +254,10 @@ merge_retry() {
 # 쌓은 이슈 qa PR 의 빌드 확인 (#1205) — 앞 장이 qa 에 들기 전에 올린 PR 은 pr.sh 가 빌드 확인을 건너뛰었다(앞 장이 빠진 qa 로는 헛결과). 머지 직전에 그때의 qa 와 합친 결과로 돌린다.
 # 돌리는 때(qa · issue/ 브랜치): git 으로 봐서 쌓은 이슈(이 브랜치의 커밋 가운데 다른 이슈 번호가 있음)면 본문과 관계없이 늘 돌린다 — 본문의 「통과」 글을 읽어 건너뛰지 않는다.
 #   쌓은 것으로 안 보여도(앞 장이 prod 까지 들어감) 본문 빌드 줄이 「빌드 확인: 승인 때 확인」 이거나 「빌드 확인: qa 머지 결과 실패」면 돌린다. 그 밖(쌓지 않은 이슈)은 돌리지 않는다. git · 본문을 읽지 못하면 통과가 아니라 멈춤.
-# 0 통과(돌릴 필요 없음 포함 · 돌렸으면 GATE_PASSLINE 에 본문에 쓸 통과 줄 — 머지가 끝난 뒤에만 쓴다) · 1 머지하지 않고 멈춤 — GATE_KIND: fail(check-build.sh 가 「검사 결과: 실패」 — 본문 줄을 「실패」로) · retry(머지 결과가 옛 qa 로 계산됨 · 빌드 중 qa 가 바뀜 — 같은 명령을 다시) · stop(판정 못 함 — 종료 코드 2 · 네트워크 · 검사 폴더 오류 · git · 본문 읽기 실패 · 본문은 그대로).
-# 머지 결과(refs/pull/N/merge)는 앞 장이 방금 머지된 직후엔 옛 qa 로 계산돼 있을 수 있어 첫째 부모 = 지금 origin/qa · 둘째 부모 = 승인한 HEAD 일 때만 쓴다(아니면 GATE_TRIES 번 기다려 다시 읽고 끝내 안 맞으면 retry).
-GATE_WHY="" GATE_KIND="" GATE_PASSLINE=""
+# 0 통과(돌릴 필요 없음 포함 · 돌렸으면 GATE_PASSLINE 에 본문에 쓸 통과 줄 — 머지가 끝난 뒤에만 쓴다) · 1 머지하지 않고 멈춤 — GATE_KIND: fail(check-build.sh 가 「검사 결과: 실패」 — 본문 줄을 「실패」로) · retry(빌드 중 qa 가 바뀜 — 같은 명령을 다시) · stop(판정 못 함 — 종료 코드 2 · 네트워크 · 검사 폴더 오류 · git · 본문 읽기 실패 · 여기서 합치니 충돌 · 본문은 그대로).
+# 빌드는 늘 지금의 origin/qa 와 승인한 HEAD 를 여기서 합친 결과(git merge-tree · 충돌 없을 때만) 한 길로 한다(#1284) — GitHub 의 머지 결과(refs/pull/N/merge)는 앞 장이 방금 머지된 직후 옛 qa 기준으로 남아 기다려도 다시 계산되지 않아(PR 을 닫았다 열어야 했음) 쓰지 않는다.
+# 합친 트리(GATE_LOCAL_TREE) · 그때의 qa(GATE_LOCAL_QA)를 남기고, 머지 뒤 gate_after_merge 가 실제 머지 커밋과 견준다.
+GATE_WHY="" GATE_KIND="" GATE_PASSLINE="" GATE_LOCAL_TREE="" GATE_LOCAL_QA="" GATE_AFTER_WHY=""
 gate_body_line() {   # gate_body_line <PR> <새 빌드 줄(「- 」 없이)> — 본문의 「- 빌드 확인:」 줄을 바꿔 씀 · 줄이 없으면 「## 검사 결과」 절 맨 끝에 넣음 · 절도 없으면 쓰지 않고 2 · 읽기 · 쓰기 실패는 1
   local old
   old="$(gh_ pr view "$1" --json body --jq '.body // ""' 2>/dev/null)" || return 1
@@ -268,26 +277,27 @@ gate_body_line() {   # gate_body_line <PR> <새 빌드 줄(「- 」 없이)> —
   gh_ pr edit "$1" --body-file "$TMP/gate-body.md" >/dev/null 2>&1
 }
 stack_build_gate() {   # stack_build_gate <PR> <머리 브랜치> <승인한 HEAD> <이슈>
-  local n="$1" hr="$2" sha="$3" iss="$4" body subj foreign=0 mc="" p1 p2 qa i out rc line
-  GATE_WHY="" GATE_KIND="" GATE_PASSLINE=""
+  local n="$1" hr="$2" sha="$3" iss="$4" body subj foreign=0 mc="" qa out rc line
+  GATE_WHY="" GATE_KIND="" GATE_PASSLINE="" GATE_LOCAL_TREE="" GATE_LOCAL_QA="" GATE_AFTER_WHY=""
   [[ "$hr" == issue/* ]] && [ -n "$iss" ] || return 0
   subj="$(git log --no-merges --format=%s "origin/$hr" "^origin/prod" 2>/dev/null)" || { GATE_WHY="이슈 브랜치의 커밋을 읽지 못해 쌓은 이슈인지 알 수 없음"; GATE_KIND=stop; return 1; }
   if [ -n "$subj" ] && grep -qvE "^#$iss([^0-9]|\$)" <<< "$subj"; then foreign=1; fi
   body="$(gh_ pr view "$n" --json body --jq "$JQ_REP"'nr' 2>/dev/null)" || { GATE_WHY="PR 본문을 읽지 못해 빌드 확인 여부를 알 수 없음"; GATE_KIND=stop; return 1; }
   if [ "$foreign" = 0 ] && ! grep -qE -- '^- 빌드 확인: (승인 때 확인|qa 머지 결과 실패)' <<< "$body"; then return 0; fi
-  for i in $(seq 1 "${GATE_TRIES:-10}"); do
-    git update-ref -d refs/review-gate/merge 2>/dev/null || true   # 앞 번 · 앞 장에서 가져온 것이 남아 있으면 안 된다 — 이번에 가져온 것만 쓴다
-    git fetch --quiet origin qa "+refs/pull/$n/merge:refs/review-gate/merge" 2>/dev/null || true
-    mc="$(git rev-parse --verify --quiet 'refs/review-gate/merge^{commit}')" || mc=""
-    qa="$(git rev-parse --verify --quiet origin/qa)" || qa=""
-    if [ -n "$mc" ] && [ -n "$qa" ]; then
-      p1="$(git rev-parse --verify --quiet "$mc^1")" || p1=""; p2="$(git rev-parse --verify --quiet "$mc^2")" || p2=""
-      [ "$p1" = "$qa" ] && [ "$p2" = "$sha" ] && break
-    fi
-    mc=""; [ "$i" = "${GATE_TRIES:-10}" ] || sleep "${GATE_SLEEP:-6}"
-  done
-  [ -n "$mc" ] || { GATE_KIND=retry; GATE_WHY="PR 의 머지 결과(refs/pull/$n/merge)가 아직 지금의 qa 와 승인한 HEAD 로 계산되지 않음(앞 장이 방금 머지돼 옛 qa 로 계산돼 있을 수 있음) — 실패가 아님 · 잠시 뒤 같은 명령을 다시"; return 1; }
-  echo "#$iss 승인 때 빌드 확인 (PR #$n): 지금의 qa(${qa:0:7})와 승인한 HEAD(${sha:0:7})를 합친 결과(${mc:0:7})"
+  # 지금의 qa 와 승인한 HEAD 를 여기서 합친 결과 한 길로 빌드한다(#1284 · 브랜치 · 작업 폴더는 바꾸지 않음). GitHub 의 머지 결과(refs/pull/N/merge)는 앞 장이 방금 머지된 직후 옛 qa 기준으로 남아 기다려도 다시 계산되지 않았다 — 쓰지 않는다.
+  # fetch 직후의 origin/qa 와 승인한 HEAD 를 고정해 합치고, 충돌 없이 합쳐질 때(종료 0)만 쓴다. 실제 머지는 그대로 GitHub 이 한다 — 머지 뒤 실제 머지 커밋이 빌드한 것과 같은지 견준다(GATE_LOCAL_TREE · gate_after_merge).
+  local lt lrc=0
+  git fetch --quiet origin qa 2>/dev/null || { GATE_KIND=stop; GATE_WHY="origin/qa 를 다시 읽지 못해 합친 결과를 만들지 못함"; return 1; }
+  qa="$(git rev-parse --verify --quiet origin/qa)" || qa=""
+  [ -n "$qa" ] && git cat-file -e "$sha^{commit}" 2>/dev/null || { GATE_KIND=stop; GATE_WHY="origin/qa 또는 승인한 HEAD 커밋을 읽지 못해 합친 결과를 만들지 못함"; return 1; }
+  lt="$(git merge-tree --write-tree "$qa" "$sha" 2>/dev/null)" || lrc=$?
+  lt="${lt%%$'\n'*}"
+  if [ "$lrc" = 1 ]; then GATE_KIND=stop; GATE_WHY="지금의 qa(${qa:0:7})와 승인한 HEAD(${sha:0:7})를 합치면 충돌 — 머지하지 않음 (conflict/ 임시 브랜치로 · 3.15)"; return 1; fi
+  [ "$lrc" = 0 ] && [[ "$lt" =~ ^[0-9a-f]{40,64}$ ]] || { GATE_KIND=stop; GATE_WHY="지금의 qa 와 승인한 HEAD 를 합친 결과를 만들지 못함(git merge-tree 종료 코드 $lrc — git 2.38 이상 필요)"; return 1; }
+  mc="$(git -c user.name=review-gate -c user.email=review-gate@localhost commit-tree "$lt" -p "$qa" -p "$sha" -m "승인 때 빌드 확인용 합친 결과 (PR #$n)" 2>/dev/null)" || mc=""
+  [ -n "$mc" ] || { GATE_KIND=stop; GATE_WHY="합친 결과의 커밋을 만들지 못함(git commit-tree)"; return 1; }
+  GATE_LOCAL_TREE="$lt" GATE_LOCAL_QA="$qa"
+  echo "#$iss 승인 때 빌드 확인 (PR #$n): 지금의 qa(${qa:0:7})와 승인한 HEAD(${sha:0:7})를 여기서 합친 결과(${mc:0:7}) — 머지 뒤 실제 머지 결과와 견줌"
   out="$(bash "$HERE/check-build.sh" "$mc" origin/qa 2>&1)"; rc=$?
   if [ "$rc" != 0 ]; then
     printf '%s\n' "$out" | tail -30 >&2
@@ -301,6 +311,21 @@ stack_build_gate() {   # stack_build_gate <PR> <머리 브랜치> <승인한 HEA
   git fetch --quiet origin qa 2>/dev/null || { GATE_KIND=stop; GATE_WHY="빌드 뒤 origin/qa 를 다시 읽지 못함"; return 1; }
   [ "$(git rev-parse --verify --quiet origin/qa)" = "$qa" ] || { GATE_KIND=retry; GATE_WHY="빌드하는 동안 qa 가 바뀜 — 실패가 아님 · 합친 결과가 달라져 머지하지 않음 · 잠시 뒤 같은 명령을 다시"; return 1; }
   GATE_PASSLINE="빌드 확인: qa 머지 결과 · ${line#검사 결과: } (승인 때 합쳐 돌림 · qa ${qa:0:7})"   # 본문에는 머지가 끝난 뒤에만 쓴다
+  return 0
+}
+# gate_after_merge <승인한 HEAD> — 승인 때 빌드 확인을 돌린 장만(GATE_LOCAL_TREE): 머지 뒤 origin/qa 에서 이 HEAD 를 들인 머지 커밋을 찾아 빌드한 것과 같은지 본다.
+# 0 같음(또는 견줄 것 없음) · 1 다르거나 견주지 못함(GATE_AFTER_WHY) — 머지는 이미 끝난 뒤라 되돌리지 않고 알리기만 한다(통과 줄은 쓰지 않음)
+gate_after_merge() {
+  local sha="$1" m="" c
+  GATE_AFTER_WHY=""
+  [ -n "$GATE_LOCAL_TREE" ] || return 0
+  git fetch --quiet origin qa 2>/dev/null || { GATE_AFTER_WHY="머지 뒤 origin/qa 를 읽지 못해 실제 머지 결과와 견주지 못함"; return 1; }
+  for c in $(git rev-list --first-parent --merges -n 30 origin/qa 2>/dev/null); do
+    [ "$(git rev-parse --verify --quiet "$c^2" 2>/dev/null)" = "$sha" ] && { m="$c"; break; }
+  done
+  [ -n "$m" ] || { GATE_AFTER_WHY="머지 뒤 origin/qa 에서 이 HEAD 를 들인 머지 커밋을 찾지 못해 견주지 못함"; return 1; }
+  [ "$(git rev-parse --verify --quiet "$m^1" 2>/dev/null)" = "$GATE_LOCAL_QA" ] || { GATE_AFTER_WHY="실제 머지(${m:0:7})가 빌드 때의 qa(${GATE_LOCAL_QA:0:7})가 아닌 다른 qa 위에 됨"; return 1; }
+  [ "$(git rev-parse --verify --quiet "$m^{tree}" 2>/dev/null)" = "$GATE_LOCAL_TREE" ] || { GATE_AFTER_WHY="실제 머지 결과(${m:0:7})의 내용이 빌드한 것과 다름"; return 1; }
   return 0
 }
 recheck() {
@@ -401,6 +426,59 @@ is_revert_head() {
   stack_call stack_is_revert "$r" "$inum"
 }
 fetch_pr_commit() { git cat-file -e "$2^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$1/head" 2>/dev/null || true; }   # <PR> <SHA>
+# 새 API 주소 (#1284) — api_new <PR> <SHA> → API_NEW(쉼표로 이은 주소 · 없으면 빈 값) · API_MOVED(자리만 옮긴 것으로 뺀 줄 수). 입력은 $TMP/diff-<PR>
+# diff 의 + 주소 줄에서 같은 글(빈칸 무시)의 - 주소 줄을 개수까지 맞춰 뺀다. 빼는 때는 하나뿐 — 주소 줄이 바뀐 파일들의 클래스 앞부분(@RequestMapping("…") 한 줄)이 기준 쪽 · 끝 쪽을 통틀어 한 가지일 때
+# (이때는 새로 생긴 @RequestMapping 줄도 같은 앞부분이라 뺀다 · 그쪽 커밋에 없는 경로는 건너뛰고 있는 쪽만 읽음). 앞부분이 둘 이상 · 없는 파일이 섞임 · 못 읽는 표기(상수 · value= · 여러 줄) · git 실패면 빼지 않고 + 주소 줄을 전부 띄운다. + 주소 줄이 없으면 바로 끝.
+API_NEW="" API_MOVED=0
+api_new() {
+  local n="$1" sha="$2" d="$TMP/diff-$1" a="$TMP/api-$1" base pf="" one=1 k o nw side v
+  API_NEW="" API_MOVED=0
+  [ -s "$d" ] && grep -qE '^\+.*@(Get|Post|Put|Delete|Patch|Request)Mapping' "$d" || return 0
+  awk '/^diff --git /{o=""; w=""} /^--- /{o=substr($0,5); next} /^\+\+\+ /{w=substr($0,5); next}
+       /^[+-].*@(Get|Post|Put|Delete|Patch|Request)Mapping/{ t=substr($0,2); gsub(/[ \t\r]/,"",t); print substr($0,1,1) "\t" t; if (!((o,w) in f)) { f[o,w]=1; print "F\t" o "\t" w } }' "$d" > "$a"
+  fetch_pr_commit "$n" "$sha"
+  base="${MOVEBASE[$n]:-}"; [ -n "$base" ] || base="$(git merge-base origin/prod "$sha" 2>/dev/null)" || base=""
+  [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null && git cat-file -e "$sha^{commit}" 2>/dev/null || one=0
+  while [ "$one" = 1 ] && IFS=$'\t' read -r k o nw; do
+    [ "$k" = F ] || continue
+    for side in "$base:${o#a/}" "$sha:${nw#b/}"; do
+      case "$side" in *:/dev/null) continue ;; esac
+      git cat-file -e "$side" 2>/dev/null || continue   # 그쪽에는 그 경로가 없음(이 이슈 안에서 생기거나 옮겨진 파일) — 있는 쪽만 읽는다 · 그 사이 앞부분이 바뀌었으면 아래에서 diff 의 @RequestMapping 줄로 걸린다
+      v="$(git show "$side" 2>/dev/null | grep -F '@RequestMapping' | tr -d ' \t\r')" || v=""
+      [[ "$v" =~ ^@RequestMapping\(\"[^\"]*\"\)$ ]] && { [ -n "$pf" ] || pf="$v"; [ "$pf" = "$v" ]; } || { one=0; break; }
+    done
+  done < "$a"
+  # 앞부분을 하나도 못 읽었거나, diff 에 그 앞부분과 다른 @RequestMapping 줄(+ · -)이 하나라도 있으면 빼지 않는다
+  [ -n "$pf" ] && awk -F'\t' -v pf="$pf" '$1 != "F" && $2 ~ /^@RequestMapping/ && $2 != pf { b = 1 } END { exit b }' "$a" || one=0
+  v="$(awk -F'\t' -v one="$one" '$1=="-"{m[$2]++} $1=="+"{p[++c]=$2}
+    END { for (i=1;i<=c;i++) { t=p[i]; if (one && t ~ /^@RequestMapping/) mv++; else if (one && m[t]>0) { m[t]--; mv++ } else print t }; print "=" mv+0 }' "$a")"
+  API_MOVED="${v##*=}"
+  API_NEW="$(grep -v '^=' <<< "$v" | grep -oE '"[^"]*"' | tr -d '"' | paste -sd, - || true)"
+}
+# 옮기기만 한 파일 (#1284) — moved_only <PR> <SHA> → $TMP/moved-<PR> 에 새 경로를 한 줄에 하나. 0 · 판정하지 못하면 1(부르는 곳은 「옮긴 것 아님」으로 받는다 — 경고가 그대로 뜸)
+# 옮기기만 = git 이 이름 바꿈으로 알아본 파일이면서 바뀐 줄이 없거나(100%) package · import · 빈 줄뿐. 내용도 바꿨거나 이름 바꿈으로 안 잡히면(새 파일로 보임) 넣지 않는다.
+# 기준은 이 이슈가 갈라진 지점(origin/prod 와의 공통 조상) · 이어 쌓은 이슈는 이 이슈 첫 커밋의 부모(MOVEBASE). 카드 하나에 한 번만 계산한다.
+moved_only() {
+  local n="$1" s="$2" b st a c d rest out="$TMP/moved-$1"
+  [ ! -e "$out" ] || return 0
+  [ ! -e "$out.fail" ] || return 1
+  fetch_pr_commit "$n" "$s"
+  b="${MOVEBASE[$n]:-}"; [ -n "$b" ] || b="$(git merge-base origin/prod "$s" 2>/dev/null)" || b=""
+  [ -n "$b" ] || { : > "$out.fail"; return 1; }
+  st="$(git -c core.quotePath=false diff -M --name-status --diff-filter=R "$b" "$s" 2>/dev/null)" || { : > "$out.fail"; return 1; }
+  : > "$out.tmp"
+  while IFS=$'\t' read -r a c d; do
+    [ -n "$d" ] || continue
+    if [ "$a" != R100 ]; then
+      rest="$(git -c core.quotePath=false diff -M -U0 --no-color --no-ext-diff "$b" "$s" -- "$c" "$d" 2>/dev/null)" || continue
+      grep -q '^rename from ' <<< "$rest" || continue   # 두 경로만으로는 이름 바꿈으로 안 보임 — 옮긴 것으로 치지 않음
+      rest="$(grep -E '^[+-]' <<< "$rest" | grep -vE '^(\+\+\+|---) ' | grep -vE '^[+-][[:space:]]*((package|import)[[:space:]][^;]*;?)?[[:space:]]*$' || true)"
+      [ -z "$rest" ] || continue
+    fi
+    printf '%s\n' "$d" >> "$out.tmp"
+  done <<< "$st"
+  mv -f "$out.tmp" "$out"
+}
 
 # core_oneline <글자 수> — 줄마다 글자 단위(UTF-8 이어지는 바이트는 세지 않음)로 잘라 「 ¦ 」 로 한 줄에 잇는다
 core_oneline() { LC_ALL=C awk -v N="$1" '{ s = $0; n = 0; for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if (c !~ /[\200-\277]/) { n++; if (n > N) { s = substr(s, 1, i - 1) "…"; break } } } out = out (NR > 1 ? " ¦ " : "") s } END { print out }'; }
@@ -594,7 +672,7 @@ if [ "$CMD" = brief ]; then
   # PR 마다 파일 하나 (pr-<번호>.kv) · 대상별 번호 목록 (nums-<대상>)
   awk -v d="$TMP" '/^@@@@PR /{f=d "/pr-" $3 ".kv"; print $3 >> (d "/nums-" $2); printf "" > f; next} {print >> f}' "$TMP/prs.txt"
   # qa PR 의 파일 · +/− 는 이슈 변경 기준 (own_summary) · 확인 못 하면 SUMFAIL → 카드 「확인」
-  declare -A SUMFAIL=()
+  declare -A SUMFAIL=() MOVEBASE=()
   for n in $(cat "$TMP/nums-qa" 2>/dev/null); do
     f="$TMP/pr-$n.kv"
     h="$(grep -m1 '^head=' "$f" | cut -d= -f2-)"; s="$(grep -m1 '^sha=' "$f" | cut -d= -f2-)"
@@ -604,6 +682,7 @@ if [ "$CMD" = brief ]; then
       sed 's/^/file=/' "$TMP/own-files"; } > "$f.own" && mv "$f.own" "$f"
     if [ "$OWN_STACKED" = 1 ]; then cp "$TMP/own-diff" "$TMP/diff-$n" 2>/dev/null || true   # 이어 쌓은 이슈 — 새 API 주소도 이 이슈의 커밋 것만
     else git diff "origin/prod...$s" > "$TMP/diff-$n" 2>/dev/null || true; fi   # 새 API 확인도 같은 기준
+    [ "$OWN_STACKED" != 1 ] || [ -z "$OWN_BASE" ] || MOVEBASE[$n]="$OWN_BASE"
   done
   # 연결 이슈 번호 · 새 API 확인이 필요한 PR (BE 운영 코드) — 한 번 훑기
   ISSN=(); BEPR=()
@@ -940,6 +1019,9 @@ if [ "$CMD" = brief ]; then
         elif [ "$t" = prod ]; then add_chk "❌ 충돌 — 이슈 브랜치에 origin/prod 머지로 (3.15-5)"; bad=1
         else add_chk "❌ 충돌 — conflict/ 임시 브랜치로"; bad=1; fi ;; UNKNOWN) add_chk "머지 가능 여부 계산 중(GitHub) — 머지할 때 다시 확인" ;; esac
       case "$sec" in *확인\ [1-9]*) add_chk "⚠ 보안 「확인」 항목 — PR 본문의 판단 확인" ;; esac
+      # 앞 이슈에서 본 「확인」(#1284 · pr.sh 가 이어 쌓은 이슈의 보안 줄에 따로 적음) — 그 앞 이슈가 이 대상에 이미 있을 때만 색을 바꾸지 않는다(아래 이어 쌓기 판정 뒤 · stk_in)
+      sec_prior=0 stk_in=0; re3='앞 이슈에서 본 것 ([0-9]+)건'
+      if [[ "$sec" =~ $re3 ]]; then sec_prior="${BASH_REMATCH[1]}"; fi
       [[ "$head" =~ ^conflict/ ]] && [ -n "$iss" ] && [ -n "${ORIG[$iss]:-}" ] && add_chk "원 PR #${ORIG[$iss]} 은 이 PR 머지로 함께 머지됨"
       if [ "$demo" != true ]; then
         later="3.15-5 순서로 다시"
@@ -982,6 +1064,8 @@ if [ "$CMD" = brief ]; then
               fc="$(git show "$sha:$f" 2>/dev/null)"; grep -qE -- "${DBP_CONT_C[$i]}" <<<"$fc" && { hit=1; break; }   # 변수에 받은 뒤 판정 — | grep -q 는 pipefail 에서 SIGPIPE 로 거짓(#1245)
             done
           fi
+          # 내용은 그대로 두고 옮기기만 한 파일은 DB 변경이 아니다(#1284) — 판정하지 못하면 그대로 뜬다
+          if [ "$hit" = 1 ] && moved_only "$n" "$sha" && grep -qxF -- "$f" "$TMP/moved-$n"; then hit=0; fi
           [ "$hit" = 0 ] || dbf="$dbf${dbf:+, }$f"
         done <<<"$files"
         [ -z "$dbf" ] || { add_chk "⚠ DB 변경: $dbf — 스키마 · 데이터 영향 확인"; warn=1; }
@@ -1010,7 +1094,7 @@ if [ "$CMD" = brief ]; then
         elif [ "$sfr" = 0 ]; then
           sp="$(stack_call stack_pending "$head" "$iss" "$t" 2>/dev/null)"; spr=$?
           case "$spr" in
-            0) add_chk "ℹ 앞 이슈 위에 이어 쌓음 — 선행 이슈 커밋은 $t 에 이미 있음" ;;
+            0) stk_in=1; add_chk "ℹ 앞 이슈 위에 이어 쌓음 — 선행 이슈 커밋은 $t 에 이미 있음" ;;
             4) ;;
             1) if [ "$t" = qa ] && [ -n "${WAITPRE[$n]:-}" ]; then   # 앞 장만 기다리는 qa 카드(#1205) — 고를 수 있다 · 머지는 approve 가 앞 장이 qa 에 든 뒤에만(승인 직전 재확인은 그대로)
                  add_chk "ℹ 앞 장 #${WAITPRE[$n]// / #} 다음에 들어감 — 앞 장이 qa 에 든 뒤에만 승인 · 머지됨(그 전에는 멈춤)"
@@ -1026,9 +1110,14 @@ if [ "$CMD" = brief ]; then
           esac
         fi
       fi
+      if [ "$sec_prior" -gt 0 ] 2>/dev/null; then
+        if [ "$stk_in" = 1 ]; then add_chk "ℹ 보안 「확인」 가운데 앞 이슈에서 본 것 ${sec_prior}건 — 앞 이슈가 $t 에 이미 있음(그 카드에서 본 것)"
+        else ck="${ck/✅ 보안/⚠ 보안}"; add_chk "⚠ 보안 「확인」 가운데 앞 이슈에서 본 것 ${sec_prior}건 — 앞 이슈가 $t 에 아직 없거나 확인 못 함 · 앞 장과 함께 확인"; warn=1; fi
+      fi
       if [ "$f_be" = 1 ]; then
-        ep="$(cat "$TMP/diff-$n" 2>/dev/null | grep -E '^\+.*@(Get|Post|Put|Delete|Patch)Mapping' | grep -oE '"[^"]*"' | tr -d '"' | paste -sd, -)"
+        api_new "$n" "$sha"; ep="$API_NEW"
         [ -z "$ep" ] || { add_chk "⚠ 새 API 주소: $ep — 외부 공개해도 되는지"; warn=1; }
+        [ "$API_MOVED" = 0 ] || add_chk "ℹ 주소는 그대로 · 자리만 옮김 ${API_MOVED}건"
       fi
       if [ "$t" = prod ] && [ -n "$LASTQ" ] && [ "${head#issue/}" != "$head" ]; then
         git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null
@@ -1400,6 +1489,11 @@ for ((k = 0; k < ${#PRS[@]}; k++)); do
         echo "#${iss:-?} → $base (PR #$n): 머지 실패 — 보고하고 멈춤${MERGE_WHY:+ ($MERGE_WHY)}" >&2; MERGE_NOTE[$n]="$MERGE_WHY"
       fi
       fail=1; continue
+    fi
+    if [ "$base" = qa ] && [ -n "$GATE_LOCAL_TREE" ] && ! gate_after_merge "$sha"; then   # 여기서 합친 결과로 빌드한 장(#1284) — 실제 머지 결과가 그것과 다르면 빌드 확인이 안 된 것 · 통과 줄을 쓰지 않고 실패로 끝낸다(머지는 이미 됨 · 아래 댓글 · 보드는 그대로)
+      GATE_PASSLINE=""; fail=1
+      rlog "승인 때 빌드 확인" "${iss:-}" "확인 필요" "머지 뒤 대조: $GATE_AFTER_WHY"
+      echo "#${iss:-?} → $base (PR #$n): 머지는 이미 됐음 · 빌드 확인이 안 됨 — $GATE_AFTER_WHY. 다음 할 일: 지금의 qa 로 빌드 확인을 다시(bash scripts/check-build.sh origin/qa $GATE_LOCAL_QA) → 결과를 원래 세션에 보고 · 뒤 장 승인은 그 뒤에 (본문 빌드 줄은 그대로 둠)" >&2
     fi
     if [ "$base" = qa ] && [ -n "$GATE_PASSLINE" ]; then   # 승인 때 돌린 빌드 확인의 통과 줄은 머지가 끝난 뒤에만 본문에 쓴다(머지가 안 됐으면 「승인 때 확인」 줄 그대로) · 쓰지 못해도 머지는 끝났으므로 알림만
       gate_body_line "$n" "$GATE_PASSLINE"; grc=$?

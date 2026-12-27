@@ -198,4 +198,33 @@ t_secret() {
   cd "$HERE" || true
 }
 
-bundle_check() { t_check; t_mix; t_pipe; t_secret; }
+# ============================================================ check — 보안 「확인」 가운데 앞 이슈에서 본 것 나누기 (#1284)
+t_prior() {
+  echo "[check] 보안 검사 — 앞 이슈 위에 쌓은 이슈의 「확인」 나누기 (--prior · #1284)"
+  mkrepo sp || { bad "시험 레포 준비 실패"; return; }
+  local R="$W/sp/work" tip tip3
+  cd "$R" || return
+  export NO_FETCH=1
+  # 앞 이슈(#1) — 「확인」 2건(파일 업로드 줄 · 라이브러리 파일) · 그 위에 쌓은 이슈(#2)는 걸릴 것 없는 줄만
+  git checkout -q -b issue/1-a prod && printf 'class A { void up(MultipartFile f) {} }\n' > backend/src/main/java/A.java && echo "dep a" > build.gradle \
+    && git add -A && git commit -qm "#1 a" && tip="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/2-b && echo "class B {}" > backend/src/main/java/B.java && git add -A && git commit -qm "#2 b" \
+    || { bad "시험 브랜치 준비 실패"; cd "$HERE" || true; return; }
+  check "(정상) 앞 이슈에 있던 줄뿐이면 확인 0건 · 앞 이슈에서 본 것 2건" 0 "확인 0건 · 앞 이슈에서 본 것 2건" "[확인]" -- bash scripts/check-security.sh HEAD --base prod --prior "$tip"
+  check "(경계) --prior 를 안 주면 지금처럼 모두 확인" 0 "확인 2건: SEC-003 · SEC-020)" "앞 이슈에서 본 것" -- bash scripts/check-security.sh HEAD --base prod
+  check "(예외) 앞 이슈 끝 커밋을 읽지 못하면 나누지 않음 — 모두 이 이슈 것" 0 "확인 2건: SEC-003 · SEC-020)" "앞 이슈에서 본 것 " -- bash scripts/check-security.sh HEAD --base prod --prior 1111111111111111111111111111111111111111
+  printf 'class C { void up(MultipartFile f) {} }\n' > backend/src/main/java/C.java && printf 'class A { void up(MultipartFile f) {} }\n' >> backend/src/main/java/A.java \
+    && git add -A && git commit -qm "#2 같은 글 한 줄 더 · 새 파일" || bad "준비 실패"
+  check "(예외) 이 이슈가 더한 줄(다른 파일 · 같은 파일의 같은 글 한 줄 더)은 이 이슈 것" 0 "확인 2건: SEC-003 · 앞 이슈에서 본 것 2건" "" -- bash scripts/check-security.sh HEAD --base prod --prior "$tip"
+  echo "dep b" >> build.gradle && git add -A && git commit -qm "#2 라이브러리" || bad "준비 실패"
+  check "(예외) 앞 이슈가 바꾼 라이브러리 파일을 이 이슈가 또 바꾸면 이 이슈 것" 0 "확인 3건: SEC-003 · SEC-020 · 앞 이슈에서 본 것 1건" "" -- bash scripts/check-security.sh HEAD --base prod --prior "$tip"
+  # 「실패」는 나누지 않는다 — 앞 이슈에 있던 줄이어도 실패
+  git checkout -q -b issue/3-c prod && printf 'class D { void f() { e.printStackTrace(); } }\n' > backend/src/main/java/D.java && git add -A && git commit -qm "#3 c" && tip3="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/4-d && echo "class E {}" > backend/src/main/java/E.java && git add -A && git commit -qm "#4 d" || bad "준비 실패"
+  check "(예외) 앞 이슈에 있던 줄이어도 「실패」는 그대로 실패" 1 "[실패] SEC-015" "앞 이슈에서 본 것" -- bash scripts/check-security.sh HEAD --base prod --prior "$tip3"
+  git checkout -q prod
+  unset NO_FETCH
+  cd "$HERE" || true
+}
+
+bundle_check() { t_check; t_mix; t_pipe; t_secret; t_prior; }
