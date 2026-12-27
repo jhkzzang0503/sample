@@ -32,7 +32,7 @@ test('npm run build 의 산출물에 시험 코드 · 시험 도구가 없다', 
     const bad = [];
     for (const f of files) {
       const text = fs.readFileSync(f, 'latin1');
-      for (const needle of ['playwright', 'E2E_BASE_URL', 'E2E_FRONT_PORT', 'E2E_BACKEND_URL', 'board-e2e']) if (text.includes(needle)) bad.push(`${path.relative(out, f)} 에 「${needle}」`);
+      for (const needle of ['playwright', 'E2E_BASE_URL', 'E2E_FRONT_PORT', 'E2E_BACKEND_URL', 'board-e2e', 'vitest', '@testing-library', 'testing-library', 'msw/', 'mswjs', 'axe-core', 'jsdom', 'rollup-plugin-visualizer']) if (text.includes(needle)) bad.push(`${path.relative(out, f)} 에 「${needle}」`);
       if (/(^|[\\/])e2e[\\/]/.test(path.relative(out, f))) bad.push(`${path.relative(out, f)} (e2e 폴더)`);
     }
     assert.deepEqual(bad, [], `산출물에 시험 흔적이 있다: ${bad.join(' · ')}`);
@@ -51,4 +51,17 @@ test('화면 소스(src)가 e2e 폴더를 가져오지 않는다', () => {
     if (/[\\/]e2e[\\/]/.test(path.relative(path.join(front, 'src'), f))) bad.push(path.relative(front, f));
   }
   assert.deepEqual(bad, [], `src 가 e2e 를 가져온다: ${bad.join(' · ')}`);
+});
+
+test('화면 소스(src)의 시험 아닌 파일이 src/test 나 시험 도구를 가져오지 않는다 (#1253)', () => {
+  // vitest · msw · testing-library 는 시험 파일(*.test.ts(x))과 src/test/ 안에서만 쓴다 — 화면 코드가 가져오면 산출물에 섞인다
+  const tools = /(?:from\s*|import\s*\(?\s*|require\s*\(\s*)['"](?:vitest(?:\/[^'"]*)?|msw(?:\/[^'"]*)?|@testing-library\/[^'"]+|jsdom|(?:@\/|(?:\.{1,2}\/)+)(?:[^'"]*\/)?test(?:\/[^'"]*)?)['"]/;
+  const bad = [];
+  for (const f of walk(path.join(front, 'src'))) {
+    if (!/\.(tsx?|jsx?|mjs)$/.test(f)) continue;
+    const rel = path.relative(path.join(front, 'src'), f).replace(/\\/g, '/');
+    if (/\.test\.[tj]sx?$/.test(rel) || rel.startsWith('test/')) continue;
+    if (tools.test(fs.readFileSync(f, 'utf8'))) bad.push(path.relative(front, f));
+  }
+  assert.deepEqual(bad, [], `화면 소스가 시험 도구 · src/test 를 가져온다: ${bad.join(' · ')}`);
 });

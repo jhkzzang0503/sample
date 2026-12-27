@@ -105,10 +105,7 @@ export function ReportDialog(props: {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-ink/45 p-5"
-      onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}
-    >
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-ink/45 p-5" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <div
         ref={dialogRef}
         role="dialog"
@@ -119,8 +116,12 @@ export function ReportDialog(props: {
         onKeyDown={onKeyDown}
         className="pop flex max-h-full outline-none w-full max-w-[400px] flex-col gap-3 overflow-y-auto rounded-3xl bg-white p-[26px]"
       >
-        <h2 id="report-title" className="text-xl font-black">신고하기</h2>
-        <p id="report-text" className="break-words text-sm text-ink-sub">{target}을 운영팀이 살펴봐요. 누가 신고했는지는 알리지 않아요.</p>
+        <h2 id="report-title" className="text-xl font-black">
+          신고하기
+        </h2>
+        <p id="report-text" className="break-words text-sm text-ink-sub">
+          {target}을 운영팀이 살펴봐요. 누가 신고했는지는 알리지 않아요.
+        </p>
         <div role="group" aria-label="신고 사유" className="flex flex-col gap-2">
           {REPORT_REASONS.map((r, i) => (
             <button
@@ -148,14 +149,13 @@ export function ReportDialog(props: {
           placeholder={`더 알려 줄 내용이 있으면 적어 주세요 (${REPORT_DETAIL_MAX}자)`}
           className="box-border w-full resize-none rounded-[14px] border-[1.5px] border-ink/10 px-3.5 py-3 text-[15px]"
         />
-        {error && <p role="alert" className="break-words text-sm text-danger">{error}</p>}
+        {error && (
+          <p role="alert" className="break-words text-sm text-danger">
+            {error}
+          </p>
+        )}
         <div className="flex gap-2.5">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onClose}
-            className="h-[50px] flex-1 rounded-[14px] border-[1.5px] border-ink/10 bg-white font-bold disabled:opacity-50"
-          >
+          <button type="button" disabled={busy} onClick={onClose} className="h-[50px] flex-1 rounded-[14px] border-[1.5px] border-ink/10 bg-white font-bold disabled:opacity-50">
             취소
           </button>
           <button

@@ -3,11 +3,9 @@ import { PAGE_SIZE, call } from './http';
 /** 관리자 게시판 관리 (#1114) — 숨긴 게시판도 오고, postCount 는 숨긴 것도 센다. */
 export type AdminBoard = { id: number; name: string; postCount: number; hidden: boolean; adminOnly: boolean };
 export const adminBoards = () => call<AdminBoard[]>('/api/admin/boards');
-export const addAdminBoard = (name: string) =>
-  call<AdminBoard>('/api/admin/boards', { method: 'POST', body: JSON.stringify({ name }) });
+export const addAdminBoard = (name: string) => call<AdminBoard>('/api/admin/boards', { method: 'POST', body: JSON.stringify({ name }) });
 /** 숨김 여부를 정해서 보낸다(켜고 끄기가 아님) — 빠르게 두 번 눌러도 같은 결과. */
-export const setBoardHidden = (id: number, hidden: boolean) =>
-  call<AdminBoard>(`/api/admin/boards/${id}/hidden`, { method: 'PUT', body: JSON.stringify({ hidden }) });
+export const setBoardHidden = (id: number, hidden: boolean) => call<AdminBoard>(`/api/admin/boards/${id}/hidden`, { method: 'PUT', body: JSON.stringify({ hidden }) });
 
 /** 관리자 신고 처리 (#1128) — 처리 상태는 정해서 보낸다(WAIT 기다림 · HIDE 숨김 · PASS 문제없음). 신고자는 오지 않는다. */
 export type ReportStatus = 'WAIT' | 'HIDE' | 'PASS';
@@ -39,8 +37,7 @@ export const setReportStatus = (id: number, status: ReportStatus) =>
 
 export type AdminMember = { id: number; nickname: string; reportCount: number; suspended: boolean; admin: boolean; me: boolean };
 /** q — 닉네임에 들어 있는 글자(비우면 전체). 신고를 많이 받은 순. */
-export const adminMembers = (page = 0, q = '') =>
-  call<AdminPage<AdminMember>>(`/api/admin/members?page=${page}&size=${PAGE_SIZE}&q=${encodeURIComponent(q)}`);
+export const adminMembers = (page = 0, q = '') => call<AdminPage<AdminMember>>(`/api/admin/members?page=${page}&size=${PAGE_SIZE}&q=${encodeURIComponent(q)}`);
 export const setMemberSuspended = (id: number, suspended: boolean) =>
   call<{ done: boolean }>(`/api/admin/members/${id}/suspended`, { method: 'PUT', body: JSON.stringify({ suspended }) });
 

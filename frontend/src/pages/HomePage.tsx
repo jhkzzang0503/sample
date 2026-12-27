@@ -138,7 +138,13 @@ export default function HomePage() {
           GRAD,
         )}
       >
-        <svg aria-hidden="true" width="300" height="210" viewBox="0 0 300 210" className="float absolute -bottom-[18px] -right-1.5 origin-bottom-right scale-[.7] opacity-30 xs:scale-100 xs:opacity-100">
+        <svg
+          aria-hidden="true"
+          width="300"
+          height="210"
+          viewBox="0 0 300 210"
+          className="float absolute -bottom-[18px] -right-1.5 origin-bottom-right scale-[.7] opacity-30 xs:scale-100 xs:opacity-100"
+        >
           <defs>
             <linearGradient id="hb1" x1="0" y1="0" x2="1" y2="1">
               <stop offset="0" stopColor="#ffffff" />
@@ -275,9 +281,7 @@ export default function HomePage() {
                 <path d="M42 42l12 12" stroke="#c9ced8" strokeWidth="6" strokeLinecap="round" />
               </svg>
               <span className="text-base font-extrabold">{sort === 'latest' ? '아직 글이 없어요' : '최근 7일 동안 올라온 글이 없어요'}</span>
-              <span className="text-sm text-ink-mute">
-                {sort === 'latest' ? '처음으로 글을 남기면 동료들이 읽어 줄 거예요' : '「최신」에서 이전 글을 볼 수 있어요'}
-              </span>
+              <span className="text-sm text-ink-mute">{sort === 'latest' ? '처음으로 글을 남기면 동료들이 읽어 줄 거예요' : '「최신」에서 이전 글을 볼 수 있어요'}</span>
               <Link to="/write" className={cn('mt-2 inline-flex h-10 items-center rounded-xl px-[18px] text-sm font-extrabold text-white', GRAD)}>
                 글쓰기
               </Link>
@@ -296,10 +300,7 @@ export default function HomePage() {
                     initial={{ my: p.myReaction, LIKE: p.likeCount, HELPFUL: 0, FUNNY: 0 }}
                     onFailed={say} // 이 카드가 사라진 뒤에 실패해도 알린다
                   >
-                    <article
-                      style={{ animationDelay: `${i * 70}ms` }}
-                      className={cn(glass, 'lift rise flex flex-col gap-2 px-[18px] py-4 xs:gap-3 xs:px-6 xs:py-[22px]')}
-                    >
+                    <article style={{ animationDelay: `${i * 70}ms` }} className={cn(glass, 'lift rise flex flex-col gap-2 px-[18px] py-4 xs:gap-3 xs:px-6 xs:py-[22px]')}>
                       <div className="flex items-center gap-2 xs:gap-2.5">
                         <Avatar name={p.author} photo={p.authorPhoto} className="size-8 text-[13px] xs:size-[38px] xs:text-[15px]" />
                         <span className="flex min-w-0 flex-col">
@@ -315,7 +316,11 @@ export default function HomePage() {
                           {p.boardName}
                         </span>
                       </div>
-                      <Link to={`/posts/${p.id}`} state={{ from }} className="text-base font-extrabold leading-[1.4] tracking-[-0.02em] hover:underline xs:text-lg xs:leading-[1.45]">
+                      <Link
+                        to={`/posts/${p.id}`}
+                        state={{ from }}
+                        className="text-base font-extrabold leading-[1.4] tracking-[-0.02em] hover:underline xs:text-lg xs:leading-[1.45]"
+                      >
                         {p.title}
                       </Link>
                       {p.preview && <p className="m-0 line-clamp-2 text-sm leading-[1.6] text-ink-sub xs:text-[15px] xs:leading-[1.65]">{p.preview}</p>}
@@ -356,7 +361,11 @@ export default function HomePage() {
                 <span className="ml-auto text-xs font-bold">{total.toLocaleString('ko-KR')}</span>
               </Link>
               {home.boards.map((b) => (
-                <Link key={b.id} to={`/boards?board=${b.id}`} className="flex h-11 items-center gap-2.5 rounded-xl px-3 text-[15px] text-ink-sub transition-colors hover:bg-white/70">
+                <Link
+                  key={b.id}
+                  to={`/boards?board=${b.id}`}
+                  className="flex h-11 items-center gap-2.5 rounded-xl px-3 text-[15px] text-ink-sub transition-colors hover:bg-white/70"
+                >
                   <span className="size-2.5 rounded-full" style={{ backgroundColor: dot(b.name) }} />
                   {b.name}
                   <span className="ml-auto text-xs font-bold text-ink-mute">{b.count.toLocaleString('ko-KR')}</span>
