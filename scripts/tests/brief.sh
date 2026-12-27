@@ -65,7 +65,12 @@ EOF
     git config url."$W/approval/origin.git".insteadOf https://github.com/test/sample.git
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH" STUB_HEAD="$sha"
-    check "동일 PR · HEAD → 승인 · 머지" 0 "머지 완료" "" -- bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    # (#1404) 승인 직전 재확인은 복사본으로 옮기지 않는다 — WSL 이 있는 PC 처럼 차려 놓고 실제 승인을 돌려 wsl.exe 를 한 번도 부르지 않는지 본다
+    printf '#!/bin/sh\necho "$*" >> "%s/approval/wsl.log"\n[ "$1" = -l ] && { echo Ubuntu; exit 0; }\nexit 0\n' "$W" > "$stub/wsl.exe"; chmod +x "$stub/wsl.exe"; echo "ok Ubuntu" > "$W/approval/wsl-probe"
+    check "동일 PR · HEAD → 승인 · 머지" 0 "머지 완료" "WSL 복사본" -- env -u AX_RUNNER WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$W/approval/wsl-probe" WSL_COPY_GH="$stub/gh" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    [ ! -s "$W/approval/wsl.log" ] && ok "(#1404) 승인 · 직전 재확인(혼입 · 보안)은 Git Bash 에서 — wsl.exe 호출 0" || bad "(#1404) 승인 중에 wsl.exe 를 부름" "$(cat "$W/approval/wsl.log")"
+    check "(#1404) 같은 차림에서 카드 만들기(brief)는 복사본으로 가려 함 — 위 시험의 차림이 실제로 듣는다는 확인" 0 "" "" -- env -u AX_RUNNER WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$W/approval/wsl-probe" WSL_COPY_GH="$stub/gh" WSL_COPY_URL=x bash -c 'bash scripts/review.sh brief 41 --dialog questions >/dev/null 2>&1; exit 0'
+    [ -s "$W/approval/wsl.log" ] && ok "(#1404) 카드 만들기는 wsl.exe 를 부름(차림 확인)" || bad "(#1404) 차림이 듣지 않음 — 위 「호출 0」 이 증명이 아님"
     check "다른 HEAD → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- bash scripts/review.sh approve qa pr:43 --head "$other" --merge
     check "브리핑 PR 대신 다른 PR 탐색 금지" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_STATE=CLOSED bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     check "대상 브랜치 변경 → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_BASE=prod bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
@@ -335,10 +340,11 @@ t_prodconf() {
   ( cd "$work" && git checkout -q prod && echo "// prod 먼저" >> docs/a.md && git add -A && git commit -qm "#49 prod 먼저" && git push -q origin prod ) || { bad "prod 앞서가기 실패"; return; }
   cat > "$stub/gh" <<STUBEOF
 #!/usr/bin/env bash
-pr() { # pr <대상> <번호> <머리> <SHA> <mergeable> [혼입 검사 줄]
-  printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev1\ndate=12/14\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=%s\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/a.md\n' "\$1" "\$2" "\$2" "\$3" "\$4" "\$5" "\$2" "\${6:-혼입 검사: 통과}"
+pr() { # pr <대상> <번호> <머리> <SHA> <mergeable> [혼입 검사 줄] [보안 검사 줄]
+  printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev1\ndate=12/14\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=%s\nsec=%s\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/a.md\n' "\$1" "\$2" "\$2" "\$3" "\$4" "\$5" "\$2" "\${6:-혼입 검사: 통과}" "\${7:-보안 검사: 통과 · 실패 0건 · 확인 0건}"
 }
 case "\$1 \$2" in
+  "--version ") exit 0 ;;   # 복사본 실행기가 gh 를 부를 수 있는지 볼 때(#1404)
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
   "api graphql")
@@ -352,7 +358,8 @@ case "\$1 \$2" in
         pr qa 55 conflict/55-qa $s55 MERGEABLE
         pr prod 56 issue/56-w $sd CONFLICTING
         pr qa 58 issue/58-rv $s58 MERGEABLE
-        pr qa 57 conflict/57-qa $sd MERGEABLE "혼입 검사: 통과 (새 내용 1(🟡 확인: docs/b.md) · ⑥ 서명 0건)" ;;
+        pr qa 57 conflict/57-qa $sd MERGEABLE "혼입 검사: 통과 (새 내용 1(🟡 확인: docs/b.md) · ⑥ 서명 0건)"
+        pr qa 59 issue/58-rv $s58 MERGEABLE "혼입 검사: 통과" "보안 검사: 통과 · 실패 0건 · 확인 1건: SEC-003" ;;
     esac ;;
   "pr diff") exit 0 ;;
   *) exit 1 ;;
@@ -375,6 +382,33 @@ STUBEOF
     check "(#436) qa 임시 PR 끼리 같은 파일 — 순서 충돌 · --remake 안내" 0 "PR #54 이 먼저 머지되면 충돌" "" -- bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions
     check "(#436) 혼입 검사 「새 내용 N(🟡 확인)」 → 카드 ⚠ 혼입 · 🟡 확인 후" 0 "⚠ 혼입" "✅ 혼입" -- bash scripts/review.sh brief qa pr:57
     grep -qF "🟡 확인 후" <<< "$OUT" && grep -qF "충돌 없던 파일을 바꿈 1건: docs/b.md" <<< "$OUT" && ok "(#436) 카드에 바뀐 파일 목록" || bad "(#436) 카드의 🟡 표시 · 파일 목록 없음" "$OUT"
+    # (#1404) 카드 만들기를 WSL 디스크의 복사본에서 — 가짜 wsl.exe(이 PC 에서 그대로 실행) · 안쪽 git 은 진짜 레포를 대면 실패(99)하고 적는다
+    local rg U="$d/origin.git" a b ra rb k
+    rg="$(command -v git)"; ! command -v cygpath >/dev/null 2>&1 || U="$(cygpath -m "$U")"
+    mkdir -p "$stub/in" "$d/w" "$d/nohome"
+    printf '[user]\n\tuseConfigOnly = true\n' > "$d/nohome/.gitconfig"   # 안쪽(WSL)에는 git 사용자 정보가 없다 — 실제 WSL 과 같은 차림
+    printf '#!/usr/bin/env bash\ncase "$(pwd -P 2>/dev/null)/" in */pc/work/*) echo "cwd: $*" >> "%s/poison.log"; exit 99 ;; esac\nfor a in "$@" "${GIT_DIR:-}"; do case "$a" in */pc/work*|*\\\\pc\\\\work*) echo "arg: $*" >> "%s/poison.log"; exit 99 ;; esac; done\nexec "%s" "$@"\n' "$d" "$d" "$rg" > "$stub/in/git"
+    printf '#!/usr/bin/env bash\nif [ "$1" = -l ]; then echo Ubuntu; exit 0; fi\n[ "$1" = -d ] && [ "$3" = -e ] || exit 1\nshift 3\nexec env -i PATH="%s/in:$PATH" HOME="%s/nohome" GIT_CONFIG_NOSYSTEM=1 TMPDIR="${TMPDIR:-/tmp}" GIT_ALLOW_PROTOCOL=file "$@"\n' "$stub" "$d" > "$d/w/wsl.exe"
+    command -v wslpath >/dev/null 2>&1 || printf '#!/bin/sh\n[ "$1" = -u ] && shift\ncygpath -u "$1"\n' > "$d/w/wslpath"
+    chmod +x "$stub/in/git" "$d/w"/*
+    viacopy() { env -u AX_RUNNER -u WSL_COPY -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL WSL_EXE="$d/w/wsl.exe" WSL_PROBE_FILE="$d/probe" WSL_COPY_OFF_FILE="$d/off" WSL_COPY_DIR="$d/copies" WSL_COPY_URL="$U" WSL_COPY_GH="$stub/gh" GATE_LOG_FILE="$d/gl-copy.tsv" PATH="$d/w:$PATH" "$@"; }
+    for k in "prod pr:51" "prod pr:50" "qa pr:57" "qa pr:54 pr:55" "qa pr:59"; do
+      # shellcheck disable=SC2086
+      a="$(bash scripts/review.sh brief $k --dialog questions 2>/dev/null)"; ra=$?
+      # shellcheck disable=SC2086
+      b="$(viacopy bash scripts/review.sh brief $k --dialog questions 2>"$d/copy.err")"; rb=$?
+      ! command -v cygpath >/dev/null 2>&1 || b="${b//"$(cygpath -m "$d")"/$d}"   # 시험의 받는 주소만 Windows 경로 모양이라 카드의 링크 줄 글자가 다르다 — 그 모양만 맞춰 견준다
+      [ "$ra" = 0 ] && [ "$rb" = 0 ] && [ -n "$a" ] && [ "$a" = "$b" ] && grep -qF "실행: WSL 복사본" "$d/copy.err" && ! grep -qF "실행: Git Bash" "$d/copy.err" && ok "(#1404) 복사본에서 만든 카드 = 바로 만든 카드 · 종료 코드 같음 ($k)" || bad "(#1404) 복사본 카드가 다름 ($k) — 종료 $ra · $rb" "$(diff <(printf '%s\n' "$a") <(printf '%s\n' "$b") | head -8)"$'\n'"$(cat "$d/copy.err")"
+    done
+    # 순서 충돌하는 qa PR 둘(pr:54 · pr:55) — 모의 머지 커밋을 만드는 확인이 복사본에서도 돌아 경고가 그대로 나온다
+    b="$(viacopy bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions 2>"$d/copy.err")"
+    grep -qF "이 먼저 머지되면 충돌" <<< "$b" && ! grep -qF "순서 충돌 확인 못 함" <<< "$b" && ! grep -qF "실행: Git Bash" "$d/copy.err" && ok "(#1404) 사용자 정보가 없는 안쪽에서도 순서 충돌 경고가 나옴(qa pr:54 pr:55)" || bad "(#1404) 복사본 카드에 순서 충돌 경고가 없음" "$b"
+    # 판단 못 함이면 「충돌 없음」이 아니라 ❔ · 의견은 승인 권장이 아님 — 모의 머지 커밋을 만들지 못하는 차림(사용자 정보 없음)으로 바로 돌린다
+    b="$(env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL -u EMAIL HOME="$d/nohome" GIT_CONFIG_NOSYSTEM=1 bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions 2>/dev/null)"
+    grep -qF "순서 충돌 확인 못 함" <<< "$b" && ! grep -qF "🟢 승인 권장" <<< "$b" && ok "(#1404) 순서 충돌을 판단하지 못하면 ❔ 줄 · 의견은 승인 권장이 아님" || bad "(#1404) 판단 못 함이 조용히 넘어감(승인 권장으로 나옴)" "$b"
+    grep -qF "보안" "$d/gl-copy.tsv" 2>/dev/null && ok "(#1404) 잡은 것 기록은 부른 쪽이 넘긴 자리에 남음(복사본 쪽에 따로 쌓이지 않음)" || bad "(#1404) 잡은 것 기록이 넘긴 자리에 없음" "$(cat "$d/gl-copy.tsv" 2>&1)"
+    [ ! -s "$d/poison.log" ] && ok "(#1404) 카드를 만드는 동안 안쪽 git 이 진짜 레포에 닿지 않음" || bad "(#1404) 안쪽 git 이 진짜 레포를 댐" "$(cat "$d/poison.log")"
+    OUT="$(viacopy bash scripts/review.sh show 51 2>&1)"; grep -qF "WSL 복사본" <<< "$OUT" && bad "(#1404) brief 가 아닌 명령(show)이 복사본으로 옮겨짐" "$OUT" || ok "(#1404) brief 가 아닌 명령(show)은 복사본으로 옮기지 않음"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "prod 충돌 표시"; return; }
   PASS="$(cat "$d/pass")"

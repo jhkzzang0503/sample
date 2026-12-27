@@ -45,6 +45,7 @@ fi
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; }
 
+ARGV=("$@")   # 복사본에서 돌릴 때 같은 인자로 (#1404)
 CMD="${1:-}"; [ $# -gt 0 ] && shift
 TGTS=() NUMS=() MERGE=0 DRY=0 REASON="" DIALOG=0 DFMT=questions EXPECTED_HEAD="" PAIR=0 HEADS=()
 while [ $# -gt 0 ]; do
@@ -82,6 +83,22 @@ fi
 [ "${#TGTS[@]}" -gt 0 ] || [ "$PAIR" = 1 ] || TGTS=(qa prod)
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# 카드 만들기(brief)는 WSL 디스크의 복사본에서 (#1404 · wsl-run.sh) — GitHub 에 올라간 것만 읽는다. 승인 · 취소 · 보류 · list · show 는 지금처럼.
+# 진짜 레포 쪽에 있는 두 가지는 자리만 넘긴다: 잡은 것 기록(같은 파일에 씀) · 본문 확인 기록(issue-seen · 읽기만). 못 옮기면 까닭 한 줄 뒤 아래로 이어진다(Git Bash).
+if [ "$CMD" = brief ] && [ -f "$HERE/wsl-run.sh" ]; then
+  # shellcheck disable=SC1091
+  . "$HERE/wsl-run.sh"
+  _cm="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || _cm=""
+  if [ -n "$_cm" ]; then
+    _gl="${GATE_LOG_FILE:-}"
+    [ -n "$_gl" ] || { _gb="$( . "$HERE/gh-lib.sh" >/dev/null 2>&1 && gh_wt_base "${_cm%/.git}" 2>/dev/null )" && [ -n "$_gb" ] && _gl="$_gb/gate-log.tsv"; }
+    [ -n "$_gl" ] || _gl=/dev/null   # 자리를 못 정하면 남기지 않는다(안쪽이 진짜 레포에서 자리를 찾지 않게)
+    WSL_COPY_PATHENV=("GATE_LOG_FILE=$_gl" "SEEN_BASE=${SEEN_BASE:-$_cm}")
+    [ -z "${SHOW_LINES:-}" ] || WSL_COPY_ENV=("SHOW_LINES=$SHOW_LINES")
+    WSL_COPY_TAGS=must   # 카드는 QAS · PROD 태그를 읽는다 — 복사본이 태그를 못 받으면 옮기지 않는다
+    wsl_copy_dispatch "$0" ${ARGV[@]+"${ARGV[@]}"} || :
+  fi
+fi
 rlog() { [ -f "$HERE/gate-log.sh" ] && bash "$HERE/gate-log.sh" add review.sh "$1" "$2" "$3" "$4" --once || true; }   # 잡은 것 기록 (#891) — rlog <검사> <이슈> <막음|확인 필요> <사유> · 같은 날 같은 줄은 한 번만 · 실패해도 멈추지 않음
 card_gate() {   # card_gate <이슈> <확인할 점 글> — 카드의 ❌ → 막음 · ⚠ ❔ 🟡 → 확인 필요 (충돌 · draft · 보류 · 시연용은 세지 않음)
   local t="$2" r lbl
@@ -165,6 +182,7 @@ temp_pair_ok() {
 # PAIRDRY=1 — qa+prod 의 사전 점검(--dry-run)에서만: 같은 실행이 qa 를 먼저 머지하므로 「qa 에 있음」을 아직 보지 않는다
 PAIRDRY=0; [ "$DRY" != 1 ] || PAIRDRY="${REVIEW_PAIR_DRY:-0}"
 # 검사 스크립트는 origin/prod 판을 꺼내 쓴다 (check-mix 는 같은 폴더의 gh-lib.sh 를 불러 씀)
+# 승인 직전 재확인은 방금 이 레포에 받은 것(fetch_all)을 본다 — WSL 복사본으로 옮기지 않는다(WSL_COPY=0 · #1404)
 # 같은 실행에서 origin/prod 커밋이 같으면 다시 꺼내지 않는다(#1284 · 카드마다 여러 번 불림) — 꺼낸 커밋은 파일(.sha)에 적는다(하위 셸에서 불려도 이어 쓰도록).
 # 승인 중 prod 가 바뀌면(커밋이 다름) 새로 꺼낸다. 꺼내다 실패하면 표식이 없어 다음에 처음부터 다시 꺼낸다.
 prod_tools() {
@@ -365,9 +383,9 @@ recheck() {
   fi
   if [ "$cached" != 1 ]; then
   prod_tools || { RECHECK_WHY="origin/prod 의 검사 스크립트를 꺼내지 못함"; return 1; }
-  out="$(NO_FETCH=1 bash "$TMP/prod-tools/check-mix.sh" "$ib" "$iss" --base "$mbase" "${tmpa[@]+"${tmpa[@]}"}" 2>&1)"; rc=$?
+  out="$(NO_FETCH=1 WSL_COPY=0 bash "$TMP/prod-tools/check-mix.sh" "$ib" "$iss" --base "$mbase" "${tmpa[@]+"${tmpa[@]}"}" 2>&1)"; rc=$?
   [ "$rc" = 0 ] || { printf '%s\n' "$out" >&2; RECHECK_WHY="혼입 검사 실패 (종료 코드 $rc)"; return 1; }
-  out="$(NO_FETCH=1 bash "$TMP/prod-tools/check-security.sh" "$ib" --base "$mbase" 2>&1)"; rc=$?
+  out="$(NO_FETCH=1 WSL_COPY=0 bash "$TMP/prod-tools/check-security.sh" "$ib" --base "$mbase" 2>&1)"; rc=$?
   [ "$rc" = 0 ] || { printf '%s\n' "$out" >&2; RECHECK_WHY="보안 검사 실패 (종료 코드 $rc)"; return 1; }
   # 「확인」 항목은 거부하지 않고 보여 주기만
   res="$(grep -F '[확인]' <<< "$out" || true)"
@@ -1101,7 +1119,13 @@ if [ "$CMD" = brief ]; then
         else
           for m in $nums; do
             [ "$m" != "$n" ] && [ "${DEMO[$m]}" != true ] || continue
-            git_after_conflict "origin/$t" "${SHA[$m]}" "$sha" && { add_chk "⚠ PR #$m 이 먼저 머지되면 충돌 — 머지 순서 확인 · 나중 것은 $later"; warn=1; }
+            git_after_conflict "origin/$t" "${SHA[$m]}" "$sha"; arc=$?
+            case "$arc" in
+              0) add_chk "⚠ PR #$m 이 먼저 머지되면 충돌 — 머지 순서 확인 · 나중 것은 $later"; warn=1 ;;
+              1) ;;
+              *) # 판단 못 함(#1404) — 「충돌 없음」으로 읽지 않는다. 다만 먼저 것(#m)이 지금 대상과 충돌해 견줄 수 없는 때(모의 머지 종료 1)는 그 PR 카드가 ❌ 충돌로 막고 있으므로 전처럼 줄을 달지 않는다.
+                 git merge-tree --write-tree "origin/$t" "${SHA[$m]}" >/dev/null 2>&1; [ $? = 1 ] || { add_chk "❔ PR #$m 과의 순서 충돌 확인 못 함 (모의 머지를 만들지 못함) — 머지 순서 직접 확인"; warn=1; } ;;
+            esac
           done
         fi
       fi
@@ -1248,6 +1272,7 @@ if [ "$CMD" = brief ]; then
         git cat-file -e "$ps^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$PP/head" 2>/dev/null || true
         git_prod_conflict "$ps"; ppc=$?
         [ "$ppc" != 0 ] || { add_chk "❌ prod 충돌 — prod PR #$PP 가 origin/prod 와 충돌: 이슈 브랜치에 origin/prod 를 머지해 푼 뒤 다시 (3.15-5)"; bad=1; }
+        [ "$ppc" != 2 ] || { add_chk "❔ prod PR #$PP 의 prod 충돌 확인 못 함 (커밋 · origin/prod 조회 실패)"; warn=1; }   # 판단 못 함을 「충돌 없음」으로 읽지 않음(#1404)
         if [ "$f_scr" = 1 ]; then
           tsum=""; tsum_v tsum "$pt" || tsum=""
           if [ -n "$pt" ] && tool_tests_ok "- ${pt// ¦ /$'\n'- }"; then add_chk "✅ ${tsum:-$pt}"
