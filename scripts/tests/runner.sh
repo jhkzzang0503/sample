@@ -118,6 +118,11 @@ EOF
   check "--only — 없는 이름이면 있는 이름을 보이고 실패" 2 "t_one" "ran" -- only --only t_none
   check "--only — 이름이 비면 전체를 돌지 않고 실패" 2 "--only 뒤에" "ran" -- only --only ""
   check "--only — 돈 사례가 없으면 실패" 1 "돈 사례가 없음" "" -- only --only t_empty
+  # git 레포가 아닌 사본의 실행은 장부에 남기지 않음 (#1364) — 옛 코드 확인용 사본이 진짜 장부에 「실패」로 섞이지 않게
+  mkdir -p "$W/runner-copy" && cp -r "$S" "$W/runner-copy/" || bad "사본 준비 실패"
+  lg() { gb FAKE_DISTROS=Ubuntu GATE_LOG_FILE="$1/gate-log.tsv" env -u TEST_SCRIPTS_INNER -u TEST_LEDGER_FILE bash "$2/test-scripts.sh" g1 >/dev/null 2>&1; }
+  reset; mkdir -p "$R/nl" "$R/yl"; lg "$R/nl" "$W/runner-copy/scripts"; lg "$R/yl" "$S"
+  [ ! -e "$R/nl/test-ledger.tsv" ] && [ -s "$R/yl/test-ledger.tsv" ] && ok "장부 — git 레포가 아닌 사본은 남기지 않고 레포에서는 남김" || bad "사본 장부 이상" "$(cat "$R/nl/test-ledger.tsv" "$R/yl/test-ledger.tsv" 2>&1)"
   unset FAKE_LOG TOOL_TESTS_RUNS
 }
 

@@ -323,5 +323,15 @@ PR_EXTRA=""
 [ -z "$reused_list" ] || PR_EXTRA="## rerere 로 풀린 파일"$'\n'"$(printf '%s\n' "$reused_list" | sed 's/^/- /')"
 export PR_EXTRA
 echo "PR: bash $(scr pr.sh) $IBN $N $TGT --temp $CB (머지는 하지 않음 — dev 는 지침 3.3 · qa 는 릴리스 담당 브리핑 3.10)"
-bash "$HERE/pr.sh" "$IBN" "$N" "$TGT" --temp "$CB"; rc=$?
+# 처음 올린 PR(qa · 없으면 prod)의 「이슈 세션 보고」 두 칸을 qa 임시 PR 로 옮김 (#1364) — 없거나 읽지 못하면 지금처럼 비움
+REP=()
+if [ "$TGT" = qa ]; then
+  pbody="$( . "$HERE/gh-lib.sh" >/dev/null 2>&1 || exit 0
+    for b in qa prod; do x="$(gh_ pr list --repo "$(gh_repo)" --head "$IBN" --base "$b" --state all --json body --jq '.[0].body // ""' 2>/dev/null)"; [[ "$x" != *'<!-- 이슈 세션 보고 -->'* ]] || { printf '%s\n' "$x"; break; }; done )" || pbody=""
+  for pair in "--decided:스스로 정한 것" "--removed:지우거나 합친 것"; do
+    t="$(awk -v want="### ${pair#*:}" '{ sub(/\r$/, "") } $0 == "<!-- 이슈 세션 보고 -->" { s = 1; next } $0 == "<!-- /이슈 세션 보고 -->" { s = 0; c = 0; next } s && /^##/ { c = ($0 == want); next } s && c && /^>/ { sub(/^> ?/, ""); print }' <<< "$pbody")"
+    [ -z "$t" ] || REP+=("${pair%%:*}" "$t")
+  done
+fi
+bash "$HERE/pr.sh" "$IBN" "$N" "$TGT" --temp "$CB" ${REP[@]+"${REP[@]}"}; rc=$?
 [ "$rc" = 0 ] || { echo "PR 단계 실패(종료 코드 $rc) — 위 출력 확인 (혼입 검사 4.2 · 보안 검사 · GitHub)" >&2; exit 2; }

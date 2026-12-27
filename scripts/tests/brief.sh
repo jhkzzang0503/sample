@@ -1521,6 +1521,10 @@ STUBEOF
     check "카드 — (예외) HEAD 가 이미 prod 에 있으면 「라이브러리 변경」을 지우지 않음" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
     pr_kv5 conflict/53-qa "$pj" "충돌 임시"
     check "카드 — (예외) 먼저 prod 에 든 이슈의 충돌 임시 PR 도 「라이브러리 변경」" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
+    # 충돌 임시 PR 의 두 칸이 비면 처음 PR 의 칸 (#1364)
+    pr_kv5 issue/53-in docs/a.md "처음"; sed 's/^removed=.*//' "$STUB_PRS" > "$W/cardfix/orig.txt"; printf 'decided=처음 PR 의 정한 것\nremoved=처음 PR 의 지운 것\n' >> "$W/cardfix/orig.txt"
+    pr_kv5 conflict/53-qa docs/a.md "임시"; sed 's/qa 43/qa 44/; s#pull/43#pull/44#' "$STUB_PRS" > "$W/cardfix/temp.txt"; cat "$W/cardfix/orig.txt" "$W/cardfix/temp.txt" > "$STUB_PRS"
+    check "카드 — (정상) 충돌 임시 PR 의 두 칸이 비면 처음 PR 의 칸을 씀" 0 "처음 PR 의 정한 것" "⚠ 비어 있음" -- bash scripts/review.sh brief qa
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/cardfix/pass"
   ) || { bad "카드 고침 시험"; return; }
   PASS="$(cat "$W/cardfix/pass")"

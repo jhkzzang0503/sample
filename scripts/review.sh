@@ -1270,6 +1270,11 @@ if [ "$CMD" = brief ]; then
       cut1_v bgc "${bg:-(이슈 본문 없음)}" 160; cm="${commits:-(PR 본문에 변경 목록 없음)}"; cut1_v chg "${cm// ¦ / · }" 160
       cell_v c_t "${ititle:-$title}"; cell_v c_sum "$sum"; cell_v c_bg "$bgc"; cell_v c_chg "$chg"; cell_v c_chk "$chk"
       # 이슈 세션 보고 두 칸 (#559) — 한 줄씩 · 비어 있으면 ⚠ (「없음」은 빈 것이 아님 · 의견 · 승인은 바꾸지 않음)
+      # 충돌 임시 PR 의 칸이 비면 처음 PR 의 칸을 씀 (#1364)
+      if [[ "$head" =~ ^conflict/ ]] && [ -n "$iss" ] && [ -n "${ORIG[$iss]:-}" ]; then
+        [ -n "$decided" ] || decided="$(sed -n '/^decided=./{s/^decided=//p;q}' "$TMP/pr-${ORIG[$iss]}.kv" 2>/dev/null)"
+        [ -n "$removed" ] || removed="$(sed -n '/^removed=./{s/^removed=//p;q}' "$TMP/pr-${ORIG[$iss]}.kv" 2>/dev/null)"
+      fi
       cut1_v dec "${decided:-⚠ 비어 있음}" 120; cut1_v rem "${removed:-⚠ 비어 있음}" 120; cell_v c_dec "$dec"; cell_v c_rem "$rem"
       wrapc_v decw 34 "$dec"; wrapc_v remw 34 "$rem"
       asked="${asked:-} #${iss:-?}"

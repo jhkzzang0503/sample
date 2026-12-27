@@ -1102,7 +1102,7 @@ scope)
   : >> "$TMP/changed"; : >> "$TMP/prev"
   sects="$(tr '\n' ',' < "$TMP/changed" | sed 's/,$//; s/,/ · /g')"; sects="${sects:-빈 줄 · 순서만}"
   why="${REASON:-(사유를 적지 않음)}"
-  echo "[범위 변경 미리보기] #$NUM $(col "$row" 12)"
+  echo "[범위 변경$([ "$YES" = 1 ] || echo ' 미리보기')] #$NUM $(col "$row" 12)"
   echo "  사유: $why"
   echo "  바뀐 절: $sects"
   if [ "$YES" = 0 ]; then echo "확인 뒤 같은 명령에 --yes 를 붙여 실행"; exit 4; fi
