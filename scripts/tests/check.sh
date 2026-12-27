@@ -233,10 +233,33 @@ t_prior() {
     && git checkout -q -b issue/9-i && printf 'class I { void up(MultipartFile f) {} }\n' > backend/src/main/java/I.java && git add -A && git commit -qm "#9 i" \
     && git checkout -q issue/8-h && printf 'class I { void up(MultipartFile f) {} }\n' > backend/src/main/java/I.java && git add -A && git commit -qm "#8 나중 커밋" && t8="$(git rev-parse HEAD)" && git checkout -q issue/9-i || bad "준비 실패"
   check "(예외 #1284) 앞 이슈가 나중에 받은 커밋(이 브랜치에 없음)의 같은 줄은 이 이슈 것" 0 "확인 1건: SEC-003)" "앞 이슈에서 본 것" -- bash scripts/check-security.sh HEAD --base prod --prior "$t8"
-  # 맨 위가 둘(서로 품지 않는 앞 이슈 둘을 받음) — 하나로 정할 수 없어 나누지 않음
+  # 맨 위가 둘(서로 품지 않는 앞 이슈 둘을 받음) — #1284 는 나누지 않았고, #1291 부터는 한 끝이 넣었고 다른 끝이 지우지 않은 줄을 앞 이슈 것으로 나눈다
   git checkout -q -b issue/10-j prod && printf 'class J { void up(MultipartFile f) {} }\n' > backend/src/main/java/J.java && git add -A && git commit -qm "#10 j" \
     && git checkout -q -b issue/11-k "$tip" && git merge -q --no-ff issue/10-j -m "#11 선행 #10 받음" && echo "class K {}" > backend/src/main/java/K.java && git add -A && git commit -qm "#11 k" || bad "준비 실패"
-  check "(예외 #1284) 앞 이슈 끝을 하나로 정할 수 없으면(서로 품지 않는 둘) 나누지 않음 — 모두 이 이슈 것" 0 "확인 3건: SEC-003 · SEC-020)" "앞 이슈에서 본 것 " -- bash scripts/check-security.sh HEAD --base prod --prior "$tip $(git rev-parse issue/10-j)"
+  check "(정상 #1291) 서로 품지 않는 앞 이슈 둘을 받았어도 두 앞 이슈의 줄 · 한쪽만 바꾼 라이브러리 파일은 앞 이슈에서 본 것" 0 "확인 0건 · 앞 이슈에서 본 것 3건" "[확인]" -- bash scripts/check-security.sh HEAD --base prod --prior "$tip $(git rev-parse issue/10-j)"
+  # 갈라진 앞 이슈 둘이 서로 충돌(#1291) — 공통 앞 이슈 #19(Z 줄) 위의 #20 · #21 이 S.java · build.gradle 을 다르게 바꾸고 #21 은 Z 줄을 지움. #22 가 #20 위에서 #21 을 받으며 손으로 풂
+  local tc tx ty
+  git checkout -q -b issue/19-c prod && printf 'class Z { void up(MultipartFile f) {} }\n' > backend/src/main/java/Z.java && git add -A && git commit -qm "#19 c" && tc="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/20-x && printf 'class X { void up(MultipartFile f) {} }\n' > backend/src/main/java/X.java && echo "class S { int a; }" > backend/src/main/java/S.java && echo "dep x" > build.gradle && echo '{"x":1}' > package.json && git add -A && git commit -qm "#20 x" && tx="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/21-y "$tc" && printf 'class Y { void up(MultipartFile f) {} }\n' > backend/src/main/java/Y.java && echo "class S { int b; }" > backend/src/main/java/S.java && echo "dep y" > build.gradle && echo "class Z {}" > backend/src/main/java/Z.java && git add -A && git commit -qm "#21 y" && ty="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/22-z "$tx" || bad "준비 실패"
+  git merge -q --no-ff issue/21-y -m "#22 선행 #21 받음" >/dev/null 2>&1 && bad "준비 실패 — 두 앞 이슈가 충돌해야 하는데 깨끗이 합쳐짐"
+  printf 'class S { void up(MultipartFile f) {} }\n' > backend/src/main/java/S.java && echo "dep x" > build.gradle && git add -A && git commit -qm "#22 선행 #21 받음" || bad "준비 실패"
+  check "(정상 #1291) 앞 이슈 둘이 충돌해도 나뉨 — 두 앞 이슈의 줄 · 한쪽만 바꾼 package.json 은 앞 이슈 것 · 충돌을 풀며 새로 쓴 줄 · 둘 다 바꾼 build.gradle 은 이 이슈 것" 0 "확인 2건: SEC-003 · SEC-020 · 앞 이슈에서 본 것 3건" "" -- bash scripts/check-security.sh HEAD --base prod --prior "$tc $tx $ty"
+  grep -qE '^      backend/src/main/java/S\.java:1' <<< "$(sed -n '/\[확인\] SEC-003/,/\[/p' <<< "$OUT")" && grep -qE '^      build\.gradle$' <<< "$(sed -n '/\[확인\] SEC-020/,$p' <<< "$OUT")" && ok "(예외 #1291) 이 이슈 것으로 남은 것은 손으로 푼 S.java 줄과 두 끝이 모두 바꾼 build.gradle" || bad "(#1291) 이 이슈 것으로 남은 항목이 다름" "$OUT"
+  printf 'class Z { void up(MultipartFile f) {} }\n' > backend/src/main/java/Z.java && printf 'class X { void up(MultipartFile f) {} }\n' >> backend/src/main/java/X.java && git add -A && git commit -qm "#22 지운 줄 되살림 · 같은 글 한 줄 더" || bad "준비 실패"
+  check "(예외 #1291) 앞 이슈 하나(#21)가 지운 줄을 되살린 것 · 같은 글을 하나 더 넣은 것은 이 이슈 것" 0 "확인 4건: SEC-003 · SEC-020 · 앞 이슈에서 본 것 3건" "" -- bash scripts/check-security.sh HEAD --base prod --prior "$tc $tx $ty"
+  # 커밋 이력에만 남은 「확인」(#1291) — 넣었다 지운 시험 코드의 비밀값 형태: 넣은 커밋이 앞 이슈 끝의 조상이면 앞 이슈 것 · 이 이슈의 커밋이면 이 이슈 것
+  local t12
+  git checkout -q -b issue/12-l prod && mkdir -p backend/src/test/java && printf 'class T { String password = "abcdef123"; }\n' > backend/src/test/java/T.java && git add -A && git commit -qm "#12 시험에 가짜 값" \
+    && echo "class T {}" > backend/src/test/java/T.java && git add -A && git commit -qm "#12 가짜 값 지움" && t12="$(git rev-parse HEAD)" \
+    && git checkout -q -b issue/13-m && echo "class M {}" > backend/src/main/java/M.java && git add -A && git commit -qm "#13 m" || bad "준비 실패"
+  check "(정상 #1291) 커밋 이력에만 남은 「확인」을 넣은 커밋이 앞 이슈의 것이면 앞 이슈에서 본 것" 0 "확인 0건 · 앞 이슈에서 본 것 1건" "[확인]" -- bash scripts/check-security.sh HEAD --base prod --prior "$t12"
+  check "(경계 #1291) --prior 를 안 주면 이력의 것도 지금처럼 확인" 0 "확인 1건: SEC-010)" "앞 이슈에서 본 것" -- bash scripts/check-security.sh HEAD --base prod
+  printf 'class U { String password = "zyxwvu987"; }\n' > backend/src/test/java/U.java && git add -A && git commit -qm "#13 시험에 가짜 값" \
+    && echo "class U {}" > backend/src/test/java/U.java && git add -A && git commit -qm "#13 가짜 값 지움" || bad "준비 실패"
+  check "(예외 #1291) 이 이슈의 커밋이 넣었다 지운 것은 이 이슈 것(앞 이슈 것과 따로)" 0 "확인 1건: SEC-010 · 앞 이슈에서 본 것 1건" "" -- bash scripts/check-security.sh HEAD --base prod --prior "$t12"
+  check "(예외 #1291) 앞 이슈 끝을 읽지 못하면 이력의 것도 나누지 않음 — 모두 이 이슈 것" 0 "확인 2건: SEC-010)" "앞 이슈에서 본 것 " -- bash scripts/check-security.sh HEAD --base prod --prior 1111111111111111111111111111111111111111
   git checkout -q prod
   unset NO_FETCH
   cd "$HERE" || true
