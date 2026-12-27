@@ -274,6 +274,11 @@ EOF
     rm -f "$W/pm/ax-wt/handoff-41.md"
     echo x > "$W/pm/ax-wt/handoff-41.md"
     rm -f "$W/pm/ax-wt/handoff-41.md"
+    # (#1291) AI 도구 변경의 「다음:」 순서 — 「이슈 세션 닫기 → issues.sh finish」(지침 3.14-9) · 팀이면 개발자가 세션을 닫은 뒤 릴리스 담당 tool-done · 이슈가 닫히면 개발자 cleanup
+    echo x > "$W/pm/ax-wt/handoff-41.md"
+    check "(정상 #1291) AI 도구 변경 prod 머지(혼자) — 다음: 완료 조건 체크 → 이슈 세션 닫기 → finish" 0 "보고를 받고 완료 조건 체크 → 이슈 세션 닫기 → 완료 처리 · 정리: bash scripts/issues.sh finish 41" "tool-done" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    rm -f "$W/pm/ax-wt/handoff-41.md"
+    check "(정상 #1291) AI 도구 변경 prod 머지(팀) — 개발자: 체크 → 세션 닫기 · 릴리스 담당: tool-done · 개발자: 닫히면 cleanup" 0 "보고를 받고 완료 조건 체크 → 이슈 세션 닫기 · 릴리스 담당 쪽: 그 뒤 완료 처리 bash scripts/issues.sh tool-done 41 · 담당 개발자 쪽: 이슈가 닫히면 bash scripts/issues.sh cleanup 41" "" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     # (#976) 앱 파일 이슈(backend) — 「다음:」 줄: qa 머지 = QAS 릴리스 · prod PR 지시 / prod 머지 = PROD 릴리스 · 마무리 · 완료 처리 없음(AI 도구 변경 문구가 아님)
     local asha
     branch "$work" issue/42-app prod backend/src/main/java/A.java "#42 앱 변경" || exit 1
@@ -360,6 +365,8 @@ STUBEOF
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
     check "정상 — 충돌 없는 prod PR 은 prod 충돌 줄이 없고 승인 권장" 0 "🟢 승인 권장" "prod 충돌" -- bash scripts/review.sh brief prod pr:51 --dialog questions
+    check "(#1246) 표 브리핑 끝에 걸린 시간 한 줄" 0 "⏱ 브리핑에 걸린 시간" "" -- bash scripts/review.sh brief prod pr:51
+    check "(#1246) 선택 창 출력(stdout)에는 걸린 시간 줄을 넣지 않음" 0 "승인 권장" "⏱" -- bash -c 'bash scripts/review.sh brief prod pr:51 --dialog questions 2>/dev/null'
     check "예외 — 충돌하는 prod PR: ⚠ prod 충돌 · 승인 권장 아님" 0 "⚠ prod 충돌" "승인 권장" -- bash scripts/review.sh brief prod pr:50 --dialog questions
     grep -qF "3.15-5" <<< "$OUT" && grep -qF "🔴 보류" <<< "$OUT" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
     check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog questions
@@ -477,6 +484,7 @@ STUBEOF
     [ ! -s "$STUB_LOG" ] && ok "일반 이슈 — 머지 호출 없음" || bad "일반 이슈인데 머지됨" "$(cat "$STUB_LOG")"
     check "qa+prod 승인 — --head 가 하나면 인자 오류" 2 "카드의 값 둘" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --merge
     check "qa+prod 승인 — 문서만: qa → prod 차례로 머지 · 릴리스 없음" 0 "qa + prod 머지 완료 — 릴리스 없음" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
+    grep -qF "완료 조건 체크 → 이슈 세션 닫기 → 완료 처리 · 정리 bash scripts/issues.sh finish 60" <<< "$OUT" && ok "(정상 #1291) qa+prod 머지 뒤 「다음」 — 이슈 세션 닫기 → finish" || bad "(#1291) qa+prod 머지 뒤 순서 문구 이상" "$(grep -F '머지 완료' <<< "$OUT")"
     [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 MERGE 44 " ] && ok "머지 순서 qa(43) → prod(44)" || bad "머지 순서가 다름" "$(cat "$STUB_LOG")"
     : > "$STUB_LOG"
     check "qa+prod 승인 — (#662) 같은 이슈 브랜치 · 같은 HEAD 면 혼입 · 보안 검사는 한 번만 · 실제 머지 두 단계는 결과를 재사용" 0 "앞에서 한 검사 결과 재사용" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
@@ -565,6 +573,31 @@ STUBEOF
     printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
     { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k2 2099-01-01T01:00:00Z dev1 'PR #43 → qa'; } > "$STUB_ISS"
     check "카드 — (정상 #727) 스크립트가 남긴 댓글만 있으면 알리지 않음" 0 "" "새 댓글" -- bash scripts/review.sh brief
+    # 「댓글 확인」 뒤 · 내 댓글 (#1245) — 카드도 상황판과 같은 판정 · 카드를 만드는 계정(reviewer)의 댓글만 뺌
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
+    { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k1 2099-01-01T00:00:00Z pm '이건 빼 주세요'; cm727 k2 2099-01-01T01:00:00Z reviewer '2099-01-01 댓글 확인 — 위 댓글 봄'; } > "$STUB_ISS"
+    check "카드 — (정상 #1245) 「댓글 확인」 앞 댓글은 본 것이라 🟡 가 뜨지 않음" 0 "" "새 댓글" -- bash scripts/review.sh brief
+    { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k1 2099-01-01T00:00:00Z pm '이건 빼 주세요'; cm727 k2 2099-01-01T01:00:00Z reviewer '2099-01-01 댓글 확인 — 위 댓글 봄'; cm727 k3 2099-01-01T02:00:00Z pm '확인 뒤에 또 하나'; cm727 k4 2099-01-01T03:00:00Z reviewer '내가 단 댓글'; cm727 k5 2099-01-01T04:00:00Z dev1 '개발자가 단 댓글'; } > "$STUB_ISS"
+    check "카드 — (예외 #1245) 확인 뒤 다른 사람 댓글은 🟡 (내 댓글만 뺌 · 개발자 댓글은 셈)" 0 "🟡 새 댓글 2건 — 승인 전에 확인" "새 댓글 3건" -- bash scripts/review.sh brief
+    # 재작업 (#1245) — 확인 줄과 같은 초의 댓글 · 기준 댓글이 지워짐 · 댓글 조회 실패
+    hd60() { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; }
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
+    { hd60; cm727 k1 2099-01-01T00:00:00Z pm '확인 줄과 같은 초에 단 댓글'; cm727 k2 2099-01-01T00:00:00Z reviewer '2099-01-01 댓글 확인 — 앞 댓글 봄'; } > "$STUB_ISS"
+    check "카드 — (예외 #1245) 「댓글 확인」 줄과 같은 초에 단 다른 사람 댓글은 남음" 0 "🟡 새 댓글 1건 — 승인 전에 확인" "" -- bash scripts/review.sh brief
+    printf 'gone 2099-01-01T00:30:00Z\n' > "$seen60"
+    { hd60; cm727 k1 2099-01-01T00:00:00Z pm '기준보다 앞 댓글'; cm727 k3 2099-01-01T00:30:00Z pm '기준과 같은 초 댓글'; cm727 k2 2099-01-01T01:00:00Z pm '기준 뒤 댓글'; } > "$STUB_ISS"
+    check "카드 — (경계 #1245) 기준 댓글이 지워졌으면 날짜가 더 이른 것만 뺌(기준과 같은 초는 남음)" 0 "🟡 새 댓글 2건 — 승인 전에 확인" "새 댓글 3건" -- bash scripts/review.sh brief
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"; : > "$STUB_ISS"
+    check "카드 — (예외 #1245) 댓글 조회 실패는 「없음」이 아니라 ❔ 확인 못 함" 0 "❔ 새 댓글 확인 못 함" "🟡 새 댓글" -- bash scripts/review.sh brief
+    # 「댓글 확인」 로 비우는 것은 카드 · 상황판뿐 (#1245) — 에픽 댓글 · next 알림은 한 사람이 확인해도 다른 담당자에게 뜸
+    rawe="@@COMMENTS@@"$'\n'"$(cm727 f1 2099-05-01T00:00:00Z pm '확인 전 댓글')"$'\n'"$(cm727 f2 2099-05-01T01:00:00Z dev1 '2099-05-01 댓글 확인 — 반영함')"
+    OUT="$(bash -c '. scripts/gh-lib.sh; comments_new "$1" e0 2000-01-01T00:00:00Z ""' _ "$rawe" 2>&1)"
+    grep -qF "확인 전 댓글" <<< "$OUT" && ok "(예외 #1245) 에픽 댓글은 확인 줄로 비우지 않음" || bad "(#1245) 에픽 댓글이 확인 줄에 지워짐" "$OUT"
+    OUT="$(bash -c '. scripts/gh-lib.sh; comments_new "$1" e0 2000-01-01T00:00:00Z "" 1' _ "$rawe" 2>&1)"
+    ! grep -qF "확인 전 댓글" <<< "$OUT" && ok "(정상 #1245) 카드 · 상황판(비우기 켬)은 확인 줄 앞을 뺌" || bad "(#1245) 이슈 댓글에 확인 앞이 남음" "$OUT"
+    # 앞에 빈 줄이 여럿이고 글이 아주 짧아도 첫 줄이 비지 않음 (#1245 · first_line)
+    OUT="$(bash -c '. scripts/gh-lib.sh; comments_new "$1" e0 2000-01-01T00:00:00Z ""' _ "@@COMMENTS@@"$'\n'"$(cm727 g1 2099-06-01T00:00:00Z pm $'\n\nx')" 2>&1)"
+    grep -qF "pm	x" <<< "$OUT" && ok "(경계 #1245) 빈 줄 둘 + 한 글자 댓글도 첫 줄이 비지 않음" || bad "(#1245) 빈 줄 여럿 뒤 짧은 글의 첫 줄이 빔" "$OUT"
     rm -f "$seen60"
     unset STUB_ISS
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass3"
@@ -641,7 +674,7 @@ t_toolpick() {
     check "묶음 고르기 — (정상 #1141) review.sh 를 바꾸면 이어 쌓기 승인 시험이 든 stack 묶음도" 0 "brief stack" "" -- bash scripts/tool-tests.sh issue/74-r --print-bundles
     check "묶음 고르기 — (정상 #1141) check-mix.sh 를 바꾸면 stack 묶음도" 0 "stack" "" -- bash scripts/tool-tests.sh issue/75-m --print-bundles
     check "묶음 고르기 — (정상) 스크립트도 바뀌면 그 스크립트의 묶음을 더함" 0 "wiki thread" "brief" -- bash scripts/tool-tests.sh issue/72-b --print-bundles
-    check "묶음 고르기 — (예외) tests/common.sh 가 바뀌면 전체" 0 "judge check release brief wiki issues conflict handoff thread" "" -- bash scripts/tool-tests.sh issue/73-c --print-bundles
+    check "묶음 고르기 — (예외) tests/common.sh 가 바뀌면 전체" 0 "" "" -- bash -c 'o=" $(bash scripts/tool-tests.sh issue/73-c --print-bundles) " || exit 1; for b in judge check release brief wiki issues conflict handoff thread; do case "$o" in *" $b "*) ;; *) echo "빠짐: $b"; exit 1 ;; esac; done'   # 순서는 보지 않고 이름이 모두 있는지만(#1290 — 새 묶음이 끼어도 그대로)
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/pick/pass"
   ) || { bad "tool-tests.sh 묶음 고르기 시험"; return; }
   PASS="$(cat "$W/pick/pass")"
@@ -802,14 +835,30 @@ STUBEOF
 t_dbpre() {
   echo "[brief] qa 카드 — DB 변경 표시 (패턴 파일) · 선행 이슈 경고 (#637)"
   mkrepo dbp || { bad "DB 시험 레포 준비 실패"; return; }
-  local d="$W/dbp" work="$W/dbp/work" stub="$W/dbp/stub" sha81 sha82 sha83
+  local d="$W/dbp" work="$W/dbp/work" stub="$W/dbp/stub" sha81 sha82 sha83 sha84 sha85 sha86
   mkdir -p "$stub"
   ( cd "$work" || exit 1
+    # 옮기기만 한 파일(#1284) — prod 에 엔티티 파일을 두고, #85 는 폴더만 옮김(package · import 줄만 바뀜) · #86 은 옮기면서 칸을 더함
+    git checkout -q prod && printf 'package demo;\n\nimport demo.Other;\n\n@Entity\nclass M {\n  Long id;\n  String name;\n  String memo;\n  int count;\n}\n' > backend/src/main/java/M.java && git add -A && git commit -qm "엔티티 M" && git push -q origin prod
+    # 새 API 주소(#1284) — prod 에 컨트롤러 하나(앞부분 /api/posts · 주소 셋). mkapi <번호> <새 파일의 @RequestMapping 줄> [더할 주소 줄] — 삭제 주소를 새 파일로 옮긴 브랜치
+    git checkout -q prod && printf '@RequestMapping("/api/posts")\nclass PC {\n  @GetMapping("/{id}")\n  void get() {}\n  //\n  //\n  //\n  //\n  @PostMapping\n  void add() {}\n  //\n  //\n  //\n  //\n  @DeleteMapping("/{id}")\n  void del() {}\n}\n' > backend/src/main/java/PC.java && git add -A && git commit -qm "컨트롤러 PC" && git push -q origin prod
+    mkapi() { git checkout -q -b "issue/$1-api" prod && sed -i '/@DeleteMapping/,/void del/d' backend/src/main/java/PC.java && printf '%s\nclass PD {\n  @DeleteMapping("/{id}")\n  void del() {}\n%s}\n' "$2" "${3:-}" > backend/src/main/java/PD.java && git add -A && git commit -qm "#$1 옮김" && git push -q origin "issue/$1-api"; }
+    mkapi 91 '@RequestMapping("/api/posts")' && mkapi 92 '@RequestMapping("/api/other")' && mkapi 94 '@RequestMapping("/api/posts")' $'  @GetMapping("/new")\n  void n() {}\n' && mkapi 95 '@RequestMapping(value = "/api/posts")' && mkapi 97 '@RequestMapping("/api/posts")' $'  @PostMapping\n  void add2() {}\n'
+    git checkout -q -b issue/93-api prod && sed -i 's#@RequestMapping("/api/posts")#@RequestMapping("/api/p2")#' backend/src/main/java/PC.java && git commit -qam "#93 앞부분만 바꿈" && git push -q origin issue/93-api
+    # 이름만 바뀌어도 실제 DB 변경인 것(#1284 재작업) — 마이그레이션 파일 번호 바꿈 · 시험 폴더의 sql → main · 시험 폴더의 엔티티 → main
+    git checkout -q prod && mkdir -p backend/src/main/resources/db/migration backend/src/test/resources backend/src/test/java && printf 'create table a (id int);\n' > backend/src/main/resources/db/migration/V1__init.sql && printf 'create table t (id int);\n' > backend/src/test/resources/t.sql && printf '@Entity\nclass TE {\n  Long id;\n}\n' > backend/src/test/java/TE.java && git add -A && git commit -qm "마이그레이션 · 시험 파일" && git push -q origin prod
+    mvdb() { git checkout -q -b "issue/$1-db" prod && mkdir -p "$(dirname "$3")" && git mv "$2" "$3" && git commit -qm "#$1 이름만 바꿈" && git push -q origin "issue/$1-db"; }
+    mvdb 87 backend/src/main/resources/db/migration/V1__init.sql backend/src/main/resources/db/migration/V2__init.sql && mvdb 88 backend/src/test/resources/t.sql backend/src/main/resources/t.sql && mvdb 89 backend/src/test/java/TE.java backend/src/main/java/TE.java
+    git checkout -q -b issue/96-api prod && printf '@RequestMapping("/api/new")\nclass NC {\n  @GetMapping\n  void list() {}\n  @PostMapping("/x")\n  void x() {}\n}\n' > backend/src/main/java/NC.java && git add -A && git commit -qm "#96 새 컨트롤러" && git push -q origin issue/96-api
+    git checkout -q -b issue/85-mv prod && mkdir -p backend/src/main/java/m && git mv backend/src/main/java/M.java backend/src/main/java/m/M.java && sed -i 's/^package demo;/package demo.m;/; s/^import demo.Other;/import demo.x.Other;/' backend/src/main/java/m/M.java && git add -A && git commit -qm "#85 옮김" && git push -q origin issue/85-mv
+    git checkout -q -b issue/86-mvchg prod && mkdir -p backend/src/main/java/m2 && git mv backend/src/main/java/M.java backend/src/main/java/m2/M.java && sed -i 's/^package demo;/package demo.m2;/; s/^  int count;/  int count;\n  String added;/' backend/src/main/java/m2/M.java && git add -A && git commit -qm "#86 옮기며 칸 추가" && git push -q origin issue/86-mvchg
     git checkout -q -b issue/81-ent prod && printf '@Entity\nclass E {}\n' > backend/src/main/java/E.java && git add -A && git commit -qm "#81 엔티티" && git push -q origin issue/81-ent
     git checkout -q -b issue/82-doc prod && echo x >> docs/a.md && git add -A && git commit -qm "#82 문서" && git push -q origin issue/82-doc
     git checkout -q -b issue/83-foo prod && echo x > docs/data.foo && git add -A && git commit -qm "#83 foo" && git push -q origin issue/83-foo
+    git checkout -q -b issue/84-big prod && { printf "@Entity\nclass Big {}\n"; head -c 3000000 /dev/zero | tr "\\0" "x" | fold -w 80; } > backend/src/main/java/Big.java && git add -A && git commit -qm "#84 큰 엔티티" && git push -q origin issue/84-big
     git checkout -q prod ) || { bad "DB 시험 브랜치 준비 실패"; return; }
-  sha81="$(git -C "$work" rev-parse origin/issue/81-ent)"; sha82="$(git -C "$work" rev-parse origin/issue/82-doc)"; sha83="$(git -C "$work" rev-parse origin/issue/83-foo)"
+  sha81="$(git -C "$work" rev-parse origin/issue/81-ent)"; sha82="$(git -C "$work" rev-parse origin/issue/82-doc)"; sha83="$(git -C "$work" rev-parse origin/issue/83-foo)"; sha84="$(git -C "$work" rev-parse origin/issue/84-big)"
+  sha85="$(git -C "$work" rev-parse origin/issue/85-mv)"; sha86="$(git -C "$work" rev-parse origin/issue/86-mvchg)"
   cat > "$stub/gh" <<STUBEOF
 #!/usr/bin/env bash
 pr() { printf '@@@@PR qa %s\ntitle=#%s 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=%s\n' "\$1" "\$1" "\$2" "\$3" "\$1" "\$4"; }
@@ -819,7 +868,7 @@ case "\$1 \$2" in
   "api graphql")
     case "\$*" in
       *issueOrPullRequest*) printf '@@@@ISS 82\nititle=문서\n@@\n## 목적\n문서\n선행: #7\n' ;;
-      *pullRequests*) case "\$STUB_ONLY" in 81) pr 81 issue/81-ent $sha81 backend/src/main/java/E.java ;; 82) pr 82 issue/82-doc $sha82 docs/a.md ;; 83) pr 83 issue/83-foo $sha83 docs/data.foo ;; esac ;;
+      *pullRequests*) case "\$STUB_ONLY" in 81) pr 81 issue/81-ent $sha81 backend/src/main/java/E.java ;; 82) pr 82 issue/82-doc $sha82 docs/a.md ;; 83) pr 83 issue/83-foo $sha83 docs/data.foo ;; 84) pr 84 issue/84-big $sha84 backend/src/main/java/Big.java ;; 85) pr 85 issue/85-mv $sha85 backend/src/main/java/m/M.java ;; 86) pr 86 issue/86-mvchg $sha86 backend/src/main/java/m2/M.java ;; 9[1-7]) pr \$STUB_ONLY issue/\$STUB_ONLY-api \$(git rev-parse origin/issue/\$STUB_ONLY-api) backend/src/main/java/PD.java ;; 8[7-9]) pr \$STUB_ONLY issue/\$STUB_ONLY-db \$(git rev-parse origin/issue/\$STUB_ONLY-db) "\$STUB_FILE" ;; esac ;;
     esac ;;
   "pr diff") : ;;
   *) exit 1 ;;
@@ -837,6 +886,20 @@ STUBEOF
     grep -qF '🟡 확인 후' <<< "$OUT" && ok "DB — 의견이 🟡 확인 후" || bad "DB — 의견이 🟡 이 아님" "$OUT"
     printf '경로 \\.foo$\n' >> scripts/db-patterns.conf && git commit -qam "패턴 .foo" && git push -q origin prod 2>/dev/null || exit 1
     check "DB — (정상) 패턴 파일만 바꾸면(스크립트 그대로) 다른 경로도 판정" 0 "⚠ DB 변경: docs/data.foo" "" -- env STUB_ONLY=83 bash scripts/review.sh brief qa
+    check "DB — (경계 #1245) 3MB 가 넘는 엔티티 파일도 DB 변경 경고가 빠지지 않음" 0 "⚠ DB 변경: backend/src/main/java/Big.java" "" -- env STUB_ONLY=84 bash scripts/review.sh brief qa
+    check "DB — (경계 #1284) 내용은 그대로 두고 옮기기만 한 엔티티 파일(package · import 줄만 바뀜)은 DB 변경으로 뜨지 않음" 0 "이슈 #85" "⚠ DB 변경" -- env STUB_ONLY=85 bash scripts/review.sh brief qa
+    check "DB — (경계 #1284) 옮기면서 내용도 바꾼 엔티티 파일은 DB 변경으로 뜸" 0 "⚠ DB 변경: backend/src/main/java/m2/M.java" "" -- env STUB_ONLY=86 bash scripts/review.sh brief qa
+    check "DB — (예외 #1284) 마이그레이션 파일은 내용 그대로 이름만 바꿔도(V1 → V2) DB 변경으로 뜸 — 경로로 걸린 것은 빼지 않음" 0 "⚠ DB 변경: backend/src/main/resources/db/migration/V2__init.sql" "" -- env STUB_ONLY=87 STUB_FILE=backend/src/main/resources/db/migration/V2__init.sql bash scripts/review.sh brief qa
+    check "DB — (예외 #1284) 시험 폴더의 sql 을 main 으로 옮기면 뜸" 0 "⚠ DB 변경: backend/src/main/resources/t.sql" "" -- env STUB_ONLY=88 STUB_FILE=backend/src/main/resources/t.sql bash scripts/review.sh brief qa
+    check "DB — (예외 #1284) 시험 폴더의 엔티티를 main 으로 옮기면(소스 뿌리가 다름) 내용이 그대로여도 뜸" 0 "⚠ DB 변경: backend/src/main/java/TE.java" "" -- env STUB_ONLY=89 STUB_FILE=backend/src/main/java/TE.java bash scripts/review.sh brief qa
+    check "API — (예외 #1284) 새 컨트롤러만 더하면(기준 쪽에 읽을 앞부분이 없음 · 경로 없는 @GetMapping 포함) 빼지 않고 뜸 · 경로 없는 줄도 보임" 0 "⚠ 새 API 주소: /api/new,@GetMapping,/x" "자리만 옮김" -- env STUB_ONLY=96 bash scripts/review.sh brief qa
+    check "API — (경계 #1284) 주소 줄을 같은 앞부분(@RequestMapping)의 다른 파일로 옮기기만 하면 「새 API 주소」로 뜨지 않고 한 줄만 남김" 0 "ℹ 주소는 그대로 · 자리만 옮김 2건" "⚠ 새 API 주소" -- env STUB_ONLY=91 bash scripts/review.sh brief qa
+    check "API — (경계 #1284) 다른 앞부분의 파일로 옮기면 빼지 않고 전부 뜸" 0 "⚠ 새 API 주소: /api/other,/{id}" "자리만 옮김" -- env STUB_ONLY=92 bash scripts/review.sh brief qa
+    check "API — (경계 #1284) 앞부분만 바뀌어도 뜸" 0 "⚠ 새 API 주소: /api/p2" "자리만 옮김" -- env STUB_ONLY=93 bash scripts/review.sh brief qa
+    check "API — (경계 #1284) 옮기면서 새 주소 하나를 더하면 그 하나만 뜸" 0 "⚠ 새 API 주소: /new —" "" -- env STUB_ONLY=94 bash scripts/review.sh brief qa
+    grep -qF "ℹ 주소는 그대로 · 자리만 옮김 2건" <<< "$OUT" && ok "API — (경계 #1284) 옮긴 둘은 「자리만 옮김 2건」" || bad "옮긴 것 줄이 다름" "$OUT"
+    check "API — (예외 #1284) 옮기면서 경로 글자 없는 새 주소(@PostMapping)를 더하면 ⚠ 로 뜸 — 버리지 않음" 0 "⚠ 새 API 주소: @PostMapping /api/posts —" "" -- env STUB_ONLY=97 bash scripts/review.sh brief qa
+    check "API — (예외 #1284) 앞부분을 못 읽는 표기(value =)면 빼지 않고 전부 뜸" 0 "⚠ 새 API 주소: /api/posts,/{id}" "자리만 옮김" -- env STUB_ONLY=95 bash scripts/review.sh brief qa
     check "선행 — (정상) 본문 「선행: #7」 인데 qa 에 #7 이 없으면 경고" 0 "⚠ 선행 #7 이 qa 에 아직 없음" "" -- env STUB_ONLY=82 bash scripts/review.sh brief qa
     git checkout -q qa && git commit -q --allow-empty -m "#7 선행 변경" && git push -q origin qa 2>/dev/null || exit 1
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"

@@ -13,6 +13,10 @@
 #                                                                             만든 이슈 본문 맨 위에 「에픽: #n」(없으면 「에픽: 없음」)을 넣고(파일에 이미 있으면 그대로), 에픽 번호면 epic.sh link 로 에픽 표 · 서비스 연결까지 맞춘다.
 #                                                                             연결이 실패하면 이슈 · 브랜치는 남고 「다시 할 명령」을 알린다(종료 2)
 #   --on <선행 번호[,번호…]>  앞 이슈 위에 이어 쌓기 (#1141 · 지침 3.2-3) — 이슈 본문 「선행:」 줄에 적힌 이슈의 브랜치에서 시작한다(둘 이상이면 첫째 위에서 시작해 나머지를 「#<번호> 선행 #n 받음」 머지로 받음). 켠 것만 · 기본은 origin/prod. 번호로 시작할 때만(new · 여러 건 · --no-worktree 에는 쓰지 않음)
+#   --parallel      나란히 가기 (#1201) — 시작점이 품지 않은 진행 중 앱 이슈(아직 prod 에 없고 backend · frontend 등 앱 파일을 바꾸는 것)가 있으면 start.sh 는
+#                   이슈 · 브랜치 · 작업 폴더를 만들기 전에 번호 · 제목을 보이고 종료 4 로 멈춘다(파일 겹침으로 판정하지 않음). 지나가는 길은 둘 — 앞 이슈 위에 쌓기(--on)
+#                   또는 이 옵션(이유는 받지 않음). 옵션으로 지나가면 「작업 시작」 댓글에 「나란히: #a · #b」 를 남긴다. 앱 이슈 둘 이상을 같이 열 때(여러 건 · epic.sh start 여러 줄)도 같은 기준.
+#                   AI 도구 변경만 하는 이슈 · 오래 멈춘 이슈(issues.sh STALE_DAYS) · 앱인지 판정 못 하거나 조회 실패는 막지 않음(한 줄 알림). 시작할 때만(next · open · ack 에는 쓰지 않음)
 #   bash scripts/start.sh <번호> <요약> <번호> <요약> […] [--from <ID>]        있는 이슈 여러 건을 동시에 시작 (건마다 결과 · 첫 지시 파일 · 하나가 실패해도 나머지 진행 · 종료 1)
 #   첫 지시 · next 메시지는 파일이 정본(<작업 폴더 상위>/first-<번호>.txt · prompt-<번호>.txt) — 출력의 짧은 지시(「이 파일을 읽고 그대로 따를 것」)만 세션에 보낸다 (#382)
 #   bash scripts/start.sh open <번호> [--new] [--from <ID>]     이어서 할 지시만 출력 (--new: 새 세션용 첫 지시)
@@ -21,7 +25,7 @@
 #                   단계: plan-ok(계획 승인 → 수정 · 커밋 · push) · dev(dev PR · dev 머지 · qa PR) · prod-pr(qa 머지 뒤 prod PR 올리기)
 #                         · rework(재작업) · close(prod 머지 뒤 마무리 · 세션 닫기)
 #                   작업지시서가 없거나 4장 제목을 못 찾으면 바꾸지 않고 멈춤 · 같은 단계를 두 번 하면 같은 결과
-#                   --note 가 있으면 메시지 첫 줄과 4장 첫 줄에 「원래 세션 확인(오늘): <범위>」를 만들어 넣음 — 사람에게 물었으면 --by human (「· 사람 확인 · 질문 창」) · 기본 origin (#382)
+#                   --note 가 있으면 메시지 첫 줄과 4장 첫 줄에 「원래 세션 확인(오늘): <범위>」를 만들어 넣음 — 사람에게 물었으면 --by human (「· 사람 확인」) · 기본 origin (#382)
 #                   --msg-only        보낼 메시지(구분선 안의 줄)만 출력 — 손으로 자르지 않게 (#668 · 지시 파일 · 4장 · 댓글은 그대로 갱신 · 경고는 stderr)
 #                   --note-file <파일>  --note 를 파일로 받음(--note 와 같이 못 씀). 공백을 줄여 400자 이하면 --note 와 같고, 넘으면 파일의 첫 비어 있지 않은 줄(요약 · 400자 이하여야 함)만
 #                                     메시지 · 4장에 넣고 전문은 이슈 댓글 「원래 세션 결정」에 남김 (#668)
@@ -55,9 +59,9 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 
 die()  { printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
-usage() { sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,54p' "$0" | sed 's/^# \{0,1\}//'; }
 
-ON="" STACKNOTE="" START_REF=origin/prod
+ON="" STACKNOTE="" START_REF=origin/prod PAR=0 STACKBR=()
 N="" SLUG="" STEP="" NOTE="" TITLE="" BODY="" ASSIGNEE="" WT=1 DRY=0 NEWS=0 FROM="" BY="" MSGONLY=0 NOTEFILE="" LONGNOTE="" EPIC="" EPICROW="" FROMISSUE="" ADDROW=0 NOLINK=0
 ARGS=() PASS_ARGS=()
 # 여러 줄 시작(epic.sh start)의 형제 알림(#977) — 인자 · 본문 검사에서 일찍 죽어도 <순번>.end 가 남아 뒤 형제가 헛기다리지 않게 맨 앞에서 정한다
@@ -69,6 +73,7 @@ while [ $# -gt 0 ]; do
     -h|--help) usage; exit 0 ;;
     --no-worktree) WT=0; shift ;;
     --on) [ $# -ge 2 ] || die "--on 뒤에 선행 이슈 번호(쉼표로 여럿)를 적으세요"; ON="$(printf '%s' "$2" | tr ',#' '  ')"; shift 2 ;;
+    --parallel) PAR=1; shift ;;
     --new) NEWS=1; shift ;;
     --from) [ $# -ge 2 ] || die "--from 뒤에 원래 세션 ID 를 적으세요"; FROM="$2"; shift 2 ;;
     --no-open|--auto) die "$1 은 없앤 옵션입니다 — 스크립트는 창 · AI 도구를 열지 않고 첫 지시만 출력합니다 (지침 3.16)" ;;
@@ -152,7 +157,7 @@ case "${SLUG##*-}" in close|closes|closed|fix|fixes|fixed|resolve|resolves|resol
       [ -z "$EPIC$EPICROW" ] || die "--from-issue 는 --epic · --epic-row 와 함께 쓰지 않습니다(그 이슈의 에픽을 물려받음)"
       type gh_ >/dev/null 2>&1 || . "$(dirname "$0")/gh-lib.sh" >/dev/null 2>&1 || die "GitHub 준비 실패"
       SRCBODY="$(gh_ issue view "$FROMISSUE" --json body --jq .body 2>/dev/null)" || die "--from-issue #$FROMISSUE 본문을 읽지 못했습니다 — 이슈를 만들지 않음" 1
-      if printf '%s\n' "$SRCBODY" | tr -d '\r' | grep -qE '^에픽:[[:space:]]*없음[[:space:]]*$'; then EPIC=none
+      if grep -qE '^에픽:[[:space:]]*없음[[:space:]]*$' <<< "$(tr -d '\r' <<< "$SRCBODY")"; then EPIC=none
       else EPIC="$(printf '%s\n' "$SRCBODY" | tr -d '\r' | sed -n 's/^에픽:[[:space:]]*#\([0-9][0-9]*\)[[:space:]]*$/\1/p' | head -1)"; [ -z "$EPIC" ] || ADDROW=1; fi
       if [ -z "$EPIC" ]; then
         echo "[멈춤] 이슈를 만들지 않음 — #$FROMISSUE 본문에 「에픽:」 줄이 없어 물려받을 에픽을 알 수 없습니다. 에픽을 말해 주면 --epic <번호>, 에픽 없이 만들 일이면 --epic none 입니다."
@@ -182,6 +187,8 @@ case "${SLUG##*-}" in close|closes|closed|fix|fixes|fixed|resolve|resolves|resol
     [ -z "$TITLE$BODY$ASSIGNEE$EPIC$EPICROW$FROMISSUE" ] || die "--title · --body-file · --assignee · --epic · --epic-row · --from-issue 는 new 에만 씁니다 (담당자 변경은 scripts/issues.sh assign)"
   fi
 fi
+
+[ "$PAR" = 0 ] || case "$MODE" in start|batch) ;; *) die "--parallel 은 이슈를 시작할 때만 씁니다 (next · open · ack · prep 에는 쓰지 않음)" ;; esac
 
 git rev-parse --show-toplevel >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -338,7 +345,7 @@ build_handoff() {
     grep "^#$n " <<< "$(git log --no-merges --format=%s "origin/$b" 2>/dev/null)" >/dev/null && stg="$b 반영"
   done
   if [ -f "$HERE/issues.sh" ]; then
-    ov="$(START_OVERLAP="$GH_OK" bash "$HERE/issues.sh" overlap "$n" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
+    ov="$(START_OVERLAP="$GH_OK" OVERLAP_SKIP_STACKED=1 OVERLAP_SKIP_NUMS="$ON" bash "$HERE/issues.sh" overlap "$n" 2>&1)" || ov="확인하지 못함 (issues.sh overlap 실패)"
   else ov="확인하지 못함 (scripts/issues.sh 가 이 브랜치에 없음 — 담당자 · 겹침 조회는 #204 가 prod 에 들어간 뒤)"; fi
   echo "## 인계 블록 (자동 생성 · 사람이 쓰지 않음)"
   purpose_line "$n" "$ti" "$purpose"
@@ -381,17 +388,27 @@ guide_base() {
   if [ "$cur" = prod ] && [ "$head" = "$p" ]; then echo "prod $p"
   else echo "prod $p · ⚠ 원래 레포 폴더는 ${cur:-브랜치 없음} @ ${head:-확인하지 못함} — prod 최신이 아니라 읽는 지침이 옛것일 수 있음(일을 시작하기 전에 원래 세션에 알릴 것)"; fi
 }
+# 앱 이슈의 첫 지시에만 넣는 「첫 보고 전에 볼 것」 한 줄 (#1291 · 지침에는 쓰지 않음 — 이슈 33건의 검토 지적에서 가장 많이 되풀이된 셋).
+# 시작할 때는 바뀐 파일이 없어 본문 「영향 범위」에 적힌 경로(` ` 안 · / 가 든 것)로 판정한다 — 경로가 하나 이상이고 모두 AI 도구 파일(gh-lib tool_only_files)일 때만 뺀다.
+# 경로를 안 적었거나 본문을 못 읽었으면 넣는다(앱 이슈에서 빠지는 쪽이 더 나쁘다).
+app_watch_line() {
+  local paths
+  paths="$(printf '%s\n' "$ISSUE_BODY" | tr -d '\r' | awk '/^## / { on = ($0 ~ /^## 영향 범위/); next } on' | grep -oE '`[^` ]+`' | tr -d '`' | grep -F / || true)"
+  if [ -n "$paths" ] && wtlib tool_only_files <<< "$paths"; then return 0; fi
+  echo "- 첫 보고 전에 볼 것(앱 이슈 · 검토에서 자주 되풀이된 셋): ① 늦게 온 응답과 연타 ② 로그인이 풀리거나 시간이 넘었을 때 쓰던 글 ③ 같은 행을 바꾸는 두 요청"
+}
 # 첫 지시 본문 — 실행 인자로 넘길 첫 지시와 메시지용 재전송 지시문이 같은 내용을 쓴다(#254).
 # first_body <폴더> <이슈 번호> <할 일>
 first_body() {
   local dirw inst dirs; dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"; dirs="\"${dirw//\\//}\""   # 셸용: 슬래시 + 따옴표 — Git Bash 가 따옴표 없는 역슬래시를 지운다 (#943)
-  echo "[첫 단계 — 작업 폴더로 이동 (지침 3.16-2)] 이 세션은 원래 레포 폴더 $inst 에서 열렸다. 먼저 세션 폴더 이동 기능으로 세션 폴더를 작업 폴더 $dirw 로 옮기고, 원래 세션에 「#$2 첫 지시 받음 · 이동 요청함」(병렬 여부 한 줄 · 거절되면 오류 원문)만 세션 간 메시지로 보낸 뒤 이 턴을 끝낸다. 이 턴에는 경로 없는 명령을 쓰지 않고 절대 경로 · git -C 만 쓴다. 원래 세션의 「계속」을 받으면 먼저 경로 없이 pwd · git status -sb 로 작업 폴더 · 이슈 브랜치를 확인한 뒤 시작한다. pwd 가 작업 폴더가 아니면 먼저 셸에서 cd $dirs 를 한 뒤 **다음 명령에서** pwd · git status -sb 로 다시 확인한다(같은 명령 안에서는 cd 가 보이지 않는다). 그래도 작업 폴더가 아니면 일을 시작하지 않고 원래 세션에 「#$2 이동 대기 — 계속 다시」를 보낸 뒤 이 턴을 끝낸다(이동은 턴이 끝날 때 적용 · 이동이 거절된 경우는 제외 — 그때는 오류 원문을 보고하고 절대 경로 · git -C 로만 작업)."
+  echo "[첫 단계 — 작업 폴더로 이동 (지침 3.16-2)] 이 세션은 원래 레포 폴더 $inst 에서 열렸다. 먼저 세션 폴더 이동 기능으로 세션 폴더를 작업 폴더 $dirw 로 옮기고, 원래 세션에 「#$2 첫 지시 받음 · 이동 요청함」(병렬 여부 한 줄 · 거절되면 오류 원문)만 세션 간 메시지로 보낸 뒤 이 턴을 끝낸다. 이 턴에는 경로 없는 명령을 쓰지 않고 절대 경로 · git -C 만 쓴다. 원래 세션의 「계속」을 받으면 먼저 경로 없이 pwd · git status -sb 로 작업 폴더 · 이슈 브랜치를 확인한 뒤 시작한다. pwd 가 작업 폴더가 아니면 먼저 셸에서 cd $dirs 를 한 뒤 **다음 명령에서** pwd · git status -sb 로 다시 확인한다(같은 명령 안에서는 cd 가 보이지 않는다). 그래도 작업 폴더가 아니면 일을 시작하지 않고 원래 세션에 「#$2 이동 대기 — 계속 다시」를 보낸 뒤 이 턴을 끝낸다(이동은 턴이 끝날 때 적용 · 이동이 거절된 경우는 제외 — 그때는 세션 폴더를 다른 길로 옮기지 않고 오류 원문을 보고한 뒤 절대 경로 · git -C 로만 작업)."
   echo "[기억] AI 도구의 기억(메모)은 읽지 않는다. 열린 폴더 때문에 원래 세션용 기억이 자동으로 보여도 따르지 않는다 — 승인 · 릴리스 · 사람에게 묻기는 원래 세션 몫이고, 이 지시와 읽을 파일만 따른다 (지침 3.16-2)."
   echo "작업 폴더: $dirw (이슈 #$2)"
   echo "먼저 원래 레포 폴더 $inst 의 AGENTS.md 를 읽고 따를 것."
   echo "- 지침 기준: $(guide_base) · 읽을 파일: $(read_files)"
   echo "$3"
   prep_handoff "$2" "${B:-issue/$2-…}"   # 본문(ISSUE_BODY)이 이 셸에 남게 먼저
+  app_watch_line
   echo; handoff_block "$2" "${B:-issue/$2-…}"; echo; print_issue_body "$2"; echo
   # 첫 지시에 넣은 본문이 이 세션이 읽는 본문 — 해시를 기록한다 (#381 · pr.sh 가 비교)
   if [ "$DRY" = 0 ] && [ -n "$ISSUE_BODY" ]; then
@@ -429,11 +446,13 @@ session_name() {   # session_name <번호>
 
 # 새 이슈 세션에 줄 첫 지시 + 메시지용 재전송 지시문을 출력한다. 스크립트는 AI 도구를 열지 않는다(지침 3.16-1 「새 세션」).
 # print_first <폴더> <이슈 번호> <제목> <할 일>
+# 같은 파일을 적은 열린 이슈 셋 이상 (#1284) — 겹침 검사(issues.sh overlap)의 그 줄은 인계 블록(파일)에만 들어가므로 원래 세션이 보도록 화면에도 한 줄 낸다. 없으면 아무것도 안 냄 · 멈추지 않음
+print_tri() { local l; l="$(grep -m1 '같은 파일을 적은 열린 이슈 셋 이상: ' <<< "${HB:-}" || true)"; [ -z "$l" ] || echo "알림: $(sed 's/^ *//' <<< "$l")"; }
 print_first() {
   local dirw inst ff ffw; dirw="$(winpath "$1")"; inst="$(winpath "$MAIN")"
   ff="$WTBASE/first-$2.txt"
   echo "$3"
-  if [ "$DRY" = 1 ]; then echo "[--dry-run] 첫 지시 파일을 만들지 않고 내용만 출력"; first_body "$1" "$2" "$4"; return 0; fi
+  if [ "$DRY" = 1 ]; then echo "[--dry-run] 첫 지시 파일을 만들지 않고 내용만 출력"; first_body "$1" "$2" "$4"; print_tri; return 0; fi
   # 첫 지시 원문은 파일이 정본 — 세션에는 짧은 지시만 보낸다 (#382 · 원래 세션이 원문을 다시 쓰지 않음)
   mkdir -p "$WTBASE" && first_body "$1" "$2" "$4" > "$ff" && [ -s "$ff" ] || die "첫 지시 파일을 저장하지 못했습니다: $ff"
   ffw="$(winpath "$ff")"
@@ -442,13 +461,14 @@ print_first() {
   echo "------------------------------------------------------------"
   echo "#$2 이슈 세션 첫 지시 — 이 파일을 읽고 그대로 따를 것: $ffw (이미 읽고 진행 중이면 이 지시는 무시)"
   echo "------------------------------------------------------------"
-  echo "원래 세션: 자기 AI 도구를 새 터미널 창에서 자동 진행으로 실행해 이슈 세션을 연다 — 시작 폴더 $inst (원래 레포 폴더) · 세션 이름 「$(session_name "$2")」(이 표기 그대로) · 추가 접근 경로 없음 · 위 짧은 지시를 프롬프트로."
+  echo "원래 세션: 자기 AI 도구를 새 터미널 창에서 자동 진행으로 실행해 이슈 세션을 연다 — 시작 폴더 $inst (원래 레포 폴더) · 세션 이름 「$(session_name "$2")」(이 표기 그대로) · 추가 접근 경로 없음 · 위 짧은 지시를 프롬프트로(대기 창을 먼저 열었으면 메시지로)."
   echo "  작업 폴더($dirw)는 시작 폴더가 아니라 이동 대상 — 이슈 세션이 첫 단계에서 옮기고 턴을 끝내면, 이동 보고를 받아 「계속」을 보낸다(지침 3.16-1)."
   echo "  세션을 띄운 셸 창이 작업 폴더를 현재 폴더로 잡고 남지 않게 한다 — 띄우는 셸의 현재 폴더와 시작 폴더는 원래 레포 폴더에 둔다(창 잠금 · 지침 3.16-1)."
   echo "  안 되면 도구의 세션 만들기 기능으로, 그것도 없으면 위 짧은 지시를 사람에게 보여 주고 사람이 원래 레포 폴더에서 직접 연다(지침 3.16-1 「사람이 직접 열기」)."
   echo "  첫 지시 전달 확인: 연 뒤 이슈 세션의 첫 응답이 「#$2 첫 지시 받음」인지 본다. 아니면(빈 입력 · 엉뚱한 응답) 위 짧은 지시를 그대로 세션 간 메시지로 보낸다 — 파일 내용을 옮겨 적거나 요약해 보내지 않는다."
   echo "  5분 안에 첫 응답이 없으면 사람에게 알린다(그 창 상태 확인 · 필요하면 사람이 직접 열기)."
   echo "  새 창 세션은 원래 세션이 닫지 못할 수 있다 — 일이 끝나면 사람에게 창 닫기를 안내한다."
+  print_tri
 }
 
 # 작업지시서 (레포 밖 · 이 PC 경로). 요구사항 · 지침은 복사하지 않고 정본(GitHub 이슈 · 원래 레포 폴더)을 가리킨다.
@@ -483,7 +503,7 @@ $(handoff_block "$N" "$B")
 - 이 파일은 레포 밖(ax-wt)이라 이슈 세션은 열거나 고치지 않는다 — 첫 지시 · 이어서 할 지시에 원문이 들어 있다(\`start.sh\` · 지침 3.16).
 - 이슈 세션은 한 일 · 커밋 여부 · 확인 결과 · 결정 대기를 원래 세션에 보고하고, **원래 세션이** 4장(다음 할 일)을 고친다. 7장은 \`thread.sh\` 가 기록한다.
 - 중요한 결정은 이슈 #$N 댓글로도 남긴다 (이 파일은 이 PC에만 있다).
-- 이슈 세션은 prod 머지 뒤 마무리 보고까지 연다(prod 충돌 · 재작업 포함). 원래 세션이 마무리 지시 → 보고를 받고 완료 조건 체크 → 일반 이슈는 이 세션 닫기(작업 폴더 · 브랜치는 완료 처리 때 정리) · AI 도구 변경은 완료 처리 뒤 닫기(지침 3.14-9 · 닫은 뒤 일이 다시 생기면 start.sh open <번호> --new · 이슈가 닫힌 뒤의 일은 새 이슈).
+- 이슈 세션은 prod 머지 뒤 마무리 보고까지 연다(prod 충돌 · 재작업 포함). 원래 세션이 마무리 지시 → 보고를 받고 완료 조건 체크 → 일반 이슈는 이 세션 닫기(작업 폴더 · 브랜치는 완료 처리 때 정리) · AI 도구 변경은 이 세션 닫기 → 완료 처리 issues.sh finish(지침 3.14-9 · 닫은 뒤 일이 다시 생기면 start.sh open <번호> --new · 이슈가 닫힌 뒤의 일은 새 이슈).
 
 ## 6. 병렬 후보 · 이슈 머지 순서 (원래 세션이 초안 · 이슈 세션이 \`thread.sh plan-check <이 파일>\` 로 확인 — 기본은 순차)
 - 병렬 후보: 없음   ← 있으면 「있음」과 아래 스레드 표 · 없으면 이유 한 줄 (바뀌는 파일 3개 이하 · 담당 겹침 · 서로 기다림 등)
@@ -531,11 +551,25 @@ if [ "$MODE" = next ]; then
   TOOLCHG=0
   type tool_only_files >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1
   if git rev-parse --verify --quiet "origin/$NB" >/dev/null 2>&1 && is_tool_only "$NB"; then TOOLCHG=1; fi
-  QA3="3. dev 머지가 끝나면 \`bash scripts/pr.sh $NB $N qa\` 로 qa PR 을 올리기만 한다(\`--merge\` 없음 · 보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2). qa 승인 · 머지는 릴리스 담당이 브리핑 선택 창에서 고른 것만 — 하지 않는다."
+  # pr.sh · conflict-merge.sh 를 어느 자리의 것으로 부르게 적을지 (#1356) — 이 이슈가 scripts/ 를 고치지 않았으면 원래 레포 폴더의 것(작업 폴더의 scripts/ 는 갈라진 때의 옛 판일 수 있다 ·
+  #   판 맞춤 코드가 없는 이미 갈라진 작업 폴더도 이 문구로 prod 판이 돈다), 고쳤거나 알 수 없으면 지금처럼 작업 폴더의 것(scripts/…)
+  SCR="scripts" SCRNOTE=""
+  # 판정은 pr.sh · conflict-merge.sh 의 판 맞춤과 같다 — 이 이슈 번호의 커밋(머지 빼고)이 scripts/ 를 건드렸나 (prod 를 받은 머지 · 앞 이슈의 커밋은 세지 않음 · push 전 커밋도 보려고 로컬 브랜치도 봄)
+  schg="" sseen=0
+  for sref in "origin/$NB" "refs/heads/$NB"; do
+    git rev-parse --verify --quiet "$sref^{commit}" >/dev/null 2>&1 || continue
+    sc="$(git log --no-merges -E --grep="^#$N( |\$)" --format=%h -1 "origin/prod..$sref" -- :/scripts 2>/dev/null)" || { schg="?"; break; }
+    sseen=1; [ -z "$sc" ] || schg="$sc"
+  done
+  if [ "$sseen" = 1 ] && [ -z "$schg" ]; then
+    SCR="\"$(cygpath -m "$MAIN" 2>/dev/null || printf '%s' "$MAIN")/scripts\""   # 경로에 빈칸이 있어도 되게 따옴표로 감싼다
+    SCRNOTE=" pr.sh · conflict-merge.sh 는 **작업 폴더에서** 원래 레포 폴더의 것(\`bash $SCR/…\`)으로 실행한다 — 이 이슈는 scripts/ 를 고치지 않았고 작업 폴더의 scripts/ 는 갈라진 때의 옛 판일 수 있다."
+  fi
+  QA3="3. dev 머지가 끝나면 \`bash $SCR/pr.sh $NB $N qa\` 로 qa PR 을 올리기만 한다(\`--merge\` 없음 · 보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2). qa 승인 · 머지는 릴리스 담당이 브리핑 선택 창에서 고른 것만 — 하지 않는다."
   CLOSE3="3. 원래 세션이 이 보고를 받으면 완료 조건을 체크하고 이 세션을 닫는다(지침 3.14-9). 작업 폴더 · 브랜치는 배포 완료 처리(지침 3.14) 때 정리한다. 닫은 뒤 일이 다시 생기면 새 이슈 세션으로 연다."
   if [ "$TOOLCHG" = 1 ]; then
-    QA3="3. 이 이슈는 AI 도구 변경(지침 3.4-7)이다 — dev 머지가 끝나면 \`bash scripts/pr.sh $NB $N qa+prod\` 로 qa · prod PR 을 함께 올리기만 한다(보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2 · QAS · PROD 릴리스 없음 · \`--merge\` 없음 · scripts/ 를 바꿨으면 도구가 바꾼 묶음 시험을 직접 돌려 PR 본문에 「스크립트 시험: … 새 실패 K …」 줄을 씀 · 새 실패 0 이 prod 머지 조건 · 손으로 쓴 결과는 받지 않음). qa + prod 승인 · 머지는 릴리스 담당이 카드 한 장에서 고른 것만 — 하지 않는다."
-    CLOSE3="3. 원래 세션이 이 보고를 받으면 완료 조건을 체크하고 \`issues.sh tool-done $N\`(AI 도구 변경 완료 처리 · 지침 3.14-7)으로 이슈를 닫고 이 세션을 닫는다. 이슈가 닫힌 뒤의 일은 새 이슈로 한다(지침 3.16-5)."
+    QA3="3. 이 이슈는 AI 도구 변경(지침 3.4-7)이다 — dev 머지가 끝나면 \`bash $SCR/pr.sh $NB $N qa+prod\` 로 qa · prod PR 을 함께 올리기만 한다(보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2 · QAS · PROD 릴리스 없음 · \`--merge\` 없음 · scripts/ 를 바꿨으면 도구가 바꾼 묶음 시험을 직접 돌려 PR 본문에 「스크립트 시험: … 새 실패 K …」 줄을 씀 · 새 실패 0 이 prod 머지 조건 · 손으로 쓴 결과는 받지 않음). qa + prod 승인 · 머지는 릴리스 담당이 카드 한 장에서 고른 것만 — 하지 않는다."
+    CLOSE3="3. 원래 세션이 이 보고를 받으면 완료 조건을 체크하고 이 세션을 닫은 뒤 \`issues.sh finish $N\`(AI 도구 변경 완료 처리 · 정리 · 지침 3.14-9)으로 이슈를 닫는다. 이슈가 닫힌 뒤의 일은 새 이슈로 한다(지침 3.16-5)."
   fi
   T="" S4=""
   case "$STEP" in
@@ -547,12 +581,12 @@ if [ "$MODE" = next ]; then
     dev)
       T="dev 반영 — dev PR · dev 머지 · qa PR"
       S4="1. \`bash scripts/issues.sh can-work $N\` 로 담당을 확인한다(지침 3.2). 이슈 브랜치가 아직 push 전이면 먼저 push 한다.
-2. \`bash scripts/pr.sh $NB $N dev --merge\` — 검사 실패면 우회하지 않고 출력 그대로 보고하고 멈춘다. 충돌이면 지침 3.15 대로 풀고, 판단이 필요한 충돌만 보고하고 멈춘다.
+2. \`bash $SCR/pr.sh $NB $N dev --merge\` — 검사 실패면 우회하지 않고 출력 그대로 보고하고 멈춘다. 충돌이면 지침 3.15 대로 풀고(\`bash $SCR/conflict-merge.sh\`), 판단이 필요한 충돌만 보고하고 멈춘다.$SCRNOTE
 $QA3
 4. dev 머지 · qa PR 까지 마친 뒤 커밋 해시 · 브랜치 · PR 번호를 한 번에 원래 세션에 보고하고 멈춘다(진행 보고는 나눠 보내지 않음 · 질문은 작업 중에도 원래 세션에 보낸다 — 검사 실패 · 판단이 필요한 충돌이면 그 자리에서 보고)." ;;
     prod-pr)
       T="prod PR — qa 머지 뒤"
-      S4="1. \`bash scripts/pr.sh $NB $N prod\` — 올리기만 한다(\`--merge\` 거부 · 보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2). 이슈 브랜치가 최신 QAS- 태그에 없거나 충돌이면 PR 을 만들지 않고 보고하고 멈춘다(QAS 릴리스는 원래 세션 · 릴리스 담당 · prod 충돌은 지침 3.15-5).
+      S4="1. \`bash $SCR/pr.sh $NB $N prod\` — 올리기만 한다(\`--merge\` 거부 · 보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2). 이슈 브랜치가 최신 QAS- 태그에 없거나 충돌이면 PR 을 만들지 않고 보고하고 멈춘다(QAS 릴리스는 원래 세션 · 릴리스 담당 · prod 충돌은 지침 3.15-5).$SCRNOTE
 2. prod 승인 · 머지와 PROD 릴리스는 하지 않는다 — 릴리스 담당이 원래 세션의 브리핑 선택 창에서 고른다(지침 3.10).
 3. 커밋 해시 · 브랜치 · PR 번호를 원래 세션에 보고하고 멈춘다." ;;
     rework)
@@ -571,7 +605,7 @@ $CLOSE3" ;;
   CONFIRM=""
   if [ -n "$NOTE" ]; then
     type kst_date >/dev/null 2>&1 || . "$HERE/gh-lib.sh" >/dev/null 2>&1   # 한국 날짜 (#943)
-    CTAG="$(if type kst_date >/dev/null 2>&1; then kst_date +%F; else date +%F; fi)"; [ "$BY" != human ] || CTAG="$CTAG · 사람 확인 · 질문 창"
+    CTAG="$(if type kst_date >/dev/null 2>&1; then kst_date +%F; else date +%F; fi)"; [ "$BY" != human ] || CTAG="$CTAG · 사람 확인"
     CONFIRM="원래 세션 확인($CTAG): $NOTE"
     S4="$CONFIRM"$'\n'"$S4"
   fi
@@ -620,7 +654,7 @@ $CLOSE3" ;;
   echo "#$N 이슈 세션 지시 — $T · 이 파일을 읽고 그대로 따를 것: $(winpath "$PF")"
   [ -z "$BODYNOTE" ] || echo "$BODYNOTE"
   echo "------------------------------------------------------------"
-  echo "확인 (AGENTS 11 · 12 · 지침 3.16-4): 방금 받은 보고에 🟦 표시와 내 판단을 썼는가 · 사람이 정할 것은 무슨 일 · 내 판단을 쓴 뒤 말이 아니라 질문 창으로 물었는가"
+  echo "확인 (AGENTS 11 · 12 · 지침 3.16-4): 방금 받은 보고에 🟦 표시와 내 판단을 썼는가 · 사람이 정할 것은 무슨 일 · 내 판단을 쓴 뒤 AGENTS 11 대로(창 또는 글) 물었는가"
   echo "보낸 뒤 사람 창에 그대로:"
   echo "### 🟧 [#$N 이슈에게 보냄]"
   echo "$T 지시${NOTE:+ — $NOTE}"
@@ -677,6 +711,38 @@ if [ "$MODE" = prep ]; then
   exit 0
 fi
 
+# ---- 앱 이슈를 모르고 나란히 열지 않게 (#1201) — 이슈 · 브랜치 · 작업 폴더를 만들기 전에 한 번 멈춘다 ----
+#   판정은 issues.sh parallel (읽기만) — 시작점(START_REF)이 품지 않은 진행 중 앱 이슈가 있으면 번호 · 제목을 보이고 종료 4.
+#   지나가는 길: --on(시작점이 앞 이슈를 품음) · --parallel(「나란히: #a · #b」 를 댓글에 남김). 검사가 안 되면 막지 않고 한 줄로 알린다.
+PNOTE="${START_PARALLEL_NOTE:-}"   # 「작업 시작」 댓글의 「나란히:」 — 여러 건 · epic.sh start 여러 줄은 부모가 한 번 검사하고 이 값으로 넘긴다
+PBL="" PNAPP=0 PCLS=()             # 마지막 검사의 진행 중 앞 이슈(「#a · #b」) · 같이 여는 앱 이슈 수 · 항목별 판정(app · tool · unknown)
+parallel_gate() {   # parallel_gate <열린 이슈 목록 파일(없으면 빈 값)> <START_OVERLAP 값> <항목: 이슈 번호 또는 body:<파일>…>
+  local lf="$1" so="$2" out rc line i args=(parallel --start-ref "$START_REF")
+  shift 2
+  for ((i=1;i<${#STACKBR[@]};i++)); do args+=(--start-ref "origin/${STACKBR[i]}"); done   # --on 에 선행이 여럿이면 모두 시작점
+  [ -z "$ON" ] || args+=(--covered "$ON")
+  [ "$PAR" = 0 ] || args+=(--parallel)
+  PBL="" PNAPP=0 PCLS=()
+  [ -f "$HERE/issues.sh" ] || { echo "주의: scripts/issues.sh 가 없어 나란히 검사를 하지 못함 — 막지 않음"; return 0; }
+  out="$(env START_OVERLAP="$so" NO_FETCH=1 ${lf:+OVERLAP_ISSUES="$lf"} bash "$HERE/issues.sh" "${args[@]}" "$@" 2>&1)"; rc=$?
+  case "$rc" in
+    0) PBL="$(printf '%s\n' "$out" | sed -n 's/^나란히: //p' | head -1)"
+       PNAPP="$(printf '%s\n' "$out" | sed -n 's/^앱 이슈: //p' | head -1)"; PNAPP="${PNAPP:-0}"
+       while read -r line; do PCLS+=("${line##* }"); done < <(printf '%s\n' "$out" | grep '^항목: ')
+       printf '%s\n' "$out" | grep -v -e '^나란히: ' -e '^항목: ' -e '^앱 이슈: ' || true ;;
+    4) printf '%s\n' "$out"; exit 4 ;;
+    *) echo "주의: 나란히 검사를 하지 못함 — 막지 않음 ($(printf '%s' "$out" | head -1 | cut -c1-200))" ;;
+  esac
+  return 0
+}
+note_for() {   # note_for <항목 순번(0부터)> <이슈 번호 목록…(같이 여는 항목 전부)> — 이 항목이 앱일 때만: 진행 중 앞 이슈 + 같이 여는 다른 앱 이슈. AI 도구 이슈 · 판정 못 한 이슈에는 남기지 않음
+  local k="$1" j o=() its; shift; its=("$@")
+  [ "${PCLS[k]:-}" = app ] || return 0
+  [ -z "$PBL" ] || o+=("$PBL")
+  for ((j=0;j<${#its[@]};j++)); do [ "$j" = "$k" ] || [ "${PCLS[j]:-}" != app ] || o+=("#${its[j]}"); done
+  (IFS='|'; printf '%s' "${o[*]:-}" | sed 's/|/ · /g')
+}
+
 # ---- 여러 건 동시 시작 (#382) — fetch · prod 맞춤은 여기서 한 번, 건마다는 이 스크립트를 다시 실행 ----
 if [ "$MODE" = batch ]; then
   git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
@@ -690,8 +756,10 @@ if [ "$MODE" = batch ]; then
     export OVERLAP_ISSUES="$TMPB/open.tsv"
     OVERLAP_LIST_ONLY=1 START_OVERLAP="$GHB" NO_FETCH=1 bash "$HERE/issues.sh" overlap 0 >/dev/null 2>&1 || :
   fi
+  BITEMS=(); for ((i=0;i<${#ARGS[@]};i+=2)); do BITEMS+=("${ARGS[i]}"); done
+  parallel_gate "${OVERLAP_ISSUES:-}" "$GHB" "${BITEMS[@]}"   # 앱 이슈 둘 이상 · 진행 중 앱 이슈가 있으면 여기서 멈춤(건마다는 다시 검사하지 않음)
   for ((i=0;i<${#ARGS[@]};i+=2)); do
-    START_BATCH=1 START_GH_OK="$GHB" NO_FETCH=1 bash "$0" "${ARGS[i]}" "${ARGS[i+1]}" "${PASS_ARGS[@]+"${PASS_ARGS[@]}"}" > "$TMPB/$((i/2)).out" 2>&1 &
+    START_BATCH=1 START_GH_OK="$GHB" NO_FETCH=1 START_PARALLEL_CHECKED=1 START_PARALLEL_NOTE="$(note_for $((i/2)) "${BITEMS[@]}")" bash "$0" "${ARGS[i]}" "${ARGS[i+1]}" "${PASS_ARGS[@]+"${PASS_ARGS[@]}"}" > "$TMPB/$((i/2)).out" 2>&1 &
     PIDS+=($!)
   done
   SUM=() FAILED=0
@@ -747,7 +815,11 @@ if [ -n "$ON" ]; then
   STACKNOTE="이어 쌓기: 선행 $(printf '#%s ' $ON)브랜치 위에서 시작"
 fi
 
+PITEM="$N"; [ "$N" != new ] || PITEM="body:$BODY"
 if [ "$DRY" = 1 ]; then
+  [ "${START_PARALLEL_CHECKED:-0}" = 1 ] || parallel_gate "" 0 "$PITEM"
+  [ "${PCLS[0]:-}" != app ] || PNOTE="$PBL"
+  [ -z "$PNOTE" ] || echo "[--dry-run] 나란히: $PNOTE (「작업 시작」 댓글에 남김)"
   NN="$([ "$N" = new ] && echo '<번호>' || echo "$N")"
   echo "[--dry-run] 이슈: $([ "$N" = new ] && echo "새로 만듦 「$TITLE」 · 담당 $([ "$ASSIGNEE" = none ] && echo 미지정 || echo "$ASSIGNEE") · 에픽 $([ "$EPIC" = none ] && echo 없음 || echo "#$EPIC${EPICROW:+ ${EPICROW}번 줄}")" || echo "#$N")"
   echo "브랜치: issue/$NN-$SLUG ← $START_REF$([ "$START_REF" = origin/prod ] && echo " @ $BASE_SHA")${STACKNOTE:+ ($STACKNOTE)}"
@@ -798,6 +870,11 @@ if [ "${START_BATCH:-0}" != 1 ] || [ "${START_GH_OK:-0}" != 1 ]; then
 fi
 GH_OK=1
 EPIC_FAIL=""
+if [ "${START_PARALLEL_CHECKED:-0}" != 1 ]; then   # 이슈를 만들기 전에 — 열린 이슈 목록은 위에서 받기 시작한 것을 기다려 쓴다(한 번 조회)
+  [ -z "$OVPID" ] || { wait "$OVPID" 2>/dev/null; OVPID=""; }
+  parallel_gate "${OVERLAP_ISSUES:-$OVF}" 1 "$PITEM"
+  [ "${PCLS[0]:-}" != app ] || PNOTE="$PBL"   # 한 건: 진행 중 앞 이슈만(자기 번호 · AI 도구 이슈는 넣지 않음)
+fi
 
 # ---- 1. 이슈 ----
 if [ "$N" = new ]; then
@@ -869,7 +946,7 @@ echo "브랜치 $B ← $START_REF$([ "$START_REF" = origin/prod ] && echo " @ $B
 
 # ---- 3. 이슈 댓글 · 보드 ---- 서로 기다릴 필요 없는 GitHub 호출 셋을 동시에 하고, 결과 출력은 원래 순서대로 (#977)
 BG="$(mktemp -d)" || die "임시 폴더를 만들 수 없습니다"
-( gh_ issue comment "$N" --body "작업 시작 — 브랜치 \`$B\` (origin/prod @ $BASE_SHA${STACKNOTE:+ · $STACKNOTE})" >/dev/null || echo "주의: 이슈 댓글 실패" >&2 ) > "$BG/c.out" 2> "$BG/c.err" &
+( gh_ issue comment "$N" --body "작업 시작 — 브랜치 \`$B\` (origin/prod @ $BASE_SHA${STACKNOTE:+ · $STACKNOTE})${PNOTE:+ · 나란히: $PNOTE}" >/dev/null || echo "주의: 이슈 댓글 실패" >&2 ) > "$BG/c.out" 2> "$BG/c.err" &
 # 보드 Status 칸 → In Progress (#642 · 막지 않음 — 권한 없음 · 보드에 없음이면 한 줄 건너뜀)
 ( [ "$DRY" = 1 ] || gh_board_move "$N" "In Progress" || true ) > "$BG/m.out" 2> "$BG/m.err" &
 ( [ "$DRY" = 1 ] || gh_board_date "$N" "시작일" || true ) > "$BG/d.out" 2> "$BG/d.err" &   # 보드 시작일 → 오늘 (#809 · 값이 있으면 그대로)
