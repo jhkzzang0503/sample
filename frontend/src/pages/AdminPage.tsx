@@ -111,6 +111,8 @@ function Admin() {
   );
 }
 
+const Loading = () => <p className="text-sm text-ink-mute">불러오는 중…</p>;
+
 function LoadError({ message, retry }: { message: string; retry: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
@@ -240,13 +242,15 @@ function Reports({ say }: { say: (t: string) => void }) {
   const noun = (r: AdminReport) => (r.kind === 'POST' ? '글' : '댓글');
   return (
     <>
-      <h2 className="text-[19px] font-black">처리할 신고 {data ? data.open : 0}건</h2>
+      {/* 받기 전 · 실패 때는 숫자를 말하지 않는다 — 0건으로 읽히지 않게 (#1287) */}
+      <h2 className="text-[19px] font-black">처리할 신고{data ? ` ${data.open}건` : ''}</h2>
       {msg && (
         <span role="alert" className="text-sm font-bold text-danger">
           {msg}
         </span>
       )}
       {error && <LoadError message={error} retry={reload} />}
+      {!data && !error && <Loading />}
       {data && data.content.length === 0 && <p className="text-sm text-ink-sub">들어온 신고가 없어요.</p>}
       {data && data.content.length > 0 && (
         <div className={wrap}>
@@ -389,6 +393,7 @@ function Members({ say }: { say: (t: string) => void }) {
         </button>
       </form>
       {error && <LoadError message={error} retry={reload} />}
+      {!data && !error && <Loading />}
       {data && data.content.length === 0 && <p className="text-sm text-ink-sub">{q ? `「${q}」 닉네임의 회원이 없어요.` : '회원이 없어요.'}</p>}
       {data && data.content.length > 0 && (
         <div className={wrap}>
@@ -447,6 +452,7 @@ function Log() {
     <>
       <h2 className="text-[19px] font-black">처리 기록</h2>
       {error && <LoadError message={error} retry={reload} />}
+      {!data && !error && <Loading />}
       {data && data.content.length === 0 && <p className="text-sm text-ink-sub">아직 처리한 기록이 없어요.</p>}
       {data && data.content.length > 0 && (
         <div className={wrap}>
@@ -607,6 +613,7 @@ function Boards({ say }: { say: (t: string) => void }) {
         </span>
       )}
       {loadError && <LoadError message={loadError} retry={() => setTick((t) => t + 1)} />}
+      {!rows && !loadError && <Loading />}
       {rows && (
         <div className={wrap}>
           <table className={tableCls}>
