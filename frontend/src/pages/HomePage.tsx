@@ -212,7 +212,11 @@ export default function HomePage() {
           {/* 글쓰기 상자 — 누르면 글쓰기 화면으로. 휴대폰에서는 감추고 위 메뉴의 「글쓰기」를 쓴다(떠 있는 글쓰기 단추가 생기면 그것이 대신한다 · #1189) */}
           <section className={cn(glass, 'hidden flex-wrap items-center gap-2.5 px-4 py-3.5 xs:flex')}>
             <Avatar name={member?.nickname ?? '?'} photo={member?.photo} className="size-10 text-base" />
-            <Link to="/write" aria-label="새 글 쓰기" className="flex h-11 min-w-[220px] flex-1 items-center rounded-[14px] bg-ink/[0.045] px-4 text-[15px] text-ink-mute">
+            <Link
+              to="/write"
+              aria-label="무슨 이야기를 나눠 볼까요? 새 글 쓰기"
+              className="flex h-11 min-w-[220px] flex-1 items-center rounded-[14px] bg-ink/[0.045] px-4 text-[15px] text-ink-mute"
+            >
               무슨 이야기를 나눠 볼까요?
             </Link>
             <Link to="/write" className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-ink/[0.045] px-3 text-sm text-ink-sub">

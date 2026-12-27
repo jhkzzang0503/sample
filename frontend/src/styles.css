@@ -246,3 +246,11 @@
     transform: none;
   }
 }
+
+/* 손가락으로 쓰는 기기(휴대폰 가로 포함)는 입력 칸 글자를 16px 로 — 그보다 작으면 아이폰이 저절로 확대한다. 화면 폭이 아니라 기기로 정한다.
+   레이어 밖이라 칸의 크기 클래스보다 앞선다. 16px 보다 작은 크기 클래스만 겨냥해 큰 제목 · 검색 칸은 그대로 둔다 (#1354) */
+@media (pointer: coarse) {
+  :is(input, textarea):is(.text-xs, .text-sm, .text-\[15px\]) {
+    font-size: 16px;
+  }
+}

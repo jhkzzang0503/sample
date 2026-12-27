@@ -8,7 +8,7 @@ import { useFlash } from '@/lib/flash';
 import { Avatar } from '@/components/Avatar';
 import { AlertBell } from '@/components/AlertBell';
 import { HeaderSearchBox, SearchButton } from '@/components/HeaderSearch';
-import { AlertsProvider, useAlerts } from '@/lib/alerts';
+import { AlertsProvider, alertsName, useAlerts } from '@/lib/alerts';
 import { Button } from '@/components/ui/button';
 import { GLOWS, glowIdFor, lightStyle, trimSlash } from '@/lib/glow';
 
@@ -78,7 +78,7 @@ function DockItem({ item, path }: { item: Item; path: string }) {
     <Link
       to={item.to}
       aria-current={active ? 'page' : undefined}
-      aria-label={isAlert && unread > 0 ? `알림 ${unread > 99 ? '99개 이상' : `${unread}개`}` : undefined}
+      aria-label={isAlert && unread > 0 ? alertsName(unread) : undefined}
       className={cn(cls, active ? 'font-extrabold text-accent' : 'text-ink-mute')}
     >
       {inner}
