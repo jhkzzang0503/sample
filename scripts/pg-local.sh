@@ -17,7 +17,8 @@
 #   포트:     --port → 환경 변수 BOARD_PG_PORT → 5432. 5432 가 아니면 서버를 띄울 때 BOARD_DB_URL=jdbc:postgresql://localhost:<포트>/board
 #   reset · restore · backup 은 이 스크립트가 만든 자료 폴더(표시 파일 .pg-local)만 다룬다 — 표시가 없는 폴더는 지우거나 덮어쓰지 않고 멈춘다
 #   restore 는 백업 폴더가 자료 폴더와 같거나 한쪽이 다른 쪽 안이면, 또 백업 폴더가 켜져 있는 자료 폴더면 멈춘다. 옆에 먼저 복사하고 다 된 뒤에 바꿔 끼운다(복사가 실패해도 지금 자료가 남는다)
-#   stop · status 는 postmaster.pid 에 적힌 자료 폴더가 이 자료 폴더일 때만 「떠 있음」으로 본다(복사돼 온 pid 파일로 남의 서버를 끄지 않는다)
+#   stop · status 는 postmaster.pid 에 적힌 자료 폴더가 실제로 있는 다른 폴더면 「복사돼 온 pid 파일」로 보고 그 서버를 끄지 않는다. 적힌 경로를 풀 수 없으면(글자가 깨짐 등) pg_ctl status 를 따른다
+#   init 은 옆 이름(<자료 폴더>.init-new.<번호>)으로 만들고 다 되면 이름을 바꾼다 — 끊겨 남은 .init-new.* · .restore-old.* · .restore-new.* 는 지우지 않고 알리기만 한다
 #   백업은 같은 큰 판(17)의 같은 종류 PC 로만 되살릴 수 있다. 올린 사진 폴더(BOARD_UPLOAD_PATH)는 따로 복사한다
 # 종료 코드: 0 됨 · 1 못 함(이유를 알림) · 2 쓰는 법이 틀림 · 4 미리보기만 함(--yes 필요)
 set -u
@@ -74,13 +75,16 @@ OUTFILE="$DATA.out"      # initdb · pg_ctl 의 출력 — 화면에 바로 붙�
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
 ND="$(native "$DATA")"
 
-INITMARK="$DATA.init"    # init 이 도는 동안만 있는 표시 — 남아 있으면 앞선 init 이 중간에 끊긴 것이다
-
 exists() { [ -d "$DATA" ] && [ -n "$(ls -A "$DATA" 2>/dev/null)" ]; }
 mine() { [ -f "$DATA/$MARK" ]; }
-# 실제 경로로 푼다(없는 폴더면 빈 글자) — Windows 는 대소문자를 가리지 않으므로 소문자로 맞춘다
-fold() { if command -v cygpath >/dev/null 2>&1; then tr 'A-Z' 'a-z'; else cat; fi; }
-real() { (cd "$1" 2>/dev/null && pwd -P) | fold; }
+HAVE_CYG=0; command -v cygpath >/dev/null 2>&1 && HAVE_CYG=1
+# 실제 경로로 푼다(없는 폴더면 빈 글자) — Windows 는 짧은 이름(8.3)을 긴 이름으로 펴고, 대소문자를 가리지 않으므로 소문자로 맞춘다
+fold() { if [ "$HAVE_CYG" = 1 ]; then tr 'A-Z' 'a-z'; else cat; fi; }
+real() {
+  local p l; p="$(cd "$1" 2>/dev/null && pwd -P)" || return 0
+  if [ "$HAVE_CYG" = 1 ] && l="$(cygpath -m -l "$p" 2>/dev/null)" && l="$(cygpath -u "$l" 2>/dev/null)" && [ -n "$l" ]; then p="$l"; fi
+  printf '%s\n' "$p" | fold
+}
 # 아직 없는 폴더도 푼다 — 있는 데까지 올라가 실제 경로로 풀고 나머지 이름을 붙인다
 real_path() {
   local p="$1" rest="" base
@@ -88,50 +92,88 @@ real_path() {
   base="$(real "$p")"; [ -n "$base" ] || return 0
   printf '%s%s\n' "${base%/}" "$(printf '%s' "$rest" | fold)"
 }
-# postmaster.pid 둘째 줄 = 그 서버의 자료 폴더. 폴더를 통째로 복사하면 pid 파일도 따라와 원래 서버를 가리킨다
-pid_dir() {
-  local d; d="$(sed -n '2p' "$1/postmaster.pid" 2>/dev/null | tr -d '\r')"; [ -n "$d" ] || return 0
-  if command -v cygpath >/dev/null 2>&1; then d="$(cygpath -u "$d")"; fi
-  real "$d"
+# 같은 폴더인가 — 글자가 아니라 실제 폴더로 견준다(-ef). 표기가 달라도(짧은 이름 · 링크 · 대소문자) 같은 폴더면 같다
+same_dir() { [ -d "$1" ] && [ -d "$2" ] && { [ "$1" -ef "$2" ] || [ "$(real "$1")" = "$(real "$2")" ]; }; }
+# postmaster.pid 둘째 줄 = 그 서버의 자료 폴더. 폴더를 통째로 복사하면 pid 파일도 따라와 원래 서버를 가리킨다.
+#   own     적힌 폴더가 이 폴더다
+#   foreign 적힌 폴더가 실제로 있는 다른 폴더다 — 복사돼 온 pid 파일
+#   unknown 적힌 경로를 풀 수 없다(Windows 의 PostgreSQL 은 한글을 PC 글자판(CP949)으로 적어 깨져 보일 수 있다) — 남의 것이라 단정하지 않고 pg_ctl status 를 따른다
+#   none    pid 파일이 없다
+pid_owner() {
+  [ -f "$1/postmaster.pid" ] || { echo none; return 0; }
+  local raw conv c d
+  raw="$(sed -n '2p' "$1/postmaster.pid" 2>/dev/null | tr -d '\r')"
+  conv="$(printf '%s' "$raw" | iconv -f CP949 -t UTF-8 2>/dev/null)" || conv=""   # 바꾸다 만 반쪽 글자는 쓰지 않는다
+  for c in "$raw" "$conv"; do
+    [ -n "$c" ] || continue
+    d="$c"; if [ "$HAVE_CYG" = 1 ]; then d="$(cygpath -u "$c" 2>/dev/null)" || continue; fi
+    [ -d "$d" ] || continue
+    if same_dir "$d" "$1"; then echo own; else echo foreign; fi
+    return 0
+  done
+  echo unknown
 }
-own_pid() { [ -f "$1/postmaster.pid" ] && [ -n "$(real "$1")" ] && [ "$(pid_dir "$1")" = "$(real "$1")" ]; }
-running_in() { own_pid "$1" && "$PGCTL" -D "$(native "$1")" status > /dev/null 2>&1 < /dev/null; }
+running_in() { [ -f "$1/postmaster.pid" ] && [ "$(pid_owner "$1")" != foreign ] && "$PGCTL" -D "$(native "$1")" status > /dev/null 2>&1 < /dev/null; }
 running() { running_in "$DATA"; }
-foreign_pid() { [ -f "$DATA/postmaster.pid" ] && ! own_pid "$DATA"; }
+foreign_pid() { [ "$(pid_owner "$DATA")" = foreign ]; }
 port_now() { sed -n '4p' "$DATA/postmaster.pid" 2>/dev/null | tr -d '\r '; }
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+# 끊긴 init · restore 가 남긴 옆 폴더 — 지우지 않고 알리기만 한다. restore 가 남긴 것이 있으면 0
+warn_leftovers() {
+  local l
+  l="$(ls -d "$DATA".init-new.* 2>/dev/null)"
+  if [ -n "$l" ]; then
+    echo "⚠ 앞선 init 이 끊겨 남은 폴더가 있습니다 — 쓰지 않고 지우지도 않습니다(필요 없으면 직접 지우세요):" >&2
+    sed 's/^/   /' <<< "$l" >&2
+  fi
+  l="$(ls -d "$DATA".restore-old.* "$DATA".restore-new.* 2>/dev/null)"
+  [ -n "$l" ] || return 1
+  echo "⚠ 앞선 restore 가 끊겨 남은 폴더가 있습니다 — 지우지 않습니다:" >&2
+  sed 's/^/   /' <<< "$l" >&2
+  echo "   .restore-old.* = 바꾸기 전의 자료 폴더 · .restore-new.* = 가져오던 사본(끝까지 복사됐는지 알 수 없음 — 쓰지 말고 restore 를 다시 하세요)" >&2
+  if ! exists; then
+    local old; old="$(ls -d "$DATA".restore-old.* 2>/dev/null | head -n 1)"
+    if [ -n "$old" ]; then echo "   지금 자료 폴더가 없습니다 — 바꾸기 전 것으로 되돌리려면: mv \"$old\" \"$DATA\"" >&2
+    else echo "   지금 자료 폴더가 없습니다 — 백업이 있으면 restore 를 다시 하고, 없으면 남은 폴더를 직접 치운 뒤 init 하세요" >&2; fi
+  fi
+  return 0
+}
 need_mine() {
   exists || die "자료 폴더가 없습니다: $DATA — 먼저 bash scripts/pg-local.sh init"
   mine || die "이 스크립트가 만든 자료 폴더가 아닙니다(표시 파일 $MARK 없음): $DATA — 건드리지 않고 멈춥니다"
 }
 tail_out() { [ -f "$1" ] && tail -n 15 "$1" | sed 's/^/   /' >&2; }
 
-# init 이 실패 · 중단되면 자기가 만들던 폴더를 치운다 — 반쯤 만든 폴더가 남으면 init(「이미 있음」)도 reset(「표시 없음」)도 못 한다
-init_cleanup() { rm -rf "$DATA"; rm -f "$INITMARK"; }
+# 옆 이름으로 만들고 다 되면 자료 폴더 이름으로 바꾼다 — 자료 폴더 자리에 있는 것은 지우지 않는다. 실패 · 중단하면 이번에 만들던 옆 폴더만 치운다
 do_init() {
-  if [ -f "$INITMARK" ]; then
-    if mine; then rm -f "$INITMARK"   # 다 만든 뒤 표시만 못 지운 것
-    else echo "앞선 init 이 중간에 끊겨 남은 폴더를 치우고 다시 만듭니다: $DATA"; init_cleanup; fi
+  if warn_leftovers && ! exists && [ "${RESETTING:-0}" != 1 ]; then
+    die "끊긴 restore 가 남긴 폴더가 있어 새로 만들지 않고 멈춥니다 — 위 안내대로 되돌리거나 남은 폴더를 치운 뒤 다시 하세요"
   fi
   exists && die "자료 폴더가 이미 있습니다: $DATA — 새로 만들려면 reset"
   mkdir -p "$(dirname "$DATA")" || die "폴더를 만들지 못했습니다: $(dirname "$DATA")"
-  : > "$INITMARK" || die "표시 파일을 쓰지 못했습니다: $INITMARK"
-  trap 'init_cleanup; exit 130' INT TERM HUP
-  "$INITDB" -D "$ND" -U "$DBUSER" -A trust -E UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C > "$OUTFILE" 2>&1 < /dev/null \
-    || { tail_out "$OUTFILE"; init_cleanup; die "자료 폴더를 만들지 못했습니다(initdb) — 만들던 폴더는 치웠습니다 (출력: $OUTFILE)"; }
+  local new="$DATA.init-new.$$" nn
+  [ ! -e "$new" ] || die "만들 자리가 이미 있습니다: $new"
+  nn="$(native "$new")"
+  # shellcheck disable=SC2064
+  trap "rm -rf \"$new\"; exit 130" INT TERM HUP
+  "$INITDB" -D "$nn" -U "$DBUSER" -A trust -E UTF8 --locale-provider=builtin --builtin-locale=C.UTF-8 --locale=C > "$OUTFILE" 2>&1 < /dev/null \
+    || { tail_out "$OUTFILE"; rm -rf "$new"; die "자료 폴더를 만들지 못했습니다(initdb) — 만들던 폴더는 치웠습니다 (출력: $OUTFILE)"; }
   # psql 이 없는 묶음이라 서버를 띄우지 않고 단일 사용자 모드로 데이터베이스를 만든다
   echo "CREATE DATABASE $DBNAME TEMPLATE template0 ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'" \
-    | "$POSTGRES" --single -D "$ND" postgres >> "$OUTFILE" 2>&1 \
-    || { tail_out "$OUTFILE"; init_cleanup; die "데이터베이스 $DBNAME 을 만들지 못했습니다 — 만들던 폴더는 치웠습니다"; }
+    | "$POSTGRES" --single -D "$nn" postgres >> "$OUTFILE" 2>&1 \
+    || { tail_out "$OUTFILE"; rm -rf "$new"; die "데이터베이스 $DBNAME 을 만들지 못했습니다 — 만들던 폴더는 치웠습니다"; }
   # 단일 사용자 모드는 SQL 이 실패해도 종료 0 이다 — 그 데이터베이스로 들어가 보아 정말 있는지 확인한다
-  "$POSTGRES" --single -D "$ND" "$DBNAME" >> "$OUTFILE" 2>&1 < /dev/null \
-    || { tail_out "$OUTFILE"; init_cleanup; die "데이터베이스 $DBNAME 이 만들어지지 않았습니다 — 만들던 폴더는 치웠습니다 (출력: $OUTFILE)"; }
-  echo "pg-local.sh 가 만든 개발용 자료 폴더 — reset · restore 가 이 표시를 보고 지운다" > "$DATA/$MARK" || { init_cleanup; die "표시 파일을 쓰지 못했습니다"; }
-  rm -f "$INITMARK"; trap - INT TERM HUP
+  "$POSTGRES" --single -D "$nn" "$DBNAME" >> "$OUTFILE" 2>&1 < /dev/null \
+    || { tail_out "$OUTFILE"; rm -rf "$new"; die "데이터베이스 $DBNAME 이 만들어지지 않았습니다 — 만들던 폴더는 치웠습니다 (출력: $OUTFILE)"; }
+  echo "pg-local.sh 가 만든 개발용 자료 폴더 — reset · restore 가 이 표시를 보고 지운다" > "$new/$MARK" || { rm -rf "$new"; die "표시 파일을 쓰지 못했습니다"; }
+  if [ -d "$DATA" ]; then rmdir "$DATA" 2>/dev/null || { rm -rf "$new"; die "자료 폴더 자리가 비어 있지 않습니다: $DATA — 건드리지 않고 멈춥니다"; }; fi   # 빈 폴더일 때만 치워진다
+  mv "$new" "$DATA" || die "만든 폴더의 이름을 바꾸지 못했습니다 — 만든 것은 여기 있습니다: $new"
+  trap - INT TERM HUP
   echo "✅ 자료 폴더를 만들었습니다: $DATA (데이터베이스 $DBNAME · 계정 $DBUSER)"
 }
 
 do_start() {
+  [ "${RESETTING:-0}" = 1 ] || warn_leftovers || true
   exists || die "자료 폴더가 없습니다: $DATA — 먼저 bash scripts/pg-local.sh init"
   if running; then echo "이미 떠 있습니다 — 포트 $(port_now) · 자료 폴더 $DATA"; return 0; fi
   if foreign_pid; then
@@ -155,6 +197,7 @@ do_stop() {
 }
 
 do_status() {
+  warn_leftovers || true
   exists || { echo "자료 폴더 없음: $DATA (init 전)"; return 0; }
   if running; then echo "떠 있음 — 포트 $(port_now) · 자료 폴더 $DATA"
   elif foreign_pid; then echo "꺼져 있음 — 자료 폴더 $DATA (postmaster.pid 는 다른 자료 폴더에서 복사돼 온 것 — start 가 치웁니다)"
@@ -172,7 +215,7 @@ do_reset() {
   local was=0 was_port=""
   if running; then was=1; was_port="$(port_now)"; do_stop; fi   # 끄면 pid 파일이 없어지므로 포트를 먼저 적어 둔다
   rm -rf "$DATA" || die "자료 폴더를 지우지 못했습니다: $DATA"
-  do_init
+  RESETTING=1; do_init
   [ "$was" = 1 ] || return 0
   # 떠 있던 포트로 다시 띄운다 — --port 를 따로 주었으면 그 포트
   if [ -z "$PORT_OPT" ] && [[ "$was_port" =~ ^[0-9]+$ ]]; then PORT="$was_port"; fi
@@ -199,7 +242,7 @@ do_restore() {
   # 백업 폴더와 자료 폴더를 실제 경로로 풀어 견준다 — 같은 폴더를 주면 지금 자료를 지운 뒤 복사할 것이 없어진다
   local src dst; src="$(real "$ARG")"; dst="$(real_path "$DATA")"
   [ -n "$src" ] && [ -n "$dst" ] || die "경로를 풀지 못했습니다: $ARG · $DATA"
-  [ "$src" != "$dst" ] || die "백업 폴더와 자료 폴더가 같은 폴더입니다: $DATA — 바꾸지 않고 멈춥니다"
+  if same_dir "$ARG" "$DATA" || [ "$src" = "$dst" ]; then die "백업 폴더와 자료 폴더가 같은 폴더입니다: $DATA — 바꾸지 않고 멈춥니다"; fi
   case "$src/" in "$dst/"*) die "백업 폴더가 자료 폴더 안에 있습니다: $ARG — 바꾸지 않고 멈춥니다(자료 폴더 밖으로 옮긴 뒤 다시)" ;; esac
   case "$dst/" in "$src/"*) die "자료 폴더가 백업 폴더 안에 있습니다: $DATA — 바꾸지 않고 멈춥니다" ;; esac
   running_in "$ARG" && die "백업 폴더가 켜져 있는 자료 폴더입니다: $ARG — 켜진 채 복사한 사본은 쓸 수 없습니다. 먼저 bash scripts/pg-local.sh stop --data \"$ARG\""

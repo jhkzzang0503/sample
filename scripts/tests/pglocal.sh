@@ -1,7 +1,7 @@
 # 시험 묶음 pglocal — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh pglocal 로
 # shellcheck shell=bash
 # 묶음순서: 93
-# 설명: pg-local.sh — 지우기 · 덮어쓰기 안전장치(미리보기 4 → --yes · 표시 없는 폴더는 멈춤 · 켜진 채 backup · restore 멈춤 · 같은 폴더 · 켜진 원본 · 복사돼 온 pid) · 끊긴 init · reset 포트 · 영문이 아닌 실행 파일 경로 · 실행 파일 없음 (가짜 initdb · pg_ctl)
+# 설명: pg-local.sh — 지우기 · 덮어쓰기 안전장치(미리보기 4 → --yes · 표시 없는 폴더는 멈춤 · 켜진 채 backup · restore 멈춤 · 같은 폴더 · 켜진 원본 · 복사돼 온 pid) · 끊긴 init(옆 이름으로 만듦 · 남의 폴더 안 지움) · 한글 경로의 pid 파일(CP949) · 남은 restore 폴더 안내 · reset 포트 · 영문이 아닌 실행 파일 경로 · 실행 파일 없음 (가짜 initdb · pg_ctl)
 # ============================================================ pglocal
 t_pglocal() {
   echo "[pglocal] 개발 PC 용 PostgreSQL — 지우고 덮어쓰는 명령의 안전장치 (가짜 initdb · pg_ctl · postgres)"
@@ -34,7 +34,9 @@ act="" d="" port=5432
 while [ $# -gt 0 ]; do case "$1" in -D) d="$2"; shift ;; -o) port="$(echo "$2" | sed -n 's/^-p \([0-9]*\).*/\1/p')"; shift ;; -l|-m) shift ;; -w) ;; *) act="$1" ;; esac; shift; done
 case "$act" in
   status) [ -f "$d/postmaster.pid" ] || exit 3 ;;
-  start) printf '1\n%s\n0\n%s\n' "$d" "$port" > "$d/postmaster.pid" ;;
+  start) # 실제 Windows 판은 자료 폴더의 한글을 CP949 로 적는다 — FAKE_PID_CP949 면 그렇게, FAKE_PID_DIR 이 있으면 그 글자를 적는다
+    line="${FAKE_PID_DIR:-$d}"
+    { printf '1\n'; if [ -n "$FAKE_PID_CP949" ]; then printf '%s\n' "$line" | iconv -f UTF-8 -t CP949; else printf '%s\n' "$line"; fi; printf '0\n%s\n' "$port"; } > "$d/postmaster.pid" ;;
   stop) rm -f "$d/postmaster.pid" ;;
 esac
 FAKE
@@ -117,13 +119,64 @@ FAKE
   # init — 실패 · 중단되면 만들던 폴더를 치운다 (남으면 init 도 reset 도 못 한다)
   local I="$W/pg-init"
   FAKE_INITDB_FAIL=1 check "init — initdb 가 실패하면 만들던 폴더를 치움" 1 "만들던 폴더는 치웠습니다" "" -- bash "$c" init --data "$I"
-  [ ! -e "$I" ] && [ ! -e "$I.init" ] && ok "실패한 init 뒤 폴더 · 표시가 없음" || bad "실패한 init 이 폴더를 남김"
+  [ ! -e "$I" ] && [ -z "$(ls -d "$I".init-new.* 2>/dev/null)" ] && ok "실패한 init 뒤 폴더가 없음" || bad "실패한 init 이 폴더를 남김"
   FAKE_PG_NO_DB=1 check "init — 데이터베이스가 안 만들어졌으면(SQL 실패 · 종료 0) 실패로 끝냄" 1 "만들어지지 않았습니다" "" -- bash "$c" init --data "$I"
   [ ! -e "$I" ] && ok "데이터베이스 없는 폴더를 남기지 않음" || bad "데이터베이스 없는 폴더가 남음"
   check "init — 실패 뒤 다시 하면 됨" 0 "자료 폴더를 만들었습니다" "" -- bash "$c" init --data "$I"
-  local K="$W/pg-killed"; mkdir -p "$K"; echo 17 > "$K/PG_VERSION"; : > "$K.init"   # init 이 강제로 죽어 남은 모양
-  check "init — 끊긴 init 이 남긴 폴더는 치우고 다시 만듦" 0 "중간에 끊겨 남은 폴더를 치우고" "" -- bash "$c" init --data "$K"
-  [ -f "$K/.pg-local" ] && [ ! -e "$K.init" ] && ok "다시 만든 뒤 표시 파일이 있고 init 표시는 없음" || bad "끊긴 init 뒤 상태가 다름"
+  # init 은 옆 이름으로 만들고 이름을 바꾼다 — 자료 폴더 자리에 있는 남의 폴더는 무엇이 남아 있어도 지우지 않는다
+  local K="$W/pg-other"; mkdir -p "$K"; echo x > "$K/남의것"; : > "$K.init"; mkdir -p "$K.init-new.999"   # 옛 표시 · 끊긴 init 이 남긴 옆 폴더
+  check "init — 표시 없는 폴더가 있으면(옆에 무엇이 남아 있어도) 지우지 않고 멈춤" 1 "이미 있습니다" "" -- bash "$c" init --data "$K"
+  [ -f "$K/남의것" ] && ok "남의 폴더가 그대로" || bad "init 이 표시 없는 폴더를 지움"
+  [ -d "$K.init-new.999" ] && ok "끊긴 init 이 남긴 옆 폴더를 지우지 않음" || bad "남은 옆 폴더를 지움"
+  check "status — 끊긴 init 이 남긴 옆 폴더를 알림" 0 "init-new.999" "" -- bash "$c" status --data "$K"
+  FAKE_INITDB_FAIL=1 check "init — 실패해도 자료 폴더 자리에 아무것도 남기지 않음" 1 "만들던 폴더는 치웠습니다" "" -- bash "$c" init --data "$W/pg-clean"
+  [ ! -e "$W/pg-clean" ] && [ -z "$(ls -d "$W"/pg-clean.init-new.* 2>/dev/null)" ] && ok "실패한 init 뒤 옆 폴더도 없음" || bad "실패한 init 이 폴더를 남김"
+  mkdir -p "$W/pg-empty"
+  check "init — 빈 폴더 자리에는 만듦" 0 "자료 폴더를 만들었습니다" "" -- bash "$c" init --data "$W/pg-empty"
+  # 한글 · 공백 경로 — pid 파일에 CP949 로 적혀도 자기 서버로 본다 (고치기 전에는 「꺼져 있음」 → stop 안 됨 · 켜진 채 backup · start 가 pid 파일을 지움)
+  if command -v iconv >/dev/null 2>&1; then
+    local HD="$W/한글 자료/pg"; mkdir -p "$W/한글 자료"
+    check "init (한글 · 공백 경로)" 0 "자료 폴더를 만들었습니다" "" -- bash "$c" init --data "$HD"
+    FAKE_PID_CP949=1 check "start (한글 경로 · pid 파일은 CP949)" 0 "127.0.0.1:6010" "" -- bash "$c" start --data "$HD" --port 6010
+    check "status — CP949 로 적힌 자기 pid 파일이면 떠 있음" 0 "떠 있음 — 포트 6010" "" -- bash "$c" status --data "$HD"
+    check "backup — 한글 경로에서도 켜져 있으면 복사하지 않음" 1 "켜져 있어 복사하지 않았습니다" "" -- bash "$c" backup "$W/한글-bk" --data "$HD"
+    : > "$FAKE_PG_CALLS"
+    check "start 한 번 더 — 이미 떠 있음(pid 파일을 지우지 않음)" 0 "이미 떠 있습니다" "치웁니다" -- bash "$c" start --data "$HD" --port 6010
+    [ -f "$HD/postmaster.pid" ] && ! grep -q " start" "$FAKE_PG_CALLS" && ok "켜진 서버의 pid 파일이 그대로 · 다시 띄우지 않음" || bad "켜진 서버의 pid 파일을 지우거나 다시 띄움"
+    FAKE_PID_CP949=1 check "reset --yes — 한글 경로에서도 끄고 같은 포트로" 0 "127.0.0.1:6010" "" -- bash "$c" reset --yes --data "$HD"
+    : > "$FAKE_PG_CALLS"
+    check "stop — 한글 경로의 자기 서버를 끔" 0 "껐습니다" "" -- bash "$c" stop --data "$HD"
+    grep -q " stop" "$FAKE_PG_CALLS" && ok "pg_ctl stop 을 부름" || bad "pg_ctl stop 을 부르지 않음"
+    # CP949 로 적힌 남의 폴더(실제로 있는 다른 폴더)는 남의 pid
+    FAKE_PID_CP949=1 check "start (한글 원본)" 0 "떴습니다" "" -- bash "$c" start --data "$HD" --port 6010
+    cp -a "$HD" "$W/한글 자료/사본"; : > "$FAKE_PG_CALLS"
+    check "stop — CP949 로 적힌 다른 폴더의 pid 파일로는 끄지 않음" 0 "그 서버를 끄지 않습니다" "" -- bash "$c" stop --data "$W/한글 자료/사본"
+    grep -q " stop" "$FAKE_PG_CALLS" && bad "남의 pid 파일로 pg_ctl stop 을 부름" || ok "pg_ctl stop 을 부르지 않음"
+    check "stop (한글 원본)" 0 "껐습니다" "" -- bash "$c" stop --data "$HD"
+  else skip 12; fi
+  # 적힌 경로를 풀 수 없으면(없는 폴더 · 깨진 글자) 남의 것이라 단정하지 않고 pg_ctl status 를 따른다
+  local U="$W/pg-unknown"
+  check "init (풀 수 없는 pid 용)" 0 "자료 폴더를 만들었습니다" "" -- bash "$c" init --data "$U"
+  FAKE_PID_DIR="/없는/폴더" check "start (pid 파일에 풀 수 없는 경로)" 0 "떴습니다" "" -- bash "$c" start --data "$U" --port 6011
+  check "status — 풀 수 없는 경로면 pg_ctl status 를 따라 떠 있음" 0 "떠 있음" "" -- bash "$c" status --data "$U"
+  check "backup — 풀 수 없는 경로여도 켜져 있으면 복사하지 않음" 1 "켜져 있어 복사하지 않았습니다" "" -- bash "$c" backup "$W/pg-unknown-bk" --data "$U"
+  check "stop — 풀 수 없는 경로여도 끔" 0 "껐습니다" "" -- bash "$c" stop --data "$U"
+  # 다른 표기의 같은 폴더(링크) — 글자가 아니라 실제 폴더로 견준다
+  ln -s "$U" "$W/pg-unknown-link" 2>/dev/null
+  if [ -L "$W/pg-unknown-link" ]; then
+    check "start (링크로 준 자료 폴더)" 0 "떴습니다" "" -- bash "$c" start --data "$W/pg-unknown-link" --port 6012
+    check "status — 다른 표기의 같은 폴더도 떠 있음" 0 "떠 있음 — 포트 6012" "" -- bash "$c" status --data "$U"
+    check "stop — 다른 표기로도 끔" 0 "껐습니다" "" -- bash "$c" stop --data "$U"
+  fi
+  # 끊긴 restore 가 남긴 옆 폴더 — 자료 폴더가 없으면 경로와 되돌리는 법을 알리고 init 은 만들지 않는다
+  local Z="$W/pg-cut"; mkdir -p "$Z.restore-old.77" "$Z.restore-new.77"; echo 17 > "$Z.restore-old.77/PG_VERSION"
+  check "status — 남은 restore 폴더와 되돌리는 법을 알림" 0 "되돌리려면: mv" "" -- bash "$c" status --data "$Z"
+  check "init — 남은 restore 폴더가 있으면 만들지 않고 멈춤" 1 "새로 만들지 않고 멈춥니다" "" -- bash "$c" init --data "$Z"
+  [ ! -e "$Z" ] && [ -d "$Z.restore-old.77" ] && [ -d "$Z.restore-new.77" ] && ok "자료 폴더를 만들지 않고 남은 폴더도 그대로" || bad "남은 restore 폴더가 있는데 만들거나 지움"
+  check "start — 남은 restore 폴더를 알리고 멈춤" 1 "restore-old.77" "" -- bash "$c" start --data "$Z"
+  mkdir -p "$S.restore-new.88"
+  check "status — 자료 폴더가 있어도 복사 중 끊겨 남은 사본을 알림" 0 "restore-new.88" "" -- bash "$c" status --data "$S"
+  check "reset --yes — 남은 사본이 있어도 지운 뒤 새로 만듦(자료 폴더 없이 끝나지 않음)" 0 "자료 폴더를 만들었습니다" "" -- bash "$c" reset --yes --data "$S"
   # 실행 파일 — 영문이 아닌 경로 · 없음
   local H="$W/한글 경로/pgsql"; mkdir -p "$H"; cp -r "$FK/bin" "$H/"; : > "$FAKE_PG_CALLS"
   BOARD_PG_HOME="$H" check "실행 파일 경로에 한글 — 띄우기 전에 알리고 멈춤" 1 "영문 · 숫자가 아닌 글자" "" -- bash "$c" init --data "$W/pg-data3"
