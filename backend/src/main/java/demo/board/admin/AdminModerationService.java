@@ -124,7 +124,8 @@ public class AdminModerationService {
         if (post) {
             return posts.lockHiddenOf(targetId).map(h -> new Target(true, h, false)).orElse(new Target(false, false, false));
         }
-        return comments.lockById(targetId).map(c -> new Target(true, c.isHidden(), c.isDeleted()))
+        // 숨김 여부는 잠근 뒤 따로 묻는다 — 엔티티의 숨김 식은 잠금을 기다리기 전 값일 수 있다(그 사이 다른 관리자가 풀거나 숨겼을 때 · #1285)
+        return comments.lockById(targetId).map(c -> new Target(true, comments.hiddenNow(targetId), c.isDeleted()))
                 .orElse(new Target(false, false, false));
     }
 

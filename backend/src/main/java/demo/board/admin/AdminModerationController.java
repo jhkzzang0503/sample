@@ -1,6 +1,5 @@
 package demo.board.admin;
 
-import demo.board.comment.Comment;
 import demo.board.comment.CommentRepository;
 import demo.board.member.Member;
 import demo.board.member.MemberPrincipal;
@@ -181,10 +180,11 @@ public class AdminModerationController {
                 commentIds.add(r.getCommentId());
             }
         }
-        Map<Long, Comment> alive = new HashMap<>();
+        // 쓴 사람은 읽지 않는다 — 엔티티로 읽으면 쓴 사람 수만큼 질의가 더 나간다 (#1285)
+        Map<Long, CommentState> alive = new HashMap<>();
         if (!commentIds.isEmpty()) {
-            for (Comment c : comments.findAllById(commentIds)) {
-                alive.put(c.getId(), c);
+            for (Object[] row : comments.statesOf(commentIds)) {
+                alive.put((Long) row[0], new CommentState((Long) row[1], (Boolean) row[2], (Boolean) row[3]));
             }
         }
         Set<Long> postIds = new HashSet<>();
@@ -192,9 +192,9 @@ public class AdminModerationController {
             if (r.getPostId() != null) {
                 postIds.add(r.getPostId());
             }
-            Comment c = alive.get(r.getCommentId());
+            CommentState c = alive.get(r.getCommentId());
             if (c != null) {
-                postIds.add(c.getPostId());
+                postIds.add(c.postId());
             }
         }
         Set<Long> visible = postIds.isEmpty() ? Set.of() : new HashSet<>(posts.visibleIds(postIds));
@@ -206,8 +206,12 @@ public class AdminModerationController {
                 p.getNumber(), p.getSize());
     }
 
+    /** 신고 목록이 댓글에서 쓰는 값 — 글 번호 · 쓴 사람이 지움 · 관리자가 숨김. */
+    private record CommentState(Long postId, boolean deleted, boolean hidden) {
+    }
+
     /** visible — 지금 누구나 볼 수 있는 글 번호. 글 · 댓글이 실제로 보이는지로 링크를 정한다(신고 상태가 아니라). */
-    private static ReportItem item(Report r, Comment c, Set<Long> visible) {
+    private static ReportItem item(Report r, CommentState c, Set<Long> visible) {
         boolean post = "POST".equals(r.getTargetKind());
         String content = r.getTargetContent() != null ? r.getTargetContent() : "";
         String title;
@@ -218,12 +222,12 @@ public class AdminModerationController {
             title = content.isBlank() ? NO_COPY : snippet(content);
             context = r.getTargetTitle();
         }
-        boolean available = post ? r.getPostId() != null : c != null && !c.isDeleted();
+        boolean available = post ? r.getPostId() != null : c != null && !c.deleted();
         Long link = null;
         if (post && r.getPostId() != null && visible.contains(r.getPostId())) {
             link = r.getPostId();
-        } else if (!post && c != null && !c.isGone() && visible.contains(c.getPostId())) {
-            link = c.getPostId();
+        } else if (!post && c != null && !c.deleted() && !c.hidden() && visible.contains(c.postId())) {
+            link = c.postId();
         }
         return new ReportItem(r.getId(), r.getTargetKind(), title, content, context, r.getTargetAuthor() != null ? r.getTargetAuthor() : "",
                 REASONS.getOrDefault(r.getReason(), r.getReason()), r.getDetail(), r.getCreatedAt(), r.getStatus(), available, link);

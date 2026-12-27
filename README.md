@@ -66,6 +66,8 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 
 화면마다 주소가 있다(`/`(홈) · `/boards`(게시판 목록 · `?board=<번호>`) · `/posts/<번호>` · `/posts/<번호>/edit`(글 고치기) · `/write` · `/profile` · `/alerts` · `/login` · `/signup`). 화면 파일을 내보내는 웹 서버(`npm run dev` 포함)는 없는 경로 요청을 `index.html` 로 돌려줘야 글 주소를 바로 열거나 새로 고칠 수 있다.
 
+처음 관리자 만들기: ① 화면에서 관리자가 쓸 아이디로 먼저 가입한다 → ② 그 아이디를 환경변수 `BOARD_ADMIN_LOGIN_IDS`(쉼표로 여럿)에 넣고 서버를 다시 띄운다 → ③ 다시 로그인하면 관리자다. 목록에 넣은 아이디는 그 뒤로 가입할 수 없으므로(쓰는 아이디와 같은 답) 차례를 바꿔 목록에 먼저 넣으면 그 아이디로는 가입하지 못한다 — 목록에서 빼고 다시 띄운 뒤 ① 부터 한다.
+
 ### 화면 자동 시험 (#1242)
 
 핵심 길을 브라우저로 눌러 보는 시험이다 — 화면을 고친 뒤 명령 하나로 확인한다. `cd frontend && npm ci && npm run e2e`
@@ -95,6 +97,48 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 - `jsdom` 31 은 Node 22.22.2 이상을 요구한다(그 아래 PC 는 `npm test` 가 안 돈다).
 
 빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
+
+## 취약점 확인
+
+검수 릴리스 전(보안 개발 지침 3장 · SEC-020)에 **사람이 요청할 때 한 번** 돌린다. PR · 머지 · 릴리스 스크립트가 자동으로 돌리지 않는다. 찾은 취약점을 고치는 일은 이 명령이 하지 않는다(서버 버전은 별도 이슈).
+
+```bash
+bash scripts/check-vuln.sh
+```
+
+- 서버는 `backend/gradle.lockfile`(실행에 쓰는 라이브러리 · 시험 · 도구 라이브러리는 잠그지 않음), 화면은 `frontend/package-lock.json` 의 실제 버전을 [OSV-Scanner](https://github.com/google/osv-scanner)로 본다.
+- 종료 코드: **0** 취약점 없음 · **1** 취약점 있음(표를 본다) · **2** 검사하지 못함(실행 파일 없음 · 해시가 다름 · 잠금 · 화면 파일이 없거나 비었음 · 잠금이 지금 푼 목록과 다름 · 인터넷 · 검사 실패 · 검사할 것 없음). **2 는 「문제 없음」이 아니다.**
+
+### 처음 한 번 — 실행 파일 받기
+
+```bash
+bash scripts/check-vuln.sh --get
+```
+
+`tools/osv-scanner/`(레포 최상위 · git 에 올리지 않음)에 받는다 — 작업 폴더에서 해도 원래 레포 폴더의 `tools/` 다. 스크립트에 적힌 주소 · 해시로만 받고 **해시가 맞을 때만** 제자리에 둔다(다르면 받은 파일을 지우고 종료 2 · 이미 있고 해시가 맞으면 다시 받지 않음). 평소 검사는 실행 파일이 없어도 저절로 받지 않고 「없음 — 이 명령으로 받기」만 알린다(종료 2). Windows 파일(`osv-scanner_windows_amd64.exe`)만 다루며, 다른 운영체제는 [공식 릴리스](https://github.com/google/osv-scanner/releases/tag/v2.7.1)에서 받아 **해시를 직접 확인한 뒤** `OSV_SCANNER_BIN=<경로>` 로 주거나 `PATH` 에 둔다(`tools/` 에서는 위 Windows 이름만 찾는다 · 직접 준 것은 스크립트가 해시를 보지 않는다).
+
+| 이름 | 출처 | 크기 | SHA-256 (공식 릴리스 `osv-scanner_SHA256SUMS`) |
+|---|---|---|---|
+| `osv-scanner_windows_amd64.exe` v2.7.1 | `https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_windows_amd64.exe` | 59,462,656 바이트 | `7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800` |
+
+걸린 시간(이 PC · 2026-12-27 · 인터넷 연결 · 네 번 잼): 받기 약 11초 · 검사 8~34초(서버 잠금 확인 약 5~10초 + OSV-Scanner 가 osv.dev 에 묻는 2~18초 — 인터넷 상태에 따라 · 서버 라이브러리 75개 · 화면 172개).
+
+### 서버 잠금 파일
+
+`backend/build.gradle` 의 의존성 잠금이 실행 라이브러리 버전을 `backend/gradle.lockfile` 에 고정한다. **라이브러리 버전을 바꾸면 잠금 파일도 함께 고친다**:
+
+```bash
+cd backend && ./gradlew dependencies --configuration runtimeClasspath --write-locks
+```
+
+고치지 않으면 `bootJar` · `bootRun` 이 `Did not resolve '<라이브러리>' which has been forced / substituted to a different version` 로 멈추고, `check-vuln.sh` 도 지금 gradle 이 푼 실행 라이브러리 목록(`./gradlew printRuntimeLibs`)과 잠금 파일을 견줘 다르면 멈춘다(옛 버전을 검사하지 않게 · `build.gradle` 의 잠금 설정이 빠져도 같다). 서버 잠금 · 화면 `package-lock.json` 에 라이브러리가 하나도 없어도 멈추고, 통과하면 「서버 n개 · 화면 n개」를 보인다.
+
+### 밖으로 보내는 것 · 인터넷 없이 돌리기
+
+- 공식 안내(OSV-Scanner README 「Data Sources and Privacy」)로 인터넷을 쓰는 검사가 osv.dev 에 보내는 것은 **패키지 이름 · 버전 · 생태계**(와 C/C++ 소스 폴더를 볼 때의 파일 해시)다. 소스 코드는 보내지 않는다. 이 명령은 잠금 파일만 읽고 `--no-resolve` 로 의존성 풀이를 꺼 둔다.
+- 실제로 한 번 봤다(2026-12-27): 접속을 기록하는 프록시를 거쳐 돌리니 접속은 `api.osv.dev:443` 한 곳뿐이었다(deps.dev 등 다른 곳 없음). 암호화된 내용은 보지 않았으므로 「이름 · 버전 · 생태계」는 공식 안내를 따른다.
+- 인터넷이 막히면 OSV-Scanner 가 종료 코드 127 로 끝나고 「0 known vulnerabilities」를 출력하지만, 이 명령은 그 코드를 읽어 종료 2(「검사하지 못함」)로 끝낸다 — 확인함(없는 프록시로 막고 실행 · 약 18초).
+- 인터넷 없이: 인터넷이 되는 PC 에서 취약점 목록을 한 번 받아 두고(`OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY` 폴더 · 공식 「Offline Mode」), 이 명령에 `--offline` 을 준다. 공식 설명은 `--offline` 이 목록을 받지도 어디로 보내지도 않고 목록이 없으면 오류로 끝난다는 것이다. 이 레포에서 직접 돌려 보지는 않았다.
 
 ## Windows 에서 실행
 
