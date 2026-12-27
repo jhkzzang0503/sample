@@ -69,6 +69,7 @@ bundles_for() {
     build.sh) echo "judge check brief" ;;
     check-build.sh) echo "judge check" ;;
     check-mix.sh) echo "check thread stack" ;;
+    check-vuln.sh) echo "vuln" ;;
     check-security.sh) echo "check thread" ;;
     conflict-merge.sh) echo "conflict stack" ;;
     gate-log.sh) echo "gatelog" ;;

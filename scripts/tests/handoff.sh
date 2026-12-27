@@ -160,7 +160,7 @@ FAKE
     local today line; today="$(date +%F)"
     msg1() { bash scripts/start.sh next 5 dev "$@" 2>/dev/null | awk 'f { print; exit } /^-{20,}$/ { f = 1 }'; }
     line="$(msg1 --note "X" --by human)"
-    [ "$line" = "원래 세션 확인($today · 사람 확인 · 질문 창): X" ] && grep -qxF "$line" "$HF5" && ok "next --by human — 메시지 첫 줄 · 4장에 사람 확인 줄 (#382)" || bad "next --by human 첫 줄" "$line"
+    [ "$line" = "원래 세션 확인($today · 사람 확인): X" ] && grep -qxF "$line" "$HF5" && ok "next --by human — 메시지 첫 줄 · 4장에 사람 확인 줄 (#382)" || bad "next --by human 첫 줄" "$line"
     line="$(msg1 --note "X")"
     [ "$line" = "원래 세션 확인($today): X" ] && grep -qxF "$line" "$HF5" && ok "next --note — --by 없으면 원래 세션 확인 줄 (#382)" || bad "next --note 첫 줄" "$line"
     line="$(msg1)"
