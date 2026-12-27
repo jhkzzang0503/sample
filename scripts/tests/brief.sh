@@ -687,7 +687,7 @@ t_bundleauto() {
   local work="$W/auto/work"
   (
     cd "$work" || exit 1
-    export NO_WSL=1
+    export _AX_GITBASH_INNER=1
     git checkout -q -b issue/74-new prod || exit 1
     printf '# 새 묶음\n# 묶음순서: 5\n# 설명: 새 묶음 설명\nbundle_zz-new() { ok "새 사례"; }\n' > scripts/tests/zz-new.sh
     git add -A && git commit -qm "#74 새 묶음" && git push -q origin issue/74-new 2>/dev/null || exit 1
@@ -1460,7 +1460,7 @@ t_subcount() {
   mkdir -p "$S/tests" || { bad "시험 폴더 준비 실패"; return; }
   cp "$HERE/test-scripts.sh" "$HERE/wsl-run.sh" "$S/"; cp "$HERE/tests/common.sh" "$S/tests/"
   for n in s1 s2; do printf 'bundle_%s() { ok "바깥"; ( bad "하위 셸" ); ( bad "나란히 하나" ) & ( bad "나란히 둘" ) & wait; ( ok "하위 셸 통과" ); }\n' "$n" > "$S/tests/$n.sh"; done
-  local run=(env -u TEST_SCRIPTS_INNER -u AX_RUNNER NO_WSL=1 bash "$S/test-scripts.sh")
+  local run=(env -u TEST_SCRIPTS_INNER -u AX_RUNNER _AX_GITBASH_INNER=1 bash "$S/test-scripts.sh")
   check "실패 수 — (정상) 하위 셸의 실패 3건이 결과 줄에 · 종료 1" 1 "결과: 통과 2 · 실패 3" "" -- "${run[@]}" s1
   check "실패 수 — (정상) 묶음 여럿을 함께 돌려도 같음"            1 "결과: 통과 4 · 실패 6" "" -- "${run[@]}" s1 s2
 }

@@ -1,12 +1,12 @@
 # 시험 묶음 runner — 설명은 test-scripts.sh -h · 직접 실행하지 않고 test-scripts.sh runner 로
 # shellcheck shell=bash
 # 묶음순서: 100
-# 설명: wsl-run.sh WSL 실행기 — WSL 경로 · Git Bash 경로 · 환경 실패면 Git Bash 로 다시 · 시험 실패는 다시 안 돌림 · NO_WSL · 배포 고르기 · 점검 (가짜 wsl.exe · #448)
+# 설명: wsl-run.sh WSL 실행기 — WSL 경로 · Git Bash 경로 · 환경 실패면 Git Bash 로 다시 · 시험 실패는 다시 안 돌림 · 바깥 NO_WSL 무시 · 직접 읽기 멈춤 · 배포 고르기 · 점검 (가짜 wsl.exe · #448)
 # 설명: WSL 이 있으면 묶음을 WSL 에서 돌린다(「실행: WSL」 한 줄 · 없거나 --gitbash 면 Git Bash · release(빌드 사례) 는 항상 Git Bash · releasedry 는 WSL) — 시험은 실제 네트워크에 접속하지 않음
 # ============================================================ runner (#448)
 # WSL 실행기(wsl-run.sh) — 가짜 wsl.exe(WSL_EXE)로 Windows · WSL 두 경로를 같은 PC 에서 돌린다. 진짜 WSL 은 쓰지 않는다.
 t_runner() {
-  echo "[runner] WSL 실행기 — WSL 경로 · Git Bash 경로 · 환경 실패 · 시험 실패 · NO_WSL · 배포 고르기 (가짜 wsl.exe)"
+  echo "[runner] WSL 실행기 — WSL 경로 · Git Bash 경로 · 환경 실패 · 시험 실패 · 바깥 NO_WSL · 배포 고르기 (가짜 wsl.exe)"
   local R="$W/runner" stub="$W/runner/stub"
   mkdir -p "$stub" "$R/app" || { bad "시험 폴더 준비 실패"; return; }
   # 가짜 wsl.exe — 호출을 기록 · -l -q 는 FAKE_DISTROS · -d <배포> -e <명령…> 은 이 PC 에서 그대로 실행
@@ -39,7 +39,7 @@ exit "${TOOL_TESTS_RC:-0}"
 EOF
   export FAKE_LOG="$R/wsl.log" TOOL_TESTS_RUNS="$R/runs"
   # 시험 바깥의 실행기 상태(AX_RUNNER · ALLOW_WSL)를 지우고 가짜 wsl.exe · 시험용 저장 파일로
-  drv() { env -u AX_RUNNER -u ALLOW_WSL -u NO_WSL -u WSL_DISTRO WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$R/probe" PATH="$stub:$PATH" "$@" bash "$R/app/driver.sh" "$HERE"; }
+  drv() { env -u AX_RUNNER -u ALLOW_WSL -u NO_WSL -u _AX_GITBASH_INNER -u WSL_DISTRO WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$R/probe" PATH="$stub:$PATH" "$@" bash "$R/app/driver.sh" "$HERE"; }
   reset() { rm -f "$R/probe" "$FAKE_LOG" "$TOOL_TESTS_RUNS"; }
 
   reset
@@ -60,8 +60,8 @@ EOF
     && ok "환경 실패 — Git Bash 로 1번 · ALLOW_WSL 없음 · 저장값 지움(다음에 다시 점검)" || bad "환경 실패 뒤 처리 이상" "$OUT"
 
   reset
-  check "NO_WSL=1 이면 Git Bash · wsl.exe 를 부르지 않음" 0 "실행: Git Bash (--gitbash 또는 남은 NO_WSL)" "실행: WSL" -- drv FAKE_DISTROS=Ubuntu NO_WSL=1
-  [ ! -s "$FAKE_LOG" ] && grep -q 'inner allow= runner=gitbash' <<< "$OUT" && ok "NO_WSL=1 — wsl.exe 호출 없음 · Git Bash 실행" || bad "NO_WSL=1 인데 wsl.exe 호출" "$(cat "$FAKE_LOG" 2>/dev/null)"
+  check "바깥의 NO_WSL=1 은 무시 — WSL 로 돌고 한 줄 알림 (#1364)" 0 "NO_WSL 은 무시합니다" "실행: Git Bash" -- drv FAKE_DISTROS=Ubuntu NO_WSL=1
+  grep -q '^실행: WSL (Ubuntu)$' <<< "$OUT" && grep -q 'inner allow=1 runner=wsl' <<< "$OUT" && ok "NO_WSL=1 — 안쪽이 WSL 에서 돎" || bad "NO_WSL=1 인데 WSL 로 안 돎" "$OUT"
 
   reset
   check "WSL 배포가 없으면 Git Bash 로 지금처럼" 0 "실행: Git Bash (WSL 없음" "실행: WSL" -- drv FAKE_DISTROS=
@@ -76,24 +76,29 @@ EOF
   # Windows 전용 묶음(release · build.sh 가 Windows tools/ 로 산출물) — 항상 Git Bash · dry-run 만 쓰는 releasedry 는 WSL (#1016)
   ( . "$HERE/wsl-run.sh" && wsl_windows_only release && ! wsl_windows_only brief && ! wsl_windows_only releasedry ) && ok "release 는 Windows 전용 묶음(Git Bash) · brief · releasedry 는 아님" || bad "Windows 전용 묶음 목록 이상"
   # WSL 에서 도는 releasedry 는 빌드가 도는 호출(--dry-run 없는 release.sh)을 갖지 않는다 — WSL 에는 Windows 의 node · npm 이 없음 (#1016)
-  [ -f "$HERE/tests/releasedry.sh" ] && [ "$(grep -cE -- '-- bash scripts/release\.sh' "$HERE/tests/releasedry.sh")" -gt 0 ] && ! grep -E -- '-- bash scripts/release\.sh' "$HERE/tests/releasedry.sh" | grep -qv -- '--dry-run' && ok "releasedry 묶음의 release.sh 호출은 모두 --dry-run" || bad "releasedry 에 빌드가 도는 release.sh 호출이 있거나 묶음 파일이 없음"
+  [ -f "$HERE/tests/releasedry.sh" ] && [ "$(grep -cE -- '-- bash scripts/release\.sh' "$HERE/tests/releasedry.sh")" -gt 0 ] && ! grep -qv -- '--dry-run' < <(grep -E -- '-- bash scripts/release\.sh' "$HERE/tests/releasedry.sh") && ok "releasedry 묶음의 release.sh 호출은 모두 --dry-run" || bad "releasedry 에 빌드가 도는 release.sh 호출이 있거나 묶음 파일이 없음"
   # --gitbash (#1011) — test-scripts.sh 사본 + 가짜 묶음 · 가짜 wsl.exe. WSL 이 있어도 wsl.exe 를 부르지 않고 Git Bash · 하위 묶음도 이어받음 · WSL 이 없으면 건너뜀(종료 0)
   local S="$R/scripts"
   mkdir -p "$S/tests" && cp "$HERE/test-scripts.sh" "$HERE/wsl-run.sh" "$S/" && cp "$HERE/tests/common.sh" "$S/tests/" || { bad "--gitbash 시험 폴더 준비 실패"; return; }
-  printf '# 묶음순서: 1\nbundle_g1() { ok "g1 nowsl=${NO_WSL:-없음}"; }\n' > "$S/tests/g1.sh"
-  printf '# 묶음순서: 2\nbundle_g2() { ok "g2 nowsl=${NO_WSL:-없음}"; }\n' > "$S/tests/g2.sh"
-  gb() { env -u AX_RUNNER -u ALLOW_WSL -u NO_WSL -u WSL_DISTRO WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$R/probe" PATH="$stub:$PATH" "$@"; }
+  printf '# 묶음순서: 1\nbundle_g1() { ok "g1 gb=${_AX_GITBASH_INNER:-없음}"; }\n' > "$S/tests/g1.sh"
+  printf '# 묶음순서: 2\nbundle_g2() { ok "g2 gb=${_AX_GITBASH_INNER:-없음}"; }\n' > "$S/tests/g2.sh"
+  gb() { env -u AX_RUNNER -u ALLOW_WSL -u NO_WSL -u _AX_GITBASH_INNER -u WSL_DISTRO WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$R/probe" PATH="$stub:$PATH" "$@"; }
   reset
-  check "--gitbash — WSL 이 있어도 wsl.exe 를 부르지 않고 Git Bash 로 (묶음 하나)" 0 "g1 nowsl=1" "실행: WSL" -- gb FAKE_DISTROS=Ubuntu bash "$S/test-scripts.sh" --gitbash g1
+  check "--gitbash — WSL 이 있어도 wsl.exe 를 부르지 않고 Git Bash 로 (묶음 하나)" 0 "g1 gb=1" "실행: WSL" -- gb FAKE_DISTROS=Ubuntu bash "$S/test-scripts.sh" --gitbash g1
   grep -q '실행: Git Bash' <<< "$OUT" && [ ! -s "$FAKE_LOG" -o -z "$(grep -- '-e bash' "$FAKE_LOG" 2>/dev/null)" ] && ok "--gitbash — 「실행: Git Bash」 · WSL 안쪽 실행(-e bash) 없음" || bad "--gitbash 인데 WSL 로 실행" "$OUT"$'\n'"$(cat "$FAKE_LOG" 2>/dev/null)"
   reset
-  check "--gitbash — 동시 실행 하위 묶음도 Git Bash 를 이어받음 (묶음 둘)" 0 "g2 nowsl=1" "실행: WSL" -- gb FAKE_DISTROS=Ubuntu bash "$S/test-scripts.sh" --gitbash g1 g2
-  [ "$(grep -c 'nowsl=1' <<< "$OUT")" = 2 ] && [ -z "$(grep -- '-e bash' "$FAKE_LOG" 2>/dev/null)" ] && ok "--gitbash — 하위 묶음 둘 다 NO_WSL=1 · WSL 안쪽 실행 없음" || bad "하위 묶음이 NO_WSL 을 이어받지 않음" "$OUT"
+  check "--gitbash — 동시 실행 하위 묶음도 Git Bash 를 이어받음 (묶음 둘)" 0 "g2 gb=1" "실행: WSL" -- gb FAKE_DISTROS=Ubuntu bash "$S/test-scripts.sh" --gitbash g1 g2
+  [ "$(grep -c 'gb=1' <<< "$OUT")" = 2 ] && [ -z "$(grep -- '-e bash' "$FAKE_LOG" 2>/dev/null)" ] && ok "--gitbash — 하위 묶음 둘 다 Git Bash 표시 · WSL 안쪽 실행 없음" || bad "하위 묶음이 Git Bash 표시를 이어받지 않음" "$OUT"
   reset
-  check "--gitbash 없이는 같은 PC 에서 WSL 로 돈다(비교용)" 0 "실행: WSL (Ubuntu)" "nowsl=1" -- gb FAKE_DISTROS=Ubuntu bash "$S/test-scripts.sh" g1
+  check "--gitbash 없이는 같은 PC 에서 WSL 로 돈다(비교용)" 0 "실행: WSL (Ubuntu)" "gb=1" -- gb FAKE_DISTROS=Ubuntu bash "$S/test-scripts.sh" g1
   reset
-  check "--gitbash — WSL 이 없으면 건너뜀을 알리고 아무것도 안 돌고 종료 0" 0 "건너뜀" "g1 nowsl" -- gb FAKE_DISTROS= bash "$S/test-scripts.sh" --gitbash g1
+  check "--gitbash — WSL 이 없으면 건너뜀을 알리고 아무것도 안 돌고 종료 0" 0 "건너뜀" "g1 gb" -- gb FAKE_DISTROS= bash "$S/test-scripts.sh" --gitbash g1
   grep -q '^결과:' <<< "$OUT" && bad "WSL 이 없는데 시험이 돎" "$OUT" || ok "--gitbash — WSL 없음: 시험 결과 줄 없음"
+  # 환경 실패로 Git Bash 가 된 실행은 장부에도 Git Bash (#1364) · 실행기 없이 공용 파일을 직접 읽으면 멈춤
+  cp "$HERE/test-cache.sh" "$HERE/gate-log.sh" "$S/"; reset; echo "ok Ubuntu" > "$R/probe"
+  gb FAKE_DISTROS=Ubuntu FAKE_BROKEN=1 TEST_LEDGER_FILE="$R/ledger.tsv" env -u TEST_SCRIPTS_INNER bash "$S/test-scripts.sh" g1 >/dev/null 2>&1
+  [ "$(cut -f6 "$R/ledger.tsv" 2>/dev/null)" = "Git Bash" ] && ok "환경 실패 뒤 장부의 실행 환경 = Git Bash" || bad "장부의 실행 환경 이상" "$(cat "$R/ledger.tsv" 2>/dev/null)"
+  check "실행기 없이 시험 공용 파일을 직접 읽으면 까닭 · 옳은 명령을 알리고 멈춤" 2 "bash scripts/test-scripts.sh <묶음>" "읽은 뒤" -- env -u _AX_FROM_RUNNER bash -c '. "$1"; echo "읽은 뒤"' _ "$HERE/tests/common.sh"
   unset FAKE_LOG TOOL_TESTS_RUNS
 }
 

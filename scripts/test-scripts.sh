@@ -10,7 +10,7 @@
 #   묶음을 돌리면(#1012 · 하나 · 여럿 · 전체 — 여럿 · 전체는 묶음마다) 같은 열쇠로 통과한 저장 결과는 「(재사용)」 한 줄로 대신하고 시험 장부(gate-log.sh ledger)에 한 줄을 남긴다 — 부른 곳 TEST_CALLER(기본 직접) · 다시 돌리기 TOOL_TESTS_NO_CACHE=1
 #   TEST_SCRIPTS_JOBS=<수>                       동시에 돌릴 묶음 수 한도 (정하지 않으면 제한 없음 = 전체 실행이 하던 대로 · 1 이면 차례로 · 숫자가 아니면 제한 없음) — 묶음 여럿 · 전체일 때만 뜻이 있음
 #   bash scripts/test-scripts.sh [<이름>] --full  기본에서 뺀 사례까지 전부 (사례를 지우지 않고 --full 에 남김 · #266)
-#   bash scripts/test-scripts.sh --gitbash [<이름>…]  Git Bash 로만 돌림 (#1011 · PROD 릴리스 뒤 한 번 · release.md 3.7-6) — WSL 이 있는 PC 에서만 뜻이 있고, 없으면 「건너뜀」을 알리고 종료 0
+#   bash scripts/test-scripts.sh --gitbash [<이름>…]  Git Bash 로만 돌림 (#1011 · PROD 릴리스 뒤 한 번 · release.md 3.7-6) — WSL 이 있는 PC 에서만 뜻이 있고, 없으면 「건너뜀」을 알리고 종료 0 · 바깥의 NO_WSL 은 무시(#1364)
 # 기본 = 명령(하위 명령)마다 정상 한 번 · 닫기 · 지우기 · 머지 · 승인을 막는 거부 · 실제 겪은 버그의 회귀. 문구 · 출력 모양만 보는 사례는 두지 않는다 — 기준 한 줄은 지침 3.18.
 #   지금 있는 사례는 모두 기본 시험이다(#385). 변형을 새로 더할 때만 fcheck · 「if F; then … else skip N; fi」 로 --full 에 둔다
 #
@@ -56,12 +56,12 @@ elif [ "${#SEL[@]}" -gt 1 ]; then MULTI=1; RUNLIST="${SEL[*]}"
 elif [ "$WHAT" != -h ]; then WHAT="${SEL[0]}"; fi
 JOBS="${TEST_SCRIPTS_JOBS:-0}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || JOBS=0     # 0 = 제한 없음(전체 실행이 지금까지 하던 대로) · 양수만 한도
 
-# WSL 이 있으면 같은 폴더를 WSL 에서 실행 (#448 · 「실행: …」 한 줄 · 없거나 --gitbash(안쪽 NO_WSL=1)이면 Git Bash 그대로 · 환경 실패면 Git Bash 로 다시)
+# WSL 이 있으면 같은 폴더를 WSL 에서 실행 (#448 · 「실행: …」 한 줄 · 없거나 --gitbash 면 Git Bash 그대로 · 환경 실패면 Git Bash 로 다시)
 # 묶음 하나씩 정한다 — 전체(all)는 여기서 정하지 않고 아래 묶음마다(나머지는 WSL · Windows 전용 묶음 release(빌드 사례만) 는 Git Bash · 동시)
 # shellcheck disable=SC1091
 . "$HERE/wsl-run.sh" || exit 2
-[ "$GITBASH" = 0 ] || wsl_force_gitbash || exit 0     # --gitbash (#1011) — NO_WSL 은 여기서 안쪽으로만 정함 · 하위 묶음이 환경으로 물려받음
-# 묶음 하나를 돌릴 때(#1012) — 실행 환경(--gitbash · NO_WSL 이 정해진 뒤)을 열쇠에 넣으려고 WSL 로 넘기기 전에 둔다.
+[ "$GITBASH" = 0 ] || wsl_force_gitbash || exit 0     # --gitbash (#1011) — 안쪽 표시는 여기서만 정함 · 하위 묶음이 환경으로 물려받음
+# 묶음 하나를 돌릴 때(#1012) — 실행 환경(--gitbash 가 정해진 뒤)을 열쇠에 넣으려고 WSL 로 넘기기 전에 둔다.
 #  저장해 둔 결과 재사용 · 시험 장부 한 줄. tool-tests.sh 가 부른 것(TEST_SCRIPTS_INNER=1) · WSL 안(AX_RUNNER)에서는 하지 않는다(장부 줄이 두 번 남지 않게).
 # 같은 열쇠(실행 환경 · scripts + docs · 작업 폴더의 커밋 안 한 변경 포함)로 통과한 저장 결과가 있으면 「(재사용)」 한 줄만 내고 돌지 않는다. 실패한 저장 결과 · --full · TOOL_TESTS_NO_CACHE=1 은 다시 돈다. 부른 곳은 TEST_CALLER(기본 직접).
 # 레포 루트가 scripts/ 의 바로 위가 아니면(레포 밖 사본) 저장 결과를 쓰지 않는다 — 고치기 전 코드에서 실패하는지 보는 사본 시험이 가려지지 않게.
@@ -83,7 +83,7 @@ if [ "$MULTI" = 0 ] && [ "$WHAT" != -h ] && [ -z "${TEST_SCRIPTS_INNER:-}" ] && 
   res=통과; [ "$rc" = 0 ] || res=실패
   grep -E '^  ❌ ' "$LT/log" | sed 's/^  ❌ //' | sort -u > "$LT/f"; grep -cE '^  ✅ ' "$LT/log" > "$LT/p"
   if [ -n "$CF" ] && grep -q '^결과: ' "$LT/log" && { [ "$rc" = 0 ] || [ "$rc" = 1 ]; }; then tc_write "$CF" "$LT/p" "$LT/f"; fi
-  tc_ledger "${TEST_CALLER:-직접}" "$WHAT" "$((SECONDS - t0))" "$res" "$(grep -q '^실행: WSL' "$LT/log" && echo wsl || echo gitbash)" 아니오
+  tc_ledger "${TEST_CALLER:-직접}" "$WHAT" "$((SECONDS - t0))" "$res" "$([[ "$(grep '^실행: ' "$LT/log" | tail -1)" == '실행: WSL'* ]] && echo wsl || echo gitbash)" 아니오
   rm -rf "$LT"; exit "$rc"
 fi
 
@@ -98,6 +98,7 @@ fi
 REAL_LEDGER="${TEST_LEDGER_FILE:-}"   # common.sh 가 시험용 장부로 바꾸기 전 값 — 하위 묶음 실행(전체 · 여럿)은 진짜 장부에 남김 (#1012)
 REAL_GATELOG="${GATE_LOG_FILE:-}"     # 장부 자리는 기록 파일(GATE_LOG_FILE) 옆이라 이것도 되돌려야 함 — 안 그러면 장부 줄이 시험 임시 폴더로 감 (#1035)
 # shellcheck disable=SC1091
+export _AX_FROM_RUNNER=1   # common.sh 는 이 표시가 없으면 멈춘다 (#1364)
 . "$HERE/tests/common.sh" || exit 2
 
 # 전체(all) · 묶음 이름 여럿은 묶음을 동시에 돌린다(#266 · #959) — 묶음마다 자기 임시 폴더 · 가짜 gh · 가짜 레포를 쓰고 git 전역 설정 · 고정 경로를 공유하지 않는다.

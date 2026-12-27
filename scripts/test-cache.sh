@@ -10,7 +10,7 @@ TC_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tc_hash() { printf '%s' "$*" | git hash-object --stdin; }
 tc_env() {   # tc_env <묶음> — 이 묶음이 돌 실행 환경: wsl | gitbash (test-scripts.sh 의 고르기와 같은 규칙 · 엄밀히는 WSL 이 쓰일지 미리 본 것)
   [ "${AX_RUNNER:-}" != wsl ] || { echo wsl; return; }
-  if [ -n "${AX_RUNNER:-}" ] || [ "${NO_WSL:-0}" = 1 ] || wsl_windows_only "$1" || ! _wsl_platform; then echo gitbash; return; fi
+  if [ -n "${AX_RUNNER:-}" ] || [ "${_AX_GITBASH_INNER:-0}" = 1 ] || wsl_windows_only "$1" || ! _wsl_platform; then echo gitbash; return; fi
   if [ -n "$(_wsl_distro 2>/dev/null)" ]; then echo wsl; else echo gitbash; fi
 }
 tc_owner() { tc_hash "$(whoami 2>/dev/null)|$(git config --get remote.origin.url 2>/dev/null)"; }

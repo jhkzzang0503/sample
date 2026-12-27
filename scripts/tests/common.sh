@@ -1,5 +1,7 @@
 # 시험 공통 — 임시 폴더 · check 함수 · 시험용 레포 (test-scripts.sh 가 source 한다 · HERE = scripts/ · FULL 은 실행기가 정함)
 # shellcheck shell=bash
+# 실행기 없이 직접 읽으면 WSL 대신 Git Bash 로 돌고 장부에도 안 남는다 — 멈춘다 (#1364)
+[ "${_AX_FROM_RUNNER:-}" = 1 ] || { echo "멈춤: 시험 공용 파일을 직접 읽었습니다(WSL 대신 Git Bash 로 돌고 장부에 안 남음) — bash scripts/test-scripts.sh <묶음>" >&2; exit 2; }
 W="$(mktemp -d)" || exit 2
 trap 'rm -rf "$W"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t

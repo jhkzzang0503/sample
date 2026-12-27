@@ -77,7 +77,7 @@ t_ledger() {
   echo '# doc' > "$m/docs/a.md"
   git init -q "$m" && git -C "$m" add -A && git -C "$m" -c user.name=t -c user.email=t@t commit -qm 초기
   L2="$W/lg-ledger2.tsv"
-  tsz() { local d="$1"; shift; ( cd "$d" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE NO_WSL=1 TEST_LEDGER_FILE="$L2" "$@" bash scripts/test-scripts.sh zz ); }
+  tsz() { local d="$1"; shift; ( cd "$d" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE _AX_GITBASH_INNER=1 TEST_LEDGER_FILE="$L2" "$@" bash scripts/test-scripts.sh zz ); }
   check "test-scripts — 첫 실행은 돌림 · (재사용) 없음"             0 "결과: 통과 2" "(재사용)" -- tsz "$m"
   check "test-scripts — (정상) 같은 열쇠면 (재사용) 한 줄 · 돌지 않음" 0 "(재사용) zz" "하나" -- tsz "$m"
   check "장부 — 두 줄 · 둘 다 Git Bash · 둘째는 재사용 예"          0 "" "" -- bash -c '[ "$(wc -l < "$1")" = 2 ] && [ "$(awk -F"\t" "\$3==\"zz\" && \$6==\"Git Bash\"" "$1" | wc -l)" = 2 ] && [ "$(tail -1 "$1" | cut -f7)" = 예 ]' _ "$L2"
@@ -85,8 +85,8 @@ t_ledger() {
   echo "문서 한 줄" >> "$m/docs/a.md"
   check "test-scripts — (예외) docs 가 바뀌면(커밋 전이어도) 다시 돌림"  0 "결과: 통과 2" "(재사용)" -- tsz "$m"
   check "test-scripts — (예외) TOOL_TESTS_NO_CACHE=1 이면 다시 돌림"    0 "결과: 통과 2" "(재사용)" -- tsz "$m" env TOOL_TESTS_NO_CACHE=1
-  check "test-scripts — (예외) --full 은 재사용하지 않음"              0 "결과: 통과 2" "(재사용)" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER NO_WSL=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz --full' _ "$m" "$L2"
-  check "test-scripts — (예외) 저장 자리 주인이 다르면 쓰지 않음"       0 "결과: 통과 2" "(재사용)" -- bash -c 'cd "$1" && for f in .git/tool-tests-cache/branch-*; do sed -i "s/^owner .*/owner 다른사람/" "$f"; done; env -u AX_RUNNER -u TEST_SCRIPTS_INNER NO_WSL=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz' _ "$m" "$L2"
+  check "test-scripts — (예외) --full 은 재사용하지 않음"              0 "결과: 통과 2" "(재사용)" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER _AX_GITBASH_INNER=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz --full' _ "$m" "$L2"
+  check "test-scripts — (예외) 저장 자리 주인이 다르면 쓰지 않음"       0 "결과: 통과 2" "(재사용)" -- bash -c 'cd "$1" && for f in .git/tool-tests-cache/branch-*; do sed -i "s/^owner .*/owner 다른사람/" "$f"; done; env -u AX_RUNNER -u TEST_SCRIPTS_INNER _AX_GITBASH_INNER=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz' _ "$m" "$L2"
   git -C "$m" -c user.name=t -c user.email=t@t commit -qam docs >/dev/null 2>&1; : > "$L2"
   check "test-scripts — (정상 #1012) 정리: 같은 열쇠로 한 번 더 저장" 0 "결과: 통과 2" "" -- tsz "$m"
   echo "틀 한 줄" >> "$m/.github/ISSUE_TEMPLATE/a.md"
@@ -98,22 +98,22 @@ t_ledger() {
   check "저장 — (예외 #1012) 실패가 든 저장 파일은 읽지 않음"       0 "" "" -- bash -c '. "$1/scripts/test-cache.sh"; printf "tool-tests-cache %s\nowner %s\npass 1\nfail 1\n실패\nend\n" "$TC_VER" "$(tc_owner)" > "$2/x3"; ! tc_read "$2/x3" "$2/o-p" "$2/o-f"' _ "$m" "$W"
   # 여럿 · 전체 실행도 묶음마다 진짜 장부에 남긴다(common.sh 가 바꾼 시험용 장부가 아니라)
   : > "$L2"
-  check "test-scripts — (정상 #1012) 묶음 여럿도 묶음마다 장부 한 줄"     0 "(재사용) zz" "" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE NO_WSL=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz zy' _ "$m" "$L2"
+  check "test-scripts — (정상 #1012) 묶음 여럿도 묶음마다 장부 한 줄"     0 "(재사용) zz" "" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE _AX_GITBASH_INNER=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz zy' _ "$m" "$L2"
   check "장부 — 묶음 여럿 실행으로 두 줄(zz · zy)"                       0 "" "" -- bash -c '[ "$(wc -l < "$1")" = 2 ] && [ "$(cut -f3 "$1" | sort | tr "\n" " ")" = "zy zz " ]' _ "$L2"
   # (#1035) 진짜 장부 자리는 기록 파일(GATE_LOG_FILE) 옆 — common.sh 가 둘 다 임시 폴더로 바꿔도 하위 실행은 진짜 자리에 남기고 시험용 임시 자리에는 안 남긴다
   mkdir -p "$W/lg-realwt"; : > "$W/lg-realwt/test-ledger.tsv"
-  check "test-scripts — (정상 #1035) 묶음 여럿 · 장부 자리가 기록 파일 옆이어도 묶음마다 한 줄" 0 "결과: 통과 3" "" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE -u TEST_LEDGER_FILE NO_WSL=1 GATE_LOG_FILE="$2/gate-log.tsv" bash scripts/test-scripts.sh zz zy' _ "$m" "$W/lg-realwt"
+  check "test-scripts — (정상 #1035) 묶음 여럿 · 장부 자리가 기록 파일 옆이어도 묶음마다 한 줄" 0 "결과: 통과 3" "" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE -u TEST_LEDGER_FILE _AX_GITBASH_INNER=1 GATE_LOG_FILE="$2/gate-log.tsv" bash scripts/test-scripts.sh zz zy' _ "$m" "$W/lg-realwt"
   check "장부 — (#1035) 진짜 자리에 두 줄(zz · zy) · 시험용 임시 자리에는 없음" 0 "" "" -- bash -c '[ "$(wc -l < "$1/test-ledger.tsv")" = 2 ] && [ "$(cut -f3 "$1/test-ledger.tsv" | sort | tr "\n" " ")" = "zy zz " ] && [ ! -e "$2/test-ledger.tsv" ]' _ "$W/lg-realwt" "$MINI_W"
   : > "$W/lg-realwt/test-ledger.tsv"
-  check "test-scripts — (정상 #1035) 전체 실행도 묶음마다 한 줄"          0 "결과: 통과 3" "" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE -u TEST_LEDGER_FILE NO_WSL=1 GATE_LOG_FILE="$2/gate-log.tsv" bash scripts/test-scripts.sh' _ "$m" "$W/lg-realwt"
+  check "test-scripts — (정상 #1035) 전체 실행도 묶음마다 한 줄"          0 "결과: 통과 3" "" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE -u TEST_LEDGER_FILE _AX_GITBASH_INNER=1 GATE_LOG_FILE="$2/gate-log.tsv" bash scripts/test-scripts.sh' _ "$m" "$W/lg-realwt"
   check "장부 — (#1035) 전체 실행으로 두 줄"                              0 "" "" -- bash -c '[ "$(wc -l < "$1/test-ledger.tsv")" = 2 ]' _ "$W/lg-realwt"
   # test-cache.sh 가 없는 사본(일부만 복사한 시험 레포)은 재사용 · 장부 없이 그대로 돈다
   mkdir -p "$W/lg-part/scripts/tests"; cp "$HERE/test-scripts.sh" "$HERE/wsl-run.sh" "$W/lg-part/scripts/"; cp "$m/scripts/tests/common.sh" "$m/scripts/tests/zz.sh" "$W/lg-part/scripts/tests/"
-  check "test-scripts — (예외 #1012) test-cache.sh 가 없으면 재사용 없이 그대로 돎" 0 "결과: 통과 2" "(재사용)" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER NO_WSL=1 bash scripts/test-scripts.sh zz' _ "$W/lg-part"
+  check "test-scripts — (예외 #1012) test-cache.sh 가 없으면 재사용 없이 그대로 돎" 0 "결과: 통과 2" "(재사용)" -- bash -c 'cd "$1" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER _AX_GITBASH_INNER=1 bash scripts/test-scripts.sh zz' _ "$W/lg-part"
   # 레포 밖 사본 — 고치기 전 코드에서 실패하는지 보는 사본 시험이 저장 결과에 가려지지 않아야 한다
   T="$W/lg-copy"; mkdir -p "$T"; git -C "$m" archive HEAD | tar -x -C "$T"
   check "test-scripts — (예외) 레포 밖 사본은 저장 결과를 쓰지 않고 돌림"  0 "결과: 통과 2" "(재사용)" -- tsz "$T"
-  check "test-scripts — tool-tests 가 부른 것(TEST_SCRIPTS_INNER)은 장부를 또 쓰지 않음" 0 "" "" -- bash -c 'n="$(wc -l < "$2")"; cd "$1" && env -u AX_RUNNER TEST_SCRIPTS_INNER=1 NO_WSL=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz >/dev/null 2>&1; [ "$(wc -l < "$2")" = "$n" ]' _ "$m" "$L2"
+  check "test-scripts — tool-tests 가 부른 것(TEST_SCRIPTS_INNER)은 장부를 또 쓰지 않음" 0 "" "" -- bash -c 'n="$(wc -l < "$2")"; cd "$1" && env -u AX_RUNNER TEST_SCRIPTS_INNER=1 _AX_GITBASH_INNER=1 TEST_LEDGER_FILE="$2" bash scripts/test-scripts.sh zz >/dev/null 2>&1; [ "$(wc -l < "$2")" = "$n" ]' _ "$m" "$L2"
   unset MINI_W; export TEST_LEDGER_FILE="$W/test-ledger.tsv"
 }
 
