@@ -61,9 +61,9 @@ export function AuthShell({ children, intro, cards, phoneCards }: { children: Re
           <p className="relative hidden text-sm text-white/70 fold2:block">회원만 글을 읽고 쓸 수 있는 공간이에요</p>
         )}
       </section>
-      <section className="flex flex-1 items-center justify-center px-5 py-7 fold2:px-6 fold2:py-12">
+      <main className="flex flex-1 items-center justify-center px-5 py-7 fold2:px-6 fold2:py-12">
         <div className="flex w-full max-w-[400px] flex-col gap-[18px]">{children}</div>
-      </section>
+      </main>
     </div>
   );
 }

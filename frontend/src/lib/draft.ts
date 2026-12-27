@@ -32,6 +32,7 @@ export const clearDraft = (postId: number | null = null) => {
 /** 스스로 로그아웃하면 맡긴 글을 모두 버린다 — 다시 로그인할 때까지 새로 맡기지도 않는다. */
 export const forgetDrafts = () => {
   drafts.clear();
+  notes.clear(); // 내 정보 · 댓글 · 답글 · 신고에 맡긴 것도 (#1354)
   closed = true;
 };
 /** 로그인했을 때 — 다른 회원이 맡긴 글은 버리고, 다시 맡길 수 있게 한다. */
@@ -46,7 +47,7 @@ export const dropDraftExcept = (loginId: string) => {
 const notes = new Map<string, { loginId: string; value: unknown }>();
 
 export const saveNote = (loginId: string, key: string, value: unknown) => {
-  notes.set(key, { loginId, value });
+  if (!closed) notes.set(key, { loginId, value }); // 스스로 로그아웃한 뒤에는 맡기지 않는다 (#1354)
 };
 /** 같은 회원이 맡긴 것만 돌려준다(지우지는 않는다 — 지우기는 dropNote). */
 export const peekNote = <T>(loginId: string, key: string): T | null => {

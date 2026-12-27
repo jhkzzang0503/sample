@@ -235,7 +235,7 @@ export default function PostDetailPage() {
       </div>
 
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        <main className="flex min-w-0 flex-col gap-4 lg:flex-[999_1_560px]">
+        <div className="flex min-w-0 flex-col gap-4 lg:flex-[999_1_560px]">
           <article className={`${glass} flex flex-col gap-[18px] p-5 xs:px-9 xs:py-8`}>
             <div className="flex flex-wrap gap-2">
               <span className="rounded-[10px] px-2.5 py-[5px] text-xs font-extrabold" style={boardTone(post.boardName)}>
@@ -316,7 +316,7 @@ export default function PostDetailPage() {
           </article>
 
           <Comments key={post.id} postId={post.id} say={say} onChanged={refreshMeta} />
-        </main>
+        </div>
 
         <aside className="sticky top-20 hidden w-full flex-row flex-wrap gap-4 fold:flex lg:w-auto lg:max-w-[320px] lg:flex-[1_1_280px] lg:flex-col lg:flex-nowrap">
           {/* 아래로 내려온 폭에서는 두 카드가 나란히 폭을 채우고, 옆에 놓이는 폭에서는 위아래로 쌓는다 */}

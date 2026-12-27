@@ -41,7 +41,7 @@ public class BodyLimitFilter extends OncePerRequestFilter implements Ordered {
 
     @Override
     public int getOrder() {
-        // 폼 형식 본문을 미리 읽는 틀의 필터(FormContentFilter -9900)보다 앞 — 그 뒤에 두면 폼 형식의 PUT · PATCH · DELETE 는 이 한도에 닿기 전에 다 읽힌다.
+        // 본문을 읽을 수 있는 다른 필터보다 앞에 둔다. 폼 형식 본문을 미리 읽던 틀의 필터(FormContentFilter -9900)는 설정으로 껐다(#1354) — 다시 켜도 그보다 앞이다.
         // 문자 인코딩 필터(맨 앞)보다는 뒤라 본문의 글자 해석은 전과 같다. 세션 확인(-150) · 보안 필터 체인(-100)보다도 앞이다.
         return -10000;
     }
