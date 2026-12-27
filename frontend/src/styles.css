@@ -246,3 +246,24 @@
     transform: none;
   }
 }
+
+/* 새 글 알림 (#1123 · 확정 시안 Main 의 toast · pop) — 알림은 위에서 내려오고, 더해진 카드는 톡 들어온다.
+   「움직임 줄이기」는 위의 전체 규칙이 멈춘다. */
+.drop-in {
+  animation: drop-in 0.45s cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+@keyframes drop-in {
+  from {
+    transform: translateY(-20px);
+    opacity: 0;
+  }
+}
+.pop-in {
+  animation: pop-in 0.6s cubic-bezier(0.2, 1.4, 0.4, 1) backwards;
+}
+@keyframes pop-in {
+  from {
+    transform: translateY(-14px) scale(0.96);
+    opacity: 0.2;
+  }
+}

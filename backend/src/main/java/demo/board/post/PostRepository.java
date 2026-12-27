@@ -111,6 +111,21 @@ public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificat
     @Query("select p from Post p where p.board.hidden = false and p.board.adminOnly = false order by p.id desc")
     List<Post> homeLatest(Pageable pageable);
 
+    /** 홈 목록에 나올 수 있는 글 번호를 큰 것부터 (#1123) — max() 는 글 전체를 읽어, 한 쪽(1건)만 기본 키 뒤에서부터 읽는다. */
+    @Query("select p.id from Post p where p.board.hidden = false and p.board.adminOnly = false order by p.id desc")
+    List<Long> homeLatestIds(Pageable pageable);
+
+    /** 새 글 확인 (#1123) — [번호, 닉네임]. 기본 키 범위 조회라 읽는 양은 after 뒤의 글 수만큼이다. 내 글은 뺀다. */
+    @Query("select p.id, p.member.nickname from Post p where p.id > :after and p.board.hidden = false and p.board.adminOnly = false "
+            + "and p.member.id <> :me order by p.id desc")
+    List<Object[]> homeNew(@Param("after") long after, @Param("me") Long me, Pageable pageable);
+
+    /** 위와 같은 조건의 글 (#1123 · 알림을 눌렀을 때). */
+    @EntityGraph(attributePaths = {"member", "board"})
+    @Query("select p from Post p where p.id > :after and p.board.hidden = false and p.board.adminOnly = false "
+            + "and p.member.id <> :me order by p.id desc")
+    List<Post> homeAfter(@Param("after") long after, @Param("me") Long me, Pageable pageable);
+
     /** 홈의 공지 (#1122) — 관리자만 쓰는 게시판(숨기지 않은 것)의 최신 글. 이름이 아니라 표시로 알아본다. */
     @EntityGraph(attributePaths = {"member", "board"})
     @Query("select p from Post p where p.board.hidden = false and p.board.adminOnly = true order by p.id desc")
