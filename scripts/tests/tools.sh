@@ -88,7 +88,7 @@ EOF
   local B="$W/tools-bundle.tar.gz"
   check "bundle 은 묶음 파일 하나를 만들고 들어간 도구를 알림 · 취약점 자료는 넣지 않았다고 알림" 0 "묶음 만듦" "취약점 자료: fakedb" -- tl bundle "$B"
   grep -qF "넣지 않음" <<< "$OUT" && ok "취약점 자료를 안 넣었다고 알림" || bad "안 넣은 것을 알리지 않음" "$OUT"
-  tar -tzf "$B" | grep -q vulndb && bad "--vuln-db 없이 만든 묶음에 취약점 자료가 들어 있음" || ok "--vuln-db 없이는 묶음에 취약점 자료가 없음"
+  grep -q vulndb <<< "$(tar -tzf - < "$B")" && bad "--vuln-db 없이 만든 묶음에 취약점 자료가 들어 있음" || ok "--vuln-db 없이는 묶음에 취약점 자료가 없음"
   check "bundle 은 이미 있는 파일을 덮어쓰지 않음" 2 "이미 있는 파일" "" -- tl bundle "$B"
   mklist 없는.bin "$SA"; sed -i "s/^fakea | file | v1/fakea | file | v1/" "$LST"   # 받는 주소를 모두 끊고 풀기만으로 되는지 본다
   check "unpack 은 인터넷 없이(받는 주소가 모두 틀려도) 빈 tools/ 에 풀고 해시까지 확인 · 종료 0" 0 "풀었음" "❌" -- tl2 unpack "$B"

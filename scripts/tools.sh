@@ -141,7 +141,7 @@ cmd_get() {
   local repl=0 db=0 names=() a i rc=0
   for a in "$@"; do case "$a" in --replace) repl=1 ;; --vuln-db) db=1 ;; -*) die "알 수 없는 옵션: $a (-h)" ;; *) names+=("$a") ;; esac; done
   load_list; select_names dl "${names[@]}"
-  if [ "$db" = 1 ]; then for i in "${!N[@]}"; do [ "${K[$i]}" = data ] && { printf ' %s ' "${SEL[*]:-}" | grep -q " $i " || SEL+=("$i"); }; done; fi
+  if [ "$db" = 1 ]; then for i in "${!N[@]}"; do [ "${K[$i]}" = data ] && { case " ${SEL[*]:-} " in *" $i "*) ;; *) SEL+=("$i") ;; esac; }; done; fi
   for i in "${SEL[@]}"; do
     case "${K[$i]}" in
       file|zip) get_one "$i" "$repl" || rc=2 ;;
@@ -270,9 +270,9 @@ cmd_unpack() {
   done
   echo "✅ 풀었음: $TD (파일 $(grep -vc '^#' "$mf")개)"
   # 5) 푼 직후 해시까지 견줌 — 목록의 도구는 목록(이름 · 버전 · 해시)과도 맞춰 본다
-  load_list
+  load_list; names="$(grep -v '^#' "$mf" | cut -f1 | sort -u)"   # 묶음에 든 도구 이름
   for i in "${!N[@]}"; do case "${K[$i]}" in data) continue ;; esac
-    grep -v '^#' "$mf" | cut -f1 | grep -qx "${N[$i]}" || continue
+    grep -qx "${N[$i]}" <<< "$names" || continue
     check_one "$i" 1 || rc=1
   done
   grep -q '^vulndb' "$mf" && vuln_info
