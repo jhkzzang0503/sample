@@ -68,6 +68,7 @@
   --reaction-like-text: #c4213a;
   --reaction-like-bar: #c4213a;
   --reaction-helpful-text: var(--color-good);
+  --reaction-funny-text: #a84a00;
 }
 
 /* 어두운 테마 (#1129) — 확정 시안(홈)의 값. 다른 화면은 이 값에서 이끌어 냈다. <html data-theme> 은 public/theme.js · lib/theme.ts 가 정한다. */
@@ -120,6 +121,7 @@
   --reaction-like-text: var(--color-like);
   --reaction-like-bar: var(--color-like);
   --reaction-helpful-text: var(--color-good);
+  --reaction-funny-text: #f2711c;
 }
 /* 배경 빛의 진하기 — 시안의 0.42 → 0.32 와 같은 비율 */
 :root[data-theme='dark'] .glow {
