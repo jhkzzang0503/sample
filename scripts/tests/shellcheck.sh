@@ -19,15 +19,17 @@ t_shellcheck() {
   check "실행이 안 되면(--version 실패) 확인 못 함 · 종료 3" 3 "확인 못 함" "SC2337: 문제 없음" -- env SHELLCHECK_BIN="$d/fake-sc" bash "$g" "$d/good.sh"
   printf '#!/bin/sh\n[ "$1" != --version ] || exit 0\necho "알 수 없는 출력"; exit 1\n' > "$d/odd-sc"; chmod +x "$d/odd-sc"
   check "결과를 읽지 못하면 확인 못 함 · 종료 3" 3 "확인 못 함" "SC2337: 문제 없음" -- env SHELLCHECK_BIN="$d/odd-sc" bash "$g" "$d/good.sh"
-  # 실제 shellcheck 가 필요한 사례 — 이 PC 에 없으면 통과로 세지 않고 「확인 못 함」으로 알린다
+  printf '#!/bin/sh\nexit 0\n' > "$d/always0-sc"; chmod +x "$d/always0-sc"
+  check "항상 0 으로 끝나는 가짜(이 규칙을 모르는 옛 shellcheck)는 확인 못 함 · 종료 3" 3 "확인 못 함" "SC2337: 문제 없음" -- env SHELLCHECK_BIN="$d/always0-sc" bash "$g" "$d/bad.sh"
+  check "문법 오류 파일은 문제 없음으로 읽지 않음 · 종료 3" 3 "확인 못 함" "SC2337: 문제 없음" -- bash "$g" "$d/broken.sh"
+  # 실제 shellcheck 가 필요한 사례 — 이 PC 에서 못 찾으면 통과로 세지 않고 「확인 못 함 n」으로 알린다
   OUT="$(bash "$g" "$d/good.sh" 2>&1)"; local rc=$?
   if [ "$rc" = 3 ]; then
-    echo "  ⚠ 확인 못 함 — 이 PC 에서 shellcheck 를 못 찾음 · 실제 shellcheck 사례 4건은 건너뜀"; skip 4
+    echo "  ⚠ 확인 못 함 3 — 이 PC 에서 shellcheck 를 못 찾아 실제 shellcheck 사례 3건을 돌리지 못함(통과로 세지 않음)"
   else
     check "고친 모양(here-string)은 문제 없음 · 종료 0" 0 "문제 없음" "" -- bash "$g" "$d/good.sh"
-    check "일부러 넣은 실수(| grep -q + pipefail)는 걸림 · 종료 1" 1 "SC2337" "" -- bash "$g" "$d/bad.sh"
-    check "pipefail 이 없으면 걸리지 않음" 0 "문제 없음" "" -- bash "$g" "$d/nopipefail.sh"
-    check "문법 오류 파일은 문제 없음으로 읽지 않음" 3 "확인 못 함" "SC2337: 문제 없음" -- bash "$g" "$d/broken.sh"
+    check "일부러 넣은 실수(| grep -q + pipefail)는 걸림 · 종료 1" 1 "bad.sh:3:" "" -- bash "$g" "$d/bad.sh"
+    check "pipefail 설정이 없는 파일도 설정을 붙여 검사 · 걸림 · 줄 번호는 원래대로" 1 "nopipefail.sh:2:" "" -- bash "$g" "$d/nopipefail.sh"
   fi
 }
 
