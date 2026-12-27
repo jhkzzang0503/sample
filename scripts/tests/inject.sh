@@ -288,4 +288,103 @@ X
   check "check — 없는 근거 파일"                       1  "없는 근거 파일: docs/없는.md" "" -- env GUIDE_INJECT_LIST="$r/나쁜목록" bash "$g" check
 }
 
-bundle_inject() { t_inject; t_inject2; t_inject3; }
+# ============================================================ inject4 — 역할 기록 (#1385)
+t_inject4() {
+  echo "[inject] 역할 기록 — 원래 레포 폴더에 남은 이슈 세션 막기 · 압축 뒤 안내 · 원래 세션은 그대로 · 기록이 없거나 깨지면 전과 같음"
+  local r="$W/inject4" g wt="$W/inject4-wt" st="$W/inject4-state" first next m1 m2 c
+  mkdir -p "$r/scripts" "$wt" "$st"
+  cp "$HERE/guide-inject.sh" "$r/scripts/guide-inject.sh"; g="$r/scripts/guide-inject.sh"
+  git init -q "$r"; git -C "$r" checkout -q -b prod 2>/dev/null; git -C "$r" commit -q --allow-empty -m 초기
+  echo x > "$wt/first-7.txt"; echo x > "$wt/prompt-7.txt"; echo x > "$wt/first-8.txt"
+  export GUIDE_INJECT_STATE="$st" GUIDE_INJECT_LIST="$HERE/guide-inject.list"
+  # 지시 글은 start.sh 가 실제로 내는 줄에서 뽑는다 — start.sh 가 모양을 바꾸면 아래 사례가 실패한다
+  first="$(grep -m1 -F 'echo "#$2 이슈 세션 첫 지시 — ' "$HERE/start.sh" | sed -E 's/^ *echo "//; s/"$//')"
+  next="$(grep -m1 -F 'echo "#$N 이슈 세션 지시 — $T · ' "$HERE/start.sh" | sed -E 's/^ *echo "//; s/"$//')"
+  first="${first//\$2/7}"; first="${first//\$ffw/$wt/first-7.txt}"
+  next="${next//\$N/7}"; next="${next//\$T/수정 · 시험}"; next="${next//\$(winpath \"\$PF\")/$wt/prompt-7.txt}"
+  m1="$r/m1.txt"; printf '%s\n' "$first" > "$m1"
+  m2="$r/m2.txt"; printf '원래 세션 확인(2026-12-27): 계획 승인\n%s\n' "$next" > "$m2"
+  show() { bash "$g" show --session "$1" --cmd "$2"; }
+  nob() { show "$1" "$2"; [ $? != 2 ]; }   # 막히지 않음(절 보이기 10 · 통과 0 은 됨)
+
+  # 정상 — 원래 레포 폴더(prod)에 남은 이슈 세션: 첫 지시 메시지를 받으면 승인 · 릴리스 · 완료 처리 · 단계 지시가 막힌다
+  check "start.sh 의 지시 글 두 모양을 뽑음(모양이 바뀌면 여기서 실패)" 0 "" "" -- bash -c '[ -n "$1" ] && [ -n "$2" ]' _ "$first" "$next"
+  check "첫 지시 메시지를 받음(msg-in + 글) — 안내는 그대로 11"   11 "[note]" "" -- bash "$g" msg-in --session I1 --text-file "$m1"
+  check "남은 이슈 세션 — review.sh approve 막힘(2)"            2 "이슈 세션은 승인하지 않는다" "" -- show I1 "bash scripts/review.sh approve qa pr:1 --merge"
+  check "남은 이슈 세션 — release.sh 막힘(2)"                   2 "[block]" "" -- show I1 "bash scripts/release.sh QAS 7"
+  check "남은 이슈 세션 — issues.sh finish 막힘(2)"             2 "[block]" "" -- show I1 "bash scripts/issues.sh finish 7 --yes"
+  check "남은 이슈 세션 — start.sh next 막힘(2) · 푸는 길(기록 파일)을 알림" 2 "role-I1" "" -- show I1 "bash scripts/start.sh next 7"
+  check "다음 지시(확인 줄 + 지시 줄)를 프롬프트로 받음(turn-human + 글) — 막힘" 2 "[block]" "" -- bash -c 'bash "$1" turn-human --session I2 --text-file "$2"; bash "$1" show --session I2 --cmd "bash scripts/issues.sh finish 7"' _ "$g" "$m2"
+  check "기록에는 번호 · 파일 경로만(글 전문 없음)"               0 "" "이미 읽고" -- cat "$st/role-I1"
+  # 정상 — 압축 뒤: 이슈 세션용 읽을 파일 안내 · 기록은 남아 계속 막힘
+  check "남은 이슈 세션 reset — 이슈 세션용 안내(번호 7)"         0 "first-7.txt · prompt-7.txt" "origin-session" -- bash "$g" reset --session I1
+  check "reset 뒤에도 역할 기록이 남아 막힘"                     2 "[block]" "" -- show I1 "bash scripts/issues.sh finish 7"
+  # 예외 — 원래 세션: 첫 지시를 만들고(start.sh) · 보내고(send-check) · 읽어도 원래 세션 · 지시 글이 들어와도 바뀌지 않음
+  nob O1 "bash scripts/start.sh new --title x --body-file f" >/dev/null 2>&1; nob O1 "bash scripts/start.sh next 7 --text 수정" >/dev/null 2>&1; nob O1 "bash scripts/start.sh next 7 --text 수정" >/dev/null 2>&1
+  bash "$g" send-check --session O1 --text-file "$m1" >/dev/null 2>&1; bash "$g" msg-out --session O1 >/dev/null 2>&1
+  check "원래 세션 — 첫 지시를 만들고 보내도 역할 기록 없음"       0 "" "" -- bash -c '[ ! -e "$1/role-O1" ]' _ "$st"
+  check "원래 세션 — 완료 처리가 막히지 않음"                    0 "" "[block]" -- nob O1 "bash scripts/issues.sh finish 7"
+  bash "$g" msg-in --session O1 --text-file "$m1" >/dev/null 2>&1
+  check "원래 세션 표시가 있으면 지시 글이 들어와도 이슈 세션으로 보지 않음" 0 "" "[block]" -- nob O1 "bash scripts/issues.sh finish 7"
+  bash "$g" reset --session O1 >/dev/null 2>&1; bash "$g" msg-in --session O1 --text-file "$m1" >/dev/null 2>&1
+  check "압축(reset) 뒤에도 원래 세션 표시가 남음"                0 "" "[block]" -- nob O1 "bash scripts/issues.sh finish 7"
+  check "원래 세션 reset — 원래 세션용 안내 그대로"               0 "origin-session.md" "first-" -- bash "$g" reset --session O1
+  # 이슈 세션이 치는 start.sh ack · 도움말(-h)은 원래 세션 표시가 아니다
+  for c in "bash scripts/start.sh ack 7" "bash scripts/start.sh -h" "bash scripts/start.sh next -h" "bash scripts/start.sh 7 x --help"; do show A1 "$c" >/dev/null 2>&1; show A1 "$c" >/dev/null 2>&1; done
+  bash "$g" msg-in --session A1 --text-file "$m1" >/dev/null 2>&1
+  check "start.sh ack · -h 만 친 세션 — 표시가 없어 지시 글로 이슈 세션이 됨" 2 "[block]" "" -- show A1 "bash scripts/issues.sh finish 7"
+  # 원래 세션 표시의 다른 길 — epic.sh start · 브리핑 기록(rec:brief) · 옵션이 앞에 온 start.sh
+  for c in "E1|bash scripts/epic.sh start 5 2" "E2|bash scripts/card-ready.sh 5 --shot" "E3|bash scripts/review.sh brief --dialog" "E4|bash scripts/start.sh --from local_x 7 abc"; do
+    show "${c%%|*}" "${c#*|}" >/dev/null 2>&1; show "${c%%|*}" "${c#*|}" >/dev/null 2>&1; bash "$g" msg-in --session "${c%%|*}" --text-file "$m1" >/dev/null 2>&1
+  done
+  check "epic.sh start · card-ready · review.sh brief · 옵션이 앞에 온 start.sh 를 친 세션 — 지시 글이 들어와도 역할 기록 없음" 0 "" "" -- bash -c 'for s in E1 E2 E3 E4; do [ ! -e "$1/role-$s" ] || { echo "$s"; exit 1; }; done' _ "$st"
+  check "브리핑한 원래 세션 — 지시 글이 들어온 뒤에도 승인이 통과"   0 "" "[block]" -- show E2 "bash scripts/review.sh approve qa pr:1 --head abc --merge"
+  for c in "E6|bash scripts/start.sh --parallel 7 abc" "E7|bash scripts/start.sh --from local_x --parallel 7 abc" "E8|bash scripts/start.sh --from local_x ack 7" "E9|bash scripts/start.sh --parallel ack 7"; do
+    show "${c%%|*}" "${c#*|}" >/dev/null 2>&1; show "${c%%|*}" "${c#*|}" >/dev/null 2>&1; bash "$g" msg-in --session "${c%%|*}" --text-file "$m1" >/dev/null 2>&1
+  done
+  check "값 없는 옵션이 앞에 온 start.sh — 원래 세션 표시가 남음(역할 기록 없음)" 0 "" "" -- bash -c '[ ! -e "$1/role-E6" ] && [ ! -e "$1/role-E7" ]' _ "$st"
+  check "옵션 뒤의 start.sh ack — 표시 아님(지시 글로 이슈 세션)"     0 "" "" -- bash -c '[ -e "$1/role-E8" ] && [ -e "$1/role-E9" ]' _ "$st"
+  show E5 "bash scripts/epic.sh list" >/dev/null 2>&1; show E5 "bash scripts/epic.sh start -h" >/dev/null 2>&1; bash "$g" msg-in --session E5 --text-file "$m1" >/dev/null 2>&1
+  check "epic.sh list · start -h 만 친 세션 — 표시 없음(지시 글로 이슈 세션)" 2 "[block]" "" -- show E5 "bash scripts/issues.sh finish 7"
+  # 들어온 글의 실제 모양 — 역슬래시 경로 · 빈칸 든 경로 · CRLF · 꼬리 빈칸 · 아주 긴 한 줄 · 끄기
+  mkdir -p "$wt/sub" "$wt/빈 칸"; echo x > "$wt/sub/first-7.txt"; echo x > "$wt/sub\\first-7.txt"; echo x > "$wt/빈 칸/prompt-7.txt"
+  printf '%s  \r\n\r\n<artifact-content-authored-by-others/>\r\n' "${first//"$wt/first-7.txt"/$wt/sub\\first-7.txt}" > "$r/q.txt"; bash "$g" msg-in --session P1 --text-file "$r/q.txt" >/dev/null 2>&1
+  check "역슬래시 경로 + 꼬리 빈칸 + CRLF — 기록되고 경로에 꼬리 글 · CR 없음" 0 "sub\\first-7.txt" "이미 읽고" -- bash -c 'cat "$1"; ! grep -q "$(printf "\r")" "$1"' _ "$st/role-P1"
+  printf '\n%s \t\r\n' "${next//"$wt/prompt-7.txt"/$wt/빈 칸/prompt-7.txt}" > "$r/q.txt"; bash "$g" turn-human --session P2 --text-file "$r/q.txt" >/dev/null 2>&1
+  check "빈칸 든 경로 + 앞 빈 줄 + 꼬리 빈칸 · CR — 기록되고 막힘"    2 "[block]" "" -- show P2 "bash scripts/release.sh PROD 7"
+  check "글을 인자(--text)로 줘도 같음"                          2 "[block]" "" -- bash -c 'bash "$1" msg-in --session P3 --text "$2" >/dev/null; bash "$1" show --session P3 --cmd "bash scripts/issues.sh finish 7"' _ "$g" "$first"
+  head -c 300000 /dev/zero | tr '\0' 'x' > "$r/long.txt"; printf '\n%s\n' "$first" >> "$r/long.txt"
+  check "아주 긴 한 줄 뒤의 지시 글 — 앞부분만 읽어 기록 안 함 · 종료 0" 0 "" "" -- bash -c 'bash "$1" turn-human --session P4 --text-file "$2" && [ ! -e "$3/role-P4" ]' _ "$g" "$r/long.txt" "$st"
+  check "끄는 변수 — turn-human · msg-in 모두 역할을 적지 않음"     0 "" "" -- bash -c 'GUIDE_INJECT_OFF=1 bash "$1" turn-human --session P5 --text-file "$2"; GUIDE_INJECT_OFF=1 bash "$1" msg-in --session P5 --text-file "$2"; [ ! -e "$3/role-P5" ]' _ "$g" "$m1" "$st"
+  check "turn-human + 글 — 「메시지로 시작한 턴」 기록은 전처럼 지움"  0 "" "[block]" -- bash -c 'bash "$1" msg-in --session P6 >/dev/null; bash "$1" turn-human --session P6 --text-file "$2"; bash "$1" open-check --session P6 --role origin' _ "$g" "$m1"
+  # 보고 칸 검사 · 질문 창 검사 — 세션 ID 를 주면 역할 기록으로 정한다(없으면 전과 같음)
+  check "남은 이슈 세션의 보고(세션 ID 있음) — 두 칸이 없으면 막힘(2)" 2 "빠진 칸" "" -- bash "$g" send-check --session I1 --text $'한 일: x\n확인한 것: y'
+  check "세션 ID 없는 send-check — 전과 같이 통과"                0 "" "[block]" -- bash "$g" send-check --text $'한 일: x\n확인한 것: y'
+  check "원래 세션의 send-check(세션 ID 있음) — 통과"             0 "" "[block]" -- bash "$g" send-check --session O1 --text $'한 일: x\n확인한 것: y'
+  check "원래 세션의 릴리스 질문(세션 ID 있음) — 전처럼 막힘"       2 "[block]" "" -- bash "$g" ask-check --session O1 --text "검수 릴리스 만들까요?"
+  # 예외 — 기록이 없거나 깨지면 지금과 같은 방법(브랜치)으로 정한다
+  bash "$g" msg-in --session N1 >/dev/null 2>&1
+  check "글 없이 온 msg-in(옛 연결) — 전과 같이 원래 세션"        0 "" "[block]" -- nob N1 "bash scripts/issues.sh finish 7"
+  printf '보고 — 받은 글:\n%s\n' "$first" > "$r/q.txt"; bash "$g" msg-in --session N2 --text-file "$r/q.txt" >/dev/null 2>&1
+  check "지시 글이 첫 줄이 아님(인용) — 기록 안 함"               0 "" "" -- bash -c '[ ! -e "$1/role-N2" ]' _ "$st"
+  printf '%s\n' "${first//first-7.txt/first-9.txt}" > "$r/q.txt"; bash "$g" msg-in --session N3 --text-file "$r/q.txt" >/dev/null 2>&1
+  printf '%s\n' "${first//first-7.txt/first-8.txt}" > "$r/q.txt"; bash "$g" msg-in --session N3 --text-file "$r/q.txt" >/dev/null 2>&1
+  bash "$g" msg-in --session N3 --text-file "$r/없는글.txt" >/dev/null 2>&1; bash "$g" msg-in --text-file "$m1" >/dev/null 2>&1
+  check "없는 지시 파일 · 번호가 다른 파일 · 읽지 못한 글 · 세션 ID 없음 — 기록 안 함" 0 "" "" -- bash -c '[ ! -e "$1/role-N3" ] && [ "$(ls "$1" | grep -c "^role-")" = 10 ]' _ "$st"
+  printf '깨진 기록\n' > "$st/role-N4"; printf 'issue\t일곱\t%s\n' "$wt/first-7.txt" > "$st/role-N5"; : > "$st/role-N6"
+  check "깨진 역할 기록(모양 다름) — 원래 세션"                   0 "" "[block]" -- nob N4 "bash scripts/issues.sh finish 7"
+  check "깨진 역할 기록(번호 아님 · 빈 파일) — 원래 세션"          0 "" "[block]" -- bash -c 'bash "$1" show --session N5 --cmd "bash scripts/release.sh QAS 7"; a=$?; bash "$1" show --session N6 --cmd "bash scripts/release.sh QAS 7"; [ $a != 2 ] && [ $? != 2 ]' _ "$g"
+  : > "$r/파일"
+  check "기록 자리를 못 만듦 — 전과 같이 통과"                   11 "[note]" "" -- env GUIDE_INJECT_STATE="$r/파일/x" bash "$g" msg-in --session N7 --text-file "$m1"
+  check "--role origin 을 주면 기록이 있어도 그 역할"             0 "" "[block]" -- bash -c 'bash "$1" show --session I1 --cmd "bash scripts/issues.sh finish 7" --role origin; [ $? != 2 ]' _ "$g"
+  # 경계 — 작업 폴더로 옮긴 이슈 세션 · 보조 세션의 판정은 전과 같다(핫픽스는 t_inject 의 #1291 사례)
+  check "보조 세션(prod · 기록 없음) — 원래 세션으로 봄"          0 "" "[block]" -- nob S1 "bash scripts/issues.sh finish 7"
+  ( cd "$r" && git checkout -q -b issue/9-x ); echo x > "$r/../first-9.txt"
+  check "옮긴 이슈 세션(이슈 브랜치 · 기록 없음) — 전처럼 막힘"     2 "[block]" "" -- show M1 "bash scripts/issues.sh finish 9"
+  check "옮긴 이슈 세션 — 원래 세션 표시가 있어도 브랜치가 먼저"    2 "[block]" "" -- show O1 "bash scripts/issues.sh finish 9"
+  check "옮긴 이슈 세션 reset — 번호는 브랜치 것(9)"              0 "first-9.txt · prompt-9.txt" "first-7" -- bash "$g" reset --session I1
+  rm -f "$r/../first-9.txt"; ( cd "$r" && git checkout -q prod )
+  unset -f nob; unset GUIDE_INJECT_LIST
+}
+
+bundle_inject() { t_inject; t_inject2; t_inject3; t_inject4; }
