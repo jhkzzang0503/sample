@@ -24,11 +24,17 @@
 #       msg-in(--session 을 주면) 은 그 기록을 남긴다. 세션을 열려고 하기 직전 open-check 를 부르면 기록이 남아 있을 때 [block] 종료 2 +
 #       @open-block 안내(「다음 메시지로 『열어』」). 기록은 새 사람 턴 시작 때만 지운다 — 중간에 끼어든 사람 말로는 지우지 않는다(앱은 턴이 무엇으로 시작했는지만 보고 거절하므로).
 #       기록이 없거나 --session 이 없거나 읽을 수 없으면 통과(종료 0).
+#       msg-in · turn-human 에 --text-file <들어온 글> 을 함께 주면(#1385) 그 글의 첫 줄이 start.sh 가 만든 지시 글일 때 이 세션을 이슈 세션으로 기록한다(없으면 전과 같음).
 #   bash scripts/guide-inject.sh send-check --role issue (--text-file <파일> | --text "<보내려는 글>")
 #       보내기 전 검사(C3): 글에 @report-shape 의 낱말이 모두 있으면 보고 모양 — 이때 @report-need 의 낱말(「스스로 정한 것」 · 「지우거나 합친 것」 등)이 하나라도 없으면 [block] 종료 2. 「없음」만 적어도 칸 이름이 있으면 통과.
 #   bash scripts/guide-inject.sh ask-check --role origin (--text-file <파일> | --text "<질문 글>")
 #       질문 창 검사(C6): 글에 @ask-block 의 낱말이 모두 있으면(예: 「릴리스」 · 「만들까요」) [block] 종료 2. 하나만 있으면 통과.
-#   --role 을 안 쓰면 이슈 · 핫픽스 브랜치(issue/… · hotfix/…)에서 실행 중이면 issue, 아니면 origin. 줄의 역할(origin · issue · all)이 맞지 않으면 그 줄은 건너뛴다.
+#   --role 을 안 쓰면 이슈 · 핫픽스 브랜치(issue/… · hotfix/…)에서 실행 중이면 issue, 아니면 역할 기록(#1385)이 있을 때 issue, 그 밖은 origin. 줄의 역할(origin · issue · all)이 맞지 않으면 그 줄은 건너뛴다.
+#   역할 기록(#1385 · 폴더 이동이 거절돼 원래 레포 폴더에 남은 이슈 세션용): 세션마다 role-<세션> 파일 한 줄(issue · 번호 · 지시 파일 경로 — 글 전문은 남기지 않음).
+#     들어온 글의 첫 줄(첫 줄이 「원래 세션 확인(」이면 그다음 줄)이 「#<번호> 이슈 세션 (첫 )지시 — … 이 파일을 읽고 그대로 따를 것: <경로>」이고 그 파일(first-<번호>.txt · prompt-<번호>.txt)이 있을 때만 쓴다.
+#     원래 세션 표시(목록의 record:origin — start.sh · epic.sh start 로 이슈를 열거나 지시한 세션 · 브리핑 기록 rec:brief 도 같음)가 있는 세션에는 쓰지 않는다. reset 은 둘 다 지우지 않는다. 없거나 깨지면 브랜치로만 정한다.
+#     글은 앞부분(8000바이트 · 6줄)만 읽는다 — 연결도 앞부분만 넘긴다. GUIDE_INJECT_OFF=1 이면 적지 않는다. send-check · ask-check 도 --session 을 주면 이 기록으로 역할을 정한다.
+#     잘못 봤을 때 푸는 것은 사람뿐이다 — 터미널에서 그 role-<세션> 파일을 지운다.
 #   본 기록은 레포 밖(GUIDE_INJECT_STATE · 없으면 ~/.local/state/sample-guide-inject)에 세션마다 한 파일로 둔다.
 #   판정은 awk 한 번(GNU awk · #704)으로 빠르게 하고, GNU awk 가 아니면 예전 줄별 grep 판정으로 돌아간다(같은 결과 · 느림). GUIDE_INJECT_SLOW=1 이면 일부러 그 느린 길(시험용).
 #   절 = 「3.10」 · 「3.16-1」 · 머리 단락 「공통」(issue-admin). 절 길이는 9500자(글자 · 로캘 무관)까지 — 넘으면 줄여서 보이고 원문 위치를 붙인다(도구의 넣는 글 한도 10000자).
@@ -42,7 +48,7 @@ LIST="${GUIDE_INJECT_LIST:-$HERE/guide-inject.list}"
 MAXC=9500
 
 sub="${1:-}"; [ $# -gt 0 ] && shift
-SESSION="" CMD="" ROLE="" TEXT="" TEXTFILE=""
+SESSION="" CMD="" ROLE="" TEXT="" TEXTFILE="" ROLE_BY="" R_N="" R_PATH=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --session) SESSION="${2:-}"; shift; [ $# -gt 0 ] && shift ;;
@@ -54,14 +60,17 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-role_of() {   # 이슈 · 핫픽스 브랜치면 issue(#1291) · 아니면 origin
+role_of() {   # 이슈 · 핫픽스 브랜치면 issue(#1291) · 아니면 역할 기록이 있을 때 issue(#1385) · 그 밖은 origin
   case "$ROLE" in origin|issue) return 0 ;; esac
-  case "$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null)" in issue/*|hotfix/*) ROLE=issue ;; *) ROLE=origin ;; esac
+  case "$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null)" in
+    issue/*|hotfix/*) ROLE=issue ;;
+    *) ROLE=origin; if role_rec; then ROLE=issue ROLE_BY=rec; fi ;;
+  esac
 }
 ilog() {   # ilog <검사> <막음|확인 필요> <사유> — 잡은 것 기록 (#891) · 출력 · 종료 코드를 바꾸지 않음(모두 버림 · 실패는 통과)
   [ -f "$HERE/gate-log.sh" ] || return 0
   local b iss=""; b="$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null)"
-  case "$b" in issue/[0-9]*|conflict/[0-9]*|hotfix/[0-9]*) iss="${b#*/}"; iss="${iss%%-*}" ;; esac
+  case "$b" in issue/[0-9]*|conflict/[0-9]*|hotfix/[0-9]*) iss="${b#*/}"; iss="${iss%%-*}" ;; *) [ "$ROLE_BY" != rec ] || iss="$R_N" ;; esac
   bash "$HERE/gate-log.sh" add guide-inject.sh "$1" "$iss" "$2" "$3" >/dev/null 2>&1 || true
 }
 state_file() {   # 세션 ID 를 파일 이름으로 쓸 수 있게 바꿈
@@ -74,6 +83,45 @@ state_file() {   # 세션 ID 를 파일 이름으로 쓸 수 있게 바꿈
 turn_file() {   # 「메시지로 시작한 턴」 기록 파일 — 세션마다 하나 (본 절 기록 seen-<세션> 과 따로 · reset 이 지우지 않음)
   local f; f="$(state_file)" || return 1
   printf '%s' "${f%/seen-*}/msgturn-${f##*/seen-}"
+}
+role_file() {   # 역할 기록 파일 (#1385) — 세션마다 하나 · reset 이 지우지 않음
+  local f; f="$(state_file)" || return 1
+  printf '%s' "${f%/seen-*}/role-${f##*/seen-}"
+}
+role_rec() {   # 역할 기록을 읽어 R_N(번호) · R_PATH(지시 파일 경로)에 담음 — 없거나 모양이 다르면 1(전과 같게)
+  local f k rest
+  R_N="" R_PATH=""
+  [ -n "$SESSION" ] || return 1
+  f="$(role_file)" && [ -r "$f" ] || return 1
+  IFS=$'\t' read -r k R_N rest < "$f" 2>/dev/null || [ -n "${k:-}" ] || return 1
+  R_PATH="${rest%$'\r'}"
+  [ "$k" = issue ] && [ -n "$R_PATH" ] || { R_N="" R_PATH=""; return 1; }
+  case "$R_N" in ''|*[!0-9]*) R_N="" R_PATH=""; return 1 ;; esac
+  return 0
+}
+role_mark() {   # 들어온 글(--text-file · --text)의 첫 줄이 start.sh 가 만든 지시 글이면 이 세션을 이슈 세션으로 기록 (#1385) — 어느 하나라도 어긋나면 아무것도 하지 않음
+  local l="" x i=0 n p base sf rf
+  [ -n "$SESSION" ] || return 0
+  [ -n "$TEXTFILE$TEXT" ] || return 0
+  while IFS= read -r x || [ -n "$x" ]; do   # 첫 줄만 — 빈 줄은 건너뛰고, 「원래 세션 확인(」 줄이면 그다음 줄
+    x="${x%$'\r'}"; i=$((i+1)); [ "$i" -le 6 ] || break
+    [ -n "${x//[[:space:]]/}" ] || continue
+    case "$x" in '원래 세션 확인('*) [ -z "$l" ] || break; l=skip; continue ;; esac
+    l="$x"; break
+  done < <(text_head 2>/dev/null)
+  case "$l" in '#'[0-9]*) ;; *) return 0 ;; esac
+  n="${l#\#}"; n="${n%% *}"
+  case "$n" in ''|*[!0-9]*) return 0 ;; esac
+  case "$l" in "#$n 이슈 세션 첫 지시 — "*'이 파일을 읽고 그대로 따를 것: '*|"#$n 이슈 세션 지시 — "*'이 파일을 읽고 그대로 따를 것: '*) ;; *) return 0 ;; esac
+  p="${l##*이 파일을 읽고 그대로 따를 것: }"
+  p="${p%"${p##*[![:space:]]}"}"; p="${p% (이미 읽고 진행 중이면 이 지시는 무시)}"; p="${p%"${p##*[![:space:]]}"}"   # 꼬리 빈칸 · CR 을 먼저 떼고 꼬리 글을 뗀다
+  base="${p##*[/\\]}"
+  [ "$base" = "first-$n.txt" ] || [ "$base" = "prompt-$n.txt" ] || return 0
+  [ -f "$p" ] || return 0
+  sf="$(state_file)" || return 0
+  ! grep -qxE -- "rec:(origin|brief)" "$sf" 2>/dev/null || return 0   # 원래 세션 표시(브리핑 기록 포함)가 있는 세션은 이슈 세션으로 보지 않는다
+  rf="$(role_file)" || return 0
+  printf 'issue\t%s\t%s\n' "$n" "$p" > "$rf" 2>/dev/null || true
 }
 cut_section() {   # cut_section <파일> <절> → 그 절 본문 (없으면 빈 출력)
   local f="$ROOT/$1" key="$2" num sub=""
@@ -124,7 +172,11 @@ fragments() {   # 명령 줄(표준 입력) → 조각마다 한 줄. 따옴표 
     }
     END { flush() }'
 }
-issue_no() { git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null | sed -nE 's#^(issue|hotfix)/([0-9]+).*#\2#p'; }
+issue_no() {   # 이슈 · 핫픽스 브랜치의 번호 · 브랜치에 없으면 역할 기록의 번호(#1385)
+  local n; n="$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null | sed -nE 's#^(issue|hotfix)/([0-9]+).*#\2#p')"
+  [ -n "$n" ] || [ "$ROLE_BY" != rec ] || n="$R_N"
+  printf '%s' "$n"
+}
 
 at_line() {   # at_line <@종류> → 쓰는 세션이 맞는 첫 줄의 칸을 A_WORDS · A_ALT · A_WHY 에 담음(없으면 1) — 줄 모양: @종류 :: 역할 :: 낱말(' · ' 로 나눔 · 없으면 -) :: 안내 :: 근거
   local kind="$1" line rest who r2 r3
@@ -152,6 +204,9 @@ words_all() {   # words_all <글> <낱말들> — 낱말(' · ' 로 나눔)이 �
     grep -qF -- "$w" <<< "$text" 2>/dev/null || return 1
   done <<< "${words// · /$'\n'}"
   [ "$n" -gt 0 ]
+}
+text_head() {   # 글의 앞부분만 — 한 줄이 아주 길어도 느려지지 않게 (#1385)
+  if [ -n "$TEXTFILE" ] && [ -r "$TEXTFILE" ]; then head -c 8000 "$TEXTFILE" 2>/dev/null; else printf '%s' "${TEXT:0:2000}"; fi
 }
 text_in() {   # 글 가져오기 — --text-file 이 먼저
   if [ -n "$TEXTFILE" ] && [ -r "$TEXTFILE" ]; then cat "$TEXTFILE" 2>/dev/null; else printf '%s' "$TEXT"; fi
@@ -214,6 +269,7 @@ case "$sub" in
             echo "근거: $why"
             if [ "${act#need:}" != "$act" ]; then echo "먼저 필요한 일($(printf '%s' "${act#need:}")) 기록이 이 세션에 없다."; fi
             echo "막힘을 푸는 것은 사람만 한다 — 다른 길로 피하지 않고 막힌 명령을 보고한다."
+            if [ "$ROLE_BY" = rec ] && [ "$who" = issue ]; then echo "이 세션을 #$R_N 이슈 세션으로 본 기록: $(role_file) — 잘못 본 것이면 사람이 터미널에서 이 파일을 지운다."; fi
             exit 2 ;;
           *)   # 지침 절 보이기(#560) — 패턴 :: 파일 :: 절 :: 역할
             file="$act"; rest="${rest#* :: }"
@@ -237,6 +293,7 @@ case "$sub" in
     exit 0 ;;
   msg-in|msg-out)
     [ "${GUIDE_INJECT_OFF:-}" = 1 ] && exit 0
+    [ "$sub" != msg-in ] || role_mark
     role_of
     [ "$sub" = msg-in ] && [ -n "$SESSION" ] && { tf="$(turn_file)" && : > "$tf" 2>/dev/null; }   # 이 턴은 메시지로 시작했다 (#919)
     at_line "@$sub" && [ -n "$A_ALT" ] || exit 0
@@ -245,6 +302,7 @@ case "$sub" in
   turn-human)
     [ -n "$SESSION" ] || exit 0
     tf="$(turn_file)" && rm -f "$tf" 2>/dev/null
+    [ "${GUIDE_INJECT_OFF:-}" = 1 ] || role_mark   # 첫 지시가 세션 간 메시지가 아니라 프롬프트로 온 때 (#1385) — 기록 지우기 뒤에
     exit 0 ;;
   open-check)
     [ "${GUIDE_INJECT_OFF:-}" = 1 ] && exit 0
@@ -294,7 +352,8 @@ case "$sub" in
       [ "$who" = "$ROLE" ] || continue
       [ -z "$n" ] || files="${files//<번호>/$n}"
       # 첫 지시 파일이 없는 세션(start.sh 로 열지 않은 핫픽스 작업 폴더 등 · #1291)에는 없는 파일을 가리키지 않고 읽을 지침을 바로 안내한다 — 첫 지시 파일은 작업 폴더 자리(작업 폴더의 위)에 있다
-      if [ "$ROLE" = issue ] && [ -n "$n" ] && [ ! -e "$ROOT/../first-$n.txt" ]; then files="docs/ai-work-guide.md · docs/guide/issue-session.md (첫 지시 파일 first-$n.txt 없음)"; fi
+      fdir="$ROOT/.."; [ "$ROLE_BY" != rec ] || fdir="${R_PATH%[/\\]*}"   # 원래 레포 폴더에 남은 이슈 세션은 기록의 지시 파일 자리(#1385)
+      if [ "$ROLE" = issue ] && [ -n "$n" ] && [ ! -e "$fdir/first-$n.txt" ]; then files="docs/ai-work-guide.md · docs/guide/issue-session.md (첫 지시 파일 first-$n.txt 없음)"; fi
       echo "대화가 압축됐다 — 지침을 다시 읽고 일을 잇는다(AGENTS 17): $files"
       break
     done < "$LIST"
@@ -335,6 +394,6 @@ case "$sub" in
     done < "$LIST"
     [ "$bad" = 0 ] && { echo "목록 점검: 이상 없음"; exit 0; }
     echo "목록 점검: ${bad}건 — 고치기 전까지 그 줄은 지침 없이 통과한다"; exit 1 ;;
-  -h|--help|'') sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help|'') sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) exit 0 ;;
 esac
