@@ -13,15 +13,30 @@ type Props = {
  */
 const KINDS: Record<ReactionKind, { label: string; color: string; soft: string; text: string; barText: string; fillOn: boolean; d: string }> = {
   LIKE: {
-    label: '공감', color: '#f04452', soft: 'rgba(240,68,82,0.1)', text: '#f04452', barText: '#e5304a', fillOn: true,
+    label: '공감',
+    color: '#f04452',
+    soft: 'rgba(240,68,82,0.1)',
+    text: '#f04452',
+    barText: '#e5304a',
+    fillOn: true,
     d: 'M12 20s-7-4.4-9-8.6C1.6 8.3 3.6 5 7 5c2 0 3.6 1 5 2.6C13.4 6 15 5 17 5c3.4 0 5.4 3.3 4 6.4C19 15.6 12 20 12 20z',
   },
   HELPFUL: {
-    label: '도움돼요', color: '#00a372', soft: 'rgba(0,163,114,0.1)', text: '#00a372', barText: '#00a372', fillOn: false,
+    label: '도움돼요',
+    color: '#00a372',
+    soft: 'rgba(0,163,114,0.1)',
+    text: '#00a372',
+    barText: '#00a372',
+    fillOn: false,
     d: 'M7 11v9H4v-9zM7 11l4-8c1.7 0 3 1.3 3 3v3h5a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 17.8 20H7',
   },
   FUNNY: {
-    label: '재밌어요', color: '#f2711c', soft: 'rgba(242,113,28,0.1)', text: '#f2711c', barText: '#f2711c', fillOn: false,
+    label: '재밌어요',
+    color: '#f2711c',
+    soft: 'rgba(242,113,28,0.1)',
+    text: '#f2711c',
+    barText: '#f2711c',
+    fillOn: false,
     d: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 14s1.5 2.5 4 2.5 4-2.5 4-2.5M9 9.5h.01M15 9.5h.01',
   },
 };
@@ -65,7 +80,10 @@ export function LikeButton({ kind, size = 'lg' }: Props) {
       >
         <path d={k.d} />
       </svg>
-      <span aria-hidden="true">{big ? `${k.label} ` : ''}{count.toLocaleString('ko-KR')}</span>
+      <span aria-hidden="true">
+        {big ? `${k.label} ` : ''}
+        {count.toLocaleString('ko-KR')}
+      </span>
     </button>
   );
 }

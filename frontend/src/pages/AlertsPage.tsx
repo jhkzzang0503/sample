@@ -131,10 +131,7 @@ export default function AlertsPage() {
     <div className="mx-auto flex max-w-[760px] flex-col gap-[18px]">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="m-0 text-[28px] font-black tracking-tight">알림</h1>
-        <span
-          role="status"
-          className={cn('rounded-xl px-3 py-[5px] text-sm font-extrabold', hasUnread ? 'bg-[#ffeef0] text-[#b4232f]' : 'bg-ink/[0.06] text-ink-sub')}
-        >
+        <span role="status" className={cn('rounded-xl px-3 py-[5px] text-sm font-extrabold', hasUnread ? 'bg-[#ffeef0] text-[#b4232f]' : 'bg-ink/[0.06] text-ink-sub')}>
           {hasUnread ? `안 읽음 ${countLabel(unread)}` : '모두 읽음'}
         </span>
         <Button variant="outline" className="ml-auto h-11 rounded-[14px] px-4 text-sm" onClick={readAll} disabled={!hasUnread || busy}>
@@ -149,10 +146,7 @@ export default function AlertsPage() {
             type="button"
             aria-pressed={filter === f}
             onClick={() => setFilter(f)}
-            className={cn(
-              'h-11 rounded-[11px] border-0 px-4 text-sm',
-              filter === f ? 'bg-white font-extrabold text-ink shadow-sm' : 'bg-transparent font-medium text-ink-sub',
-            )}
+            className={cn('h-11 rounded-[11px] border-0 px-4 text-sm', filter === f ? 'bg-white font-extrabold text-ink shadow-sm' : 'bg-transparent font-medium text-ink-sub')}
           >
             {f}
           </button>
@@ -212,9 +206,7 @@ export default function AlertsPage() {
                     {alertTime(a.createdAt)}
                   </span>
                 </span>
-                <span className={cn('shrink-0 text-xs font-extrabold', a.read ? 'text-[#5a6472]' : 'text-[#4338ca]')}>
-                  {a.read ? '읽음' : '새 알림'}
-                </span>
+                <span className={cn('shrink-0 text-xs font-extrabold', a.read ? 'text-[#5a6472]' : 'text-[#4338ca]')}>{a.read ? '읽음' : '새 알림'}</span>
               </button>
             );
           })}

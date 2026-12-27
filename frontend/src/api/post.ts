@@ -69,24 +69,19 @@ export const listPosts = (page = 0, size = PAGE_SIZE, board?: number, status?: Q
   call<PostPage>(`/api/posts?page=${page}&size=${size}${board === undefined ? '' : `&board=${board}`}${status ? `&status=${status}` : ''}`);
 /** 글 검색 (#1124) — field: all · title · content · author. board 가 없으면 전체 게시판. signal 로 이어진 요청을 취소한다. */
 export const searchPosts = (a: { q: string; field: string; board?: number; page: number }, signal?: AbortSignal) =>
-  call<PostPage>(
-    `/api/posts/search?q=${encodeURIComponent(a.q)}&field=${a.field}&page=${a.page}&size=${PAGE_SIZE}${a.board === undefined ? '' : `&board=${a.board}`}`,
-    { signal },
-  );
+  call<PostPage>(`/api/posts/search?q=${encodeURIComponent(a.q)}&field=${a.field}&page=${a.page}&size=${PAGE_SIZE}${a.board === undefined ? '' : `&board=${a.board}`}`, { signal });
 /** count=false 면 조회 수를 더하지 않는다 — 글 고치기 화면이 글을 불러올 때 (#1115). */
 export const getPost = (id: number, count = true) => call<Post>(`/api/posts/${id}${count ? '' : '?count=false'}`);
 export const createPost = (p: NewPost) => call<Post>('/api/posts', { method: 'POST', body: JSON.stringify(p) });
 export const updatePost = (id: number, p: NewPost) => call<Post>(`/api/posts/${id}`, { method: 'PUT', body: JSON.stringify(p) });
-export const reactPost = (id: number, kind: ReactionKind) =>
-  call<ReactionState>(`/api/posts/${id}/reaction`, { method: 'PUT', body: JSON.stringify({ kind }) });
+export const reactPost = (id: number, kind: ReactionKind) => call<ReactionState>(`/api/posts/${id}/reaction`, { method: 'PUT', body: JSON.stringify({ kind }) });
 export const unreactPost = (id: number) => call<ReactionState>(`/api/posts/${id}/reaction`, { method: 'DELETE' });
 /** 글 저장 · 저장 취소 (#1126) — 같은 글을 또 보내도 결과가 같다 */
 export const savePost = (id: number) => call<{ saved: boolean }>(`/api/posts/${id}/save`, { method: 'PUT' });
 export const unsavePost = (id: number) => call<{ saved: boolean }>(`/api/posts/${id}/save`, { method: 'DELETE' });
 export const deletePost = (id: number) => call<void>(`/api/posts/${id}`, { method: 'DELETE' });
 /** 해결 표시 · 풀기 (#1117) — 글쓴이만 */
-export const setSolved = (id: number, solved: boolean) =>
-  call<Post>(`/api/posts/${id}/solved`, { method: 'PUT', body: JSON.stringify({ solved }) });
+export const setSolved = (id: number, solved: boolean) => call<Post>(`/api/posts/${id}/solved`, { method: 'PUT', body: JSON.stringify({ solved }) });
 /** 질문 게시판 위 안내 띠의 숫자 (#1117) — firstAnswerMinutes 는 답 달린 글이 없으면 null */
 export type AnswerStats = { total: number; solved: number; solvedPercent: number; firstAnswerMinutes: number | null };
 export const answerStats = (board: number) => call<AnswerStats>(`/api/posts/answer-stats?board=${board}`);

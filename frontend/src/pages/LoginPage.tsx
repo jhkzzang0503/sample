@@ -55,7 +55,10 @@ export default function LoginPage() {
     } catch (err) {
       if (!mounted.current) return;
       // 틀린 비밀번호(401) · 시도 횟수 초과(429)는 서버 문구를 그대로 보인다
-      fail(err instanceof ApiError || err instanceof Error ? err.message : '로그인하지 못했습니다', err instanceof ApiError && err.status === 401 ? { id: true, pw: true, server: true } : { id: false, pw: false, server: false });
+      fail(
+        err instanceof ApiError || err instanceof Error ? err.message : '로그인하지 못했습니다',
+        err instanceof ApiError && err.status === 401 ? { id: true, pw: true, server: true } : { id: false, pw: false, server: false },
+      );
       setBusy(false);
     }
   };
@@ -103,14 +106,7 @@ export default function LoginPage() {
             setBad((b) => (b.server ? { id: false, pw: false, server: false } : { ...b, pw: false }));
           }}
           trailing={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={show ? '비밀번호 숨기기' : '비밀번호 보기'}
-              aria-pressed={show}
-              onClick={() => setShow((v) => !v)}
-            >
+            <Button type="button" variant="ghost" size="icon" aria-label={show ? '비밀번호 숨기기' : '비밀번호 보기'} aria-pressed={show} onClick={() => setShow((v) => !v)}>
               {show ? <EyeOff size={20} /> : <Eye size={20} />}
             </Button>
           }
