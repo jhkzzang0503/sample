@@ -740,9 +740,9 @@ t_left() {
   row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
   { row 90 open dev1 dev2 "$now" "$today" "" "도구 문서"; row 91 open dev1 dev2 "$now" "$today" "" "열린 일"; row 92 open dev1 dev2 "$now" "$today" "" "앱 변경"
     row 93 open dev1 dev2 "$now" "$today" 배포-20261215 "배포할 앱 일"; row 94 open dev1 dev2 "$now" "$today" "" "prod 에 없는 일"
-    for n in 89 95 96 97 98; do row "$n" open dev1 dev2 "$now" "$today" "" "check 시험 $n"; done; row 99 closed dev1 dev2 "$now" "$today" "" "닫힌 일"; } > "$stub/issues.tsv"
+    for n in 89 95 96 97 98 101 102 103 104; do row "$n" open dev1 dev2 "$now" "$today" "" "check 시험 $n"; done; row 99 closed dev1 dev2 "$now" "$today" "" "닫힌 일"; } > "$stub/issues.tsv"
   printf '1\t배포-20261215\topen\t2026-12-15\n' > "$stub/ms.tsv"
-  for n in 89 90 92 94 95 96 98 99; do printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-$n.md"; done
+  for n in 89 90 92 94 95 96 98 99 101 102 103 104; do printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-$n.md"; done
   (
     cd "$work" || exit 1
     git checkout -q prod
@@ -765,6 +765,11 @@ t_left() {
     done
     git branch issue/92-x prod
     git checkout -q -b issue/94-x && addc backend/src/main/java/A.java q94 "#94 남음" && git checkout -q prod || exit 1
+    # 101 앱 이슈(94) 위에 쌓은 앱 · 102 앱 이슈(94) 위에 쌓은 도구 · 103 커밋 없는 브랜치 · 104 커밋 수에 따른 git 수
+    git checkout -q -b issue/101-x issue/94-x && addc backend/src/main/java/A.java r101 "#101 하나" && addc backend/src/main/java/A.java s101 "#101 둘" || exit 1
+    git checkout -q -b issue/102-x issue/94-x && addc docs/a.md r102 "#102 도구" || exit 1
+    git checkout -q prod; git branch issue/103-x prod
+    addc docs/a.md p104 "#104 하나" && git branch issue/104-x || exit 1
     git push -q origin prod 2>/dev/null || exit 1
     bare="$(git remote get-url origin)"; before89="$(git rev-parse prod)"
     # 89 — prod 에는 들었는데 이 PC 의 origin/prod 는 옛것(방금 받은 것처럼 보임)
@@ -807,6 +812,18 @@ t_left() {
     ck "check — (#1390) 도구 이슈에 남은 커밋 — 「운영에 아직 없음」만(qa 이야기 없음) · 미체크 수" "다음: 운영에 아직 없음 — 남은 커밋 1개 · 마지막 PR 이 운영에 들어간 뒤 · 미체크 1개" "qa 에" 97
     ck "check — (#1390 예외) 이슈 브랜치가 안 보이면 「확인 못 함」" "다음: 확인 못 함 (#98 이슈 브랜치가 안 보임)" "묻지 않고" 98
     ck "check — (#1390) 닫힌 이슈에는 다음 할 일을 권하지 않음" "완료 조건 1개 체크" "다음" 99
+    ck "check — (#1390) 앞 이슈 위에 쌓은 이슈의 수는 이 이슈 것만" "다음: 남은 커밋 2개 — 창 닫기는" "남은 커밋 3개" 101
+    ck "check — (#1390) 앱 이슈 위에 쌓은 도구 이슈는 도구로 가름" "다음: 운영에 아직 없음 — 남은 커밋 1개" "qa 에" 102
+    ck "check — (#1390) 커밋 없는 브랜치는 「이 이슈의 커밋이 없음」" "다음: 이 이슈의 커밋이 없음" "남은 커밋" 103
+    mkdir -p "$W/lf/count"; printf '#!/bin/sh\necho x >> "%s"\nexec %s "$@"\n' "$W/lf/gitn" "$(command -v git)" > "$W/lf/count/git"; chmod +x "$W/lf/count/git"
+    gitn() {   # check 104 한 번에 띄우는 git 수
+      printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-104.md"; fetched 104; : > "$W/lf/gitn"
+      env PATH="$W/lf/count:$PATH" STUB_PERM=maintain STUB_ME=rel $I check 104 1 --evidence PR --yes > "$W/lf/gitn.out" 2>&1; wc -l < "$W/lf/gitn"
+    }
+    g1="$(gitn)"; o1="$(cat "$W/lf/gitn.out")"
+    for i in 1 2 3 4 5 6; do addc docs/a.md "m$i" "#104 더 $i"; done; git push -q origin prod 2>/dev/null; git update-ref refs/remotes/origin/prod prod
+    g7="$(gitn)"
+    grep -qF "finish 104" <<< "$o1" && grep -qF "finish 104" "$W/lf/gitn.out" && [ "$g1" = "$g7" ] && ok "check — (#1390 경계) 커밋이 1개든 7개든 띄우는 git 수가 같음" || bad "git 수가 커밋을 따라 늚" "$g1 → $g7 $o1"
     fetched 89; ck "check — (#1390) 방금 받은 것처럼 보여도 prod 에 커밋이 없으면 한 번 더 받고 봄" "bash scripts/issues.sh finish 89" "확인 못 함" 89
     rm -f "$(git rev-parse --git-path FETCH_HEAD)"; printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-90.md"
     GIT_SSH_COMMAND=false ck "check — (#1390 예외) prod 를 받지 못하면 「확인 못 함」 · 체크는 끝남" "다음: 확인 못 함 (prod 를 받지 못함)" "finish 90" 90

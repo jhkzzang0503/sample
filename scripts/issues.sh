@@ -403,7 +403,7 @@ left_report() {   # left_report <list|close|status> <번호…> — list 는 bus
 # 완료 조건 체크 뒤 다음 할 일 한 줄 (#1390) — 창 닫기는 prod 머지 뒤(3.16-5). 이슈 브랜치에 prod 에 없는 커밋이 있으면(PR 을 나눠 올리는 이슈) 닫기 · 완료 처리를 권하지 않는다.
 #   방금(10분 안) prod 와 그 이슈 브랜치를 받았으면 다시 받지 않는다 — 단 prod 에서 그 이슈 커밋을 못 찾으면 한 번 받고 다시 본다.
 check_next() {   # check_next <번호> <남은 미체크 수>
-  local n="$1" tail="" fh got=0 subj refs left files
+  local n="$1" tail="" fh got=0 subj refs left files own
   [ "$2" = 0 ] || tail=" · 미체크 $2개"
   say() { echo "$1$tail"; }
   fh="$(git rev-parse --git-path FETCH_HEAD 2>/dev/null)"
@@ -418,13 +418,21 @@ check_next() {   # check_next <번호> <남은 미체크 수>
   [ -n "$refs" ] || { say "다음: 확인 못 함 (#$n 이슈 브랜치가 안 보임) — 완료 조건 체크는 끝남"; return 0; }
   # shellcheck disable=SC2086
   left="$(git log --no-merges --format=%H $refs --not origin/prod 2>/dev/null)" || { say "다음: 확인 못 함 (#$n 이슈 브랜치를 읽지 못함) — 완료 조건 체크는 끝남"; return 0; }
-  if [ -n "$left" ] || ! grep -q "^#$n " <<< "$subj"; then
-    # AI 도구 변경인지는 prod 에 든 커밋과 남은 커밋을 함께 본다
-    files="$({ git log --no-merges --format='%H %s' origin/prod | awk -v p="#$n " 'index($0, " " p) == 41 { print $1 }'; printf '%s\n' "$left"; } | while read -r c; do [ -z "$c" ] || git show --no-renames --name-only --format= "$c"; done)"
-    left="$(grep -c . <<< "$left" || true)"
-    if tool_only_files < <(printf '%s\n' "$files"); then say "다음: 운영에 아직 없음 — 남은 커밋 ${left}개 · 마지막 PR 이 운영에 들어간 뒤"
-    else say "다음: 남은 커밋 ${left}개 — 창 닫기는 마지막 PR 이 운영에 들어간 뒤 (qa 에 들어가 보고까지 끝났으면 프로세스만 끈다)"; fi
-  elif ! issue_tool_only_in_prod "$n"; then say "다음(묻지 않고): 이슈 세션 닫기 — 작업 폴더 · 브랜치 정리는 배포 완료 처리 때"
+  # 말하는 수와 AI 도구 변경인지는 이 이슈의 커밋(#번호)만 — 앞 이슈 위에 쌓으면 남은 커밋에 앞 이슈 것이 섞인다. prod 와 브랜치를 git log 한 번으로 읽는다
+  # shellcheck disable=SC2086
+  files="$(git -c core.quotepath=false log --no-merges --no-renames --name-only --format='%x01%s' -E --grep="^#$n( |\$)" origin/prod $refs 2>/dev/null \
+    | awk -v a="#$n" '/^\001/ { s = substr($0, 2); on = (s == a || index(s, a " ") == 1); if (on) print "@"; next } on && NF')"
+  own="$(grep -c '^@' <<< "$files" || true)"
+  files="$(grep -v '^@' <<< "$files" || true)"
+  if [ "$own" = 0 ]; then say "다음: 이 이슈의 커밋이 없음 — 창 닫기 · 완료 처리를 권하지 않음"
+  elif [ -n "$left" ] || ! grep -q "^#$n " <<< "$subj"; then
+    # 막는 판정은 남은 모든 커밋 · 수는 이 이슈 것만(0 이면 수를 말하지 않음)
+    # shellcheck disable=SC2086
+    left="$(git log --no-merges --format=%s $refs --not origin/prod 2>/dev/null | grep -cE "^#$n( |\$)" || true)"
+    if [ "$left" = 0 ]; then left="운영에 없는 커밋이 있음"; else left="남은 커밋 ${left}개"; fi
+    if tool_only_files < <(printf '%s\n' "$files"); then say "다음: 운영에 아직 없음 — ${left} · 마지막 PR 이 운영에 들어간 뒤"
+    else say "다음: ${left} — 창 닫기는 마지막 PR 이 운영에 들어간 뒤 (qa 에 들어가 보고까지 끝났으면 프로세스만 끈다)"; fi
+  elif ! tool_only_files < <(printf '%s\n' "$files"); then say "다음(묻지 않고): 이슈 세션 닫기 — 작업 폴더 · 브랜치 정리는 배포 완료 처리 때"
   elif [ "$OWNER" = 1 ]; then say "다음(묻지 않고): 이슈 세션 닫기 → bash scripts/issues.sh finish $n"
   else say "다음(묻지 않고): 이슈 세션 닫기 (완료 처리 issues.sh finish $n 은 릴리스 담당)"; fi
   return 0
