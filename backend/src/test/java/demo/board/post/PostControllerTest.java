@@ -584,4 +584,40 @@ class PostControllerTest {
             pool.shutdown();
         }
     }
+
+    /** 전각 공백(U+3000)만 있는 제목 · 내용은 @NotBlank 가 못 걸러 빈 글이 저장되던 것 (#1244). 글쓰기 · 고치기 모두. */
+    @Test
+    void 전각_공백만_있는_제목_내용은_400_안내이고_저장되지_않는다() throws Exception {
+        String 전각 = "\u3000\u3000";
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(고침(자유, 전각, "내용")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("제목을 입력하세요"));
+        mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(고침(자유, "제목", 전각)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("내용을 입력하세요"));
+        assertThat(posts.count()).isZero();
+        Post p = 내_글("원래");
+        mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(자유, 전각, "내용")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("제목을 입력하세요"));
+        mvc.perform(put("/api/posts/" + p.getId()).contentType(MediaType.APPLICATION_JSON).content(고침(자유, "제목", 전각)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("내용을 입력하세요"));
+        assertThat(posts.findById(p.getId()).orElseThrow().getTitle()).isEqualTo("원래");
+    }
+
+    /** 빈 값과 새 검사가 함께 걸려도 안내는 한 줄만 나간다(이어 붙지 않는다) — 제목 · 내용이 모두 비면 내용 쪽 문구(항목 이름 순) (#1244). */
+    @Test
+    void 빈_제목_내용은_안내_문구_하나만_나간다() throws Exception {
+        for (String 빈 : new String[] {"", "\u3000"}) {
+            mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(고침(자유, 빈, "내용")))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("제목을 입력하세요"));
+            mvc.perform(post("/api/posts").contentType(MediaType.APPLICATION_JSON).content(고침(자유, 빈, 빈)))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("내용을 입력하세요"));
+        }
+    }
+
+    /** 시작 위치(page × size)가 int 를 넘으면 DB 질의가 500 으로 깨지던 것 (#1244). 끝을 넘은 쪽은 그대로 빈 목록. */
+    @Test
+    void 아주_큰_쪽_번호는_목록에서_500이_아니라_400이다() throws Exception {
+        mvc.perform(get("/api/posts?page=2147483647")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/posts?page=2147483647&size=50")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/posts?page=1000&size=10")).andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
+    }
 }
