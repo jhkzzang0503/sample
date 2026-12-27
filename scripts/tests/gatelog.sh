@@ -80,7 +80,7 @@ t_ledger() {
   tsz() { local d="$1"; shift; ( cd "$d" && env -u AX_RUNNER -u TEST_SCRIPTS_INNER -u TOOL_TESTS_NO_CACHE _AX_GITBASH_INNER=1 TEST_LEDGER_FILE="$L2" "$@" bash scripts/test-scripts.sh zz ); }
   check "test-scripts — 첫 실행은 돌림 · (재사용) 없음"             0 "결과: 통과 2" "(재사용)" -- tsz "$m"
   check "test-scripts — (정상) 같은 열쇠면 (재사용) 한 줄 · 돌지 않음" 0 "(재사용) zz" "하나" -- tsz "$m"
-  check "장부 — 두 줄 · 둘 다 Git Bash · 둘째는 재사용 예"          0 "" "" -- bash -c '[ "$(wc -l < "$1")" = 2 ] && [ "$(awk -F"\t" "\$3==\"zz\" && \$6==\"Git Bash\"" "$1" | wc -l)" = 2 ] && [ "$(tail -1 "$1" | cut -f7)" = 예 ]' _ "$L2"
+  check "장부 — 두 줄 · 둘 다 Git Bash(지정) · 둘째는 재사용 예"          0 "" "" -- bash -c '[ "$(wc -l < "$1")" = 2 ] && [ "$(awk -F"\t" "\$3==\"zz\" && \$6==\"Git Bash(지정)\"" "$1" | wc -l)" = 2 ] && [ "$(tail -1 "$1" | cut -f7)" = 예 ]' _ "$L2"
   check "표 — 실행 1 · 재사용 1"                                    0 "zz	1	1	" "" -- env TEST_LEDGER_FILE="$L2" bash "$m/scripts/gate-log.sh" ledger table
   echo "문서 한 줄" >> "$m/docs/a.md"
   check "test-scripts — (예외) docs 가 바뀌면(커밋 전이어도) 다시 돌림"  0 "결과: 통과 2" "(재사용)" -- tsz "$m"
