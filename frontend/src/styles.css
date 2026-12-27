@@ -65,9 +65,9 @@
   --glass-bg: rgba(255, 255, 255, 0.75);
   --glass-line: rgba(255, 255, 255, 0.9);
   /* 눌린 반응 단추의 글자색 (components/LikeButton.tsx) */
-  --reaction-like-text: #f04452;
-  --reaction-like-bar: #e5304a;
-  --reaction-helpful-text: #00a372;
+  --reaction-like-text: #c4213a;
+  --reaction-like-bar: #c4213a;
+  --reaction-helpful-text: var(--color-good);
 }
 
 /* 어두운 테마 (#1129) — 확정 시안(홈)의 값. 다른 화면은 이 값에서 이끌어 냈다. <html data-theme> 은 public/theme.js · lib/theme.ts 가 정한다. */
