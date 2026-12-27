@@ -157,7 +157,7 @@ case "${SLUG##*-}" in close|closes|closed|fix|fixes|fixed|resolve|resolves|resol
       [ -z "$EPIC$EPICROW" ] || die "--from-issue 는 --epic · --epic-row 와 함께 쓰지 않습니다(그 이슈의 에픽을 물려받음)"
       type gh_ >/dev/null 2>&1 || . "$(dirname "$0")/gh-lib.sh" >/dev/null 2>&1 || die "GitHub 준비 실패"
       SRCBODY="$(gh_ issue view "$FROMISSUE" --json body --jq .body 2>/dev/null)" || die "--from-issue #$FROMISSUE 본문을 읽지 못했습니다 — 이슈를 만들지 않음" 1
-      if printf '%s\n' "$SRCBODY" | tr -d '\r' | grep -qE '^에픽:[[:space:]]*없음[[:space:]]*$'; then EPIC=none
+      if grep -qE '^에픽:[[:space:]]*없음[[:space:]]*$' <<< "$(tr -d '\r' <<< "$SRCBODY")"; then EPIC=none
       else EPIC="$(printf '%s\n' "$SRCBODY" | tr -d '\r' | sed -n 's/^에픽:[[:space:]]*#\([0-9][0-9]*\)[[:space:]]*$/\1/p' | head -1)"; [ -z "$EPIC" ] || ADDROW=1; fi
       if [ -z "$EPIC" ]; then
         echo "[멈춤] 이슈를 만들지 않음 — #$FROMISSUE 본문에 「에픽:」 줄이 없어 물려받을 에픽을 알 수 없습니다. 에픽을 말해 주면 --epic <번호>, 에픽 없이 만들 일이면 --epic none 입니다."
