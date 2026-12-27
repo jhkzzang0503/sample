@@ -70,6 +70,7 @@ bundles_for() {
     check-build.sh) echo "judge check" ;;
     check-mix.sh) echo "check thread stack" ;;
     check-vuln.sh) echo "vuln" ;;
+    tools.sh|tools.list|use-tools.sh) echo "tools vuln pccheck" ;;
     check-security.sh) echo "check thread" ;;
     conflict-merge.sh) echo "conflict stack" ;;
     gate-log.sh) echo "gatelog" ;;

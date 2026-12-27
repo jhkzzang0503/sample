@@ -1,0 +1,15 @@
+# 무설치 도구 목록 (#1290) — 설치하지 않고 레포 최상위 tools/ 에 두고 쓰는 도구. 도구를 더할 때는 아래에 한 줄만 더한다.
+# 읽는 곳: scripts/tools.sh (get · check · bundle · unpack) · 줄 모양: 이름 | 종류 | 버전 | 주소 | 크기 | sha256 | 둘 자리 | 라이선스 | 풀기
+#   둘 자리 = tools/ 안의 경로(그 앞에 tools/ 를 붙이지 않음)
+#   종류 file  = 주소의 파일 하나를 받아 둘 자리에 둔다(크기 · sha256 은 그 파일의 것)
+#   종류 zip   = 주소의 zip 을 받아(크기 · sha256 은 zip 의 것) 풀기 칸 「zip 안 경로=풀린 파일 sha256」 의 파일 하나만 둘 자리에 둔다
+#   종류 local = 받는 길 없이 이미 tools/ 에 있는 것을 확인하고 묶기만 한다(JDK · Node · PostgreSQL). 둘 자리는 폴더(* 가능) · 풀기 칸은 그 안에 있어야 할 파일(없으면 -)
+#   종류 data  = 취약점 자료(날마다 바뀜 · 고정 해시 없음). get --vuln-db 로만 받고 묶음에는 bundle --vuln-db 로만 넣는다
+#   라이선스 · 출처 글을 파일로 함께 두지 못하는 것은 이 칸에 적는다. 해시는 공식 릴리스가 알려 주는 값과 맞춘다.
+osv-scanner | file | v2.7.1 | https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_windows_amd64.exe | 59462656 | 7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800 | osv-scanner/osv-scanner_windows_amd64.exe | Apache-2.0 | -
+shellcheck | zip | v0.12.0 | https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.zip | 2061605 | 42c9b96f4fe8a066c2895af28eb6ddfc95cc90ec17d0b7ddb8ced40237418507 | shellcheck/win/shellcheck.exe | GPL-3.0 (zip 안의 LICENSE.txt) | shellcheck.exe=64def1657ae4412b682656e6a8ff3853f8cf74141d861f78ba102c71a86e044c
+pgsql | local | 17.12 | - | - | - | pgsql | PostgreSQL License (https://www.postgresql.org/about/licence/ · 묶음에 글 파일 없음) | bin/pg_ctl.exe
+jdk | local | - | - | - | - | jdk* | 받은 곳의 라이선스(tools.zip) | -
+node | local | - | - | - | - | node* | 받은 곳의 라이선스(tools.zip) | -
+osv-db-maven | data | - | https://osv-vulnerabilities.storage.googleapis.com/Maven/all.zip | - | - | vulndb/osv-scanner/Maven/all.zip | OSV 자료 — 항목마다 출처 · 라이선스가 자료 안에 있음 | -
+osv-db-npm | data | - | https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip | - | - | vulndb/osv-scanner/npm/all.zip | OSV 자료 — 항목마다 출처 · 라이선스가 자료 안에 있음 | -
