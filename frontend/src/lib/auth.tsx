@@ -1,14 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import {
-  ApiError,
-  bumpAuthGen,
-  currentAuthGen,
-  login as apiLogin,
-  logout as apiLogout,
-  me,
-  setUnauthorizedHandler,
-  type Member,
-} from '@/api';
+import { ApiError, bumpAuthGen, currentAuthGen, login as apiLogin, logout as apiLogout, me, setUnauthorizedHandler, type Member } from '@/api';
 import { dropDraftExcept, dropNotesExcept, runRescues } from '@/lib/draft';
 
 type Auth = {

@@ -7,6 +7,7 @@ import demo.board.notify.NotificationService;
 import demo.board.post.Post;
 import demo.board.post.PostRepository;
 import jakarta.validation.Valid;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -64,12 +65,6 @@ public class CommentController {
     public List<CommentView> list(@PathVariable Long postId, @AuthenticationPrincipal MemberPrincipal me) {
         Post post = visiblePost(postId);
         List<Comment> all = comments.findByPostIdOrderByIdAsc(postId);
-        Set<Long> liveParents = new HashSet<>(); // 지우지 않은 대댓글을 가진 댓글
-        for (Comment c : all) {
-            if (c.getParentId() != null && !c.isGone()) {
-                liveParents.add(c.getParentId());
-            }
-        }
         Long postMember = post.memberId();
         // 공감 수 · 내가 공감한 것은 댓글마다 묻지 않고 한 번씩만 묻는다 (#1119)
         List<Long> ids = all.stream().filter(c -> !c.isGone()).map(Comment::getId).toList();
@@ -81,17 +76,34 @@ public class CommentController {
             }
             mine.addAll(likes.likedBy(me.id(), ids));
         }
-        java.util.ArrayList<CommentView> out = new java.util.ArrayList<>();
-        for (int i = all.size() - 1; i >= 0; i--) { // 최신 댓글부터
-            Comment top = all.get(i);
-            if (top.getParentId() != null || (top.isGone() && !liveParents.contains(top.getId()))) {
+        return arrange(all).stream().map(c -> view(c, postMember, me, counts, mine)).toList();
+    }
+
+    /**
+     * 보여 줄 댓글을 보여 줄 차례로 — 댓글은 최신순, 각 댓글 바로 아래에 그 대댓글이 오래된 순. all 은 쓴 차례(번호 오름차순)다.
+     * 지운(숨긴) 대댓글은 빠지고, 지운 댓글은 남은 대댓글이 있을 때만 나온다.
+     * 대댓글을 부모 번호로 한 번 묶어 두고 조립한다 — 댓글마다 전체를 다시 훑지 않으므로 드는 일이 댓글 수에 비례한다 (#1285).
+     */
+    static List<Comment> arrange(List<Comment> all) {
+        Map<Long, List<Comment>> replies = new HashMap<>();
+        List<Comment> tops = new ArrayList<>();
+        for (Comment c : all) {
+            if (c.getParentId() == null) {
+                tops.add(c);
+            } else if (!c.isGone()) {
+                replies.computeIfAbsent(c.getParentId(), k -> new ArrayList<>()).add(c);
+            }
+        }
+        List<Comment> out = new ArrayList<>();
+        for (int i = tops.size() - 1; i >= 0; i--) { // 최신 댓글부터
+            Comment top = tops.get(i);
+            List<Comment> under = replies.get(top.getId());
+            if (top.isGone() && under == null) {
                 continue;
             }
-            out.add(view(top, postMember, me, counts, mine));
-            for (Comment r : all) {
-                if (top.getId().equals(r.getParentId()) && !r.isGone()) {
-                    out.add(view(r, postMember, me, counts, mine));
-                }
+            out.add(top);
+            if (under != null) {
+                out.addAll(under);
             }
         }
         return out;
@@ -121,7 +133,8 @@ public class CommentController {
             if (parent.getParentId() != null) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "대댓글에는 답글을 달 수 없습니다");
             }
-            if (parent.isGone()) {
+            // 숨김은 잠근 뒤 따로 묻는다 — 잠금을 기다리는 사이 숨겨졌으면 엔티티의 값은 옛것이다 (#1285)
+            if (parent.isGone() || comments.hiddenNow(parent.getId())) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "삭제된 댓글에는 답글을 달 수 없습니다");
             }
             parentMemberId = parent.getMember().getId();

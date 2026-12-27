@@ -16,7 +16,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
@@ -41,6 +41,8 @@ class AdminBoardControllerTest {
     PostRepository posts;
     @Autowired
     MemberRepository members;
+    @Autowired
+    org.springframework.security.crypto.password.PasswordEncoder encoder;
 
     @BeforeEach
     @AfterEach
@@ -59,6 +61,11 @@ class AdminBoardControllerTest {
     }
 
     private void 가입(String id) throws Exception {
+        if (id.equals("boss0001")) {
+            // 관리자 목록의 아이디는 가입으로 만들 수 없다(#1285) — 「먼저 가입한 회원이 목록에 든」 상태를 직접 만든다. 로그인은 실제 경로 그대로다
+            members.saveAndFlush(new demo.board.member.Member(id, id.substring(0, 4) + "님", encoder.encode(PW)));
+            return;
+        }
         Cookie c = xsrf();
         mvc.perform(post("/api/auth/signup").cookie(c).header("X-XSRF-TOKEN", c.getValue())
                 .contentType(MediaType.APPLICATION_JSON)
@@ -104,7 +111,7 @@ class AdminBoardControllerTest {
     // ── 첫 관리자 지정 ──
 
     @Test
-    void 설정_목록의_아이디로_가입해_로그인하면_관리자고_그_밖은_아니다() throws Exception {
+    void 먼저_가입한_회원이_설정_목록에_있으면_로그인할_때_관리자고_그_밖은_아니다() throws Exception {
         Login boss = 가입하고_로그인("boss0001");
         mvc.perform(get("/api/auth/me").session(boss.session())).andExpect(jsonPath("$.admin").value(true));
         boss.result().getResponse(); // 로그인 응답에도 같은 표시
@@ -121,6 +128,30 @@ class AdminBoardControllerTest {
         // 비슷한 아이디(앞에 글자를 덧붙임)도 아니다
         Login l2 = 가입하고_로그인("xboss0001");
         mvc.perform(get("/api/auth/me").session(l2.session())).andExpect(jsonPath("$.admin").value(false));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions 가입_요청(String id, String nick) throws Exception {
+        Cookie c = xsrf();
+        return mvc.perform(post("/api/auth/signup").cookie(c).header("X-XSRF-TOKEN", c.getValue())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"loginId\":\"" + id + "\",\"nickname\":\"" + nick + "\",\"password\":\"" + PW + "\"}"));
+    }
+
+    @Test
+    void 관리자_목록에_있는데_아직_없는_아이디로는_가입할_수_없고_쓰는_아이디와_같은_답이다() throws Exception {
+        가입("taken001");
+        String taken = 가입_요청("taken001", "겹침이").andExpect(status().isConflict()).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        String listed = 가입_요청("boss0001", "노리는이").andExpect(status().isConflict()).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(listed).as("목록이 드러나지 않게 쓰는 아이디와 같은 답").isEqualTo(taken).contains("이미 사용 중인 아이디입니다");
+        // 모양만 바꾼 것(대문자 · 앞뒤 빈칸)은 가입의 아이디 형식 검증에서 400 — 가입은 아이디를 다듬지 않으므로 그대로 저장되는 길이 없다
+        for (String shaped : new String[] {"BOSS0001", "Boss0001", " boss0001", "boss0001 ", "boss0001\\t", "Other0001"}) {
+            가입_요청(shaped, "노리는이").andExpect(status().isBadRequest());
+        }
+        assertThat(members.findAll()).extracting(demo.board.member.Member::getLoginId).containsExactly("taken001");
+        // 목록에 없는 아이디는 전처럼 가입된다(목록의 「Other0001」 과 대소문자만 다른 것 포함 — 관리자가 아니다)
+        가입_요청("other0001", "다른이").andExpect(status().isCreated()).andExpect(jsonPath("$.admin").value(false));
     }
 
     @Test

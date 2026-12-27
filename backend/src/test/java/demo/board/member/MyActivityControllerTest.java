@@ -212,4 +212,14 @@ class MyActivityControllerTest {
         }
         stats.setStatisticsEnabled(false);
     }
+
+    /** 시작 위치(page × size)가 int 를 넘으면 DB 질의가 500 으로 깨지던 것 (#1244) — 내 활동 넷 모두. */
+    @Test
+    void 아주_큰_쪽_번호는_내_활동에서_500이_아니라_400이다() throws Exception {
+        for (String url : new String[] {"/api/me/posts", "/api/me/comments", "/api/me/likes", "/api/me/saves"}) {
+            내가.perform(get(url + "?page=2147483647")).andExpect(status().isBadRequest());
+            내가.perform(get(url + "?page=2147483647&size=50")).andExpect(status().isBadRequest());
+            내가.perform(get(url + "?page=1000")).andExpect(status().isOk());
+        }
+    }
 }

@@ -132,7 +132,7 @@ export default function PostListPage() {
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 요청을 다시 보내는 때는 이 목록뿐이다 — 안에서 읽는 다른 값이 바뀌었다고 다시 부르면 요청이 되풀이된다
   }, [page, board, boardParam, tick, status, waitBoards]);
 
   // 쪽을 넘기는 동안은 앞 쪽의 목록을 흐리게 두어 빈 화면이 번쩍이지 않게 한다 (오류가 나면 data 가 비워져 보이지 않는다)
@@ -167,13 +167,22 @@ export default function PostListPage() {
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           {isQuestion && (
             <div role="group" aria-label="상태" className="inline-flex gap-0.5 rounded-[14px] bg-white/70 p-1">
-              {([['전체', undefined, stats?.total], ['답 기다림', 'waiting', stats ? stats.total - stats.solved : undefined], ['해결', 'solved', stats?.solved]] as const).map(([label, value, n]) => (
+              {(
+                [
+                  ['전체', undefined, stats?.total],
+                  ['답 기다림', 'waiting', stats ? stats.total - stats.solved : undefined],
+                  ['해결', 'solved', stats?.solved],
+                ] as const
+              ).map(([label, value, n]) => (
                 <button
                   key={label}
                   type="button"
                   aria-pressed={status === value}
                   onClick={() => filterTo(value)}
-                  className={cn('h-[38px] rounded-[10px] px-3.5 text-sm', status === value ? 'bg-white font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'text-ink-sub')}
+                  className={cn(
+                    'h-[38px] rounded-[10px] px-3.5 text-sm',
+                    status === value ? 'bg-white font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'text-ink-sub',
+                  )}
                 >
                   {label} {n !== undefined && <span className="text-xs opacity-80">{n.toLocaleString('ko-KR')}</span>}
                 </button>
@@ -184,13 +193,13 @@ export default function PostListPage() {
           {/* 게시판에서 글쓰기를 누르면 그 게시판이 골라져 있다 — 시안의 그림자 있는 그라데이션 단추. 휴대폰(xs 미만)은 떠 있는 글쓰기 단추가 대신한다 — 두 번 나오지 않게(#1128) */}
           {/* 쓸 수 없는 게시판(공지 등)에서는 글쓰기 단추를 보이지 않는다 (#1243) */}
           {!(current && !current.writable) && (
-          <Link
-            to={board !== null ? `/write?board=${board}` : '/write'}
-            className="ml-auto inline-flex h-[46px] items-center gap-2 rounded-[14px] max-xs:hidden bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-5 text-[15px] font-extrabold text-white shadow-[0_10px_24px_#5b5bf755]"
-          >
-            <Plus size={17} strokeWidth={2.6} aria-hidden="true" />
-            {isQuestion ? '질문하기' : '글쓰기'}
-          </Link>
+            <Link
+              to={board !== null ? `/write?board=${board}` : '/write'}
+              className="ml-auto inline-flex h-[46px] items-center gap-2 rounded-[14px] max-xs:hidden bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] px-5 text-[15px] font-extrabold text-white shadow-[0_10px_24px_#5b5bf755]"
+            >
+              <Plus size={17} strokeWidth={2.6} aria-hidden="true" />
+              {isQuestion ? '질문하기' : '글쓰기'}
+            </Link>
           )}
         </div>
       )}
@@ -215,11 +224,7 @@ export default function PostListPage() {
         <section aria-busy={loading} className={cn('glass-card overflow-hidden transition-opacity', loading && 'opacity-60')}>
           {/* 공지 게시판의 최신 글 한 줄 — 누르면 그 글로 간다 */}
           {noticeShown && (
-            <Link
-              to={`/posts/${notice.id}`}
-              state={{ from }}
-              className="flex items-center gap-3 border-b border-ink/[0.06] bg-[rgba(240,68,82,0.06)] px-4 py-3.5 xs:px-[22px]"
-            >
+            <Link to={`/posts/${notice.id}`} state={{ from }} className="flex items-center gap-3 border-b border-ink/[0.06] bg-[rgba(240,68,82,0.06)] px-4 py-3.5 xs:px-[22px]">
               <span className="shrink-0 rounded-[9px] bg-[#ffeef0] px-[9px] py-1 text-xs font-extrabold text-[#c92a3a]">공지</span>
               <span className="min-w-0 flex-1 truncate text-[15px] font-bold">{notice.title}</span>
               <span className="hidden shrink-0 text-[13px] text-ink-mute xs:inline">{notice.author}</span>
@@ -257,7 +262,17 @@ export default function PostListPage() {
                         </span>
                         {!!p.imageCount && (
                           <span className="inline-flex items-center gap-1 text-xs font-bold text-[#00704f]">
-                            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <svg
+                              aria-hidden="true"
+                              width="14"
+                              height="14"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
                               <rect x="3" y="5" width="18" height="14" rx="3" />
                               <circle cx="9" cy="10" r="1.6" />
                               <path d="M21 16l-5-5-8 8" />
@@ -282,7 +297,9 @@ export default function PostListPage() {
           </button>
           {pageItems(page, shown.totalPages).map((it, i) =>
             it === '…' ? (
-              <span key={`gap${i}`} className="px-1 text-ink-mute">…</span>
+              <span key={`gap${i}`} className="px-1 text-ink-mute">
+                …
+              </span>
             ) : (
               <button
                 key={it}
