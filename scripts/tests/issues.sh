@@ -1022,7 +1022,7 @@ t_turn() {
     wt() { git worktree add -q -b "issue/$1-x" "$base/$1" "${2:-prod}" || exit 1; row "$1" "${3:-open}"; }
     pf() { printf '#%s 이슈 세션 지시 — %s\n' "$1" "$2" > "$base/prompt-$1.txt"; touch -d "@$T" "$base/prompt-$1.txt"; }
     is() { wt "$1"; cm "$base/$1" $((T-60)) "#$1 일"; pf "$1" "$2"; }   # 지시 앞에 커밋 하나
-    pr() { printf '%s\tqa\tissue/%s-x\tfalse\tMERGEABLE\tfalse\t2027-01-15T%s:00:00Z\n' "$1" "$1" "$2" >> "$stub/prs.tsv"; }
+    pr() { printf '%s\t%s\tissue/%s-x\tfalse\tMERGEABLE\t%s\t2027-01-15T09:00:00Z\t2027-01-15T%s:00:00Z\n' "$1" "${3:-qa}" "$1" "${4:-false}" "$2" >> "$stub/prs.tsv"; }
     wt 11; cm "$base/11" $((T+60)) "#11 뒤"; pf 11 "계획 승인 — 수정"
     is 12 "계획 승인 — 수정"
     wt 13; cm "$base/13" "$T" "#13 같은 때"; pf 13 "계획 승인 — 수정"
@@ -1043,11 +1043,16 @@ t_turn() {
     is 28 "dev 반영 — dev PR"                                          # 운영에 듦 · 마무리 전
     is 29 "dev 반영 — dev PR"; pr 29 07                                # PR 이 지시보다 먼저 것
     is 30 "계획 승인 — 수정"                                           # qa 에 든 뒤에 새 지시
-    is 31 "재작업"                                                     # 재작업 뒤 임시 브랜치로 qa 에 듦
+    is 31 "dev 반영 — dev PR"                                          # 임시 브랜치로 qa 에 듦(브랜치에 새 커밋 없음)
+    is 32 "dev 반영 — dev PR"; pr 32 09 qa true                        # 보류
+    is 33 "dev 반영 — dev PR"; pr 33 09 dev                            # dev PR 만
+    is 34 "재작업"                                                     # 재작업 뒤 옛 PR 이 머지됨
+    is 35 "dev 반영 — dev PR"; old35="$(git rev-parse issue/35-x)"; cm "$base/35" $((T-50)) "#35 아직 qa 에 없음"   # 일부만 · qa 뒤 새 커밋
     q=prod p=prod
     mg() { GIT_COMMITTER_DATE="@$4 +0900" git commit-tree 'prod^{tree}' -p "$1" -p "issue/$3-x" -m "Merge PR #1 → $2" -m "연결 이슈: #$3"; }
     p="$(mg "$p" prod 23 $((T-30)))"; p="$(mg "$p" prod 28 $((T+30)))"; p="$(mg "$p" prod 25 $((T-30)))"
-    q="$(mg "$q" qa 24 $((T+30)))"; q="$(mg "$q" qa 30 $((T-30)))"; q="$(mg "$q" qa 31 $((T+30)))"
+    q="$(mg "$q" qa 24 $((T+30)))"; q="$(mg "$q" qa 30 $((T-30)))"; q="$(mg "$q" qa 31 $((T+30)))"; q="$(mg "$q" qa 34 $((T+30)))"
+    q="$(GIT_COMMITTER_DATE="@$((T+30)) +0900" git commit-tree 'prod^{tree}' -p "$q" -p "$old35" -m "Merge PR #1 → qa" -m "연결 이슈: #35")"
     git update-ref refs/remotes/origin/prod "$p"; git update-ref refs/remotes/origin/qa "$q"
     git config ax.worktreeDir "$base"
     git remote set-url origin https://github.com/test/sample.git || exit 1
@@ -1059,6 +1064,9 @@ t_turn() {
       && ok "status --turn — 커밋 있음 · 없음 · 같은 시각 · 지시 없음이 다르게" || bad "네 상태가 다름" "$(cat "$stub/out")"
     has '^  PR 올라옴: #15\(qa\)$' && has '^  #16 .*지시 재작업 .*PR 열림\(qa\)' && has '^  #29 .*PR 열림\(qa\)' \
       && ok "status --turn — PR 묶음은 dev · 운영 PR 지시 뒤에 바뀐 PR 만" || bad "PR 묶음이 다름" "$(cat "$stub/out")"
+    has '^  #32 .*PR 열림\(qa\)' && has '^  #33 .*PR 열림\(dev\)' && has '^  #34 .*지시 재작업 .*커밋 없음 · PR 없음 · 지시 뒤 qa 에 듦 [0-9-]+ [0-9:]+$' \
+      && ok "status --turn — 보류 PR · dev PR · 재작업 뒤 머지된 옛 PR 은 한 줄" || bad "2회차 셋이 다름" "$(cat "$stub/out")"
+    has '^  #35 .*지시 dev 반영 .*PR 없음' && ok "status --turn — qa 에 일부만 · qa 뒤 새 커밋은 한 줄" || bad "일부만 든 것을 묶음" "$(cat "$stub/out")"
     has '^  qa 에 들어감 · PR 없음: #24 #31$' && has '^  #30 .*지시 계획 승인' && ! has '#22' \
       && ok "status --turn — qa 묶음은 지시 뒤에 든 것만(임시 브랜치 머지 시각) · 닫힌 이슈 뺌" || bad "qa 묶음이 다름" "$(cat "$stub/out")"
     has '^  운영에 들어감 · 마무리 지시 전: #28$' && has '^  운영에 들어감 · 마무리 지시함.*: #23$' && has '^  #25 .*지시 재작업' \
@@ -1074,6 +1082,9 @@ t_turn() {
     env STUB_PRS_FAIL=1 STUB_ME=rel bash scripts/issues.sh status --turn > "$stub/out" 2>&1
     has '^  #11 .*PR 확인 못 함' && has '^  #15 .*PR 확인 못 함' && has '^  qa 에 들어감 · PR 확인 못 함:' && ! has 'PR 없음' \
       && ok "status --turn — PR 조회 실패면 어디에도 「PR 없음」이 없음" || bad "PR 조회 실패 처리" "$(cat "$stub/out")"
+    env STUB_ISSUES_FAIL=1 STUB_ME=rel bash scripts/issues.sh status --turn > "$stub/out" 2>&1
+    has '^  이슈 목록 확인 못 함' && has '^  #12 · 지시 계획 승인' && has '^  #22 ' \
+      && ok "status --turn — 이슈 목록 조회 실패면 알리고 폴더 줄은 나옴" || bad "이슈 목록 실패 처리" "$(cat "$stub/out")"
     mkdir -p "$stub/g"; local real; real="$(command -v git)"
     printf '#!/bin/bash\ncase "$*" in *"--not origin/prod"*) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" > "$stub/g/git"; chmod +x "$stub/g/git"
     env PATH="$stub/g:$PATH" STUB_ME=rel bash scripts/issues.sh status --turn > "$stub/out" 2>&1

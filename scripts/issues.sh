@@ -21,7 +21,7 @@
 #        (#869) [사람 결정 대기] 뒤 [오래 멈춘 것] — 열린 qa · prod PR(마지막 변경 뒤) · QAS · PROD 릴리스 · 완료 처리 대기 · 검수에만 있는 이슈가 STALE_DAYS(기본 3)일 이상 그대로면 담당자별 「n일째 그대로」(한국 날짜 · 날짜를 못 읽으면 그 줄만 「확인 못 함」 · 없으면 구역 생략 · 알리거나 권하지 않음 · 번호를 주면 생략)
 #        (#726) 끝에 [에픽] 구역 — 열린 에픽마다 「남은 일」 줄과 지금 단계(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) + 「에픽 없음: n건」.
 #        prod 에 들어갔는데 배포 마일스톤이 없는 열린 이슈(AI 도구 변경 아님)는 「배포 마일스톤에 넣기」를 다음 할 일로 보인다. 목록의 이슈 줄에는 본문 「에픽: #n」이 있으면 에픽 표시.
-#        (#1294) 번호 없이 부르면 [누구 차례 — 작업 폴더] 구역도 — 이 PC 작업 폴더의 열린 이슈마다 마지막 지시(prompt- · first- 파일의 단계 · 시각)와 그 뒤 이 이슈 커밋 · 열린 PR. 확인 못 함 → 커밋 있고 PR 없음 → 커밋 없음 → 지시 없음 순 한 줄씩 · 기다리는 것이 확실한 것만 번호를 묶음 — PR 올라옴(마지막 지시가 dev · 운영 PR 이고 그 뒤 PR 이 열리거나 바뀜) · qa 에 들어감(qa 머지가 마지막 지시보다 늦음) · 운영에 들어감(마무리 지시 전 → 지시함). 보고를 받았는지는 판정하지 않음
+#        (#1294) 번호 없이 부르면 [누구 차례 — 작업 폴더] 구역도 — 이 PC 작업 폴더의 열린 이슈마다 마지막 지시(prompt- · first- 파일의 단계 · 시각)와 그 뒤 이 이슈 커밋 · 열린 PR. 확인 못 함 → 커밋 있고 PR 없음 → 커밋 없음 → 지시 없음 순 한 줄씩 · 기다리는 것이 확실한 것만 번호를 묶음 — PR 올라옴(마지막 지시가 dev · 운영 PR 이고 그 뒤 열렸거나 커밋이 더해진 qa · prod PR · 보류 · dev PR 이 남으면 뺌) · qa 에 들어감(qa 머지가 마지막 지시보다 늦음 · 재작업 · 계획 승인 뒤 커밋이 없으면 뺌) · 운영에 들어감(마무리 지시 전 → 지시함). 보고를 받았는지는 판정하지 않음
 #   bash scripts/issues.sh status --turn                  (#1294) 그 구역만(읽기 전용) — 조회는 열린 이슈 · 열린 PR 두 가지(폴더마다 묻지 않음) · git fetch 없음(마지막으로 받은 origin/prod · qa) · 조회가 안 되면 그 칸만 「확인 못 함」
 #   bash scripts/issues.sh status --stage <번호>          그 이슈의 단계 이름 하나만 출력(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) — epic.sh 가 씀
 #   bash scripts/issues.sh now                             (#890) 지금 사람이 할 일만 최대 세 줄(읽기 전용 · 10초 안) — 첫 줄 「카드 대기 n장」(#1291 · 세 줄에 잘려도 장수는 보임) · 승인 대기 qa · prod PR · 마일스톤 완료 처리 대기 · 확인 필요 이슈 · 오래 멈춘 것 중 내 몫 · 넘치면 「그 밖 n건」 · 없으면 「지금 할 일 없음」 · 조회 실패는 「확인 못 함」 한 줄(종료 0). status 의 판정 함수를 그대로 쓰고 느린 구역(릴리스 준비 · 완료 조건 미체크 · 새 댓글 · 에픽)만 건너뜀. 릴리스 대기는 보이지 않음
@@ -470,11 +470,11 @@ epic_fail_notice() {
   return 0
 }
 
-# 열린 PR 한 번 조회 → $TMP/prs.tsv (번호 · 대상 · 브랜치 · 초안 · mergeable · 보류 · 마지막 변경) · 실패하면 빈 파일 · 1
+# 열린 PR 한 번 조회 → $TMP/prs.tsv (번호 · 대상 · 브랜치 · 초안 · mergeable · 보류 · 마지막 변경 · 연 때와 마지막 커밋 중 늦은 것) · 실패하면 빈 파일 · 1
 prs_fetch() {
-  gh_ api graphql -f query='query($o:String!,$r:String!){repository(owner:$o,name:$r){pullRequests(states:OPEN,first:100){nodes{number updatedAt headRefName baseRefName isDraft mergeable comments(last:30){nodes{body}} reviews(last:30){nodes{body}}}}}}' \
+  gh_ api graphql -f query='query($o:String!,$r:String!){repository(owner:$o,name:$r){pullRequests(states:OPEN,first:100){nodes{number updatedAt createdAt commits(last:1){nodes{commit{committedDate}}} headRefName baseRefName isDraft mergeable comments(last:30){nodes{body}} reviews(last:30){nodes{body}}}}}}' \
     -F o="${REPO%%/*}" -F r="${REPO#*/}" \
-    --jq '.data.repository.pullRequests.nodes[] | [.number, .baseRefName, .headRefName, (.isDraft | tostring), .mergeable, (([.comments.nodes[]?, .reviews.nodes[]? | .body | select(startswith("릴리스 담당 보류"))] | length > 0) | tostring), .updatedAt] | @tsv' \
+    --jq '.data.repository.pullRequests.nodes[] | [.number, .baseRefName, .headRefName, (.isDraft | tostring), .mergeable, (([.comments.nodes[]?, .reviews.nodes[]? | .body | select(startswith("릴리스 담당 보류"))] | length > 0) | tostring), .updatedAt, ([.createdAt, .commits.nodes[]?.commit.committedDate] | max)] | @tsv' \
     > "$TMP/prs.tsv" 2>/dev/null || { : > "$TMP/prs.tsv"; return 1; }
 }
 
@@ -483,7 +483,7 @@ prs_fetch() {
 turn_section() {
   local iok="$1" pok="$2" l r n w b d i main="" base="" has_prod=0 has_qa=0 gok_c=1 gok_q=1 re_br='^refs/heads/(issue|hotfix)/([0-9]+)-' re_num='^[0-9]+$'
   local -a DIR=()   # 번호를 색인으로 — 돌 때 번호 순 (sort 를 띄우지 않음)
-  local -A OPEN=() TITLE=() PRT=() BAD=() LAST=() PRODHAS=() PRODLEFT=() QAHAS=() QALEFT=() QAAT=() PRODAT=() PRAT=() MT=()
+  local -A OPEN=() TITLE=() PRT=() BAD=() LAST=() PRODHAS=() PRODLEFT=() QAHAS=() QALEFT=() QAAT=() PRODAT=() PRAT=() PRKEEP=() MT=()
   local -a files=()
   echo; echo "[누구 차례 — 작업 폴더 · 보고를 받았는지는 알 수 없음 · 마지막으로 받은 origin/prod · qa 기준]"
   [ "$iok" = 1 ] || echo "  이슈 목록 확인 못 함 — 닫힌 이슈의 폴더도 섞여 보일 수 있음"
@@ -494,9 +494,10 @@ turn_section() {
   done < "$src"
   if [ "$pok" = 1 ]; then
     local re_h='^(issue|hotfix|conflict)/([0-9]+)-'
-    while IFS=$'\t' read -r i b r _ _ _ d; do
+    while IFS=$'\t' read -r i b r _ _ l _ d; do
       [[ "$r" =~ $re_h ]] || continue; n=$((10#${BASH_REMATCH[2]}))
-      [[ ! "$d" > "${PRAT[$n]:-}" ]] || PRAT[$n]="$d"   # 마지막 변경 시각(UTC ISO)
+      [[ ! "$d" > "${PRAT[$n]:-}" ]] || PRAT[$n]="$d"   # 연 때 · 마지막 커밋 중 늦은 것(UTC ISO · 댓글로는 안 바뀜)
+      { [ "$l" != true ] && [ "$b" != dev ]; } || PRKEEP[$n]=1   # 보류한 PR · 남은 dev PR 은 묶지 않음
       case " ${PRT[$n]:-} " in *" $b "*) ;; *) PRT[$n]="${PRT[$n]:-}${PRT[$n]:+ }$b" ;; esac
     done < "$TMP/prs.tsv"
   fi
@@ -565,7 +566,7 @@ turn_section() {
     while read -r r d; do MT["$d"]="$r"; done < <(stat -c '%Y %n' "${files[@]}" 2>/dev/null)
   fi
   local TZ=KST-9; export TZ
-  local t pf ff f stage line at later cell pr why iso after
+  local t pf ff f stage line at later cell pr why iso after qa_after
   : > "$TMP/turn-1"; : > "$TMP/turn-2"; : > "$TMP/turn-3"; : > "$TMP/turn-4"
   local g_pr="" g_qa="" g_open="" g_done="" shown=0
   for n in "${!DIR[@]}"; do
@@ -593,7 +594,7 @@ turn_section() {
     later=0; [ -z "$t" ] || [ "${LAST[$n]:-0}" -le "$t" ] || later=1
     pr="${PRT[$n]:-}"
     # 묶는 것은 기다리는 것이 확실할 때만 — 나머지는 한 줄
-    if [ -n "$pr" ] && [ -n "$t" ] && { [ "$stage" = "dev 반영" ] || [ "$stage" = "prod PR" ]; }; then
+    if [ -n "$pr" ] && [ -z "${PRKEEP[$n]:-}" ] && [ -n "$t" ] && { [ "$stage" = "dev 반영" ] || [ "$stage" = "prod PR" ]; }; then
       printf -v iso '%(%Y-%m-%dT%H:%M:%SZ)T' $((t - 32400))   # TZ=KST-9 에서 9시간 빼면 UTC 표기
       if [[ "${PRAT[$n]:-}" > "$iso" ]]; then g_pr="$g_pr #$n(${pr// / · })"; continue; fi
     fi
@@ -604,7 +605,12 @@ turn_section() {
       if [ -z "$t" ]; then after=1; elif [ "${PRODAT[$n]:-0}" != 0 ]; then [ "${PRODAT[$n]}" -le "$t" ] || after=1; else after=$later; fi
       [ "$after" = 0 ] || { g_open="$g_open #$n"; continue; }
     fi
-    if [ -z "$pr" ] && [ "$gok_c" = 1 ] && [ "$gok_q" = 1 ] && [ -z "${PRODHAS[$n]:-}" ] && [ -n "${QAHAS[$n]:-}" ] && [ -z "${QALEFT[$n]:-}" ] && [ -n "$t" ] && [ "${QAAT[$n]:-0}" -gt "$t" ]; then g_qa="$g_qa #$n"; continue; fi
+    qa_after=""
+    if [ -z "$pr" ] && [ "$gok_c" = 1 ] && [ "$gok_q" = 1 ] && [ -z "${PRODHAS[$n]:-}" ] && [ -n "${QAHAS[$n]:-}" ] && [ -z "${QALEFT[$n]:-}" ] && [ -n "$t" ] && [ "${QAAT[$n]:-0}" -gt "$t" ]; then
+      # 새로 시킨 일 뒤에 커밋이 없으면 옛 PR 이 머지된 것 — 묶지 않음
+      if [ "$later" = 0 ] && { [ "$stage" = 재작업 ] || [ "$stage" = "계획 승인" ]; }; then printf -v qa_after ' · 지시 뒤 qa 에 듦 %(%m-%d %H:%M)T' "${QAAT[$n]}"
+      else g_qa="$g_qa #$n"; continue; fi
+    fi
     if [ "$pok" != 1 ]; then cell="PR 확인 못 함"; elif [ -n "$pr" ]; then cell="PR 열림(${pr// / · })"; else cell="PR 없음"; fi
     if [ "$gok_c" != 1 ]; then
       at="지시 없음"; [ -z "$t" ] || { printf -v at '%(%m-%d %H:%M)T' "$t"; at="지시 $stage $at"; }
@@ -616,7 +622,7 @@ turn_section() {
     fi
     printf -v at '%(%m-%d %H:%M)T' "$t"
     if [ "$later" = 1 ]; then printf -v line '%(%m-%d %H:%M)T' "${LAST[$n]}"; echo "  #$n${TITLE[$n]:-} · 지시 $stage $at · 지시 뒤 커밋 $line · $cell" >> "$TMP/turn-2"
-    else echo "  #$n${TITLE[$n]:-} · 지시 $stage $at · 지시 뒤 커밋 없음 · $cell" >> "$TMP/turn-3"; fi
+    else echo "  #$n${TITLE[$n]:-} · 지시 $stage $at · 지시 뒤 커밋 없음 · $cell$qa_after" >> "$TMP/turn-3"; fi
   done
   cat "$TMP/turn-1" "$TMP/turn-2" "$TMP/turn-3" "$TMP/turn-4"
   local nopr=""; [ "$pok" = 1 ] || nopr=" · PR 확인 못 함"
@@ -1165,7 +1171,7 @@ status|now)
       stale_add "$(col "$row" 4)" "$dd" "#$n $(col "$row" 12)" "$kind · "
     done < <(awk -F'\t' '$2 == "open" && ("," $5 ",") !~ /,에픽,/ && ("," $5 ",") !~ /,시험,/' "$TMP/issues.tsv")
     if [ "$PRS_OK" = 1 ]; then
-      while IFS=$'\t' read -r pn pb ph pd pm pk pu; do
+      while IFS=$'\t' read -r pn pb ph pd pm pk pu _; do
         [ "$pb" = qa ] || [ "$pb" = prod ] || continue
         pin=""; [[ ! "$ph" =~ ^(issue|hotfix|conflict)/([0-9]+)- ]] || pin="${BASH_REMATCH[2]}"
         prow=""; [ -z "$pin" ] || prow="${ROWS[$((10#$pin))]:-}"
@@ -1251,7 +1257,7 @@ status|now)
     exec 1>&3
     : > "$TMP/now-mine"; : > "$TMP/now-other"
     # 열린 qa · prod PR 은 이슈가 배포 마일스톤 안에 있는지와 상관없이 본다(AI 도구 변경 · 마일스톤 없는 이슈의 PR 도) — 상황판 st_one 이 이미 올린 PR 은 건너뜀 · 초안 · 충돌 · 보류 표시 판정은 pr_note 그대로
-    while IFS=$'\t' read -r pn pb ph pd pm pk pu; do
+    while IFS=$'\t' read -r pn pb ph pd pm pk pu _; do
       [ "$pb" = qa ] || [ "$pb" = prod ] || continue
       grep -q "^#$pn " "$TMP/w-win" "$TMP/w-unk" 2>/dev/null && continue
       pnote="$(pr_note "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$pn" "$pb" "$ph" "$pd" "$pm" "$pk")")"
