@@ -114,7 +114,15 @@ export default function HomePage() {
   // 새 글 알림 (#1123) — 누르면 지금 목록 맨 위에 더하고 「오늘 새 글」도 그만큼 올린다
   const news = useNewPosts(shown, `${sort}-${feedTick}`, (added) => {
     setFeed((f) => f && { ...f, posts: [...added, ...f.posts] });
-    setHome((h) => h && { ...h, today: { ...h.today, posts: h.today.posts + added.length } });
+    // 「오늘 새 글」과 게시판 바로가기의 글 수(전체는 게시판 합)도 더한 만큼 올린다 — 서버를 다시 부르지 않는다
+    setHome(
+      (h) =>
+        h && {
+          ...h,
+          today: { ...h.today, posts: h.today.posts + added.length },
+          boards: h.boards.map((b) => ({ ...b, count: b.count + added.filter((p) => p.boardId === b.id).length })),
+        },
+    );
   });
   const k = useCountUp(home !== null);
   const n = (v: number) => Math.round(v * k).toLocaleString('ko-KR');

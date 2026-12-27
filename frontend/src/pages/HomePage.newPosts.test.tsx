@@ -31,6 +31,9 @@ let lists = 0;
 let checkStatus = 200;
 let addStatus = 200;
 let hidden = false;
+let latest = 10;
+let listed = [card(10, '있던 글')];
+let holdAdd: Promise<void> | null = null;
 
 beforeEach(() => {
   fresh = [];
@@ -39,19 +42,33 @@ beforeEach(() => {
   checkStatus = 200;
   addStatus = 200;
   hidden = false;
+  latest = 10;
+  listed = [card(10, '있던 글')];
+  holdAdd = null;
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
   server.use(
     http.get('*/api/auth/me', () => HttpResponse.json({ id: 1, loginId: 'me', nickname: '나', admin: false, bio: '', photo: null })),
-    http.get('*/api/home', () => HttpResponse.json({ boards: [], notice: null, week: { posts: 0, comments: 0, likes: 0 }, today: { posts: 1, comments: 0 } })),
-    http.get('*/api/home/posts', ({ request }) => {
+    http.get('*/api/home', () =>
+      HttpResponse.json({
+        boards: [
+          { id: 1, name: '자유', count: 3 },
+          { id: 2, name: '질문', count: 4 },
+        ],
+        notice: null,
+        week: { posts: 0, comments: 0, likes: 0 },
+        today: { posts: 1, comments: 0 },
+      }),
+    ),
+    http.get('*/api/home/posts', async ({ request }) => {
       const q = new URL(request.url).searchParams;
       if (q.has('after')) {
+        if (holdAdd) await holdAdd;
         if (addStatus !== 200) return HttpResponse.json({ message: '실패' }, { status: addStatus });
         return HttpResponse.json({ posts: fresh.filter((p) => p.id > Number(q.get('after'))) });
       }
       lists++;
-      return HttpResponse.json({ sort: q.get('sort'), posts: [card(10, '있던 글')], latestId: 10 });
+      return HttpResponse.json({ sort: q.get('sort'), posts: listed, latestId: latest });
     }),
     http.get('*/api/home/new', ({ request }) => {
       const after = new URL(request.url).searchParams.get('after')!;
@@ -87,6 +104,12 @@ const tick = async () => {
 // 흉내 서버의 답은 진짜 시간이 흘러야 온다 — 가짜 시계를 켜기 전의 setTimeout 으로 기다린다
 const realTimeout = globalThis.setTimeout;
 const settle = () => act(() => new Promise<void>((r) => void realTimeout(r, 100)));
+const sortTo = async (name: string) => {
+  fireEvent.click(screen.getByRole('link', { name }));
+  await settle();
+};
+const today = () => screen.getByText('오늘 새 글').parentElement!.querySelector('b')!.textContent;
+const boardCount = (name: RegExp) => screen.getByRole('region', { name: '게시판 바로가기' }).textContent!.match(name)![1];
 const see = () => screen.queryByRole('button', { name: '보기' });
 const titles = () => [...document.querySelectorAll('article > a')].map((a) => a.textContent);
 
@@ -100,8 +123,10 @@ describe('홈의 새 글 알림', () => {
     expect(lists).toBe(1);
   });
 
-  it('새 글이 오면 알리고, 누르면 맨 위에 더하고, 오늘 새 글을 올린다', async () => {
+  it('새 글이 오면 알리고, 누르면 맨 위에 더하고, 오늘 새 글 · 게시판 글 수를 한 번만 올린다', async () => {
     await open();
+    await act(() => vi.advanceTimersByTimeAsync(2000)); // 숫자가 올라오는 움직임이 끝난 뒤
+    expect(today()).toBe('1');
     fresh = [card(11, '새로 온 글')];
     await tick();
     expect(screen.getByRole('status').textContent).toBe('회원11님이 새 글을 올렸어요');
@@ -110,6 +135,10 @@ describe('홈의 새 글 알림', () => {
     fireEvent.click(see()!); // 연타
     await settle();
     expect(titles()).toEqual(['새로 온 글', '있던 글']);
+    expect(today()).toBe('2');
+    expect(boardCount(/전체(\d+)/)).toBe('8');
+    expect(boardCount(/자유(\d+)/)).toBe('4');
+    expect(boardCount(/질문(\d+)/)).toBe('4');
     expect(see()).toBeNull();
     expect(lists).toBe(1);
     expect(document.querySelector('article')!.className).toContain('pop-in');
@@ -202,5 +231,95 @@ describe('홈의 새 글 알림', () => {
     await settle();
     expect(see()).toBeNull();
     expect(titles()).toEqual(['있던 글']);
+  });
+
+  it('「최신」 목록을 받으면 알림을 거두고 그 뒤의 새 글만 알린다 · 「댓글 많은」은 남긴다', async () => {
+    await open();
+    fresh = [card(11, 'a')];
+    await tick();
+    await sortTo('댓글 많은');
+    expect(see()).toBeTruthy();
+    latest = 11;
+    listed = [card(10, '있던 글')]; // 「최신」의 다섯에 들지 못한 셈
+    await sortTo('최신');
+    expect(see()).toBeNull();
+    await tick();
+    expect(checks.at(-1)).toBe('11 poll');
+    expect(see()).toBeNull();
+  });
+
+  it('정렬을 바꾸는 동안 알림이 그대로고 다시 읽어 주지 않는다', async () => {
+    await open();
+    fresh = [card(11, 'a')];
+    await tick();
+    const box = see()!;
+    fireEvent.click(screen.getByRole('link', { name: '댓글 많은' }));
+    expect(see()).toBe(box); // 목록을 받는 중에도 같은 상자
+    await settle();
+    expect(see()).toBe(box);
+  });
+
+  it('실패 표시는 닫으면 지워져 다음 알림에 남지 않는다', async () => {
+    await open();
+    fresh = [card(11, 'a')];
+    await tick();
+    addStatus = 500;
+    fireEvent.click(see()!);
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: '새 글 알림 닫기' }));
+    fresh = [card(12, 'b')];
+    await tick();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(see()).toBeTruthy();
+  });
+
+  it('실패 뒤 새 글이 더 오면 실패 표시를 지운다', async () => {
+    await open();
+    fresh = [card(11, 'a')];
+    await tick();
+    addStatus = 500;
+    fireEvent.click(see()!);
+    await settle();
+    fresh = [card(12, 'b'), card(11, 'a')];
+    await tick();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('더하는 중에 닫으면 늦게 온 답을 버린다', async () => {
+    await open();
+    fresh = [card(11, 'a')];
+    await tick();
+    let release = () => {};
+    holdAdd = new Promise<void>((r) => (release = r));
+    fireEvent.click(see()!);
+    fireEvent.click(screen.getByRole('button', { name: '새 글 알림 닫기' }));
+    release();
+    await settle();
+    expect(titles()).toEqual(['있던 글']);
+  });
+
+  it('받는 중에 정렬을 바꿨다 되돌려도 늦게 온 답을 버린다', async () => {
+    await open();
+    fresh = [card(11, 'a')];
+    await tick();
+    let release = () => {};
+    holdAdd = new Promise<void>((r) => (release = r));
+    fireEvent.click(see()!);
+    await sortTo('댓글 많은');
+    await sortTo('인기');
+    release();
+    await settle();
+    expect(titles()).toEqual(['있던 글']);
+  });
+
+  it('더할 글이 없으면 알림만 거두고 기준은 옮기지 않는다', async () => {
+    await open();
+    fresh = [card(11, 'a')];
+    await tick();
+    fresh = [];
+    fireEvent.click(see()!);
+    await settle();
+    await tick();
+    expect(checks.at(-1)).toBe('10 poll');
   });
 });
