@@ -24,6 +24,10 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
     @Query("select c from Comment c where c.id = :id")
     Optional<Comment> lockById(@Param("id") Long id);
 
+    /** 댓글이 달린 글의 번호만 읽는다 (#1295) — 글을 댓글보다 먼저 잠그려고 잠그기 전에 묻는다. 엔티티로 읽지 않는다. 없는 댓글이면 빈 값. */
+    @Query("select c.postId from Comment c where c.id = :id")
+    Optional<Long> postIdOf(@Param("id") Long id);
+
     /**
      * 지금 숨겨져 있는가 (#1128) — 댓글을 잠근 뒤 **별도 질의**로 묻는다. 잠금을 기다리는 사이 숨김이 커밋됐어도 엔티티의 숨김 식(@Formula)은
      * 기다리기 전 시점으로 읽혀 옛 값일 수 있어서, 신고 · 공감처럼 숨긴 댓글에 붙으면 안 되는 쓰기는 이 값으로 다시 확인한다.

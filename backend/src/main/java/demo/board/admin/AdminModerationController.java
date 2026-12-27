@@ -17,14 +17,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -39,14 +36,13 @@ import org.springframework.web.server.ResponseStatusException;
  * 이 컨트롤러도 메서드마다 한 번 더 확인한다(SEC-007 · 008). 신고자는 어떤 응답에도 싣지 않는다.
  * 신고 · 회원 · 기록은 쪽으로 나눠 끝까지 볼 수 있다(page 0부터 · size 1~50 · 기본 20). 신고는 기다리는 것이 먼저(오래된 것부터)이고
  * 처리한 것은 최신순, 회원은 닉네임으로 찾을 수 있다. 목록에 쓰는 정보는 한 쪽에 한 번씩 묶어서 묻는다(줄마다 묻지 않는다).
- * 두 관리자의 처리가 잠금에서 겹쳐 지면 500 이 아니라 409 로 다시 해 보라고 답한다.
+ * 두 관리자의 처리가 잠금에서 겹쳐 지면 500 이 아니라 409 로 다시 해 보라고 답한다(공통 처리기 ApiExceptionHandler · #1295).
  */
 @RestController
 @RequestMapping("/api/admin")
 public class AdminModerationController {
 
     static final int DEFAULT_SIZE = 20;
-    static final String COLLIDED = "다른 처리와 겹쳤어요. 다시 시도해 주세요";
 
     /** 신고 한 줄. 사본은 신고할 때의 것이고, available 은 글(댓글)이 아직 있는가 · postId 는 지금 볼 수 있는 글로 가는 주소(없으면 null). */
     public record ReportItem(Long id, String kind, String title, String content, String context, String author, String reason,
@@ -121,12 +117,6 @@ public class AdminModerationController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 가 너무 큽니다");
         }
         return PageRequest.of(page, size);
-    }
-
-    /** 잠금을 못 얻거나 교착으로 밀린 처리 — 서버 오류가 아니라 「다시 해 보세요」다. 처리는 통째로 되돌아가 있다. */
-    @ExceptionHandler(PessimisticLockingFailureException.class)
-    public ResponseEntity<Map<String, String>> collided() {
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", COLLIDED));
     }
 
     @GetMapping("/reports")
