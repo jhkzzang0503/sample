@@ -385,7 +385,7 @@ export default function HomePage() {
                     ['받은 공감', home.week.likes],
                   ].map(([label, v]) => (
                     <div key={label}>
-                      <div className="text-[22px] font-black text-accent-text">{n(v as number)}</div>
+                      <div className="text-[22px] font-black text-stat">{n(v as number)}</div>
                       <div className="text-xs text-ink-mute">{label}</div>
                     </div>
                   ))}
