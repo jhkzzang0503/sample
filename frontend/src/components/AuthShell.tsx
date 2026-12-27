@@ -13,9 +13,18 @@ export function AuthShell({ children, intro, cards, phoneCards }: { children: Re
         }`}
       >
         {/* 1000px 아래(소개가 위로 올라온 좁은 화면)에서는 빛을 그 상자에 맞게 줄이고 더 크게 움직여 움직임이 보이게 한다 (#1189) */}
-        <div aria-hidden="true" className="drift pointer-events-none absolute -left-40 -top-32 size-[520px] rounded-full bg-accent opacity-70 blur-[110px] max-fold2:-left-20 max-fold2:-top-20 max-fold2:size-[260px] max-fold2:blur-[60px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]" />
-        <div aria-hidden="true" className="drift pointer-events-none absolute -bottom-20 -right-36 size-[440px] rounded-full bg-[#ff6fa5] opacity-55 blur-[120px] [--anim-delay:-4s] max-fold2:-bottom-12 max-fold2:-right-16 max-fold2:size-[220px] max-fold2:blur-[60px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]" />
-        <div aria-hidden="true" className="drift pointer-events-none absolute left-[40%] top-[40%] size-[300px] rounded-full bg-[#36d6c3] opacity-35 blur-[110px] [--anim-delay:-8s] max-fold2:size-[160px] max-fold2:blur-[50px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]" />
+        <div
+          aria-hidden="true"
+          className="drift pointer-events-none absolute -left-40 -top-32 size-[520px] rounded-full bg-accent opacity-70 blur-[110px] max-fold2:-left-20 max-fold2:-top-20 max-fold2:size-[260px] max-fold2:blur-[60px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]"
+        />
+        <div
+          aria-hidden="true"
+          className="drift pointer-events-none absolute -bottom-20 -right-36 size-[440px] rounded-full bg-[#ff6fa5] opacity-55 blur-[120px] [--anim-delay:-4s] max-fold2:-bottom-12 max-fold2:-right-16 max-fold2:size-[220px] max-fold2:blur-[60px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]"
+        />
+        <div
+          aria-hidden="true"
+          className="drift pointer-events-none absolute left-[40%] top-[40%] size-[300px] rounded-full bg-[#36d6c3] opacity-35 blur-[110px] [--anim-delay:-8s] max-fold2:size-[160px] max-fold2:blur-[50px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]"
+        />
         <div className="relative flex items-center gap-2.5 text-[22px] font-black tracking-tight">
           <span className="inline-flex size-10 items-center justify-center rounded-[14px] border border-white/30 bg-white/15">
             <MessageCircle size={20} aria-hidden="true" />
@@ -90,7 +99,9 @@ export function LoginCards() {
           </span>
         </div>
       </div>
-      <div className={`${glass} left-[30px] top-[250px] inline-flex items-center gap-2 rounded-[14px] border border-white/25 bg-white/15 px-3.5 py-2.5 text-[13px] [--anim-delay:-4s]`}>
+      <div
+        className={`${glass} left-[30px] top-[250px] inline-flex items-center gap-2 rounded-[14px] border border-white/25 bg-white/15 px-3.5 py-2.5 text-[13px] [--anim-delay:-4s]`}
+      >
         <span className="size-2 rounded-full bg-[#5cf2c8] shadow-[0_0_0_4px_rgba(92,242,200,0.3)]" />
         지금 동료들이 이야기 중
       </div>

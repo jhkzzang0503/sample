@@ -241,4 +241,12 @@ class PostSearchControllerTest {
                 .perform(get("/api/posts/search").param("q", "a"))
                 .andExpect(status().isUnauthorized());
     }
+
+    /** 시작 위치(page × size)가 int 를 넘으면 DB 질의가 500 으로 깨지던 것 (#1244). */
+    @Test
+    void 아주_큰_쪽_번호는_검색에서_500이_아니라_400이다() throws Exception {
+        mvc.perform(get("/api/posts/search?q=글&page=2147483647")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/posts/search?q=글&page=2147483647&size=50")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/posts/search?q=글&page=1000")).andExpect(status().isOk());
+    }
 }

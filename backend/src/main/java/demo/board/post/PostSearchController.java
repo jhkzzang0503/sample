@@ -44,15 +44,10 @@ public class PostSearchController {
         if (f == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "field 는 all · title · content · author 중 하나여야 합니다");
         }
-        if (page < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 는 0 이상이어야 합니다");
-        }
-        if (size < 1 || size > PostController.MAX_SIZE) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 는 1~" + PostController.MAX_SIZE + " 이어야 합니다");
-        }
+        PageRequest paging = PostController.paging(page, size);
         Long boardId = board == null ? null : visibleBoard(board).getId();
         return PostPage.of(posts.findAll(PostSearch.of(PostSearch.pattern(word), f, boardId),
-                PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "id"))));
+                PageRequest.of(paging.getPageNumber(), paging.getPageSize(), Sort.by(Sort.Direction.DESC, "id"))));
     }
 
     /** 숨긴 게시판과 없는 게시판은 같은 404 — 숨긴 게시판이 있다는 것이 드러나지 않게 한다. */

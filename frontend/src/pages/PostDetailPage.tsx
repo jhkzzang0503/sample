@@ -61,7 +61,7 @@ export default function PostDetailPage() {
       mounted.current = false;
       window.clearTimeout(toastTimer.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 화면을 열 때와 떠날 때 한 번씩만 돈다 — 안에서 읽는 값이 바뀌었다고 다시 돌리면 안 된다
   }, []);
 
   useEffect(() => {
@@ -177,7 +177,8 @@ export default function PostDetailPage() {
           navigate(back, { replace: true });
         }
       } else if (mounted.current && currentId.current === id) {
-        if (e instanceof TimeoutError) setAskError(e.message); // 창 안에 안내하고 닫을 수 있다 — 지워졌는지는 목록에서 확인
+        if (e instanceof TimeoutError)
+          setAskError(e.message); // 창 안에 안내하고 닫을 수 있다 — 지워졌는지는 목록에서 확인
         else {
           setAsking(false);
           setError((e as Error).message);
@@ -193,7 +194,12 @@ export default function PostDetailPage() {
   const glass = 'glass-card rounded-[28px]';
   const iconBtn = 'inline-flex size-11 items-center justify-center rounded-[14px] bg-ink/5 hover:bg-ink/10';
   return (
-    <LikeScope key={post.id} postId={post.id} initial={{ my: post.myReaction ?? null, LIKE: post.likeCount, HELPFUL: post.helpfulCount ?? 0, FUNNY: post.funnyCount ?? 0 }} onNotice={say}>
+    <LikeScope
+      key={post.id}
+      postId={post.id}
+      initial={{ my: post.myReaction ?? null, LIKE: post.likeCount, HELPFUL: post.helpfulCount ?? 0, FUNNY: post.funnyCount ?? 0 }}
+      onNotice={say}
+    >
       <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-20 h-[3px]">
         <div className="h-[3px] bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] transition-[width] duration-100 ease-linear" style={{ width: `${progress}%` }} />
       </div>
@@ -212,12 +218,7 @@ export default function PostDetailPage() {
         <div className="ml-auto flex gap-2">
           <SaveButton key={post.id} postId={post.id} initial={post.saved ?? false} onNotice={say} />
           {!post.mine && (
-            <button
-              type="button"
-              aria-label="이 글 신고"
-              onClick={() => (reported.includes(post.id) ? say('이미 신고했어요') : setReporting(true))}
-              className={iconBtn}
-            >
+            <button type="button" aria-label="이 글 신고" onClick={() => (reported.includes(post.id) ? say('이미 신고했어요') : setReporting(true))} className={iconBtn}>
               <Flag size={20} strokeWidth={2.2} aria-hidden="true" />
             </button>
           )}
@@ -284,19 +285,18 @@ export default function PostDetailPage() {
                 </span>
               )}
             </div>
-            {error && <p role="alert" className="break-words text-danger">{error}</p>}
+            {error && (
+              <p role="alert" className="break-words text-danger">
+                {error}
+              </p>
+            )}
             <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-[#333d4b]">{post.content}</p>
             {post.images && post.images.length > 0 && (
               // 글에 붙은 사진 (#1118) — 누르면 원본을 새 창에서 연다
               <div className="flex flex-col gap-3">
                 {post.images.map((im, i) => (
                   <a key={im.id} href={im.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-[18px] bg-ink/5">
-                    <img
-                      src={im.url}
-                      alt={`${post.title} 사진 ${i + 1}`}
-                      loading="lazy"
-                      className="max-h-[560px] w-full object-contain"
-                    />
+                    <img src={im.url} alt={`${post.title} 사진 ${i + 1}`} loading="lazy" className="max-h-[560px] w-full object-contain" />
                   </a>
                 ))}
               </div>

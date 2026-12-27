@@ -9,13 +9,11 @@ import demo.board.post.PostPage;
 import demo.board.post.PostRepository;
 import demo.board.post.PostSaveRepository;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 
 /**
  * 내 활동 (#1125) — 내가 쓴 글 · 댓글 · 반응한 글 · 저장한 글. 모두 로그인한 본인 기준이고 요청에 회원 번호를 받지 않는다(남의 것은 볼 수 없다).
@@ -38,13 +36,7 @@ public class MyActivityController {
     }
 
     private static PageRequest paging(int page, int size) {
-        if (page < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 는 0 이상이어야 합니다");
-        }
-        if (size < 1 || size > PostController.MAX_SIZE) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 는 1~" + PostController.MAX_SIZE + " 이어야 합니다");
-        }
-        return PageRequest.of(page, size);
+        return PostController.paging(page, size);
     }
 
     /** 내가 쓴 글 — 최신 글부터. */
