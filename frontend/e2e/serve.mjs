@@ -150,13 +150,28 @@ export async function startPg(env) {
   return pg;
 }
 
+/** 띄워 둔 것 하나를 끈다(다시 띄울 때) */
+export function stopChild(child) {
+  child.expected = true;
+  kill(child);
+}
+
+/** 자기가 띄운 것의 프로그램 번호 — 띄워 보기가 「남은 것」을 알릴 수 있게 적어 둔다 */
+export function pids() {
+  return children.filter((c) => c.pid && c.exitCode === null && !c.expected).map((c) => c.pid);
+}
+
 function launch(cmd, args, opts) {
   const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: !win, ...opts });
   children.push(child);
   const log = [];
-  for (const s of [child.stdout, child.stderr]) s.on('data', (d) => log.push(String(d)));
+  for (const s of [child.stdout, child.stderr])
+    s.on('data', (d) => {
+      log.push(String(d));
+      if (log.length > 4000) log.splice(0, 2000); // 오래 띄워 두어도 쌓이지 않게
+    });
   child.on('exit', (code) => {
-    if (code) console.error(log.slice(-40).join(''));
+    if (code && !child.expected && !cleaned) console.error(log.slice(-40).join(''));
   });
   return { child, log };
 }
