@@ -14,6 +14,7 @@ mkissues_stub() {   # mkissues_stub <폴더>
 #!/usr/bin/env bash
 D="$(dirname "$0")"
 echo "$*" >> "$D/calls"
+unset COUNT_LOG   # 프로그램 수 세기(#1288)에 가짜 gh 안에서 띄우는 것은 넣지 않는다
 page() {   # page <파일> <경로> — per_page · page 로 잘라 줌
   local pp="" pg=""; [[ "$2" =~ per_page=([0-9]+) ]] && pp="${BASH_REMATCH[1]}"; [[ "$2" =~ [?\&]page=([0-9]+) ]] && pg="${BASH_REMATCH[1]}"
   [ -n "$pp" ] && [ -n "$pg" ] || { cat "$1"; return; }
@@ -36,7 +37,9 @@ case "$m $p" in
     mnum="${p#*milestone=}"; mnum="${mnum%%&*}"; mt="$(awk -F'\t' -v m="$mnum" '$1 == m { print $2 }' "$D/ms.tsv")"
     awk -F'\t' -v m="$mt" '$11 == m' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
   "GET repos/test/sample/issues?state=open"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; awk -F'\t' '$2 == "open"' "$D/issues.tsv" > "$D/.sel"; page "$D/.sel" "$p" ;;
-  "GET repos/test/sample/issues?state=all"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p" ;;
+  "GET repos/test/sample/issues?state=all"*) [ "${STUB_ISSUES_FAIL:-0}" != 1 ] || exit 1; [[ "$p" != *"&page=${STUB_PAGE_FAIL:-none}" ]] || exit 1; echo "PAGE $p" >> "$D/pages"; page "$D/issues.tsv" "$p"
+    # 본문도 함께 받는 상황판(#1288) — jq 를 거친 결과 「B<TAB>번호<TAB>본문(줄바꿈 \037)」 · 본문 파일이 없는 번호는 줄을 내지 않음(하나씩 읽는 길)
+    case "$*" in *u001f*) page "$D/issues.tsv" "$p" | while IFS=$'\t' read -r n _; do [ ! -f "$D/body-$n.md" ] || printf 'B\t%s\t%s\n' "$n" "$(tr -d '\r' < "$D/body-$n.md" | awk '{ printf "%s%s", (NR > 1 ? "\037" : ""), $0 }')"; done ;; esac ;;
   "GET repos/test/sample/milestones?"*) page "$D/ms.tsv" "$p" ;;
   "POST graphql")
     case "$*" in *"fld=종료일"*) echo "$*" >> "$D/boardend" ;; esac   # 보드 종료일 조회 호출 기록(#913 · finish 재실행이 날짜를 밀지 않는지)
@@ -188,7 +191,44 @@ FAKE
     check "now — 인자는 받지 않음" 1 "now 는 인자가 없습니다" "" -- $R $I now 3
     cp "$stub/prs.tsv" "$stub/prs.bak"; printf '36\tprod\tissue/777-tool\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n37\tqa\tissue/778-held\tfalse\tMERGEABLE\ttrue\t%sT01:00:00Z\n' "$today" "$today" >> "$stub/prs.tsv"
     check "now — (정상) 배포 마일스톤 밖 · 이슈 목록에 없는 이슈의 열린 prod PR(#36)도 승인 대기로 나옴" 0 "승인 대기 — #36 (이슈 #777) prod 선택 창" "" -- $R $I now
-    ! grep -q '#37' <<< "$OUT" && grep -c '#35 (이슈 #1) qa 선택 창' <<< "$OUT" | grep -qx 1 && ok "now — 보류 PR(#37)은 안 나오고 마일스톤 안 #35 는 한 번만" || bad "now PR 줄 이상" "$OUT"
+    ! grep -q '#37' <<< "$OUT" && grep -qx 1 <<< "$(grep -c '#35 (이슈 #1) qa 선택 창' <<< "$OUT")" && ok "now — 보류 PR(#37)은 안 나오고 마일스톤 안 #35 는 한 번만" || bad "now PR 줄 이상" "$OUT"
+    # 카드 대기 수 (#1291) — 세 줄에 잘려도 장수는 맞게 · 조회 실패는 0 이라고 하지 않음
+    printf '38\tqa\tissue/779-a\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n39\tprod\tissue/780-b\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n' "$today" "$today" >> "$stub/prs.tsv"
+    check "now — (경계 #1291) 승인 대기 카드 4장이면 「카드 대기 4장」 · 줄은 여전히 세 줄까지" 0 "카드 대기 4장 (승인 대기 PR 4건)" "" -- $R $I now
+    [ "$(grep -c '^· ' <<< "$OUT")" -le 3 ] && ok "now — (#1291) 카드가 넷이어도 할 일 줄은 세 줄까지" || bad "now 줄 수 이상" "$OUT"
+    sed -i '/^39\t/d' "$stub/prs.tsv"
+    check "now — (경계 #1291) 3장이면 「카드 대기 3장」" 0 "카드 대기 3장 (승인 대기 PR 3건)" "" -- $R $I now
+    check "now — (예외 #1291) 열린 PR 조회 실패면 장수를 내지 않음(0 이라고 하지 않음)" 0 "확인 못 함 — 열린 PR" "카드 대기" -- env STUB_PERM=maintain STUB_ME=rel STUB_PRS_FAIL=1 $I now
+    # 헛도는 프로그램 보이기 (#1291) — 가짜 목록(BUSY_PROCS_FILE): 8일째 코어 하나를 쓰는 bash 만 나오고, 쉬는 개발 서버 · 셸 도구가 아닌 것(백신) · 한 시간 안 된 것은 안 나옴
+    printf '111\t700000\t690000\t12-19 10:00\tbash.exe\tbash -c while :; do :; done\n222\t18000\t360\t12-27 09:00\tjava.exe\tjava -jar dev.jar\n333\t900000\t800000\t12-16 19:00\tMsMpEng.exe\tMsMpEng\n444\t1800\t1790\t12-27 13:00\tnode.exe\tnode build.js\n555\t9000\t8000\t12-27 11:00\tnode.exe\tnode run.js --token=abcdef123456 x\n666\t9000\t8000\t12-27 11:00\tgit.exe\tgit fetch https://ghx_SECRETURL@host/r.git\n777\t9000\t8000\t12-27 11:00\tpython.exe\tpython - SECRETSTDIN\n888\t9000\t8000\t12-27 11:00\tbash.exe\t"C:\\Program Files\\Git\\bin\\bash.exe" -pSECRETP -u name:SECRETU /c/work/loop.sh\n999\t9000\t8000\t12-27 11:00\tbash.exe\tbash /c/work/run-loop.sh --password hunter2\n' > "$W/issues/busy.tsv"
+    check "status — (정상 #1291) 한 시간 넘게 CPU 를 쓰는 셸 도구가 있으면 한 줄씩(번호 · 시작 · CPU 시간 · 프로그램 이름) · bash -c 는 「(글 생략)」" 0 "  번호 111 · 시작 12-19 10:00 · CPU 191.7시간 · bash.exe (글 생략)" "번호 222" -- env BUSY_PROCS_FILE="$W/issues/busy.tsv" $R $I status
+    grep -qF "⚠ 한 시간 넘게 CPU 를 쓰는 프로그램 6개" <<< "$OUT" && ! grep -qE '번호 (333|444)' <<< "$OUT" && ok "status — (#1291) 셸 도구가 아닌 것 · 한 시간 안 된 것은 빠짐" || bad "헛도는 프로그램 줄 이상" "$(grep -A7 '한 시간 넘게' <<< "$OUT")"
+    # 명령 글은 보이지 않음 — 프로그램 이름과 스크립트 파일 이름만(주소 안의 토큰 · -p값 · -u 이름:값 · --token= · --password 값 · bash -c 의 글 · python - 뒤 글이 하나도 안 나옴)
+    ! grep -qE 'abcdef123456|ghx_SECRETURL|SECRETSTDIN|SECRETP|SECRETU|hunter2|while|host/r|--token|--password|name:' <<< "$OUT" && ok "status — (예외 #1291) 헛도는 프로그램 줄에 명령 글 · 비밀값 모양이 하나도 나오지 않음" || bad "헛도는 프로그램 줄에 명령 글이 나옴" "$(grep -A7 '한 시간 넘게' <<< "$OUT")"
+    grep -qxF "  번호 555 · 시작 12-27 11:00 · CPU 2.2시간 · node.exe run.js" <<< "$OUT" && grep -qxF "  번호 999 · 시작 12-27 11:00 · CPU 2.2시간 · bash.exe run-loop.sh" <<< "$OUT" && grep -qxF "  번호 666 · 시작 12-27 11:00 · CPU 2.2시간 · git.exe (글 생략)" <<< "$OUT" && grep -qxF "  번호 777 · 시작 12-27 11:00 · CPU 2.2시간 · python.exe (글 생략)" <<< "$OUT" && grep -qxF "  번호 888 · 시작 12-27 11:00 · CPU 2.2시간 · bash.exe (글 생략)" <<< "$OUT" && ok "status — (정상 #1291) 스크립트 파일 이름만 보이고(경로 · 인자 없음) 스크립트가 없으면 「(글 생략)」" || bad "헛도는 프로그램 줄 모양 이상" "$(grep -A7 '한 시간 넘게' <<< "$OUT")"
+    check "status — (정상 #1291) 쉬는 개발 서버뿐이면 아무 줄도 없음" 0 "[열린 PR]" "한 시간 넘게" -- $R $I status
+    check "status — (예외 #1291) 프로그램 목록을 읽지 못하면 「확인 못 함」 한 줄 · 상황판은 그대로 끝남(종료 0)" 0 "한 시간 넘게 CPU 를 쓰는 프로그램: 확인 못 함" "" -- env BUSY_PROCS_FILE="$W/issues/no-such-file" $R $I status
+    grep -qF "[열린 PR]" <<< "$OUT" && ok "status — (#1291) 목록을 못 읽어도 상황판 구역은 그대로 나옴" || bad "목록 실패 때 상황판이 끊김" "$OUT"
+    cp "$stub/prs.bak" "$stub/prs.tsv"
+    check "now — (경계 #1291) 내 몫 카드가 없으면 「카드 대기 0장」" 0 "카드 대기 0장" "" -- env STUB_PERM=write STUB_ME=dev3 $I now
+    # 재작업(#1291): GitHub 가 충돌 여부를 아직 계산 중(UNKNOWN)인 PR 은 장수 옆에 따로 · 한 장으로 세는 것은 AI 도구 변경의 qa · prod 뿐 · 「확인 필요」 · 「오래 멈춤」이 있어도 승인 대기 줄이 남음
+    printf '44\tqa\tissue/783-u\tfalse\tUNKNOWN\tfalse\t%sT01:00:00Z\n' "$today" >> "$stub/prs.tsv"
+    check "now — (예외 #1291) 충돌 확인 중인 PR 은 「+ 충돌 확인 중 1건」으로 보임(없는 것처럼 세지 않음)" 0 "카드 대기 1장 (승인 대기 PR 1건) + 충돌 확인 중 1건" "" -- $R $I now
+    mkbr() {   # mkbr <브랜치> <파일> — origin/prod 위에 그 파일 하나를 더한 커밋을 origin 에 올림(작업 폴더 · 브랜치는 건드리지 않음)
+      local t c
+      t="$(export GIT_INDEX_FILE="$W/issues/idx-$$"; git read-tree origin/prod && git update-index --add --cacheinfo "100644,$(printf x | git hash-object -w --stdin),$2" && git write-tree)" && c="$(git commit-tree "$t" -p origin/prod -m "#781 x")" && git update-ref "refs/remotes/origin/$1" "$c"
+    }
+    mkbr issue/781-tool scripts/x-1291.sh && mkbr issue/782-app backend/X1291.java || bad "준비 실패 — 가짜 브랜치"
+    cp "$stub/prs.bak" "$stub/prs.tsv"; printf '40\tqa\tissue/781-tool\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n41\tprod\tissue/781-tool\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n42\tqa\tissue/782-app\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n43\tprod\tissue/782-app\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n' "$today" "$today" "$today" "$today" >> "$stub/prs.tsv"
+    check "now — (경계 #1291) qa · prod PR 을 한 장으로 세는 것은 AI 도구 변경뿐 — 도구 이슈 1장 + 앱 이슈 2장 + 기존 1장" 0 "카드 대기 4장 (승인 대기 PR 5건)" "" -- $R $I now
+    sed -i 's#^40\tqa\tissue/781-tool#40\tqa\tconflict/781-qa#; s#^42\tqa\tissue/782-app#42\tqa\tconflict/782-qa#' "$stub/prs.tsv"
+    check "now — (경계 #1291) qa 를 충돌 임시 PR(conflict/<번호>-qa)로 올린 도구 이슈도 한 장 · 앱 이슈는 그대로 두 장" 0 "카드 대기 4장 (승인 대기 PR 5건)" "" -- $R $I now
+    sed -i 's#^40\tqa\tconflict/781-qa#40\tqa\tconflict/999-qa#' "$stub/prs.tsv"
+    check "now — (예외 #1291) 다른 이슈의 임시 브랜치가 낀 쌍은 한 장으로 세지 않음" 0 "승인 대기 PR 5건" "카드 대기 4장" -- $R $I now
+    git update-ref -d refs/remotes/origin/issue/781-tool; git update-ref -d refs/remotes/origin/issue/782-app
+    cp "$stub/prs.bak" "$stub/prs.tsv"
+    check "now — (회귀 #1291) 내 몫 「오래 멈춤」이 있어도 「승인 대기」 줄이 지워지지 않음" 0 "· 승인 대기 — #35 (이슈 #1) qa 선택 창" "" -- env STUB_PERM=maintain STUB_ME=dev2 $I now
+    grep -qF "· 오래 멈춤 — PR #31" <<< "$OUT" && ok "now — (#1291) 그 출력에 「오래 멈춤」 줄도 함께 있음" || bad "now 오래 멈춤 줄 없음(시험 전제)" "$OUT"
     cp "$stub/prs.bak" "$stub/prs.tsv"
     : > "$stub/log"
     $R $I now >/dev/null 2>&1; [ ! -s "$stub/log" ] && cmp -s "$stub/issues.tsv" "$stub/issues.bak" && ok "now — 쓰기(PATCH · 댓글) 없음" || bad "now 가 뭔가 씀" "$(cat "$stub/log")"
@@ -247,7 +287,7 @@ y
     check "status — (#913) 마일스톤 없이 완료 처리 밖에서 닫힌 앱 이슈 #76 도 미체크면 「닫힘」으로 나옴(3.14-9 마일스톤과 상관없이)" 0 "#76 마일스톤 없이 닫힌 앱 이슈 — 미체크 1개 · 닫힘" "" -- $R $I status
     check "status — (#618) 본문을 읽지 못한 #74 는 「확인 못 함」 (종료 0)" 0 "#74 본문 없는 이슈 — 확인 못 함" "" -- $R $I status
     check "status — (#618) 모두 체크한 #71 · AI 도구 변경 #72 · 완료 조건 절 없는 #75 · PROD 태그에 이미 들어간 #1 은 구역에 안 나옴" 0 "[prod 머지 · 완료 조건 미체크" "#71 미체크" -- $R $I status
-    ! awk '/^\[prod 머지 · 완료 조건 미체크/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE '^  #(72|75|1) ' && ok "status — (#618) #72 · #75 · #1 은 미체크 구역에 없음" || bad "미체크 구역에 안 나와야 할 이슈가 나옴" "$OUT"
+    ! grep -qE '^  #(72|75|1) ' <<< "$(awk '/^\[prod 머지 · 완료 조건 미체크/{s=1;next} /^\[/{s=0} s' <<< "$OUT")" && ok "status — (#618) #72 · #75 · #1 은 미체크 구역에 없음" || bad "미체크 구역에 안 나와야 할 이슈가 나옴" "$OUT"
     check "status — (#618) 번호를 지정하면 미체크 구역은 생략" 0 "#70 " "[prod 머지 · 완료 조건 미체크" -- $R $I status 70
     # (#726) prod 에 들어갔는데 배포 마일스톤이 없는 열린 이슈 — 다음 할 일 「배포 마일스톤에 넣기」 · AI 도구 변경(#72)은 뺌 · 마일스톤이 있는 이슈에는 안 붙음
     check "status — (#726) 마일스톤 없이 prod 에 들어간 #70 은 「배포 마일스톤에 넣기」" 0 "다음: 배포 마일스톤에 넣기 → " "" -- $R $I status
@@ -269,9 +309,9 @@ y
     # ---- (#869) 오래 멈춘 것 — 기준 일수(STALE_DAYS) 이상 그대로인 것을 담당자별로 · 미만은 안 보임 · 날짜를 못 읽으면 그 줄만 「확인 못 함」 ----
     check "status — (#869) 정상: qa PR #31 은 5일째 그대로(담당 dev2 · 이슈 #3)" 0 "[오래 멈춘 것 — 3일 이상 그대로" "" -- $R $I status
     grep -qE '^    PR #31 → qa \(이슈 #3\) \[충돌\] — 마지막 변경 뒤 5일째 그대로$' <<< "$OUT" && ok "status — (#869) PR 줄 모양(5일 · 충돌 표시)" || bad "PR 줄 이상" "$OUT"
-    awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE '^  dev2$' && ok "status — (#869) 담당자(dev2)별로 묶음" || bad "담당자 묶음 이상" "$OUT"
-    ! awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE 'PR #35|PR #32' && ok "status — (#869) 경계: 오늘 바뀐 PR #35 · dev 대상 PR #32 는 안 보임" || bad "기준 미만 · dev PR 이 보임" "$OUT"
-    awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE '^    PR #33 → prod \(이슈 #2\) \[보류\] — 확인 못 함' && ok "status — (#869) 예외: 날짜가 없는 PR #33 만 「확인 못 함」" || bad "확인 못 함 줄 이상" "$OUT"
+    grep -qE '^  dev2$' <<< "$(awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT")" && ok "status — (#869) 담당자(dev2)별로 묶음" || bad "담당자 묶음 이상" "$OUT"
+    ! grep -qE 'PR #35|PR #32' <<< "$(awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT")" && ok "status — (#869) 경계: 오늘 바뀐 PR #35 · dev 대상 PR #32 는 안 보임" || bad "기준 미만 · dev PR 이 보임" "$OUT"
+    grep -qE '^    PR #33 → prod \(이슈 #2\) \[보류\] — 확인 못 함' <<< "$(awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT")" && ok "status — (#869) 예외: 날짜가 없는 PR #33 만 「확인 못 함」" || bad "확인 못 함 줄 이상" "$OUT"
     check "status — (#869) 이슈: 검수에만 있는 #2 는 기준 0일이면 보임(qa 에 직접 커밋한 날 = 오늘)" 0 "#2 검수 중인 일 — QAS 릴리스 대기 · 0일째 그대로" "" -- $R env STALE_DAYS=0 $I status
     check "status — (#869) 경계: 기준 3일이면 오늘 들어간 이슈는 안 보임" 0 "[오래 멈춘 것" "QAS 릴리스 대기 · 0일째" -- $R $I status
     check "status — (#869) 기준 일수가 숫자가 아니면 거부" 1 "STALE_DAYS" "" -- $R env STALE_DAYS=abc $I status
@@ -328,7 +368,7 @@ y
     check "comments — (예외 #868) 번호가 아니면 사용법 오류" 1 "comments 인자는 이슈 번호" "" -- $R $I comments abc
     check "list — (#726) 본문 「에픽: #n」 이 있는 이슈 줄에 「에픽 #90」" 0 "#3 개발 반영된 일 · dev 반영" "" -- env STUB_ME=dev2 $I list
     grep -qE '^#3 .* · 에픽 #90$' <<< "$OUT" && ok "list — (#726) 줄 끝에 에픽 표시" || bad "에픽 표시 없음" "$OUT"
-    ! grep -E '^#[0-9]+ ' <<< "$OUT" | grep -v '^#3 ' | grep -q '에픽 #' && ok "list — (#726) 에픽 줄이 없는 이슈는 그대로(표시 없음)" || bad "에픽 없는 이슈에 표시가 붙음" "$OUT"
+    ! grep -q '에픽 #' <<< "$(grep -E '^#[0-9]+ ' <<< "$OUT" | grep -v '^#3 ')" && ok "list — (#726) 에픽 줄이 없는 이슈는 그대로(표시 없음)" || bad "에픽 없는 이슈에 표시가 붙음" "$OUT"
     check "milestone add — (#726) 에픽은 거부(종료 3) · 아무것도 바꾸지 않음" 3 "#90 제외 — 에픽은 배포 마일스톤에 넣지 않음" "" -- $R $I milestone add 배포-20261215 90 --yes
     cp "$stub/issues.bak" "$stub/issues.tsv"; rm -f "$stub/body-90.md"
     # ---- 담당자 · 조회 범위 (요청서 시험 1 ~ 18) ----
@@ -412,7 +452,8 @@ y
     check "cleanup --yes — 다시 열린 이슈는 정리하지 않음" 0 "#1 정리 건너뜀 — 이슈가 닫혀 있지 않음" "" -- $R $I cleanup --yes
     [ -d "$AX/1" ] && ok "다시 열린 #1 폴더 그대로" || bad "다시 열린 이슈를 지움" "$OUT"
     cp "$stub/issues.bak" "$stub/issues.tsv"
-    check "cleanup --yes — 잠금 푼 #1 정리" 0 "#1 정리: 작업 폴더" "" -- $R $I cleanup --yes
+    check "cleanup --yes — 잠금 푼 #1 정리 · (#1291) 끝에 헛도는 프로그램 한 줄" 0 "#1 정리: 작업 폴더" "" -- env BUSY_PROCS_FILE="$W/issues/busy.tsv" $R $I cleanup --yes
+    grep -qF "번호 111 · 시작 12-19 10:00" <<< "$OUT" && ok "cleanup — (#1291) 정리 명령 끝에 헛도는 프로그램이 보임" || bad "cleanup 끝에 헛도는 프로그램 줄 없음" "$OUT"
     [ ! -d "$AX/1" ] && ! git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null && grep -qx "DELETE-REF issue/1-run" "$stub/log" && [ ! -e "$AX/handoff-1.md" ] && [ ! -e "$AX/first-1.txt" ] \
       && ok "cleanup — #1 작업 폴더 · 브랜치 · 원격 · 작업지시서 지움" || bad "cleanup 정리 이상" "$OUT"
     ! grep -qF "out-1/" <<< "$OUT" && [ ! -e "$AX/out-1" ] && ok "결과물 폴더가 없는 번호(#1)를 실제로 정리 — 출력에 out-1/ 없음 · 만들지도 않음" || bad "없는 결과물 폴더가 출력됨" "$OUT"
@@ -426,7 +467,7 @@ y
     check "scope — 미리보기(종료 4) · 바뀐 절" 4 "바뀐 절: 범위 (수정) · 하지 않는 것 (추가)" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --reason "범위 정정"
     [ ! -s "$stub/log" ] && ok "scope 미리보기 — GitHub 을 바꾸지 않음" || bad "scope 미리보기인데 기록" "$(cat "$stub/log")"
     check "scope — 조회 범위 밖 계정은 거부" 3 "담당자 · 생성자 · 릴리스 담당만" "" -- env STUB_ME=dev3 $I scope 2 --body-file "$W/issues/new.md" --yes
-    check "scope --yes — 본문 수정 · 댓글 · 보낼 메시지" 0 "이슈 세션에 보낼 메시지 (#2" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --reason "범위 정정" --yes
+    check "scope --yes — 본문 수정 · 댓글 · 보낼 메시지" 0 "이슈 세션에 보낼 메시지 (#2" "미리보기" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --reason "범위 정정" --yes
     cmp -s "$W/issues/new.md" "$stub/body-2.md" && grep -q '^COMMENT 2 .* 범위 변경' "$stub/log" && grep -qF -- "- 사유: 범위 정정" "$stub/log" && grep -qF -- "- 옛 범위" "$stub/log" && ok "본문 교체 · 「범위 변경」 댓글(사유 · 이전 내용)" || bad "본문 · 댓글 이상" "$(cat "$stub/log")"
     check "scope — 같은 본문이면 변경 없음" 0 "변경 없음" "" -- env STUB_ME=dev1 $I scope 2 --body-file "$W/issues/new.md" --yes
     # (#726) 이전 내용은 접힌 칸으로 · --full 은 절 비교 · 40줄 자르기 없이 전문 · 울타리는 본문 안의 ~~~~ 보다 길게
@@ -464,6 +505,11 @@ y
     check "overlap — (회귀 #474) 동시에 착수한 두 이슈의 같은 파일이 본문으로 겹침 · 막지 않음(종료 0)" 0 "#23 (origin/issue/23-d · 작업 중) — 겹치는 파일 1개: docs/new.md" "" -- env STUB_ME=dev1 $I overlap 22
     grep -qF "머지 순서 권장 (안내 · 막지 않음): #22 → #23" <<< "$OUT" && ok "머지 순서 — 같은 단계면 번호 작은 쪽 먼저" || bad "머지 순서 안내 이상" "$OUT"
     ! grep -qF "#20" <<< "$OUT" && ok "「영향 범위」 밖(배경)에 적은 파일은 비교하지 않음" || bad "배경의 파일이 비교됨" "$OUT"
+    # 같은 파일을 적은 열린 이슈 셋 이상 (#1284) — #24 는 브랜치도 없는(등록만 한) 이슈
+    printf '22\t## 영향 범위\037docs/new.md\n23\t## 영향 범위\037docs/new.md\n24\t## 영향 범위\037docs/new.md · docs/b.md\n' > "$stub/open.tsv"; : > "$stub/openq"
+    check "overlap — (정상 #1284) 열린 이슈 셋이 같은 파일을 영향 범위에 적으면 파일 · 번호 한 줄 · 멈추지 않음(종료 0)" 0 "같은 파일을 적은 열린 이슈 셋 이상: docs/new.md — #22 #23 #24" "docs/b.md —" -- env STUB_ME=dev1 $I overlap 22
+    printf '22\t## 영향 범위\037docs/new.md\n23\t## 영향 범위\037docs/new.md\n24\t## 영향 범위\037docs/b.md\n' > "$stub/open.tsv"; : > "$stub/openq"
+    check "overlap — (경계 #1284) 같은 파일을 적은 이슈가 둘뿐이면 알리지 않음" 0 "#23 (origin/issue/23-d" "셋 이상" -- env STUB_ME=dev1 $I overlap 22
     printf '23\t## 영향 범위\037docs/a.md\n' > "$stub/open.tsv"
     check "overlap — 커밋한 쪽과 본문만 있는 쪽" 0 "머지 순서 권장 (안내 · 막지 않음): #20 → #21 → #23" "" -- env STUB_ME=dev1 $I overlap 20
     : > "$stub/openq"
@@ -568,7 +614,7 @@ t_rerun() {
     grep -q '^PATCH 95 .*"state":"closed"' "$stub/log" && ! grep -q '^COMMENT 95' "$stub/log" && ok "milestone close 재실행 — #95 닫기만 · 코멘트 없음" || bad "milestone close 재실행 기록이 다름" "$(cat "$stub/log")"
     # ---- 2. 도구 변경으로 닫은 이슈의 완료 표시 ----
     check "list --done — 마일스톤 없이 닫은 도구 변경은 「완료(릴리스 없음)」" 0 "완료(릴리스 없음)" "" -- $R $I list all --done
-    grep -E '#91 ' <<< "$OUT" | grep -q '완료(릴리스 없음)' && grep -E '#92 ' <<< "$OUT" | grep -q '닫힘' && ok "list --done — #91 완료 · 완료 코멘트 없는 #92 는 닫힘" || bad "완료 표시 이상" "$OUT"
+    grep -q '완료(릴리스 없음)' <<< "$(grep -E '#91 ' <<< "$OUT")" && grep -q '닫힘' <<< "$(grep -E '#92 ' <<< "$OUT")" && ok "list --done — #91 완료 · 완료 코멘트 없는 #92 는 닫힘" || bad "완료 표시 이상" "$OUT"
     # ---- 3. 되돌린 이슈 정리 ----
     PF="$(git rev-parse --path-format=absolute --git-common-dir)/cleanup-pending"; rm -f "$PF"
     check "cleanup <번호> — 기록 없이 번호만 줘도 순 변경 0 인 되돌린 #92 는 정리" 0 "#92 정리: 작업 폴더" "" -- $R $I cleanup 92 93 94 --yes
@@ -586,7 +632,7 @@ t_rerun() {
     row 97 closed dev1 dev2 "$now" "$today" "" "완료 처리된 일" >> "$stub/issues.tsv"; row 98 open dev1 dev2 "$now" "$today" "" "머지돼 열려 있는 일" >> "$stub/issues.tsv"
     check "status — (#816) 담당 개발자는 머지돼 이어서 할 이슈를 봄 · 닫힌 #97 은 cleanup 안내 · 열린 #98 은 마무리 지시 안내" 0 "[내 이슈 중 머지돼 내가 이어서 할 것" "" -- env STUB_ME=dev2 $I status
     grep -qF "#97 완료 처리된 일 — 닫힘(완료 처리됨) · 세션을 닫은 뒤: bash scripts/issues.sh cleanup 97" <<< "$OUT" && grep -qF "#98 머지돼 열려 있는 일 — prod 머지 · 열림 → 마무리 지시(start.sh next 98 close)" <<< "$OUT" && ok "status — #97 · #98 안내가 보임" || bad "status 안내가 다름" "$OUT"
-    ! grep -F "내 이슈 중 머지돼" -A6 <<< "$(env STUB_ME=dev3 $I status 2>&1)" | grep -qE '#9[78] ' && ok "status — 담당 · 생성자가 아닌 개발자 dev3 에게는 안 보임" || bad "dev3 에게 보임" ""
+    ! grep -qE '#9[78] ' <<< "$(grep -F "내 이슈 중 머지돼" -A6 <<< "$(env STUB_ME=dev3 $I status 2>&1)")" && ok "status — 담당 · 생성자가 아닌 개발자 dev3 에게는 안 보임" || bad "dev3 에게 보임" ""
     : > "$stub/log"
     check "cleanup — (#816) 닫힌 이슈 중 내가 담당인 #97 은 개발자도 내 PC 것만 정리" 0 "#97 정리: 작업 폴더" "" -- env STUB_ME=dev2 $I cleanup 97 --yes
     [ ! -d "$AX/97" ] && ! git rev-parse --verify --quiet refs/heads/issue/97-x >/dev/null && [ ! -e "$AX/handoff-97.md" ] && ! grep -q "DELETE-REF" "$stub/log" && grep -q '^issue/97-x' "$stub/refs.tsv" \
@@ -683,6 +729,128 @@ t_finish() {
   PASS="$(cat "$W/fn/pass")"
 }
 
+# 끝난 이슈 폴더에 남은 프로그램 · 완료 조건 체크 뒤 다음 할 일 (#1390) — 가짜 프로그램 목록(BUSY_PROCS_FILE) · 실제 git · 가짜 gh
+t_left() {
+  echo "[issues] 끝난 이슈 폴더에 남은 프로그램 · check 뒤 다음 할 일 (#1390)"
+  mkrepo lf || { bad "#1390 시험 레포 준비 실패"; return; }
+  local work="$W/lf/work" stub="$W/lf/stub" now today AX="$W/lf/ax-wt"
+  mkissues_stub "$stub"
+  sed -i 's/case "\$body" in "운영 반영 완료 · 배포-"\*) echo Y/case "$body" in "운영 반영 완료 · 배포-"*|"운영 반영 완료 · AI 도구 변경"*) echo Y/' "$stub/gh"
+  now="$(date +%s)"; today="$(TZ=KST-9 date +%Y-%m-%d)"
+  row() { printf '%s\t%s\t%s\t%s\t\t\t%s\t%s\t\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$5" "$6" "$7" "$8"; }
+  { row 90 open dev1 dev2 "$now" "$today" "" "도구 문서"; row 91 open dev1 dev2 "$now" "$today" "" "열린 일"; row 92 open dev1 dev2 "$now" "$today" "" "앱 변경"
+    row 93 open dev1 dev2 "$now" "$today" 배포-20261215 "배포할 앱 일"; row 94 open dev1 dev2 "$now" "$today" "" "prod 에 없는 일"
+    for n in 89 95 96 97 98 101 102 103 104; do row "$n" open dev1 dev2 "$now" "$today" "" "check 시험 $n"; done; row 99 closed dev1 dev2 "$now" "$today" "" "닫힌 일"; } > "$stub/issues.tsv"
+  printf '1\t배포-20261215\topen\t2026-12-15\n' > "$stub/ms.tsv"
+  for n in 89 90 92 94 95 96 98 99 101 102 103 104; do printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-$n.md"; done
+  (
+    cd "$work" || exit 1
+    git checkout -q prod
+    echo d90 >> docs/a.md; git commit -qam "#90 도구 문서"
+    echo a92 >> backend/src/main/java/A.java; git commit -qam "#92 앱 변경"
+    echo a93 >> backend/src/main/java/A.java; git commit -qam "#93 배포할 앱 일"; git tag -a PROD-20261215-01 -m p
+    git push -q origin prod PROD-20261215-01 2>/dev/null || exit 1
+    git worktree add -q -b issue/90-doc "$AX/90" prod || exit 1
+    git update-ref refs/remotes/origin/prod prod
+    printf 'issue/90-doc\t%s\n' "$(git rev-parse prod)" > "$stub/refs.tsv"
+    # check 용 브랜치 — 92 prod 에 다 듦 · 94 prod 에 없음 · 95 일부만 · 96 도구만 먼저 들고 앱이 남음 · 97 도구만 먼저 들고 도구가 남음
+    addc() { echo "$2" >> "$1"; git add "$1"; git commit -qm "$3"; }
+    for n in 95 96 97; do
+      f=docs/a.md; [ "$n" != 95 ] || f=backend/src/main/java/A.java
+      addc "$f" "p$n" "#$n 먼저" || exit 1
+      git checkout -q -b "issue/$n-x" || exit 1
+      f=docs/a.md; [ "$n" = 97 ] || f=backend/src/main/java/A.java
+      addc "$f" "q$n" "#$n 남음" || exit 1
+      git checkout -q prod
+    done
+    git branch issue/92-x prod
+    git checkout -q -b issue/94-x && addc backend/src/main/java/A.java q94 "#94 남음" && git checkout -q prod || exit 1
+    # 101 앱 이슈(94) 위에 쌓은 앱 · 102 앱 이슈(94) 위에 쌓은 도구 · 103 커밋 없는 브랜치 · 104 커밋 수에 따른 git 수
+    git checkout -q -b issue/101-x issue/94-x && addc backend/src/main/java/A.java r101 "#101 하나" && addc backend/src/main/java/A.java s101 "#101 둘" || exit 1
+    git checkout -q -b issue/102-x issue/94-x && addc docs/a.md r102 "#102 도구" || exit 1
+    git checkout -q prod; git branch issue/103-x prod
+    addc docs/a.md p104 "#104 하나" && git branch issue/104-x || exit 1
+    git push -q origin prod 2>/dev/null || exit 1
+    bare="$(git remote get-url origin)"; before89="$(git rev-parse prod)"
+    # 89 — prod 에는 들었는데 이 PC 의 origin/prod 는 옛것(방금 받은 것처럼 보임)
+    addc docs/a.md p89 "#89 도구" && git branch issue/89-x && git push -q origin prod 2>/dev/null || exit 1
+    git reset -q --hard "$before89"; git update-ref refs/remotes/origin/prod "$before89"
+    # 네트워크 없이 — origin 은 GitHub 모양(ssh)이고 ssh 자리에 시험 bare 를 읽는 가짜를 둠
+    printf '#!/bin/sh\nexec git upload-pack "%s"\n' "$bare" > "$W/lf/ssh"; chmod +x "$W/lf/ssh"
+    export GIT_SSH_COMMAND="$W/lf/ssh" GIT_SSH_VARIANT=simple GIT_ALLOW_PROTOCOL=file:ssh
+    git remote set-url origin git@github.com:test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    I="bash scripts/issues.sh"; R="env STUB_PERM=maintain STUB_ME=rel"
+    mkfake_epic "$stub"
+    # 줄 모양: 번호 · 지난 초 · CPU 초 · 시작 · 이름 · 명령 글 · 부모 번호
+    pr() { printf '%s\t%s\t1\t12-20 10:00\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-5}"; }
+    { pr 900001 90000 node.exe "node ${AX//\//\\}\\90\\frontend\\vite.js"
+      pr 900003 80000 esbuild.exe "esbuild --service" 900001
+      pr 900005 99999 node.exe "node older-than-parent.js" 900001
+      pr 900007 90000 node.exe "node $AX/91/vite.js"
+      pr 900009 90000 Code.exe "Code.exe $AX/90"
+      pr 900011 80000 bash.exe "bash -i" 900009
+      pr 900013 90000 node.exe "node /elsewhere/ax-wt/90/vite.js"
+      pr 900015 90000 bash.exe "bash"
+      pr 900017 60 bash.exe "bash $AX/90/just-now.sh"
+      pr 900019 90000 bash.exe "bash $AX/out-90/loop.sh --token=SECRET123"
+      pr 900021 90000 python.exe "python -c SECRETCODE $AX/90/a"
+      pr 900023 90000 bash.exe "bash $AX/900/x.sh"
+      pr 900025 90000 bash.exe "bash x.sh $AX/90/a $AX/91/b"
+    } > "$W/lf/procs.tsv"
+    pr 900007 90000 node.exe "node $AX/91/vite.js" > "$W/lf/none.tsv"
+    P="env BUSY_PROCS_FILE=$W/lf/procs.tsv STUB_PERM=maintain STUB_ME=rel"
+    # ---- check 뒤 다음 할 일 ----
+    fetched() { printf "0000\t\tbranch 'prod' of x\n0000\t\tbranch 'issue/%s-x' of x\n" "$1" > "$(git rev-parse --git-path FETCH_HEAD)"; }
+    ck() { check "$1" 0 "$2" "$3" -- $R $I check "$4" 1 --evidence PR --yes; }
+    fetched 90; ck "check — (#1390) AI 도구 변경이 prod 에 다 있으면 finish 를 다음 할 일로" "다음(묻지 않고): 이슈 세션 닫기 → bash scripts/issues.sh finish 90" "남은 커밋" 90
+    ck "check — (#1390) 앱 이슈가 prod 에 다 있으면 세션 닫기만 · finish 를 권하지 않음" "다음(묻지 않고): 이슈 세션 닫기 — 작업 폴더" "finish" 92
+    ck "check — (#1390) prod 에 없으면 창을 닫으라고 하지 않음 · 남은 커밋 수" "다음: 남은 커밋 1개 — 창 닫기는 마지막 PR 이 운영에 들어간 뒤" "묻지 않고" 94
+    ck "check — (#1390) PR 을 나눠 올려 일부만 prod 면 닫기를 권하지 않음" "다음: 남은 커밋 1개 — 창 닫기는" "묻지 않고" 95
+    ck "check — (#1390) 도구 파일만 먼저 들고 앱 커밋이 남으면 finish 를 권하지 않음" "다음: 남은 커밋 1개 — 창 닫기는" "finish" 96
+    printf '## 완료 조건\n- [ ] 정상 : 가\n- [ ] 정상 : 나\n' > "$stub/body-97.md"
+    ck "check — (#1390) 도구 이슈에 남은 커밋 — 「운영에 아직 없음」만(qa 이야기 없음) · 미체크 수" "다음: 운영에 아직 없음 — 남은 커밋 1개 · 마지막 PR 이 운영에 들어간 뒤 · 미체크 1개" "qa 에" 97
+    ck "check — (#1390 예외) 이슈 브랜치가 안 보이면 「확인 못 함」" "다음: 확인 못 함 (#98 이슈 브랜치가 안 보임)" "묻지 않고" 98
+    ck "check — (#1390) 닫힌 이슈에는 다음 할 일을 권하지 않음" "완료 조건 1개 체크" "다음" 99
+    ck "check — (#1390) 앞 이슈 위에 쌓은 이슈의 수는 이 이슈 것만" "다음: 남은 커밋 2개 — 창 닫기는" "남은 커밋 3개" 101
+    ck "check — (#1390) 앱 이슈 위에 쌓은 도구 이슈는 도구로 가름" "다음: 운영에 아직 없음 — 남은 커밋 1개" "qa 에" 102
+    ck "check — (#1390) 커밋 없는 브랜치는 「이 이슈의 커밋이 없음」" "다음: 이 이슈의 커밋이 없음" "남은 커밋" 103
+    mkdir -p "$W/lf/count"; printf '#!/bin/sh\necho x >> "%s"\nexec %s "$@"\n' "$W/lf/gitn" "$(command -v git)" > "$W/lf/count/git"; chmod +x "$W/lf/count/git"
+    gitn() {   # check 104 한 번에 띄우는 git 수
+      printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-104.md"; fetched 104; : > "$W/lf/gitn"
+      env PATH="$W/lf/count:$PATH" STUB_PERM=maintain STUB_ME=rel $I check 104 1 --evidence PR --yes > "$W/lf/gitn.out" 2>&1; wc -l < "$W/lf/gitn"
+    }
+    g1="$(gitn)"; o1="$(cat "$W/lf/gitn.out")"
+    for i in 1 2 3 4 5 6; do addc docs/a.md "m$i" "#104 더 $i"; done; git push -q origin prod 2>/dev/null; git update-ref refs/remotes/origin/prod prod
+    g7="$(gitn)"
+    grep -qF "finish 104" <<< "$o1" && grep -qF "finish 104" "$W/lf/gitn.out" && [ "$g1" = "$g7" ] && ok "check — (#1390 경계) 커밋이 1개든 7개든 띄우는 git 수가 같음" || bad "git 수가 커밋을 따라 늚" "$g1 → $g7 $o1"
+    fetched 89; ck "check — (#1390) 방금 받은 것처럼 보여도 prod 에 커밋이 없으면 한 번 더 받고 봄" "bash scripts/issues.sh finish 89" "확인 못 함" 89
+    rm -f "$(git rev-parse --git-path FETCH_HEAD)"; printf '## 완료 조건\n- [ ] 정상 : 가\n' > "$stub/body-90.md"
+    GIT_SSH_COMMAND=false ck "check — (#1390 예외) prod 를 받지 못하면 「확인 못 함」 · 체크는 끝남" "다음: 확인 못 함 (prod 를 받지 못함)" "finish 90" 90
+    grep -qF "완료 조건 1개 체크" <<< "$OUT" && grep -qxF -- '- [x] 정상 : 가' "$stub/body-90.md" && ok "check — (#1390) 받지 못해도 본문은 체크됨" || bad "체크가 안 됨" "$OUT"
+    # ---- finish ----
+    check "finish — (#1390) 정리한 이슈 폴더의 쉬는 프로그램 · 자식을 번호 · 시작 · 이름으로" 0 "  #90 · 번호 900001 · 시작 12-20 10:00 · node.exe vite.js" "" -- $P $I finish 90 --yes
+    grep -qF "  #90 · 번호 900003 · " <<< "$OUT" && grep -qF "  #90 · 번호 900019 · 시작 12-20 10:00 · bash.exe loop.sh" <<< "$OUT" && grep -qF "  모름(여러 이슈 폴더) · 번호 900025 " <<< "$OUT" && grep -qF "⚠ 닫힌 이슈의 폴더를 쓰는 프로그램 5개 — 끄지 않음 · 누가 띄웠는지는 모름" <<< "$OUT" && ok "finish — (#1390) 자식 · out- 폴더 · 여러 이슈는 「모름」" || bad "남은 프로그램 줄이 다름" "$OUT"
+    ! grep -qE '번호 9000(05|07|09|11|13|15|17|23)( |$)' <<< "$OUT" && ! grep -qE 'SECRET|--token' <<< "$OUT" && ok "finish — (#1390 예외) 열린 이슈 · 다른 자리 · 편집기 · 경로 없는 것 · 방금 시작 · 재사용 번호는 빠지고 명령 글은 안 보임" || bad "빠져야 할 것이 보임" "$OUT"
+    check "finish — (#1390 경계) 남은 것이 없으면 아무 줄도 없음" 0 "다음: 닫은 이슈" "프로그램" -- env BUSY_PROCS_FILE="$W/lf/none.tsv" $R $I finish 90 --yes
+    check "finish — (#1390 예외) 목록을 못 읽어도 정리는 이어짐" 0 "프로그램: 확인 못 함" "" -- env BUSY_PROCS_FILE="$W/lf/no-such" $R $I finish 90 --yes
+    check "cleanup — (#1390) 정리 명령 끝에 남은 프로그램" 0 "  #90 · 번호 900001 " "" -- $P $I cleanup 90 --yes
+    # ---- status · milestone close ----
+    check "status — (#1390) 닫힌 이슈의 것만 한 줄 · 열린 #91 은 없음" 0 "⚠ 닫힌 이슈의 폴더를 쓰는 프로그램 5개 — " "번호 900007" -- $P $I status
+    [ "$(grep -c '닫힌 이슈의 폴더' <<< "$OUT")" = 1 ] && grep -qE '#90\(번호 900001 900003 ' <<< "$OUT" && ok "status — (#1390) 한 줄 · 번호" || bad "status 줄이 다름" "$OUT"
+    { pr 900031 90000 bash.exe 'bash C:\t\ax\90\a.sh'; pr 900033 90000 bash.exe 'bash /c/t/ax/90/b.sh'; pr 900035 90000 wsl.exe 'wsl.exe -e bash /mnt/c/t/ax/90/c.sh'; } > "$W/lf/win.tsv"
+    check "status — (#1390) Windows · Git Bash · WSL 표기의 경로를 모두 앎" 0 "프로그램 3개 — #90(번호 900031 900033 900035)" "" -- env BUSY_PROCS_FILE="$W/lf/win.tsv" WORKTREE_DIR=C:/t/ax $R $I status
+    pr 900041 90000 bash.exe "bash $AX/93/x.sh" > "$W/lf/ms.tsv"
+    check "milestone close — (#1390) 닫은 이슈 폴더의 프로그램" 0 "  #93 · 번호 900041 " "" -- env BUSY_PROCS_FILE="$W/lf/ms.tsv" $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    check "milestone close — (#1390 예외) 목록을 못 읽으면 한 줄 · 완료 처리는 이어짐" 0 "폴더에 남은 프로그램: 확인 못 함" "" -- env BUSY_PROCS_FILE="$W/lf/no-such" $R $I milestone close 배포-20261215 --tag PROD-20261215-01 --yes
+    # 작업 폴더 자리를 다른 레포와 같이 씀 (시험 마지막)
+    git init -q "$W/lf/other" && git -C "$W/lf/other" commit -q --allow-empty -m x && git -C "$W/lf/other" remote add origin https://github.com/test/other.git && git -C "$W/lf/other" worktree add -q -b issue/77-o "$AX/77" || exit 1
+    check "status — (#1390 예외) 자리를 다른 레포와 같이 쓰면 「모름」" 0 "어느 레포 것인지 모름(작업 폴더 자리를 다른 레포와 같이 씀)" "" -- $P $I status
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/lf/pass"
+  ) || { bad "#1390 시험"; return; }
+  PASS="$(cat "$W/lf/pass")"
+}
+
 # 보드 Status 칸 옮기기 (#642) — gh_board_move (가짜 gh: 권한 없음 · 보드에 없음 · 칸 없음 · 정상 · 막지 않음)
 t_board() {
   echo "[issues] 보드 Status 칸 옮기기 gh_board_move (#642) — 막지 않고 한 줄"
@@ -775,10 +943,10 @@ t_notice() {
     [ "$rc" = 0 ] && ok "notice — 태그 하나 = 같은 종류 앞 태그와 비교 · 종료 0" || bad "notice 종료 코드 $rc" "$out"
     grep -qF "비교 PROD-20261201-01 · 포함 이슈 5건" <<< "$out" && ! grep -qF "=== #9 ===" <<< "$out" && ok "앞 태그 쪽 이슈(#9)는 빼고 5건" || bad "포함 이슈 범위" "$out"
     blk() { awk -v h="=== #$1 ===" '$0 == h { on = 1; next } /^=== / { on = 0 } on' <<< "$out"; }
-    blk 10 | grep -qF "안내: 대상 — 라벨 기능" && blk 10 | grep -qF "체크 1 · 미체크 2" && blk 10 | grep -qF "제목이 너무 길면" && ok "#10 — 안내 대상 · 체크 1 · 미체크 2 · 목적" || bad "#10 블록" "$(blk 10)"
-    blk 11 | grep -qF "안내: 판단 필요" && ok "#11 — BE · DB 만 = 판단 필요(단정하지 않음)" || bad "#11 블록" "$(blk 11)"
-    blk 12 | grep -qF "안내: 대상 아님 — AI 도구 변경" && blk 14 | grep -qF "안내: 대상 아님 — AI 도구 변경" && ok "#12 · #14 — 지침 · 스크립트만 = 안내 대상 아님" || bad "#12 · #14 블록" "$(blk 12)$(blk 14)"
-    blk 13 | grep -qF "완료 조건: 확인 못 함" && grep -qF "=== #14 ===" <<< "$out" && ok "#13 — 본문 못 읽음은 「확인 못 함」으로 표시하고 뒤 이슈도 계속" || bad "#13 블록" "$(blk 13)"
+    grep -qF "안내: 대상 — 라벨 기능" <<< "$(blk 10)" && grep -qF "체크 1 · 미체크 2" <<< "$(blk 10)" && grep -qF "제목이 너무 길면" <<< "$(blk 10)" && ok "#10 — 안내 대상 · 체크 1 · 미체크 2 · 목적" || bad "#10 블록" "$(blk 10)"
+    grep -qF "안내: 판단 필요" <<< "$(blk 11)" && ok "#11 — BE · DB 만 = 판단 필요(단정하지 않음)" || bad "#11 블록" "$(blk 11)"
+    grep -qF "안내: 대상 아님 — AI 도구 변경" <<< "$(blk 12)" && grep -qF "안내: 대상 아님 — AI 도구 변경" <<< "$(blk 14)" && ok "#12 · #14 — 지침 · 스크립트만 = 안내 대상 아님" || bad "#12 · #14 블록" "$(blk 12)$(blk 14)"
+    grep -qF "완료 조건: 확인 못 함" <<< "$(blk 13)" && grep -qF "=== #14 ===" <<< "$out" && ok "#13 — 본문 못 읽음은 「확인 못 함」으로 표시하고 뒤 이슈도 계속" || bad "#13 블록" "$(blk 13)"
     check "notice — (예외) 다른 종류 태그 둘은 거부" 1 "같은 종류" "" -- $R $I notice PROD-20261202-01 QAS-20261201-01
     check "notice — (예외) 없는 태그는 멈춤" 1 "없습니다" "" -- $R $I notice PROD-20269999-01
     [ ! -s "$stub/log" ] && [ "$(git log --format=%H | cmp - "$W/nt/head0" && echo same)" = same ] && [ "$(git for-each-ref | cmp - "$W/nt/refs0" && echo same)" = same ] && ok "읽기만 — GitHub 쓰기 0 · 커밋 · 참조 그대로" || bad "notice 가 무언가를 바꿈" "$(cat "$stub/log" 2>/dev/null)"
@@ -786,4 +954,56 @@ t_notice() {
   ) || { bad "notice 시험"; return; }
   PASS="$(cat "$W/nt/pass")"
 }
-bundle_issues() { before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; before=$FAIL; t_notice; }
+# 상황판이 띄우는 프로그램 수는 prod 에 든 이슈 수를 따라 늘지 않는다 · 본문은 목록 응답에서 받는다 · 쪽 하나가 실패하면 「없음」이 아니다 (#1288)
+t_scale() {
+  echo "[issues] 상황판 (#1288) — prod 에 든 이슈가 두 배여도 띄우는 프로그램 수가 따라 늘지 않음 · 쪽 하나 실패는 「확인 못 함」"
+  mkrepo sc || { bad "scale 시험 레포 준비 실패"; return; }
+  local work="$W/sc/work" stub="$W/sc/stub" now today
+  mkissues_stub "$stub"
+  now="$(date +%s)"; today="$(TZ=KST-9 date +%Y-%m-%d)"
+  : > "$stub/issues.tsv"; : > "$stub/ms.tsv"; : > "$stub/prs.tsv"; : > "$stub/busy"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$stub/rel.sh"
+  mkdir -p "$stub/count"
+  local c real
+  for c in awk grep sed tr cat head cut sort date; do
+    real="$(command -v "$c")"; printf '#!/bin/bash\necho %s >> "${COUNT_LOG:-/dev/null}"\nexec "%s" "$@"\n' "$c" "$real" > "$stub/count/$c"; chmod +x "$stub/count/$c"
+  done
+  (
+    cd "$work" || exit 1
+    git checkout -q prod && git commit -q --allow-empty -m "#1 시작" && git tag -a PROD-20261215-01 -m p && git push -q origin prod PROD-20261215-01 2>/dev/null || exit 1
+    add() {   # add <처음> <끝> — prod 에 든 이슈(홀수 = 열림 · 짝수 = 닫힘 · 미체크 1개)
+      local n st
+      for ((n=$1; n<=$2; n++)); do
+        git commit -q --allow-empty -m "#$n 앱 일" || return 1
+        st=open; [ $((n % 2)) = 1 ] || st=closed
+        printf '%s\t%s\tdev1\tdev1\t\t\t%s\t%s\t\t%s\t\t일 %s\t\n' "$n" "$st" "$now" "$now" "$today" "$n" >> "$stub/issues.tsv"
+        printf '## 완료 조건\n- [ ] 정상\n' > "$stub/body-$n.md"
+      done
+    }
+    add 101 106 && git push -q origin prod 2>/dev/null || exit 1
+    git remote set-url origin https://github.com/test/sample.git || exit 1
+    export PATH="$stub:$PATH"
+    run() { : > "$stub/n"; : > "$stub/calls"; env STUB_PERM=maintain STUB_ME=rel RELEASE_SH="$stub/rel.sh" BUSY_PROCS_FILE="$stub/busy" COUNT_LOG="$stub/n" PATH="$stub/count:$PATH" bash scripts/issues.sh status > "$stub/out" 2>&1; }
+    run; local a; a="$(wc -l < "$stub/n")"
+    grep -qF '#106 일 106 — 미체크 1개 · 닫힘' "$stub/out" && ! grep -q '^issue view' "$stub/calls" && ok "status — (#1288) 본문은 목록 응답에서 받음(이슈 하나씩 다시 묻지 않음)" || bad "본문을 하나씩 읽거나 미체크가 다름" "$(cat "$stub/out"; grep '^issue view' "$stub/calls")"
+    # 원격 주소를 바꾼 뒤라 push 하지 않고 원격 추적 브랜치만 옮긴다
+    add 107 112 || exit 1; git update-ref refs/remotes/origin/prod prod
+    run; local b; b="$(wc -l < "$stub/n")"
+    grep -qF '#112 일 112 — 미체크 1개 · 닫힘' "$stub/out" && [ $((b - a)) -le 3 ] && ok "status — (#1288) prod 에 든 이슈 6 → 12 : 띄우는 프로그램 $a → $b (따라 늘지 않음)" || bad "프로그램 수가 이슈를 따라 늘었음: $a → $b" "$(sort "$stub/n" | uniq -c)"
+    env STUB_PERM=maintain STUB_ME=rel RELEASE_SH="$stub/rel.sh" BUSY_PROCS_FILE="$stub/busy" ISSUES_PER_PAGE=5 STUB_PAGE_FAIL=2 bash scripts/issues.sh status > "$stub/out" 2>&1
+    grep -qF '확인 못 함' "$stub/out" && ! grep -qF '[prod 머지 · 완료 조건 미체크' "$stub/out" && ok "status — (#1288) 목록 쪽 하나가 실패하면 일부만 보이지 않고 「확인 못 함」" || bad "일부만 온 목록으로 상황판을 냄" "$(cat "$stub/out")"
+    # overlap — 끝난 브랜치(prod 에 다 듦 · 닫힘)가 늘어도 git 호출 수는 그대로(start.sh 방식 OVERLAP_SKIP_STACKED=1)
+    real="$(command -v git)"; printf '#!/bin/bash\necho git >> "${COUNT_LOG:-/dev/null}"\nexec "%s" "$@"\n' "$real" > "$stub/count/git"; chmod +x "$stub/count/git"
+    git update-ref refs/remotes/origin/issue/101-mine "$(git commit-tree "prod^{tree}" -p prod -m "#101 내 것")"
+    printf '101\t## 영향 범위\037docs/a.md\n' > "$stub/open.tsv"
+    ov() { : > "$stub/n"; env STUB_PERM=maintain STUB_ME=rel OVERLAP_SKIP_STACKED=1 COUNT_LOG="$stub/n" PATH="$stub/count:$PATH" bash scripts/issues.sh overlap 101 docs/a.md > "$stub/out" 2>&1; }
+    ov; a="$(grep -c '^git$' "$stub/n")"
+    local n; for n in 102 104 106 108 110 112; do git update-ref "refs/remotes/origin/issue/$n-done" prod; done
+    ov; b="$(grep -c '^git$' "$stub/n")"
+    [ "$a" = "$b" ] && grep -qF '겹치는 이슈: 없음' "$stub/out" && ok "overlap — (#1288) 끝난 브랜치 6개가 늘어도 git 호출 $a → $b" || bad "끝난 브랜치를 따라 git 호출이 늘었음: $a → $b" "$(cat "$stub/out")"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/sc/pass"
+  ) || { bad "scale 시험"; return; }
+  PASS="$(cat "$W/sc/pass")"
+}
+
+bundle_issues() { before=$FAIL; t_scale; before=$FAIL; t_issues; before=$FAIL; t_board; before=$FAIL; t_tooldone; before=$FAIL; t_rerun; before=$FAIL; t_check; before=$FAIL; t_finish; before=$FAIL; t_left; before=$FAIL; t_notice; }

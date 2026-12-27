@@ -65,7 +65,12 @@ EOF
     git config url."$W/approval/origin.git".insteadOf https://github.com/test/sample.git
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH" STUB_HEAD="$sha"
-    check "동일 PR · HEAD → 승인 · 머지" 0 "머지 완료" "" -- bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    # (#1404) 승인 직전 재확인은 복사본으로 옮기지 않는다 — WSL 이 있는 PC 처럼 차려 놓고 실제 승인을 돌려 wsl.exe 를 한 번도 부르지 않는지 본다
+    printf '#!/bin/sh\necho "$*" >> "%s/approval/wsl.log"\n[ "$1" = -l ] && { echo Ubuntu; exit 0; }\nexit 0\n' "$W" > "$stub/wsl.exe"; chmod +x "$stub/wsl.exe"; echo "ok Ubuntu" > "$W/approval/wsl-probe"
+    check "동일 PR · HEAD → 승인 · 머지" 0 "머지 완료" "WSL 복사본" -- env -u AX_RUNNER WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$W/approval/wsl-probe" WSL_COPY_GH="$stub/gh" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    [ ! -s "$W/approval/wsl.log" ] && ok "(#1404) 승인 · 직전 재확인(혼입 · 보안)은 Git Bash 에서 — wsl.exe 호출 0" || bad "(#1404) 승인 중에 wsl.exe 를 부름" "$(cat "$W/approval/wsl.log")"
+    check "(#1404) 같은 차림에서 카드 만들기(brief)는 복사본으로 가려 함 — 위 시험의 차림이 실제로 듣는다는 확인" 0 "" "" -- env -u AX_RUNNER WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$W/approval/wsl-probe" WSL_COPY_GH="$stub/gh" WSL_COPY_URL=x bash -c 'bash scripts/review.sh brief 41 --dialog questions >/dev/null 2>&1; exit 0'
+    [ -s "$W/approval/wsl.log" ] && ok "(#1404) 카드 만들기는 wsl.exe 를 부름(차림 확인)" || bad "(#1404) 차림이 듣지 않음 — 위 「호출 0」 이 증명이 아님"
     check "다른 HEAD → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- bash scripts/review.sh approve qa pr:43 --head "$other" --merge
     check "브리핑 PR 대신 다른 PR 탐색 금지" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_STATE=CLOSED bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     check "대상 브랜치 변경 → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_BASE=prod bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
@@ -274,6 +279,11 @@ EOF
     rm -f "$W/pm/ax-wt/handoff-41.md"
     echo x > "$W/pm/ax-wt/handoff-41.md"
     rm -f "$W/pm/ax-wt/handoff-41.md"
+    # (#1291) AI 도구 변경의 「다음:」 순서 — 「이슈 세션 닫기 → issues.sh finish」(지침 3.14-9) · 팀이면 개발자가 세션을 닫은 뒤 릴리스 담당 tool-done · 이슈가 닫히면 개발자 cleanup
+    echo x > "$W/pm/ax-wt/handoff-41.md"
+    check "(정상 #1291) AI 도구 변경 prod 머지(혼자) — 다음: 완료 조건 체크 → 이슈 세션 닫기 → finish" 0 "보고를 받고 완료 조건 체크 → 이슈 세션 닫기 → 완료 처리 · 정리: bash scripts/issues.sh finish 41" "tool-done" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    rm -f "$W/pm/ax-wt/handoff-41.md"
+    check "(정상 #1291) AI 도구 변경 prod 머지(팀) — 개발자: 체크 → 세션 닫기 · 릴리스 담당: tool-done · 개발자: 닫히면 cleanup" 0 "보고를 받고 완료 조건 체크 → 이슈 세션 닫기 · 릴리스 담당 쪽: 그 뒤 완료 처리 bash scripts/issues.sh tool-done 41 · 담당 개발자 쪽: 이슈가 닫히면 bash scripts/issues.sh cleanup 41" "" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     # (#976) 앱 파일 이슈(backend) — 「다음:」 줄: qa 머지 = QAS 릴리스 · prod PR 지시 / prod 머지 = PROD 릴리스 · 마무리 · 완료 처리 없음(AI 도구 변경 문구가 아님)
     local asha
     branch "$work" issue/42-app prod backend/src/main/java/A.java "#42 앱 변경" || exit 1
@@ -330,10 +340,11 @@ t_prodconf() {
   ( cd "$work" && git checkout -q prod && echo "// prod 먼저" >> docs/a.md && git add -A && git commit -qm "#49 prod 먼저" && git push -q origin prod ) || { bad "prod 앞서가기 실패"; return; }
   cat > "$stub/gh" <<STUBEOF
 #!/usr/bin/env bash
-pr() { # pr <대상> <번호> <머리> <SHA> <mergeable> [혼입 검사 줄]
-  printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev1\ndate=12/14\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=%s\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/a.md\n' "\$1" "\$2" "\$2" "\$3" "\$4" "\$5" "\$2" "\${6:-혼입 검사: 통과}"
+pr() { # pr <대상> <번호> <머리> <SHA> <mergeable> [혼입 검사 줄] [보안 검사 줄]
+  printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev1\ndate=12/14\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=%s\nsec=%s\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/a.md\n' "\$1" "\$2" "\$2" "\$3" "\$4" "\$5" "\$2" "\${6:-혼입 검사: 통과}" "\${7:-보안 검사: 통과 · 실패 0건 · 확인 0건}"
 }
 case "\$1 \$2" in
+  "--version ") exit 0 ;;   # 복사본 실행기가 gh 를 부를 수 있는지 볼 때(#1404)
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
   "api graphql")
@@ -347,7 +358,8 @@ case "\$1 \$2" in
         pr qa 55 conflict/55-qa $s55 MERGEABLE
         pr prod 56 issue/56-w $sd CONFLICTING
         pr qa 58 issue/58-rv $s58 MERGEABLE
-        pr qa 57 conflict/57-qa $sd MERGEABLE "혼입 검사: 통과 (새 내용 1(🟡 확인: docs/b.md) · ⑥ 서명 0건)" ;;
+        pr qa 57 conflict/57-qa $sd MERGEABLE "혼입 검사: 통과 (새 내용 1(🟡 확인: docs/b.md) · ⑥ 서명 0건)"
+        pr qa 59 issue/58-rv $s58 MERGEABLE "혼입 검사: 통과" "보안 검사: 통과 · 실패 0건 · 확인 1건: SEC-003" ;;
     esac ;;
   "pr diff") exit 0 ;;
   *) exit 1 ;;
@@ -360,6 +372,8 @@ STUBEOF
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH"
     check "정상 — 충돌 없는 prod PR 은 prod 충돌 줄이 없고 승인 권장" 0 "🟢 승인 권장" "prod 충돌" -- bash scripts/review.sh brief prod pr:51 --dialog questions
+    check "(#1246) 표 브리핑 끝에 걸린 시간 한 줄" 0 "⏱ 브리핑에 걸린 시간" "" -- bash scripts/review.sh brief prod pr:51
+    check "(#1246) 선택 창 출력(stdout)에는 걸린 시간 줄을 넣지 않음" 0 "승인 권장" "⏱" -- bash -c 'bash scripts/review.sh brief prod pr:51 --dialog questions 2>/dev/null'
     check "예외 — 충돌하는 prod PR: ⚠ prod 충돌 · 승인 권장 아님" 0 "⚠ prod 충돌" "승인 권장" -- bash scripts/review.sh brief prod pr:50 --dialog questions
     grep -qF "3.15-5" <<< "$OUT" && grep -qF "🔴 보류" <<< "$OUT" && ok "충돌 카드에 다음 할 일(3.15-5) · 🔴 보류" || bad "충돌 카드 내용이 다름" "$OUT"
     check "경계 — 확인 못 함(커밋 없음) → 「확인 못 함」 · 승인 권장 아님" 0 "prod 충돌 확인 못 함" "승인 권장" -- bash scripts/review.sh brief prod pr:52 --dialog questions
@@ -368,6 +382,33 @@ STUBEOF
     check "(#436) qa 임시 PR 끼리 같은 파일 — 순서 충돌 · --remake 안내" 0 "PR #54 이 먼저 머지되면 충돌" "" -- bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions
     check "(#436) 혼입 검사 「새 내용 N(🟡 확인)」 → 카드 ⚠ 혼입 · 🟡 확인 후" 0 "⚠ 혼입" "✅ 혼입" -- bash scripts/review.sh brief qa pr:57
     grep -qF "🟡 확인 후" <<< "$OUT" && grep -qF "충돌 없던 파일을 바꿈 1건: docs/b.md" <<< "$OUT" && ok "(#436) 카드에 바뀐 파일 목록" || bad "(#436) 카드의 🟡 표시 · 파일 목록 없음" "$OUT"
+    # (#1404) 카드 만들기를 WSL 디스크의 복사본에서 — 가짜 wsl.exe(이 PC 에서 그대로 실행) · 안쪽 git 은 진짜 레포를 대면 실패(99)하고 적는다
+    local rg U="$d/origin.git" a b ra rb k
+    rg="$(command -v git)"; ! command -v cygpath >/dev/null 2>&1 || U="$(cygpath -m "$U")"
+    mkdir -p "$stub/in" "$d/w" "$d/nohome"
+    printf '[user]\n\tuseConfigOnly = true\n' > "$d/nohome/.gitconfig"   # 안쪽(WSL)에는 git 사용자 정보가 없다 — 실제 WSL 과 같은 차림
+    printf '#!/usr/bin/env bash\ncase "$(pwd -P 2>/dev/null)/" in */pc/work/*) echo "cwd: $*" >> "%s/poison.log"; exit 99 ;; esac\nfor a in "$@" "${GIT_DIR:-}"; do case "$a" in */pc/work*|*\\\\pc\\\\work*) echo "arg: $*" >> "%s/poison.log"; exit 99 ;; esac; done\nexec "%s" "$@"\n' "$d" "$d" "$rg" > "$stub/in/git"
+    printf '#!/usr/bin/env bash\nif [ "$1" = -l ]; then echo Ubuntu; exit 0; fi\n[ "$1" = -d ] && [ "$3" = -e ] || exit 1\nshift 3\nexec env -i PATH="%s/in:$PATH" HOME="%s/nohome" GIT_CONFIG_NOSYSTEM=1 TMPDIR="${TMPDIR:-/tmp}" GIT_ALLOW_PROTOCOL=file "$@"\n' "$stub" "$d" > "$d/w/wsl.exe"
+    command -v wslpath >/dev/null 2>&1 || printf '#!/bin/sh\n[ "$1" = -u ] && shift\ncygpath -u "$1"\n' > "$d/w/wslpath"
+    chmod +x "$stub/in/git" "$d/w"/*
+    viacopy() { env -u AX_RUNNER -u WSL_COPY -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL WSL_EXE="$d/w/wsl.exe" WSL_PROBE_FILE="$d/probe" WSL_COPY_OFF_FILE="$d/off" WSL_COPY_DIR="$d/copies" WSL_COPY_URL="$U" WSL_COPY_GH="$stub/gh" GATE_LOG_FILE="$d/gl-copy.tsv" PATH="$d/w:$PATH" "$@"; }
+    for k in "prod pr:51" "prod pr:50" "qa pr:57" "qa pr:54 pr:55" "qa pr:59"; do
+      # shellcheck disable=SC2086
+      a="$(bash scripts/review.sh brief $k --dialog questions 2>/dev/null)"; ra=$?
+      # shellcheck disable=SC2086
+      b="$(viacopy bash scripts/review.sh brief $k --dialog questions 2>"$d/copy.err")"; rb=$?
+      ! command -v cygpath >/dev/null 2>&1 || b="${b//"$(cygpath -m "$d")"/$d}"   # 시험의 받는 주소만 Windows 경로 모양이라 카드의 링크 줄 글자가 다르다 — 그 모양만 맞춰 견준다
+      [ "$ra" = 0 ] && [ "$rb" = 0 ] && [ -n "$a" ] && [ "$a" = "$b" ] && grep -qF "실행: WSL 복사본" "$d/copy.err" && ! grep -qF "실행: Git Bash" "$d/copy.err" && ok "(#1404) 복사본에서 만든 카드 = 바로 만든 카드 · 종료 코드 같음 ($k)" || bad "(#1404) 복사본 카드가 다름 ($k) — 종료 $ra · $rb" "$(diff <(printf '%s\n' "$a") <(printf '%s\n' "$b") | head -8)"$'\n'"$(cat "$d/copy.err")"
+    done
+    # 순서 충돌하는 qa PR 둘(pr:54 · pr:55) — 모의 머지 커밋을 만드는 확인이 복사본에서도 돌아 경고가 그대로 나온다
+    b="$(viacopy bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions 2>"$d/copy.err")"
+    grep -qF "이 먼저 머지되면 충돌" <<< "$b" && ! grep -qF "순서 충돌 확인 못 함" <<< "$b" && ! grep -qF "실행: Git Bash" "$d/copy.err" && ok "(#1404) 사용자 정보가 없는 안쪽에서도 순서 충돌 경고가 나옴(qa pr:54 pr:55)" || bad "(#1404) 복사본 카드에 순서 충돌 경고가 없음" "$b"
+    # 판단 못 함이면 「충돌 없음」이 아니라 ❔ · 의견은 승인 권장이 아님 — 모의 머지 커밋을 만들지 못하는 차림(사용자 정보 없음)으로 바로 돌린다
+    b="$(env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL -u EMAIL HOME="$d/nohome" GIT_CONFIG_NOSYSTEM=1 bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions 2>/dev/null)"
+    grep -qF "순서 충돌 확인 못 함" <<< "$b" && ! grep -qF "🟢 승인 권장" <<< "$b" && ok "(#1404) 순서 충돌을 판단하지 못하면 ❔ 줄 · 의견은 승인 권장이 아님" || bad "(#1404) 판단 못 함이 조용히 넘어감(승인 권장으로 나옴)" "$b"
+    grep -qF "보안" "$d/gl-copy.tsv" 2>/dev/null && ok "(#1404) 잡은 것 기록은 부른 쪽이 넘긴 자리에 남음(복사본 쪽에 따로 쌓이지 않음)" || bad "(#1404) 잡은 것 기록이 넘긴 자리에 없음" "$(cat "$d/gl-copy.tsv" 2>&1)"
+    [ ! -s "$d/poison.log" ] && ok "(#1404) 카드를 만드는 동안 안쪽 git 이 진짜 레포에 닿지 않음" || bad "(#1404) 안쪽 git 이 진짜 레포를 댐" "$(cat "$d/poison.log")"
+    OUT="$(viacopy bash scripts/review.sh show 51 2>&1)"; grep -qF "WSL 복사본" <<< "$OUT" && bad "(#1404) brief 가 아닌 명령(show)이 복사본으로 옮겨짐" "$OUT" || ok "(#1404) brief 가 아닌 명령(show)은 복사본으로 옮기지 않음"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "prod 충돌 표시"; return; }
   PASS="$(cat "$d/pass")"
@@ -477,6 +518,7 @@ STUBEOF
     [ ! -s "$STUB_LOG" ] && ok "일반 이슈 — 머지 호출 없음" || bad "일반 이슈인데 머지됨" "$(cat "$STUB_LOG")"
     check "qa+prod 승인 — --head 가 하나면 인자 오류" 2 "카드의 값 둘" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --merge
     check "qa+prod 승인 — 문서만: qa → prod 차례로 머지 · 릴리스 없음" 0 "qa + prod 머지 완료 — 릴리스 없음" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
+    grep -qF "완료 조건 체크 → 이슈 세션 닫기 → 완료 처리 · 정리 bash scripts/issues.sh finish 60" <<< "$OUT" && ok "(정상 #1291) qa+prod 머지 뒤 「다음」 — 이슈 세션 닫기 → finish" || bad "(#1291) qa+prod 머지 뒤 순서 문구 이상" "$(grep -F '머지 완료' <<< "$OUT")"
     [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 MERGE 44 " ] && ok "머지 순서 qa(43) → prod(44)" || bad "머지 순서가 다름" "$(cat "$STUB_LOG")"
     : > "$STUB_LOG"
     check "qa+prod 승인 — (#662) 같은 이슈 브랜치 · 같은 HEAD 면 혼입 · 보안 검사는 한 번만 · 실제 머지 두 단계는 결과를 재사용" 0 "앞에서 한 검사 결과 재사용" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
@@ -565,6 +607,31 @@ STUBEOF
     printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
     { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k2 2099-01-01T01:00:00Z dev1 'PR #43 → qa'; } > "$STUB_ISS"
     check "카드 — (정상 #727) 스크립트가 남긴 댓글만 있으면 알리지 않음" 0 "" "새 댓글" -- bash scripts/review.sh brief
+    # 「댓글 확인」 뒤 · 내 댓글 (#1245) — 카드도 상황판과 같은 판정 · 카드를 만드는 계정(reviewer)의 댓글만 뺌
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
+    { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k1 2099-01-01T00:00:00Z pm '이건 빼 주세요'; cm727 k2 2099-01-01T01:00:00Z reviewer '2099-01-01 댓글 확인 — 위 댓글 봄'; } > "$STUB_ISS"
+    check "카드 — (정상 #1245) 「댓글 확인」 앞 댓글은 본 것이라 🟡 가 뜨지 않음" 0 "" "새 댓글" -- bash scripts/review.sh brief
+    { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; cm727 k1 2099-01-01T00:00:00Z pm '이건 빼 주세요'; cm727 k2 2099-01-01T01:00:00Z reviewer '2099-01-01 댓글 확인 — 위 댓글 봄'; cm727 k3 2099-01-01T02:00:00Z pm '확인 뒤에 또 하나'; cm727 k4 2099-01-01T03:00:00Z reviewer '내가 단 댓글'; cm727 k5 2099-01-01T04:00:00Z dev1 '개발자가 단 댓글'; } > "$STUB_ISS"
+    check "카드 — (예외 #1245) 확인 뒤 다른 사람 댓글은 🟡 (내 댓글만 뺌 · 개발자 댓글은 셈)" 0 "🟡 새 댓글 2건 — 승인 전에 확인" "새 댓글 3건" -- bash scripts/review.sh brief
+    # 재작업 (#1245) — 확인 줄과 같은 초의 댓글 · 기준 댓글이 지워짐 · 댓글 조회 실패
+    hd60() { printf '@@@@ISS 60\nititle=문서 정리\n@@\n## 배경\n문서를 정리한다.\n@@COMMENTS@@\n'; }
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"
+    { hd60; cm727 k1 2099-01-01T00:00:00Z pm '확인 줄과 같은 초에 단 댓글'; cm727 k2 2099-01-01T00:00:00Z reviewer '2099-01-01 댓글 확인 — 앞 댓글 봄'; } > "$STUB_ISS"
+    check "카드 — (예외 #1245) 「댓글 확인」 줄과 같은 초에 단 다른 사람 댓글은 남음" 0 "🟡 새 댓글 1건 — 승인 전에 확인" "" -- bash scripts/review.sh brief
+    printf 'gone 2099-01-01T00:30:00Z\n' > "$seen60"
+    { hd60; cm727 k1 2099-01-01T00:00:00Z pm '기준보다 앞 댓글'; cm727 k3 2099-01-01T00:30:00Z pm '기준과 같은 초 댓글'; cm727 k2 2099-01-01T01:00:00Z pm '기준 뒤 댓글'; } > "$STUB_ISS"
+    check "카드 — (경계 #1245) 기준 댓글이 지워졌으면 날짜가 더 이른 것만 뺌(기준과 같은 초는 남음)" 0 "🟡 새 댓글 2건 — 승인 전에 확인" "새 댓글 3건" -- bash scripts/review.sh brief
+    printf -- '- 2000-01-01T00:00:00Z\n' > "$seen60"; : > "$STUB_ISS"
+    check "카드 — (예외 #1245) 댓글 조회 실패는 「없음」이 아니라 ❔ 확인 못 함" 0 "❔ 새 댓글 확인 못 함" "🟡 새 댓글" -- bash scripts/review.sh brief
+    # 「댓글 확인」 로 비우는 것은 카드 · 상황판뿐 (#1245) — 에픽 댓글 · next 알림은 한 사람이 확인해도 다른 담당자에게 뜸
+    rawe="@@COMMENTS@@"$'\n'"$(cm727 f1 2099-05-01T00:00:00Z pm '확인 전 댓글')"$'\n'"$(cm727 f2 2099-05-01T01:00:00Z dev1 '2099-05-01 댓글 확인 — 반영함')"
+    OUT="$(bash -c '. scripts/gh-lib.sh; comments_new "$1" e0 2000-01-01T00:00:00Z ""' _ "$rawe" 2>&1)"
+    grep -qF "확인 전 댓글" <<< "$OUT" && ok "(예외 #1245) 에픽 댓글은 확인 줄로 비우지 않음" || bad "(#1245) 에픽 댓글이 확인 줄에 지워짐" "$OUT"
+    OUT="$(bash -c '. scripts/gh-lib.sh; comments_new "$1" e0 2000-01-01T00:00:00Z "" 1' _ "$rawe" 2>&1)"
+    ! grep -qF "확인 전 댓글" <<< "$OUT" && ok "(정상 #1245) 카드 · 상황판(비우기 켬)은 확인 줄 앞을 뺌" || bad "(#1245) 이슈 댓글에 확인 앞이 남음" "$OUT"
+    # 앞에 빈 줄이 여럿이고 글이 아주 짧아도 첫 줄이 비지 않음 (#1245 · first_line)
+    OUT="$(bash -c '. scripts/gh-lib.sh; comments_new "$1" e0 2000-01-01T00:00:00Z ""' _ "@@COMMENTS@@"$'\n'"$(cm727 g1 2099-06-01T00:00:00Z pm $'\n\nx')" 2>&1)"
+    grep -qF "pm	x" <<< "$OUT" && ok "(경계 #1245) 빈 줄 둘 + 한 글자 댓글도 첫 줄이 비지 않음" || bad "(#1245) 빈 줄 여럿 뒤 짧은 글의 첫 줄이 빔" "$OUT"
     rm -f "$seen60"
     unset STUB_ISS
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tc/pass3"
@@ -641,7 +708,7 @@ t_toolpick() {
     check "묶음 고르기 — (정상 #1141) review.sh 를 바꾸면 이어 쌓기 승인 시험이 든 stack 묶음도" 0 "brief stack" "" -- bash scripts/tool-tests.sh issue/74-r --print-bundles
     check "묶음 고르기 — (정상 #1141) check-mix.sh 를 바꾸면 stack 묶음도" 0 "stack" "" -- bash scripts/tool-tests.sh issue/75-m --print-bundles
     check "묶음 고르기 — (정상) 스크립트도 바뀌면 그 스크립트의 묶음을 더함" 0 "wiki thread" "brief" -- bash scripts/tool-tests.sh issue/72-b --print-bundles
-    check "묶음 고르기 — (예외) tests/common.sh 가 바뀌면 전체" 0 "judge check release brief wiki issues conflict handoff thread" "" -- bash scripts/tool-tests.sh issue/73-c --print-bundles
+    check "묶음 고르기 — (예외) tests/common.sh 가 바뀌면 전체" 0 "" "" -- bash -c 'o=" $(bash scripts/tool-tests.sh issue/73-c --print-bundles) " || exit 1; for b in judge check release brief wiki issues conflict handoff thread; do case "$o" in *" $b "*) ;; *) echo "빠짐: $b"; exit 1 ;; esac; done'   # 순서는 보지 않고 이름이 모두 있는지만(#1290 — 새 묶음이 끼어도 그대로)
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/pick/pass"
   ) || { bad "tool-tests.sh 묶음 고르기 시험"; return; }
   PASS="$(cat "$W/pick/pass")"
@@ -654,7 +721,7 @@ t_bundleauto() {
   local work="$W/auto/work"
   (
     cd "$work" || exit 1
-    export NO_WSL=1
+    export _AX_GITBASH_INNER=1
     git checkout -q -b issue/74-new prod || exit 1
     printf '# 새 묶음\n# 묶음순서: 5\n# 설명: 새 묶음 설명\nbundle_zz-new() { ok "새 사례"; }\n' > scripts/tests/zz-new.sh
     git add -A && git commit -qm "#74 새 묶음" && git push -q origin issue/74-new 2>/dev/null || exit 1
@@ -802,14 +869,30 @@ STUBEOF
 t_dbpre() {
   echo "[brief] qa 카드 — DB 변경 표시 (패턴 파일) · 선행 이슈 경고 (#637)"
   mkrepo dbp || { bad "DB 시험 레포 준비 실패"; return; }
-  local d="$W/dbp" work="$W/dbp/work" stub="$W/dbp/stub" sha81 sha82 sha83
+  local d="$W/dbp" work="$W/dbp/work" stub="$W/dbp/stub" sha81 sha82 sha83 sha84 sha85 sha86
   mkdir -p "$stub"
   ( cd "$work" || exit 1
+    # 옮기기만 한 파일(#1284) — prod 에 엔티티 파일을 두고, #85 는 폴더만 옮김(package · import 줄만 바뀜) · #86 은 옮기면서 칸을 더함
+    git checkout -q prod && printf 'package demo;\n\nimport demo.Other;\n\n@Entity\nclass M {\n  Long id;\n  String name;\n  String memo;\n  int count;\n}\n' > backend/src/main/java/M.java && git add -A && git commit -qm "엔티티 M" && git push -q origin prod
+    # 새 API 주소(#1284) — prod 에 컨트롤러 하나(앞부분 /api/posts · 주소 셋). mkapi <번호> <새 파일의 @RequestMapping 줄> [더할 주소 줄] — 삭제 주소를 새 파일로 옮긴 브랜치
+    git checkout -q prod && printf '@RequestMapping("/api/posts")\nclass PC {\n  @GetMapping("/{id}")\n  void get() {}\n  //\n  //\n  //\n  //\n  @PostMapping\n  void add() {}\n  //\n  //\n  //\n  //\n  @DeleteMapping("/{id}")\n  void del() {}\n}\n' > backend/src/main/java/PC.java && git add -A && git commit -qm "컨트롤러 PC" && git push -q origin prod
+    mkapi() { git checkout -q -b "issue/$1-api" prod && sed -i '/@DeleteMapping/,/void del/d' backend/src/main/java/PC.java && printf '%s\nclass PD {\n  @DeleteMapping("/{id}")\n  void del() {}\n%s}\n' "$2" "${3:-}" > backend/src/main/java/PD.java && git add -A && git commit -qm "#$1 옮김" && git push -q origin "issue/$1-api"; }
+    mkapi 91 '@RequestMapping("/api/posts")' && mkapi 92 '@RequestMapping("/api/other")' && mkapi 94 '@RequestMapping("/api/posts")' $'  @GetMapping("/new")\n  void n() {}\n' && mkapi 95 '@RequestMapping(value = "/api/posts")' && mkapi 97 '@RequestMapping("/api/posts")' $'  @PostMapping\n  void add2() {}\n'
+    git checkout -q -b issue/93-api prod && sed -i 's#@RequestMapping("/api/posts")#@RequestMapping("/api/p2")#' backend/src/main/java/PC.java && git commit -qam "#93 앞부분만 바꿈" && git push -q origin issue/93-api
+    # 이름만 바뀌어도 실제 DB 변경인 것(#1284 재작업) — 마이그레이션 파일 번호 바꿈 · 시험 폴더의 sql → main · 시험 폴더의 엔티티 → main
+    git checkout -q prod && mkdir -p backend/src/main/resources/db/migration backend/src/test/resources backend/src/test/java && printf 'create table a (id int);\n' > backend/src/main/resources/db/migration/V1__init.sql && printf 'create table t (id int);\n' > backend/src/test/resources/t.sql && printf '@Entity\nclass TE {\n  Long id;\n}\n' > backend/src/test/java/TE.java && git add -A && git commit -qm "마이그레이션 · 시험 파일" && git push -q origin prod
+    mvdb() { git checkout -q -b "issue/$1-db" prod && mkdir -p "$(dirname "$3")" && git mv "$2" "$3" && git commit -qm "#$1 이름만 바꿈" && git push -q origin "issue/$1-db"; }
+    mvdb 87 backend/src/main/resources/db/migration/V1__init.sql backend/src/main/resources/db/migration/V2__init.sql && mvdb 88 backend/src/test/resources/t.sql backend/src/main/resources/t.sql && mvdb 89 backend/src/test/java/TE.java backend/src/main/java/TE.java
+    git checkout -q -b issue/96-api prod && printf '@RequestMapping("/api/new")\nclass NC {\n  @GetMapping\n  void list() {}\n  @PostMapping("/x")\n  void x() {}\n}\n' > backend/src/main/java/NC.java && git add -A && git commit -qm "#96 새 컨트롤러" && git push -q origin issue/96-api
+    git checkout -q -b issue/85-mv prod && mkdir -p backend/src/main/java/m && git mv backend/src/main/java/M.java backend/src/main/java/m/M.java && sed -i 's/^package demo;/package demo.m;/; s/^import demo.Other;/import demo.x.Other;/' backend/src/main/java/m/M.java && git add -A && git commit -qm "#85 옮김" && git push -q origin issue/85-mv
+    git checkout -q -b issue/86-mvchg prod && mkdir -p backend/src/main/java/m2 && git mv backend/src/main/java/M.java backend/src/main/java/m2/M.java && sed -i 's/^package demo;/package demo.m2;/; s/^  int count;/  int count;\n  String added;/' backend/src/main/java/m2/M.java && git add -A && git commit -qm "#86 옮기며 칸 추가" && git push -q origin issue/86-mvchg
     git checkout -q -b issue/81-ent prod && printf '@Entity\nclass E {}\n' > backend/src/main/java/E.java && git add -A && git commit -qm "#81 엔티티" && git push -q origin issue/81-ent
     git checkout -q -b issue/82-doc prod && echo x >> docs/a.md && git add -A && git commit -qm "#82 문서" && git push -q origin issue/82-doc
     git checkout -q -b issue/83-foo prod && echo x > docs/data.foo && git add -A && git commit -qm "#83 foo" && git push -q origin issue/83-foo
+    git checkout -q -b issue/84-big prod && { printf "@Entity\nclass Big {}\n"; head -c 3000000 /dev/zero | tr "\\0" "x" | fold -w 80; } > backend/src/main/java/Big.java && git add -A && git commit -qm "#84 큰 엔티티" && git push -q origin issue/84-big
     git checkout -q prod ) || { bad "DB 시험 브랜치 준비 실패"; return; }
-  sha81="$(git -C "$work" rev-parse origin/issue/81-ent)"; sha82="$(git -C "$work" rev-parse origin/issue/82-doc)"; sha83="$(git -C "$work" rev-parse origin/issue/83-foo)"
+  sha81="$(git -C "$work" rev-parse origin/issue/81-ent)"; sha82="$(git -C "$work" rev-parse origin/issue/82-doc)"; sha83="$(git -C "$work" rev-parse origin/issue/83-foo)"; sha84="$(git -C "$work" rev-parse origin/issue/84-big)"
+  sha85="$(git -C "$work" rev-parse origin/issue/85-mv)"; sha86="$(git -C "$work" rev-parse origin/issue/86-mvchg)"
   cat > "$stub/gh" <<STUBEOF
 #!/usr/bin/env bash
 pr() { printf '@@@@PR qa %s\ntitle=#%s 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=%s\n' "\$1" "\$1" "\$2" "\$3" "\$1" "\$4"; }
@@ -819,7 +902,7 @@ case "\$1 \$2" in
   "api graphql")
     case "\$*" in
       *issueOrPullRequest*) printf '@@@@ISS 82\nititle=문서\n@@\n## 목적\n문서\n선행: #7\n' ;;
-      *pullRequests*) case "\$STUB_ONLY" in 81) pr 81 issue/81-ent $sha81 backend/src/main/java/E.java ;; 82) pr 82 issue/82-doc $sha82 docs/a.md ;; 83) pr 83 issue/83-foo $sha83 docs/data.foo ;; esac ;;
+      *pullRequests*) case "\$STUB_ONLY" in 81) pr 81 issue/81-ent $sha81 backend/src/main/java/E.java ;; 82) pr 82 issue/82-doc $sha82 docs/a.md ;; 83) pr 83 issue/83-foo $sha83 docs/data.foo ;; 84) pr 84 issue/84-big $sha84 backend/src/main/java/Big.java ;; 85) pr 85 issue/85-mv $sha85 backend/src/main/java/m/M.java ;; 86) pr 86 issue/86-mvchg $sha86 backend/src/main/java/m2/M.java ;; 9[1-7]) pr \$STUB_ONLY issue/\$STUB_ONLY-api \$(git rev-parse origin/issue/\$STUB_ONLY-api) backend/src/main/java/PD.java ;; 8[7-9]) pr \$STUB_ONLY issue/\$STUB_ONLY-db \$(git rev-parse origin/issue/\$STUB_ONLY-db) "\$STUB_FILE" ;; esac ;;
     esac ;;
   "pr diff") : ;;
   *) exit 1 ;;
@@ -837,6 +920,20 @@ STUBEOF
     grep -qF '🟡 확인 후' <<< "$OUT" && ok "DB — 의견이 🟡 확인 후" || bad "DB — 의견이 🟡 이 아님" "$OUT"
     printf '경로 \\.foo$\n' >> scripts/db-patterns.conf && git commit -qam "패턴 .foo" && git push -q origin prod 2>/dev/null || exit 1
     check "DB — (정상) 패턴 파일만 바꾸면(스크립트 그대로) 다른 경로도 판정" 0 "⚠ DB 변경: docs/data.foo" "" -- env STUB_ONLY=83 bash scripts/review.sh brief qa
+    check "DB — (경계 #1245) 3MB 가 넘는 엔티티 파일도 DB 변경 경고가 빠지지 않음" 0 "⚠ DB 변경: backend/src/main/java/Big.java" "" -- env STUB_ONLY=84 bash scripts/review.sh brief qa
+    check "DB — (경계 #1284) 내용은 그대로 두고 옮기기만 한 엔티티 파일(package · import 줄만 바뀜)은 DB 변경으로 뜨지 않음" 0 "이슈 #85" "⚠ DB 변경" -- env STUB_ONLY=85 bash scripts/review.sh brief qa
+    check "DB — (경계 #1284) 옮기면서 내용도 바꾼 엔티티 파일은 DB 변경으로 뜸" 0 "⚠ DB 변경: backend/src/main/java/m2/M.java" "" -- env STUB_ONLY=86 bash scripts/review.sh brief qa
+    check "DB — (예외 #1284) 마이그레이션 파일은 내용 그대로 이름만 바꿔도(V1 → V2) DB 변경으로 뜸 — 경로로 걸린 것은 빼지 않음" 0 "⚠ DB 변경: backend/src/main/resources/db/migration/V2__init.sql" "" -- env STUB_ONLY=87 STUB_FILE=backend/src/main/resources/db/migration/V2__init.sql bash scripts/review.sh brief qa
+    check "DB — (예외 #1284) 시험 폴더의 sql 을 main 으로 옮기면 뜸" 0 "⚠ DB 변경: backend/src/main/resources/t.sql" "" -- env STUB_ONLY=88 STUB_FILE=backend/src/main/resources/t.sql bash scripts/review.sh brief qa
+    check "DB — (예외 #1284) 시험 폴더의 엔티티를 main 으로 옮기면(소스 뿌리가 다름) 내용이 그대로여도 뜸" 0 "⚠ DB 변경: backend/src/main/java/TE.java" "" -- env STUB_ONLY=89 STUB_FILE=backend/src/main/java/TE.java bash scripts/review.sh brief qa
+    check "API — (예외 #1284) 새 컨트롤러만 더하면(기준 쪽에 읽을 앞부분이 없음 · 경로 없는 @GetMapping 포함) 빼지 않고 뜸 · 경로 없는 줄도 보임" 0 "⚠ 새 API 주소: /api/new,@GetMapping,/x" "자리만 옮김" -- env STUB_ONLY=96 bash scripts/review.sh brief qa
+    check "API — (경계 #1284) 주소 줄을 같은 앞부분(@RequestMapping)의 다른 파일로 옮기기만 하면 「새 API 주소」로 뜨지 않고 한 줄만 남김" 0 "ℹ 주소는 그대로 · 자리만 옮김 2건" "⚠ 새 API 주소" -- env STUB_ONLY=91 bash scripts/review.sh brief qa
+    check "API — (경계 #1284) 다른 앞부분의 파일로 옮기면 빼지 않고 전부 뜸" 0 "⚠ 새 API 주소: /api/other,/{id}" "자리만 옮김" -- env STUB_ONLY=92 bash scripts/review.sh brief qa
+    check "API — (경계 #1284) 앞부분만 바뀌어도 뜸" 0 "⚠ 새 API 주소: /api/p2" "자리만 옮김" -- env STUB_ONLY=93 bash scripts/review.sh brief qa
+    check "API — (경계 #1284) 옮기면서 새 주소 하나를 더하면 그 하나만 뜸" 0 "⚠ 새 API 주소: /new —" "" -- env STUB_ONLY=94 bash scripts/review.sh brief qa
+    grep -qF "ℹ 주소는 그대로 · 자리만 옮김 2건" <<< "$OUT" && ok "API — (경계 #1284) 옮긴 둘은 「자리만 옮김 2건」" || bad "옮긴 것 줄이 다름" "$OUT"
+    check "API — (예외 #1284) 옮기면서 경로 글자 없는 새 주소(@PostMapping)를 더하면 ⚠ 로 뜸 — 버리지 않음" 0 "⚠ 새 API 주소: @PostMapping /api/posts —" "" -- env STUB_ONLY=97 bash scripts/review.sh brief qa
+    check "API — (예외 #1284) 앞부분을 못 읽는 표기(value =)면 빼지 않고 전부 뜸" 0 "⚠ 새 API 주소: /api/posts,/{id}" "자리만 옮김" -- env STUB_ONLY=95 bash scripts/review.sh brief qa
     check "선행 — (정상) 본문 「선행: #7」 인데 qa 에 #7 이 없으면 경고" 0 "⚠ 선행 #7 이 qa 에 아직 없음" "" -- env STUB_ONLY=82 bash scripts/review.sh brief qa
     git checkout -q qa && git commit -q --allow-empty -m "#7 선행 변경" && git push -q origin qa 2>/dev/null || exit 1
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
@@ -1303,6 +1400,7 @@ t_devver() {
   mkdir -p "$stub"
   (
     cd "$work" && git checkout -q prod || exit 1
+    unset TOOL_TESTS_NO_CACHE   # 바깥 실행의 값이 재사용 사례에 새지 않게 (#1364)
     export STUB_RUNS="$W/itg/runs"; : > "$STUB_RUNS"
     # 가짜 실행기 — 어디서 돌았는지(디렉터리 이름) · 앱 파일이 보였는지 기록
     cat > scripts/test-scripts.sh <<'STUBEOF'
@@ -1389,4 +1487,83 @@ STUBEOF
   ) || { bad "dev 판 시험 pr.sh 시험"; return; }
   PASS="$(cat "$W/itg/pass")"
 }
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_mergeretry; before=$FAIL; t_ghfilter; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_multiprod; before=$FAIL; t_corerules; before=$FAIL; t_testchange; before=$FAIL; t_devver; }
+# 시험 결과의 실패 수 · 카드의 「라이브러리 변경」 · 「변경」 줄 · PR 번호 안내 (#1364)
+t_subcount() {
+  echo "[brief] 하위 셸에서 실패한 사례도 「결과:」 줄에 센다 (#1364) — 가짜 묶음 사본"
+  local S="$W/subcount/scripts" n
+  mkdir -p "$S/tests" || { bad "시험 폴더 준비 실패"; return; }
+  cp "$HERE/test-scripts.sh" "$HERE/wsl-run.sh" "$S/"; cp "$HERE/tests/common.sh" "$S/tests/"
+  for n in s1 s2; do printf 'bundle_%s() { ok "바깥"; ( bad "하위 셸" ); ( bad "나란히 하나" ) & ( bad "나란히 둘" ) & wait; ( ok "하위 셸 통과" ); }\n' "$n" > "$S/tests/$n.sh"; done
+  local run=(env -u TEST_SCRIPTS_INNER -u AX_RUNNER _AX_GITBASH_INNER=1 bash "$S/test-scripts.sh")
+  check "실패 수 — (정상) 하위 셸의 실패 3건이 결과 줄에 · 종료 1" 1 "결과: 통과 2 · 실패 3" "" -- "${run[@]}" s1
+  check "실패 수 — (정상) 묶음 여럿을 함께 돌려도 같음"            1 "결과: 통과 4 · 실패 6" "" -- "${run[@]}" s1 s2
+  printf 'bundle_s3() { ( CNTD="$W/없는/곳"; bad "못 씀" ); }\n' > "$S/tests/s3.sh"
+  check "실패 수 — (예외) 세는 파일을 못 쓰면 실패로 끝냄"          1 "사례 수를 세지 못함" "" -- "${run[@]}" s3
+}
+
+t_cardfix() {
+  echo "[brief] 카드 — 명령 줄만 바뀐 package.json · 이어 쌓은 이슈의 변경 줄 · PR 번호를 적음 (#1364)"
+  mkrepo cardfix || { bad "카드 시험 레포 준비 실패"; return; }
+  local work="$W/cardfix/work" stub="$W/cardfix/stub" pj=frontend/package.json n
+  mkdir -p "$stub" "$W/cardfix/body"
+  (
+    cd "$work" || exit 1
+    pjson() { git checkout -q -b "$1" prod && printf '%s\n' "$2" > "$pj" && git commit -qam "#${1//[!0-9]/} $1" && git push -q origin "$1" 2>/dev/null; }
+    pjson issue/50-scr '{"name":"x","version":"1","scripts":{"build":"echo {new}","lint":"echo \"]\""}}' || exit 1
+    pjson issue/51-dep '{"name":"x","version":"1","scripts":{"build":"echo"},"dependencies":{"a":"1"}}' || exit 1
+    pjson issue/52-bad '{"name":"x","version":"1","scripts":{"build":"echo"' || exit 1
+    git checkout -q prod
+    git checkout -q -b issue/41-a prod && echo a >> docs/a.md && git commit -qam "#41 앞 이슈의 커밋" && git push -q origin issue/41-a 2>/dev/null || exit 1
+    git checkout -q -b issue/42-b issue/41-a && echo b > docs/b.md && git add -A && git commit -qm "#42 뒤 이슈의 커밋" && git push -q origin issue/42-b 2>/dev/null || exit 1
+    git checkout -q prod && git fetch -q origin
+    echo '목적' > "$W/cardfix/body/41"; echo '선행: #41' > "$W/cardfix/body/42"
+    cat > "$stub/gh" <<'STUBEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api graphql") case "$*" in *pullRequests*) cat "$STUB_PRS" 2>/dev/null ;; esac ;;
+  "api repos/"*"/pulls/77") echo "PR issue/50-scr" ;;
+  "api repos/"*"/pulls/"*) exit 1 ;;
+  "api repos/"*) echo maintain ;;
+  "issue view") cat "$STUB_BODIES/$3" 2>/dev/null || exit 1 ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+    chmod +x "$stub/gh"
+    export PATH="$stub:$PATH" STUB_PRS="$W/cardfix/prs.txt" STUB_BODIES="$W/cardfix/body"
+    pr_kv5() {   # pr_kv5 <브랜치> <파일> <GitHub 커밋 제목들>
+      printf '@@@@PR qa 43\ntitle=#%s 제목\nauthor=dev\ndate=12/27\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/43\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=\ncore=\ntests=\nhold=\ncommits=%s\nfile=%s\n' "${1//[!0-9]/}" "$1" "$(git rev-parse "origin/$1")" "$3" "$2" > "$STUB_PRS"
+    }
+    pr_kv5 issue/50-scr "$pj" "명령 줄"
+    check "카드 — (정상) package.json 의 명령 줄만 바뀌면 「라이브러리 변경」 없음" 0 "PR #43" "라이브러리 변경" -- bash scripts/review.sh brief qa
+    pr_kv5 issue/51-dep "$pj" "라이브러리"
+    check "카드 — (경계) dependencies 가 바뀌면 그대로 「라이브러리 변경」" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
+    pr_kv5 issue/52-bad "$pj" "깨짐"
+    check "카드 — (예외) package.json 을 읽지 못하면 「라이브러리 변경」" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
+    pr_kv5 issue/42-b docs/b.md "앞 이슈의 커밋 ¦ 뒤 이슈의 커밋"
+    check "카드 — (정상) 이어 쌓은 이슈의 변경 줄은 이 이슈의 커밋만" 0 "뒤 이슈의 커밋" "앞 이슈의 커밋" -- bash scripts/review.sh brief qa
+    : > "$STUB_PRS"
+    check "brief — (예외) PR 번호를 적으면 조회 전에 이슈 번호를 넣으라고 알림" 0 "#77 은 PR 번호입니다 — 이슈 번호를 넣으세요 (이 PR 의 이슈: 50)" "PR 브리핑 ·" -- bash scripts/review.sh brief qa 77
+    check "brief — (경계) PR 번호와 이슈 번호를 섞으면 알리고 이슈 번호만 브리핑" 0 "PR 브리핑 ·" "" -- bash scripts/review.sh brief qa 77 41
+    [[ "$OUT" == *"#77 은 PR 번호입니다"* ]] || bad "brief — 섞었을 때 PR 번호 알림이 없음" "$OUT"
+    # HEAD 가 이미 prod 에 든 PR(역반영) · 먼저 prod 에 든 이슈의 충돌 임시 PR — 비교가 비어도 경고는 남는다
+    pjson issue/53-in '{"name":"x","version":"1","scripts":{"build":"echo"},"dependencies":{"b":"2"}}' || exit 1
+    git checkout -q -b conflict/53-qa issue/53-in && git checkout -q -b side53 prod && echo s > docs/s.md && git add -A && git commit -qm "#99 곁" && git checkout -q conflict/53-qa && git merge -q --no-ff -m "#53 qa 받음" side53 && git push -q origin conflict/53-qa 2>/dev/null || exit 1
+    git checkout -q prod && git merge -q --no-ff -m "prod 반영 #53" issue/53-in && git push -q origin prod 2>/dev/null && git fetch -q origin || exit 1
+    pr_kv5 issue/53-in "$pj" "이미 prod"
+    check "카드 — (예외) HEAD 가 이미 prod 에 있으면 「라이브러리 변경」을 지우지 않음" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
+    pr_kv5 conflict/53-qa "$pj" "충돌 임시"
+    check "카드 — (예외) 먼저 prod 에 든 이슈의 충돌 임시 PR 도 「라이브러리 변경」" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
+    # 충돌 임시 PR 의 두 칸이 비면 처음 PR 의 칸 (#1364)
+    pr_kv5 issue/53-in docs/a.md "처음"; sed 's/^removed=.*//' "$STUB_PRS" > "$W/cardfix/orig.txt"; printf 'decided=처음 PR 의 정한 것\nremoved=처음 PR 의 지운 것\n' >> "$W/cardfix/orig.txt"
+    pr_kv5 conflict/53-qa docs/a.md "임시"; sed 's/qa 43/qa 44/; s#pull/43#pull/44#' "$STUB_PRS" > "$W/cardfix/temp.txt"; cat "$W/cardfix/orig.txt" "$W/cardfix/temp.txt" > "$STUB_PRS"
+    check "카드 — (정상) 충돌 임시 PR 의 두 칸이 비면 처음 PR 의 칸을 씀" 0 "(처음 PR #43) 처음 PR 의 정한 것" "⚠ 비어 있음" -- bash scripts/review.sh brief qa
+    sed -i "0,/^sha=/s/^sha=.*/sha=$(git rev-parse origin/prod)/" "$STUB_PRS"
+    check "카드 — (예외) 처음 PR 의 HEAD 가 임시 PR 의 이슈 HEAD 와 다르면 대신 보이지 않음" 0 "⚠ 비어 있음" "처음 PR 의 정한 것" -- bash scripts/review.sh brief qa
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/cardfix/pass"
+  ) || { bad "카드 고침 시험"; return; }
+  PASS="$(cat "$W/cardfix/pass")"
+}
+
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_mergeretry; before=$FAIL; t_ghfilter; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_multiprod; before=$FAIL; t_corerules; before=$FAIL; t_testchange; before=$FAIL; t_devver; before=$FAIL; t_subcount; before=$FAIL; t_cardfix; }

@@ -21,14 +21,14 @@ export function ConfirmDialog(props: {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const dialog = useDialog({ busy: () => busy, onClose: onCancel, first: cancelRef });
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-ink/45 p-5" {...dialog.backdrop}>
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-scrim/45 p-5" {...dialog.backdrop}>
       <div
         {...dialog.panel}
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby="confirm-text"
-        className="pop flex outline-none w-full max-w-[360px] flex-col gap-2.5 rounded-3xl bg-white p-7"
+        className="pop flex outline-none w-full max-w-[360px] flex-col gap-2.5 rounded-3xl bg-surface p-7"
       >
         <h2 id="confirm-title" className="text-xl font-black">
           {title}
@@ -47,7 +47,7 @@ export function ConfirmDialog(props: {
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="h-[50px] flex-1 rounded-[14px] border-[1.5px] border-ink/10 bg-white font-bold disabled:opacity-50"
+            className="h-[50px] flex-1 rounded-[14px] border-[1.5px] border-ink/10 bg-surface font-bold disabled:opacity-50"
           >
             {cancelLabel}
           </button>

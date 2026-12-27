@@ -37,8 +37,8 @@ const theadCls = 'max-xs:sr-only';
 const th = 'bg-ink/[0.03] px-4 py-3.5 text-left text-[13px] font-bold text-ink-sub';
 const rowCls = 'group row max-xs:block max-xs:border-b max-xs:border-ink/[0.07] max-xs:px-4 max-xs:py-3 max-xs:last:border-b-0';
 const td = 'border-b border-ink/[0.07] px-4 py-3.5 align-middle group-last:border-b-0 max-xs:block max-xs:border-b-0 max-xs:px-0 max-xs:py-1.5';
-const act = 'h-11 whitespace-nowrap rounded-xl border-[1.5px] border-ink/[0.12] bg-white px-3.5 text-sm font-bold hover:bg-accent-soft disabled:opacity-50';
-const wrap = 'overflow-x-auto rounded-[18px] border border-ink/[0.07] bg-white';
+const act = 'h-11 whitespace-nowrap rounded-xl border-[1.5px] border-ink/[0.12] bg-surface px-3.5 text-sm font-bold hover:bg-accent-soft disabled:opacity-50';
+const wrap = 'overflow-x-auto rounded-[18px] border border-ink/[0.07] bg-surface';
 
 const CHIP: Record<string, string> = {
   WAIT: 'bg-[#fff4d6] text-[#8a5a00]',
@@ -77,7 +77,7 @@ function Admin() {
     <div className="flex flex-col gap-4">
       {toast && (
         <div role="status" className="pop pointer-events-none fixed inset-x-0 bottom-[calc(2.25rem+var(--dock))] z-50 flex justify-center px-4">
-          <span className="rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">{toast}</span>
+          <span className="rounded-[14px] bg-toast/92 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">{toast}</span>
         </div>
       )}
       <div className="flex flex-wrap items-center gap-3">
@@ -95,7 +95,7 @@ function Admin() {
               type="button"
               aria-pressed={tab === t}
               onClick={() => setTab(t)}
-              className={cn('h-11 rounded-[11px] px-4 text-sm', tab === t ? 'bg-white font-extrabold shadow-sm' : 'text-ink-sub')}
+              className={cn('h-11 rounded-[11px] px-4 text-sm', tab === t ? 'bg-raised font-extrabold shadow-sm' : 'text-ink-sub')}
             >
               {t}
             </button>
@@ -116,7 +116,7 @@ const Loading = () => <p className="text-sm text-ink-mute">불러오는 중…</
 
 function LoadError({ message, retry }: { message: string; retry: () => void }) {
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+    <div className="flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-danger">
       <span className="min-w-0 flex-1 break-words">{message}</span>
       <Button variant="outline" size="sm" onClick={retry}>
         다시 시도
@@ -208,7 +208,7 @@ function Pager({ page, totalPages, go }: { page: number; totalPages: number; go:
           <button
             key={it}
             type="button"
-            className={cn(pg, it === page ? 'pointer-events-none bg-ink font-extrabold text-white' : 'bg-white/70')}
+            className={cn(pg, it === page ? 'pointer-events-none bg-ink font-extrabold text-on-ink' : 'bg-surface/70')}
             aria-current={it === page ? 'page' : undefined}
             onClick={() => go(it)}
           >
@@ -392,7 +392,7 @@ function Members({ say }: { say: (t: string) => void }) {
           onChange={(e) => setInput(e.target.value)}
           placeholder="닉네임으로 찾기"
           aria-label="닉네임으로 찾기"
-          className="h-11 min-w-0 flex-1 rounded-xl border-[1.5px] border-ink/[0.12] bg-white px-3.5 text-[15px] max-xs:text-base"
+          className="h-11 min-w-0 flex-1 rounded-xl border-[1.5px] border-ink/[0.12] bg-surface px-3.5 text-[15px] max-xs:text-base"
         />
         <button type="submit" className={act}>
           찾기
@@ -592,7 +592,7 @@ function Boards({ say }: { say: (t: string) => void }) {
     <>
       <h2 className="text-[19px] font-black">게시판</h2>
       <form onSubmit={add} className="flex flex-wrap gap-2.5">
-        <div className="flex h-12 max-w-[380px] flex-[1_1_240px] items-center rounded-[14px] border-[1.5px] border-ink/[0.12] bg-white px-3.5">
+        <div className="flex h-12 max-w-[380px] flex-[1_1_240px] items-center rounded-[14px] border-[1.5px] border-ink/[0.12] bg-surface px-3.5">
           <input
             aria-label="새 게시판 이름"
             maxLength={50}

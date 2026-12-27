@@ -11,6 +11,7 @@
 # 라이브러리는 미리 받아 둔 것만 쓴다 (Gradle --offline · npm 캐시). 처음 한 번은 OFFLINE=0 으로.
 # 종료 코드: 0 통과(건너뜀 포함) · 1 컴파일 실패 · 타입 오류 · 검사 폴더 오류 (보고하고 멈춤) · 2 인자 · git 오류
 set -uo pipefail
+# 종류: 검사
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요" >&2; exit 2
 fi
