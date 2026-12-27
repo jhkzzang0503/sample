@@ -223,7 +223,7 @@ cmd_project() {
         fi
       done < <(lst view)
       # 방금 새로 만든 보드의 기본 보기 「View 1」 — GitHub 가 자동으로 만든 것이라 지운다(있던 보드 · 다른 이름의 보기는 손대지 않음)
-      if [ "$NEWBOARD" = 1 ] && [ "$YES" = 1 ] && ! lst view | cut -f1 | grep -qxF "View 1"; then
+      if [ "$NEWBOARD" = 1 ] && [ "$YES" = 1 ] && ! grep -qxF "View 1" <<< "$(lst view | cut -f1)"; then
         local dv; dv="$(awk -F'\t' '$1 == "V" && $2 == "View 1" { print $5; exit }' "$TMP/pf")"
         if [ -z "$dv" ]; then :
         elif "$GH" api graphql -f v="$dv" -f query='mutation($v:ID!){deleteProjectV2View(input:{viewId:$v}){projectV2View{id}}}' >"$TMP/out" 2>"$TMP/err"; then say "  지움: 새 보드의 기본 보기 「View 1」"

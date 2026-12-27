@@ -255,7 +255,7 @@ gather_one() {   # gather_one <번호> → $TMP/g.<번호>.head · $TMP/rows (�
     [ -n "$d" ] || continue
     txt="$(printf '%s' "$enc" | base64 -d 2>/dev/null | tr -d '\r')"; raw="$(printf '%s\n' "$txt" | awk 'NF { print; exit }')"; first="$(printf '%s\n' "$txt" | awk 'NF { print; exit }' | sed 's/^[#> ]*//' | cut -c1-200)"
     printf '%s\n' "$txt" | grep -oE '#[0-9]+' >> "$TMP/refs.raw" 2>/dev/null || true
-    if printf '%s' "$raw" | grep -qE '^#[0-9]+ → prod 머지|^prod 반영 완료|^운영 반영 완료'; then [ -n "$prod" ] || prod="$d"; fi
+    if grep -qE '^#[0-9]+ → prod 머지|^prod 반영 완료|^운영 반영 완료' <<< "$raw"; then [ -n "$prod" ] || prod="$d"; fi
     if progress_comment "$txt"; then continue; fi
     case "$first" in
       "원래 세션 결정 ("*) printf '%s\t#%s\t결정\t%s\n' "$d" "$n" "$(printf '%s\n' "$txt" | tr '\n' ' ' | sed 's/^원래 세션 결정 ([^)]*): *//' | cut -c1-200)" >> "$TMP/rows" ;;
@@ -435,7 +435,7 @@ do_link() {
         rfeat="$(cell "$rrow" 1)"
         if [ -n "$(cell "$rrow" 4 | grep -oE '#[0-9]+' | grep -vxF "#$k" || true)" ]; then rkeep=1; fi
       fi
-      if printf '%s\n' "$sectxt" | grep -qE "#$k([^0-9]|\$)"; then plan+=("#$k 는 「끝난 일」에 이미 있음 — 표는 그대로")
+      if grep -qE "#$k([^0-9]|\$)" <<< "$sectxt"; then plan+=("#$k 는 「끝난 일」에 이미 있음 — 표는 그대로")
       elif [ -z "$(awk '/^## 끝난 일/ { f = 1 } f { print; exit }' "$nb")" ]; then plan+=("⚠ 에픽에 「끝난 일」 절이 없어 표를 건드리지 않음"); rkeep=1
       else
         local hd cols cells hdr
@@ -474,8 +474,8 @@ do_link() {
       elif [ -n "$ROW" ]; then
         if epic_edit row_cell "남은 일" "$nb" "$nb.n" "$ROW" 4 "#$k"; then mv "$nb.n" "$nb"; plan+=("#$k 「남은 일」 ${ROW}번 줄의 이슈 칸에 넣음")
         else die "「남은 일」에 ${ROW}번 줄(또는 이슈 칸)이 없습니다 — show $e 로 순번을 확인하세요"; fi
-      elif printf '%s\n' "$rows" | grep -qE "#$k([^0-9]|\$)"; then plan+=("#$k 는 「남은 일」 표에 이미 있음 — 표는 그대로")
-      elif printf '%s\n' "$sectxt" | grep -qE "#$k([^0-9]|\$)"; then plan+=("#$k 는 「끝난 일」 표에 이미 있음 — 표는 그대로(남은 일에 없어도 경고하지 않음)")
+      elif grep -qE "#$k([^0-9]|\$)" <<< "$rows"; then plan+=("#$k 는 「남은 일」 표에 이미 있음 — 표는 그대로")
+      elif grep -qE "#$k([^0-9]|\$)" <<< "$sectxt"; then plan+=("#$k 는 「끝난 일」 표에 이미 있음 — 표는 그대로(남은 일에 없어도 경고하지 않음)")
       else plan+=("⚠ #$k 가 「남은 일」 표 어느 줄에도 없음 — 표는 그대로. 줄에 붙이려면 --row <순번> · 새 줄이면 사람이 말한 뒤 add")
       fi
     fi
@@ -539,7 +539,7 @@ row_of() {   # row_of <본문파일> <절> <번호>
   local hd col l; hd="$(table_header "$1" "$2")"; [ -n "$hd" ] || return 1
   col="$(issue_col "$hd")"; [ -n "$col" ] || return 1
   while IFS= read -r l; do
-    if cell "$l" "$col" | grep -qE "#$3([^0-9]|\$)"; then printf '%s\n' "$l"; return 0; fi
+    if grep -qE "#$3([^0-9]|\$)" <<< "$(cell "$l" "$col")"; then printf '%s\n' "$l"; return 0; fi
   done < <(sec "$1" "$2" | awk '/^\|/ { n++; if (n > 2) print }')
   return 1
 }
@@ -564,7 +564,7 @@ done_row_text() {   # done_row_text <본문파일> <기능 글> <번호>
   for ((c = 4; c <= cols; c++)); do
     if printf '%s' "$hdr" | awk -F'|' -v c="$((c+1))" '{ x = $c; exit !(x ~ /운영 반영/) }'; then r="$r $(opday) |"; else r="$r — |"; fi
   done
-  printf '%s' "$hdr" | grep -q '운영 반영' || has=0
+  grep -q '운영 반영' <<< "$hdr" || has=0
   printf '%s\t%s\t%s\t%s\n' "$r" "$hdr" "$has" "$([ -z "$hd" ] && echo new || echo old)"
 }
 
@@ -594,7 +594,7 @@ start_row_check() {   # start_row_check <에픽> <줄 순번>
   row="$(remain_rows "$b" | sed -n "${n}p")"
   [ -n "$row" ] || die "에픽 #$e 「남은 일」에 ${n}번 줄이 없습니다 — show $e 로 순번을 확인하세요"
   what="$(cell "$row" 1)"; why="$(cell "$row" 2)"; isu="$(cell "$row" 4)"
-  if printf '%s' "$isu" | grep -qE '#[0-9]+'; then die "에픽 #$e ${n}번 줄은 이미 이슈가 있음($isu) — 새 이슈를 만들지 않습니다(이어서 일하려면 start.sh open <번호>)"; fi
+  if grep -qE '#[0-9]+' <<< "$isu"; then die "에픽 #$e ${n}번 줄은 이미 이슈가 있음($isu) — 새 이슈를 만들지 않습니다(이어서 일하려면 start.sh open <번호>)"; fi
   { [ -n "$what" ] && [ "$what" != "—" ] && [ "$what" != "-" ]; } || die "에픽 #$e ${n}번 줄의 「할 일」 칸이 비었습니다 — 이슈 제목으로 쓸 글이 없음"
   h="$(row_hash "$row")"
   # 그 줄에 걸린 「정해야 할 것」 — 줄의 「할 일」 글이 든 것 · 「N번 줄」 · 「줄 N」로 가리킨 것. 이슈를 만들기 전에 보여 주고 멈춘다
@@ -827,9 +827,9 @@ do_move() {
   plan+=("④ 서비스의 하위 이슈 연결을 옛 에픽에서 빼고 새 에픽에 붙임(실패해도 글은 남음)")
   # ⑤ 양쪽 「경과」
   cp "$nb1" "$nb2"; cp "$ob1" "$ob2"
-  if sec "$nb2" "경과" | grep -qF "(#$n · 에픽 #$old 에서"; then plan+=("⑤ 새 에픽 「경과」에 이미 한 줄 있음 — 그대로")
+  if grep -qF "(#$n · 에픽 #$old 에서" <<< "$(sec "$nb2" "경과")"; then plan+=("⑤ 새 에픽 「경과」에 이미 한 줄 있음 — 그대로")
   elif add_keika "$nb2" "- $(today) 하위 이슈를 다른 에픽에서 옮겨 옴(#$n · 에픽 #$old 에서 · 사람이 말함)"; then plan+=("⑤ 새 에픽 「경과」에 한 줄"); else notes+=("새 에픽의 경과가 표 — 줄을 못 붙임"); fi
-  if sec "$ob2" "경과" | grep -qF "(#$n · 에픽 #$new 로"; then plan+=("⑤ 옛 에픽 「경과」에 이미 한 줄 있음 — 그대로")
+  if grep -qF "(#$n · 에픽 #$new 로" <<< "$(sec "$ob2" "경과")"; then plan+=("⑤ 옛 에픽 「경과」에 이미 한 줄 있음 — 그대로")
   elif add_keika "$ob2" "- $(today) 하위 이슈를 다른 에픽으로 옮김(#$n · 에픽 #$new 로 · 사람이 말함)"; then plan+=("⑤ 옛 에픽 「경과」에 한 줄"); else notes+=("옛 에픽의 경과가 표 — 줄을 못 붙임"); fi
   echo "[에픽 옮기기 $([ "$YES" = 0 ] && echo 미리보기 || echo 실행)] #$n : 에픽 #$old → #$new (사람이 말함)"; printf '  - %s\n' "${plan[@]}"
   [ "${#notes[@]}" = 0 ] || printf '  ⚠ %s\n' "${notes[@]}"
