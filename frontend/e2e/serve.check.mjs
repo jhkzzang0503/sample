@@ -175,6 +175,7 @@ test('띄우고 끄면 자기 것만 꺼진다 — 이름 없이 --stop 은 끄�
     assert.equal(await done, 0, out);
     assert.equal(await open(Number(port)), false);
     assert.deepEqual(left(), []);
+    assert.deepEqual(fs.readdirSync(box).filter((d) => d.startsWith('tomcat')), []); // 강제로 끈 자바가 남기는 폴더
     assert.equal(await (await fetch(`http://127.0.0.1:${other.address().port}/`)).text(), 'other');
   } finally {
     if (child.exitCode === null) run('--stop', /([a-z0-9-]+)\.localhost/.exec(out)?.[1] ?? '');

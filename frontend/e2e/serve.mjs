@@ -182,7 +182,10 @@ function launch(cmd, args, opts) {
 /** 백엔드를 port 에 띄우고 대답할 때까지 기다린다. env 에 DB · 사진 폴더 값이 들어 있어야 한다 */
 export async function startBackend({ jar, port, env, cwd }) {
   const url = `http://127.0.0.1:${port}`;
-  const { child, log } = launch('java', ['-jar', jar, `--server.port=${port}`, '--server.address=127.0.0.1'], { env, cwd });
+  // 자바의 임시 폴더를 이번 실행의 임시 폴더 아래로 — 강제로 끄면 자바가 치우지 못해 tomcat* 폴더가 PC 에 쌓인다
+  const javaTmp = path.join(tmp, 'java');
+  fs.mkdirSync(javaTmp, { recursive: true });
+  const { child, log } = launch('java', [`-Djava.io.tmpdir=${javaTmp}`, '-jar', jar, `--server.port=${port}`, '--server.address=127.0.0.1'], { env, cwd });
   // 포트를 뺏겨 남의 서버가 대답하는 것을 막는다 — 자기 자바가 그 포트로 떴다고 출력한 것을 먼저 본다
   await waitLog(log, new RegExp(`started on port[^\\n]*\\b${port}\\b`, 'i'), '백엔드', child);
   await waitHttp(`${url}/api/auth/me`, '백엔드', child);
