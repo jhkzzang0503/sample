@@ -281,7 +281,7 @@ fetch_done() {
 #   명령줄은 비밀값이 섞일 수 있어(지침 1장 8 · 주소 안의 토큰 · -p값 · -u 이름:값 등) 그대로 보이지 않는다 — 프로그램 이름과 스크립트 파일 이름(경로 뺀 이름)만 보인다.
 #   스크립트 파일은 옵션(-로 시작) 뒤 첫 낱말이 파일 이름 모양(글자 · 숫자 · . _ - 와 .sh · .py · .js · .jar 등)일 때만이고, 아니면(`python -` · `bash -c …` 포함) 「(글 생략)」.
 #   BUSY_PROCS_FILE=<파일> — 목록을 그 파일에서 읽는다(시험용 · 줄 모양: 번호<TAB>지난 초<TAB>쓴 CPU 초<TAB>시작 MM-DD HH:MM<TAB>이름<TAB>명령줄<TAB>부모 번호)
-#   목록은 한 번만 읽는다 — procs_read 가 $TMP/procs 에 담고 busy_report(헛도는 것) · left_report(끝난 이슈 폴더에 남은 것 · #1390)가 같이 쓴다. $TMP/procs.rc: 0 읽음 · 1 못 읽음 · 2 건너뜀
+#   목록은 한 번만 읽는다 — procs_read 가 변수 PROCS 에 담고 busy_report(헛도는 것) · left_report(닫힌 이슈 폴더에 남은 것 · #1390)가 같은 셸에서 같이 쓴다(명령 글이 섞여 있어 파일로 쓰지 않음). PROCS_RC: 0 읽음 · 1 못 읽음 · 2 건너뜀
 SCRIPT_AWK='
     function script(c,   n, t, i, b) {   # 명령줄 → 스크립트 파일 이름 또는 「(글 생략)」 · 인자가 없으면 빈 값
       if (c ~ /^"/) sub(/^"[^"]*" */, "", c); else sub(/^[^ ]+ */, "", c)
@@ -295,28 +295,26 @@ SCRIPT_AWK='
       }
       return "(글 생략)"
     }'
+PROCS="" PROCS_RC=2
 procs_read() {
-  local raw rc=0
+  local raw
   if [ -n "${BUSY_PROCS_FILE:-}" ]; then raw="$(cat "$BUSY_PROCS_FILE" 2>/dev/null)" || raw=""
   else
-    case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*) ;; *) echo 2 > "$TMP/procs.rc"; return 0 ;; esac
+    case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*) ;; *) PROCS="" PROCS_RC=2; return 0 ;; esac
     raw="$(timeout 15 powershell.exe -NoProfile -NonInteractive -Command '$n = Get-Date; Get-CimInstance Win32_Process -Property ProcessId,Name,CreationDate,KernelModeTime,UserModeTime,CommandLine,ParentProcessId | Where-Object { $_.CreationDate } | ForEach-Object { "{0}`t{1:F0}`t{2:F0}`t{3:MM-dd HH:mm}`t{4}`t{5}`t{6}" -f $_.ProcessId, ($n - $_.CreationDate).TotalSeconds, (($_.KernelModeTime + $_.UserModeTime) / 1e7), $_.CreationDate, $_.Name, (($_.CommandLine -replace "\s+", " ")), $_.ParentProcessId }' 2>/dev/null)" || raw=""
   fi
-  [ -n "$raw" ] || rc=1
-  printf '%s\n' "$raw" | tr -d '\r' > "$TMP/procs"
-  echo "$rc" > "$TMP/procs.rc"
+  PROCS="${raw//$'\r'/}"; PROCS_RC=0; [ -n "$raw" ] || PROCS_RC=1
   return 0
 }
 busy_report() {
-  local out rc
-  rc="$(cat "$TMP/procs.rc" 2>/dev/null)"
-  [ "$rc" != 2 ] || return 0
-  if [ "$rc" != 0 ]; then echo "한 시간 넘게 CPU 를 쓰는 프로그램: 확인 못 함 (프로그램 목록을 읽지 못함)"; return 0; fi
-  out="$(awk -F'\t' "$SCRIPT_AWK"'
+  local out
+  [ "$PROCS_RC" != 2 ] || return 0
+  if [ "$PROCS_RC" != 0 ]; then echo "한 시간 넘게 CPU 를 쓰는 프로그램: 확인 못 함 (프로그램 목록을 읽지 못함)"; return 0; fi
+  out="$(printf '%s\n' "$PROCS" | awk -F'\t' "$SCRIPT_AWK"'
     $1 + 0 > 4 && $2 + 0 > 3600 && $3 + 0 >= ($2 + 0) / 2 && tolower($5) ~ /^(bash|sh|node|java|javaw|python|python3|py|git|powershell|pwsh|cmd)(\.exe)?$/ {
       s = script($6)
       printf "  번호 %s · 시작 %s · CPU %.1f시간 · %s%s\n", $1, $4, $3 / 3600, $5, (s == "" ? "" : " " s)
-    }' "$TMP/procs" 2>/dev/null)" || { echo "한 시간 넘게 CPU 를 쓰는 프로그램: 확인 못 함 (목록을 읽다 실패)"; return 0; }
+    }' 2>/dev/null)" || { echo "한 시간 넘게 CPU 를 쓰는 프로그램: 확인 못 함 (목록을 읽다 실패)"; return 0; }
   [ -n "$out" ] || return 0
   echo "⚠ 한 시간 넘게 CPU 를 쓰는 프로그램 $(printf '%s\n' "$out" | grep -c .)개 — 끄지 않음 · 끝난 일의 것이면 사람이 확인하고 끈다"
   printf '%s\n' "$out"
@@ -333,7 +331,8 @@ left_self() {   # 자신과 위 프로세스의 Windows 번호 (첫 번째 = 자
 }
 left_rows() {   # left_rows <작업 폴더 자리> <번호…> → 「표시<TAB>번호<TAB>시작<TAB>이름」
   local base="$1"; shift
-  LEFT_BASE="$base" LEFT_NUMS="$*" LEFT_SELF="$(left_self)" awk -F'\t' "$SCRIPT_AWK"'
+  local self; self="$(left_self)"
+  printf '%s\n' "$PROCS" | LEFT_BASE="$base" LEFT_NUMS="$*" LEFT_SELF="$self" awk -F'\t' "$SCRIPT_AWK"'
     function norm(p) { p = tolower(p); gsub(/\\/, "/", p); gsub(/\/\/+/, "/", p); return p }
     function refs(c,   i, k, s, r, m, n, x, out) {   # 명령 글에 든 이슈 번호들 " 1 2"
       out = ""
@@ -381,14 +380,13 @@ left_rows() {   # left_rows <작업 폴더 자리> <번호…> → 「표시<TAB
         s = script(cmd[i])
         printf "%s\t%s\t%s\t%s%s\n", (other ? "모름(여러 이슈 폴더)" : "#" hit), p, st[i], nm[i], (s == "" || s == "(글 생략)" ? "" : " " s)
       }
-    }' "$TMP/procs" 2>/dev/null
+    }' 2>/dev/null
 }
 left_report() {   # left_report <list|close|status> <번호…> — list 는 busy_report 뒤(못 읽음은 거기서 알림) · close 는 혼자 · status 는 한 줄
-  local mode="$1" rc main base rows note=""; shift
+  local mode="$1" main base rows note=""; shift
   [ "$#" -gt 0 ] || return 0
-  rc="$(cat "$TMP/procs.rc" 2>/dev/null)"
-  [ "$rc" != 2 ] || return 0
-  if [ "$rc" != 0 ]; then [ "$mode" != close ] || echo "폴더에 남은 프로그램: 확인 못 함 (프로그램 목록을 읽지 못함)"; return 0; fi
+  [ "$PROCS_RC" != 2 ] || return 0
+  if [ "$PROCS_RC" != 0 ]; then [ "$mode" != close ] || echo "폴더에 남은 프로그램: 확인 못 함 (프로그램 목록을 읽지 못함)"; return 0; fi
   main="$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
   base="$(gh_wt_base "$main" 2>/dev/null)" || { echo "폴더에 남은 프로그램: 모름 (작업 폴더 자리를 정할 수 없음)"; return 0; }
   rows="$(left_rows "$base" "$@")" || { echo "폴더에 남은 프로그램: 확인 못 함 (목록을 읽다 실패)"; return 0; }
@@ -397,23 +395,38 @@ left_report() {   # left_report <list|close|status> <번호…> — list 는 bus
   if [ "$mode" = status ]; then
     echo "⚠ 닫힌 이슈의 폴더를 쓰는 프로그램 $(grep -c . <<< "$rows")개 — $(awk -F'\t' '!($1 in a) { o[++n] = $1 } { a[$1] = a[$1] " " $2 } END { for (i = 1; i <= n; i++) printf "%s%s(번호%s)", (i > 1 ? " · " : ""), o[i], a[o[i]] }' <<< "$rows") · 끄지 않음 · 누가 띄웠는지는 모름$note"
   else
-    echo "⚠ 정리한 이슈의 폴더를 쓰는 프로그램 $(grep -c . <<< "$rows")개 — 끄지 않음 · 누가 띄웠는지는 모름$note"
+    echo "⚠ 닫힌 이슈의 폴더를 쓰는 프로그램 $(grep -c . <<< "$rows")개 — 끄지 않음 · 누가 띄웠는지는 모름$note"
     awk -F'\t' '{ printf "  %s · 번호 %s · 시작 %s · %s\n", $1, $2, $3, $4 }' <<< "$rows"
   fi
   return 0
 }
-# 완료 조건 체크 뒤 다음 할 일 한 줄 (#1390) — 창 닫기는 prod 머지 뒤(3.16-5). 방금(10분 안) prod 를 받았으면 다시 받지 않는다.
-check_next() {   # check_next <번호>
-  local fh subj n="$1"
+# 완료 조건 체크 뒤 다음 할 일 한 줄 (#1390) — 창 닫기는 prod 머지 뒤(3.16-5). 이슈 브랜치에 prod 에 없는 커밋이 있으면(PR 을 나눠 올리는 이슈) 닫기 · 완료 처리를 권하지 않는다.
+#   방금(10분 안) prod 와 그 이슈 브랜치를 받았으면 다시 받지 않는다 — 단 prod 에서 그 이슈 커밋을 못 찾으면 한 번 받고 다시 본다.
+check_next() {   # check_next <번호> <남은 미체크 수>
+  local n="$1" tail="" fh got=0 subj refs left files
+  [ "$2" = 0 ] || tail=" · 미체크 $2개"
+  say() { echo "$1$tail"; }
   fh="$(git rev-parse --git-path FETCH_HEAD 2>/dev/null)"
-  if [ -z "$(find "$fh" -mmin -10 2>/dev/null)" ] || ! grep -q "branch 'prod' of" "$fh"; then
-    git fetch --quiet origin prod 2>/dev/null || { echo "다음: 확인 못 함 (prod 를 받지 못함) — 완료 조건 체크는 끝남"; return 0; }
+  if [ -n "$(find "$fh" -mmin -10 2>/dev/null)" ] && grep -q "branch 'prod' of" "$fh" && grep -qE "branch '(issue|hotfix)/$n-" "$fh"; then :
+  else git fetch --quiet origin 2>/dev/null || { say "다음: 확인 못 함 (prod 를 받지 못함) — 완료 조건 체크는 끝남"; return 0; }; got=1; fi
+  subj="$(git log --no-merges --format=%s origin/prod 2>/dev/null)" || { say "다음: 확인 못 함 (origin/prod 가 없음) — 완료 조건 체크는 끝남"; return 0; }
+  if ! grep -q "^#$n " <<< "$subj" && [ "$got" = 0 ]; then
+    git fetch --quiet origin 2>/dev/null || { say "다음: 확인 못 함 (prod 를 받지 못함) — 완료 조건 체크는 끝남"; return 0; }
+    subj="$(git log --no-merges --format=%s origin/prod)"
   fi
-  subj="$(git log --no-merges --format=%s origin/prod 2>/dev/null)" || { echo "다음: 확인 못 함 (origin/prod 가 없음) — 완료 조건 체크는 끝남"; return 0; }
-  if ! grep -q "^#$n " <<< "$subj"; then echo "다음: 창 닫기는 운영(prod) 머지 뒤 — qa 에 들어가 보고까지 끝났으면 프로세스만 끈다"
-  elif ! issue_tool_only_in_prod "$n"; then echo "다음(묻지 않고): 이슈 세션 닫기 — 작업 폴더 · 브랜치 정리는 배포 완료 처리 때"
-  elif [ "$OWNER" = 1 ]; then echo "다음(묻지 않고): 이슈 세션 닫기 → bash scripts/issues.sh finish $n"
-  else echo "다음(묻지 않고): 이슈 세션 닫기 (완료 처리 issues.sh finish $n 은 릴리스 담당)"; fi
+  refs="$(git for-each-ref --format='%(refname)' "refs/heads/issue/$n-*" "refs/heads/hotfix/$n-*" "refs/remotes/origin/issue/$n-*" "refs/remotes/origin/hotfix/$n-*" 2>/dev/null)"
+  [ -n "$refs" ] || { say "다음: 확인 못 함 (#$n 이슈 브랜치가 안 보임) — 완료 조건 체크는 끝남"; return 0; }
+  # shellcheck disable=SC2086
+  left="$(git log --no-merges --format=%H $refs --not origin/prod 2>/dev/null)" || { say "다음: 확인 못 함 (#$n 이슈 브랜치를 읽지 못함) — 완료 조건 체크는 끝남"; return 0; }
+  if [ -n "$left" ] || ! grep -q "^#$n " <<< "$subj"; then
+    # AI 도구 변경인지는 prod 에 든 커밋과 남은 커밋을 함께 본다
+    files="$({ git log --no-merges --format='%H %s' origin/prod | awk -v p="#$n " 'index($0, " " p) == 41 { print $1 }'; printf '%s\n' "$left"; } | while read -r c; do [ -z "$c" ] || git show --no-renames --name-only --format= "$c"; done)"
+    left="$(grep -c . <<< "$left" || true)"
+    if tool_only_files < <(printf '%s\n' "$files"); then say "다음: 운영에 아직 없음 — 남은 커밋 ${left}개 · 마지막 PR 이 운영에 들어간 뒤"
+    else say "다음: 남은 커밋 ${left}개 — 창 닫기는 마지막 PR 이 운영에 들어간 뒤 (qa 에 들어가 보고까지 끝났으면 프로세스만 끈다)"; fi
+  elif ! issue_tool_only_in_prod "$n"; then say "다음(묻지 않고): 이슈 세션 닫기 — 작업 폴더 · 브랜치 정리는 배포 완료 처리 때"
+  elif [ "$OWNER" = 1 ]; then say "다음(묻지 않고): 이슈 세션 닫기 → bash scripts/issues.sh finish $n"
+  else say "다음(묻지 않고): 이슈 세션 닫기 (완료 처리 issues.sh finish $n 은 릴리스 담당)"; fi
   return 0
 }
 pending_file() { printf '%s/cleanup-pending' "$(git rev-parse --path-format=absolute --git-common-dir)"; }
@@ -683,7 +696,7 @@ status|now)
     exit 0
   fi
   : > "$TMP/w-qas"; : > "$TMP/w-prod"; : > "$TMP/w-win"; : > "$TMP/w-unk"; : > "$TMP/w-done"; : > "$TMP/w-close"; : > "$TMP/w-prs"
-  BUSY_PID=""; if [ "$NOW" = 0 ]; then { procs_read; busy_report > "$TMP/busy"; } 2>/dev/null & BUSY_PID=$!; fi   # 헛도는 프로그램(#1291) — 이슈 줄을 계산하는 동안 나란히 읽는다(약 1초 · 상황판에 더하는 시간을 줄임)
+  BUSY_PID=""; if [ "$NOW" = 0 ]; then { procs_read; busy_report; left_report status $(awk -F'\t' '$2 == "closed" { print $1 }' "$TMP/issues.tsv"); } > "$TMP/busy" 2>/dev/null & BUSY_PID=$!; fi   # 헛도는 프로그램(#1291) — 이슈 줄을 계산하는 동안 나란히 읽는다(약 1초 · 상황판에 더하는 시간을 줄임)
   # 운영 · 검수 릴리스 준비 (#852) — release.sh --dry-run 판정을 그대로 읽는다(판정을 두 벌로 만들지 않음 · 읽기만).
   # 이슈 줄을 계산하는 동안 백그라운드로 돌려 늘어나는 시간을 줄인다. 시간 초과(RELEASE_TIMEOUT · 기본 60초) · 실패는 「확인 못 함」.
   RELSH="${RELEASE_SH:-$HERE/release.sh}"; RELPIDS=()
@@ -1054,7 +1067,7 @@ status|now)
       echo "에픽 없음: ${noep}건"
     fi
   fi
-  if [ -n "$BUSY_PID" ]; then wait "$BUSY_PID" 2>/dev/null || true; left="$(left_report status $(awk -F'\t' '$2 == "closed" { print $1 }' "$TMP/issues.tsv"))"; [ -z "$left" ] || printf '%s\n' "$left" >> "$TMP/busy"; [ ! -s "$TMP/busy" ] || { echo; cat "$TMP/busy"; }; fi
+  if [ -n "$BUSY_PID" ]; then wait "$BUSY_PID" 2>/dev/null || true; [ ! -s "$TMP/busy" ] || { echo; cat "$TMP/busy"; }; fi
   if [ "$NOW" = 1 ]; then   # (#890) 지금 사람이 할 일 — 같은 판정이 만든 재료를 순서대로: ① 승인 대기 qa · prod PR ② 마일스톤 완료 처리 ③ 확인 필요 이슈(내 담당) ④ 오래 멈춘 것(내 몫 · 릴리스 대기는 뺌) · 나머지는 「그 밖」
     exec 1>&3
     : > "$TMP/now-mine"; : > "$TMP/now-other"
@@ -1622,7 +1635,7 @@ check)
     if [ "${#UNN[@]}" -gt 0 ]; then printf -- '- 미체크:\n'; for i in "${!UNN[@]}"; do printf '  - %s. %s — %s\n' "${UNN[$i]}" "$(ctext "${UNN[$i]}")" "${UNR[$i]}"; done; fi; } > "$TMP/comment.md"
   gh_ api "repos/$REPO/issues/$NUM/comments" -f "body=$(cat "$TMP/comment.md")" >/dev/null || echo "주의: 이슈 댓글 실패 — 본문 체크는 바뀜 · 근거 댓글을 직접 남길 것" >&2
   echo "#$NUM 완료 조건 ${#CHK[@]}개 체크 · 근거 댓글"
-  check_next "$NUM"
+  [ "$(col "$row" 2)" = closed ] || check_next "$NUM" "$(( $(awk -F'\t' '$2 == "u"' "$TMP/conds" | grep -c .) - ${#CHK[@]} ))"
   ;;
 
 cleanup)
