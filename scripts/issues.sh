@@ -1312,6 +1312,8 @@ overlap|parallel)
     [ "$on" != "$NUM" ] || continue
     # 이 이슈가 이미 품은 앞 이슈는 뺀다 (#1201 · start.sh 가 첫 지시를 만들 때만 켬 — 기본 출력은 그대로) — 「품었다」 = 그 이슈의 자기 커밋이 하나라도 이 브랜치에 있음(끝이 아님)
     case " ${OVERLAP_SKIP_NUMS:-} " in *" $on "*) continue ;; esac
+    # (#1288) prod 에 다 든 브랜치(앞선 커밋 없음)는 본문 비교 대상(열려 있고 아직 prod 반영 전)일 때만 겹칠 수 있다 — 아니면 git 을 부르기 전에 넘긴다(끝난 브랜치가 쌓여도 호출이 늘지 않게)
+    [ -n "${ahead[$other]:-}" ] || { [ -n "${open[$on]:-}" ] && [ -z "${inprod[$on]:-}" ]; } || continue
     if [ "${OVERLAP_SKIP_STACKED:-0}" = 1 ] && [ -n "$b" ] && [ -n "$(git log --no-merges -E --grep="^#$on( |\$)" -n1 --format=%h "$b" "^origin/prod" 2>/dev/null)" ]; then continue; fi
     theirs=""; committed=0
     [ -z "${ahead[$other]:-}" ] || { theirs="$(git diff --name-only "origin/prod...$other")"; [ -z "$theirs" ] || committed=1; }

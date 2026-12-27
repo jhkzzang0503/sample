@@ -870,6 +870,15 @@ t_scale() {
     grep -qF '#112 일 112 — 미체크 1개 · 닫힘' "$stub/out" && [ $((b - a)) -le 3 ] && ok "status — (#1288) prod 에 든 이슈 6 → 12 : 띄우는 프로그램 $a → $b (따라 늘지 않음)" || bad "프로그램 수가 이슈를 따라 늘었음: $a → $b" "$(sort "$stub/n" | uniq -c)"
     env STUB_PERM=maintain STUB_ME=rel RELEASE_SH="$stub/rel.sh" BUSY_PROCS_FILE="$stub/busy" ISSUES_PER_PAGE=5 STUB_PAGE_FAIL=2 bash scripts/issues.sh status > "$stub/out" 2>&1
     grep -qF '확인 못 함' "$stub/out" && ! grep -qF '[prod 머지 · 완료 조건 미체크' "$stub/out" && ok "status — (#1288) 목록 쪽 하나가 실패하면 일부만 보이지 않고 「확인 못 함」" || bad "일부만 온 목록으로 상황판을 냄" "$(cat "$stub/out")"
+    # overlap — 끝난 브랜치(prod 에 다 듦 · 닫힘)가 늘어도 git 호출 수는 그대로(start.sh 방식 OVERLAP_SKIP_STACKED=1)
+    real="$(command -v git)"; printf '#!/bin/bash\necho git >> "${COUNT_LOG:-/dev/null}"\nexec "%s" "$@"\n' "$real" > "$stub/count/git"; chmod +x "$stub/count/git"
+    git update-ref refs/remotes/origin/issue/101-mine "$(git commit-tree "prod^{tree}" -p prod -m "#101 내 것")"
+    printf '101\t## 영향 범위\037docs/a.md\n' > "$stub/open.tsv"
+    ov() { : > "$stub/n"; env STUB_PERM=maintain STUB_ME=rel OVERLAP_SKIP_STACKED=1 COUNT_LOG="$stub/n" PATH="$stub/count:$PATH" bash scripts/issues.sh overlap 101 docs/a.md > "$stub/out" 2>&1; }
+    ov; a="$(grep -c '^git$' "$stub/n")"
+    local n; for n in 102 104 106 108 110 112; do git update-ref "refs/remotes/origin/issue/$n-done" prod; done
+    ov; b="$(grep -c '^git$' "$stub/n")"
+    [ "$a" = "$b" ] && grep -qF '겹치는 이슈: 없음' "$stub/out" && ok "overlap — (#1288) 끝난 브랜치 6개가 늘어도 git 호출 $a → $b" || bad "끝난 브랜치를 따라 git 호출이 늘었음: $a → $b" "$(cat "$stub/out")"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/sc/pass"
   ) || { bad "scale 시험"; return; }
   PASS="$(cat "$W/sc/pass")"
