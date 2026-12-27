@@ -155,4 +155,23 @@ X
   git -C "$r" checkout -q base
 }
 
-bundle_guide() { t_guide; t_core; }
+# 지도 (#1364) — guide-check.sh map (임시 레포의 가짜 scripts/)
+t_map() {
+  echo "[guide] scripts/ 지도 — 종류별 · 종류 없음이 맨 앞 · tests/ 는 시험"
+  local r="$W/map" g="$HERE/guide-check.sh" o
+  mkdir -p "$r/scripts/tests" "$r/scripts/sub"; git init -q "$r"; git -C "$r" config core.autocrlf false
+  printf '#!/usr/bin/env bash\n# 열기 — 긴 설명은 지도에 안 나옴\n# 종류: 일하는 명령\n' > "$r/scripts/go.sh"
+  printf '# 목록 설명\n# 종류: 설정\n' > "$r/scripts/a.list"
+  printf '@echo off\nrem 실행 도우미\nrem 종류: PC 차리기\n' > "$r/scripts/run.cmd"
+  printf '#!/usr/bin/env bash\n# 모르는 종류\n# 종류: 아무거나\n' > "$r/scripts/odd.sh"
+  printf '// 하위 폴더 파일\n' > "$r/scripts/sub/x.mjs"
+  printf '# 시험 묶음\n# 설명: 가짜 묶음 설명\n' > "$r/scripts/tests/z.sh"
+  git -C "$r" add -A; git -C "$r" commit -qm "지도"
+  run() { ( cd "$r" && bash "$g" map "$@" ); }
+  check "지도 — 모든 파일 · 종류가 없어도 막지 않고 종료 0" 0 "scripts/ 지도 — 파일 6개" "" -- run
+  o="$(tr '\n' '|' <<< "$OUT")"
+  [ "$o" = "scripts/ 지도 — 파일 6개||[종류 없음] 2|  odd.sh — 모르는 종류|  sub/x.mjs — 하위 폴더 파일||[일하는 명령] 1|  go.sh — 열기||[시험] 1|  tests/z.sh — 가짜 묶음 설명||[PC 차리기] 1|  run.cmd — 실행 도우미||[설정] 1|  a.list — 목록 설명|" ] \
+    && ok "지도 — 종류 없음이 맨 앞 · 종류별 이름과 한 줄 설명 · tests/ 는 시험" || bad "지도 출력이 다름" "$OUT"
+}
+
+bundle_guide() { t_guide; t_core; t_map; }

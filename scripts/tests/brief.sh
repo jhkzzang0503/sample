@@ -1366,6 +1366,7 @@ t_devver() {
   mkdir -p "$stub"
   (
     cd "$work" && git checkout -q prod || exit 1
+    unset TOOL_TESTS_NO_CACHE   # 바깥 실행의 값이 재사용 사례에 새지 않게 (#1364)
     export STUB_RUNS="$W/itg/runs"; : > "$STUB_RUNS"
     # 가짜 실행기 — 어디서 돌았는지(디렉터리 이름) · 앱 파일이 보였는지 기록
     cat > scripts/test-scripts.sh <<'STUBEOF'
@@ -1452,4 +1453,66 @@ STUBEOF
   ) || { bad "dev 판 시험 pr.sh 시험"; return; }
   PASS="$(cat "$W/itg/pass")"
 }
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_mergeretry; before=$FAIL; t_ghfilter; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_multiprod; before=$FAIL; t_corerules; before=$FAIL; t_testchange; before=$FAIL; t_devver; }
+# 시험 결과의 실패 수 · 카드의 「라이브러리 변경」 · 「변경」 줄 · PR 번호 안내 (#1364)
+t_subcount() {
+  echo "[brief] 하위 셸에서 실패한 사례도 「결과:」 줄에 센다 (#1364) — 가짜 묶음 사본"
+  local S="$W/subcount/scripts" n
+  mkdir -p "$S/tests" || { bad "시험 폴더 준비 실패"; return; }
+  cp "$HERE/test-scripts.sh" "$HERE/wsl-run.sh" "$S/"; cp "$HERE/tests/common.sh" "$S/tests/"
+  for n in s1 s2; do printf 'bundle_%s() { ok "바깥"; ( bad "하위 셸" ); ( bad "나란히 하나" ) & ( bad "나란히 둘" ) & wait; ( ok "하위 셸 통과" ); }\n' "$n" > "$S/tests/$n.sh"; done
+  local run=(env -u TEST_SCRIPTS_INNER -u AX_RUNNER NO_WSL=1 bash "$S/test-scripts.sh")
+  check "실패 수 — (정상) 하위 셸의 실패 3건이 결과 줄에 · 종료 1" 1 "결과: 통과 2 · 실패 3" "" -- "${run[@]}" s1
+  check "실패 수 — (정상) 묶음 여럿을 함께 돌려도 같음"            1 "결과: 통과 4 · 실패 6" "" -- "${run[@]}" s1 s2
+}
+
+t_cardfix() {
+  echo "[brief] 카드 — 명령 줄만 바뀐 package.json · 이어 쌓은 이슈의 변경 줄 · PR 번호를 적음 (#1364)"
+  mkrepo cardfix || { bad "카드 시험 레포 준비 실패"; return; }
+  local work="$W/cardfix/work" stub="$W/cardfix/stub" pj=frontend/package.json n
+  mkdir -p "$stub" "$W/cardfix/body"
+  (
+    cd "$work" || exit 1
+    pjson() { git checkout -q -b "$1" prod && printf '%s\n' "$2" > "$pj" && git commit -qam "#${1//[!0-9]/} $1" && git push -q origin "$1" 2>/dev/null; }
+    pjson issue/50-scr '{"name":"x","version":"1","scripts":{"build":"echo {new}","lint":"echo \"]\""}}' || exit 1
+    pjson issue/51-dep '{"name":"x","version":"1","scripts":{"build":"echo"},"dependencies":{"a":"1"}}' || exit 1
+    pjson issue/52-bad '{"name":"x","version":"1","scripts":{"build":"echo"' || exit 1
+    git checkout -q prod
+    git checkout -q -b issue/41-a prod && echo a >> docs/a.md && git commit -qam "#41 앞 이슈의 커밋" && git push -q origin issue/41-a 2>/dev/null || exit 1
+    git checkout -q -b issue/42-b issue/41-a && echo b > docs/b.md && git add -A && git commit -qm "#42 뒤 이슈의 커밋" && git push -q origin issue/42-b 2>/dev/null || exit 1
+    git checkout -q prod && git fetch -q origin
+    echo '목적' > "$W/cardfix/body/41"; echo '선행: #41' > "$W/cardfix/body/42"
+    cat > "$stub/gh" <<'STUBEOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api user") echo reviewer ;;
+  "api graphql") case "$*" in *pullRequests*) cat "$STUB_PRS" 2>/dev/null ;; esac ;;
+  "api repos/"*"/pulls/77") echo "PR issue/50-scr" ;;
+  "api repos/"*"/pulls/"*) exit 1 ;;
+  "api repos/"*) echo maintain ;;
+  "issue view") cat "$STUB_BODIES/$3" 2>/dev/null || exit 1 ;;
+  *) exit 1 ;;
+esac
+STUBEOF
+    chmod +x "$stub/gh"
+    export PATH="$stub:$PATH" STUB_PRS="$W/cardfix/prs.txt" STUB_BODIES="$W/cardfix/body"
+    pr_kv5() {   # pr_kv5 <브랜치> <파일> <GitHub 커밋 제목들>
+      printf '@@@@PR qa 43\ntitle=#%s 제목\nauthor=dev\ndate=12/27\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/43\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=\ncore=\ntests=\nhold=\ncommits=%s\nfile=%s\n' "${1//[!0-9]/}" "$1" "$(git rev-parse "origin/$1")" "$3" "$2" > "$STUB_PRS"
+    }
+    pr_kv5 issue/50-scr "$pj" "명령 줄"
+    check "카드 — (정상) package.json 의 명령 줄만 바뀌면 「라이브러리 변경」 없음" 0 "PR #43" "라이브러리 변경" -- bash scripts/review.sh brief qa
+    pr_kv5 issue/51-dep "$pj" "라이브러리"
+    check "카드 — (경계) dependencies 가 바뀌면 그대로 「라이브러리 변경」" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
+    pr_kv5 issue/52-bad "$pj" "깨짐"
+    check "카드 — (예외) package.json 을 읽지 못하면 「라이브러리 변경」" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
+    pr_kv5 issue/42-b docs/b.md "앞 이슈의 커밋 ¦ 뒤 이슈의 커밋"
+    check "카드 — (정상) 이어 쌓은 이슈의 변경 줄은 이 이슈의 커밋만" 0 "뒤 이슈의 커밋" "앞 이슈의 커밋" -- bash scripts/review.sh brief qa
+    : > "$STUB_PRS"
+    check "brief — (예외) PR 번호를 적으면 조회 전에 이슈 번호를 넣으라고 알림" 0 "#77 은 PR 번호입니다 — 이슈 번호를 넣으세요 (이 PR 의 이슈: 50)" "PR 브리핑 ·" -- bash scripts/review.sh brief qa 77
+    check "brief — (경계) PR 번호와 이슈 번호를 섞으면 알리고 이슈 번호만 브리핑" 0 "PR 브리핑 ·" "" -- bash scripts/review.sh brief qa 77 41
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/cardfix/pass"
+  ) || { bad "카드 고침 시험"; return; }
+  PASS="$(cat "$W/cardfix/pass")"
+}
+
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_mergeretry; before=$FAIL; t_ghfilter; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_multiprod; before=$FAIL; t_corerules; before=$FAIL; t_testchange; before=$FAIL; t_devver; before=$FAIL; t_subcount; before=$FAIL; t_cardfix; }

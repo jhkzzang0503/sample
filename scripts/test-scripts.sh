@@ -131,5 +131,6 @@ fi
 . "$HERE/tests/$WHAT.sh" || exit 2
 "bundle_$WHAT"
 SK=0; [ ! -f "$SKIPF" ] || SK="$(wc -l < "$SKIPF" | tr -d ' ')"
+! declare -F counted >/dev/null || { PASS="$(counted pass)"; FAIL="$(counted fail)"; }   # 하위 셸에서 센 것까지 (#1364)
 echo; echo "결과: 통과 $PASS · 실패 $FAIL$([ "$SK" -gt 0 ] && echo " · 기본 제외 $SK (--full 에서 실행)")"
 [ "$FAIL" = 0 ]
