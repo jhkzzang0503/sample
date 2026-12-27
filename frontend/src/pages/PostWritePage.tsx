@@ -1,28 +1,25 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
-import { Check, Lock } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { ApiError, Board, Post, TimeoutError, createPost, currentAuthGen, deletePost, getPost, listBoards, updatePost } from '@/api';
 import { isGone, markGone } from '@/lib/gone';
 import { setFlash } from '@/lib/flash';
 import { forgetPostLists } from '@/lib/query';
 import { clearDraft, peekDraft, saveDraft } from '@/lib/draft';
 import { parseCount } from '@/lib/author';
-import { boardDot, boardTone } from '@/lib/board';
 import { safeBack, useAuth } from '@/lib/auth';
-import { CONTENT_MAX, TITLE_MAX, clip, contentLeft, countChars, cutChars, cutContent } from '@/lib/text';
 import { cn } from '@/lib/utils';
-import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Notice } from '@/components/Notice';
 import { PhotoPicker, usePhotos, type SavedPhoto } from '@/components/PhotoPicker';
+import { BoardPicker } from '@/components/write/BoardPicker';
+import { PostPreview } from '@/components/write/PostPreview';
+import { TextFields } from '@/components/write/TextFields';
 
 type Loaded = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing' } | { kind: 'forbidden' } | { kind: 'error'; message: string };
 type Done = { kind: 'posted' | 'edited'; postId: number; boardName: string } | { kind: 'gone' };
-
-const box = 'rounded-2xl border-[1.5px] bg-surface transition-colors';
-const lineOf = (bad: boolean) => (bad ? 'border-[#f04452]' : 'border-ink/12 focus-within:border-accent');
 
 /**
  * 글쓰기 · 글 고치기 (주소가 /posts/:id/edit 이면 고치기) — 확정 시안의 글쓰기 (#1115).
@@ -210,8 +207,6 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const mustPick = editing && boards !== null && !boardError && boardId === null;
   const noTitle = form.title.trim() === '';
   const noContent = form.content.trim() === '';
-  const titleCount = countChars(form.title);
-  const contentCount = CONTENT_MAX - contentLeft(form.content);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -396,114 +391,18 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
             )}
             <h1 className="text-[28px] font-black tracking-[-0.03em]">{editing ? '글 고치기' : '새 글 쓰기'}</h1>
 
-            <div className="flex flex-col gap-2">
-              <span className="text-sm font-bold" id="board-label">
-                어디에 쓸까요?
-              </span>
-              {boardError ? (
-                <div className="flex flex-wrap items-center gap-3 text-danger">
-                  <span className="min-w-0 break-words">{boardError}</span>
-                  <Button type="button" variant="outline" size="sm" onClick={() => setTick((t) => t + 1)}>
-                    다시 시도
-                  </Button>
-                </div>
-              ) : (
-                <div role="group" aria-labelledby="board-label" className="flex flex-wrap gap-2">
-                  {boards === null && <span className="text-sm text-ink-mute">게시판을 불러오는 중…</span>}
-                  {boards?.map((b) =>
-                    b.writable ? (
-                      <button
-                        key={b.id}
-                        type="button"
-                        aria-pressed={b.id === boardId}
-                        onClick={() => setPicked(b.id)}
-                        className={cn(
-                          'inline-flex h-11 items-center gap-2 rounded-full border-[1.5px] px-[18px] text-[15px] font-bold',
-                          b.id === boardId ? 'border-accent bg-accent/[0.08]' : 'border-ink/12 bg-surface hover:bg-surface/70',
-                        )}
-                      >
-                        <span aria-hidden="true" className="size-2 rounded-full" style={{ background: boardDot(b.name) }} />
-                        {b.name}
-                      </button>
-                    ) : (
-                      <button
-                        key={b.id}
-                        type="button"
-                        disabled
-                        title="관리자만 쓸 수 있습니다"
-                        className="inline-flex h-11 cursor-not-allowed items-center gap-2 rounded-full border-[1.5px] border-ink/10 bg-ink/[0.03] px-[18px] text-[15px] font-bold opacity-50"
-                      >
-                        <Lock size={15} aria-hidden="true" />
-                        {b.name} · 관리자만
-                      </button>
-                    ),
-                  )}
-                </div>
-              )}
-              {blocked && (
-                <p role="status" className="text-[13px] font-bold text-warn">
-                  「{blocked.name}」 게시판에는 글을 쓸 수 없어요{blocked.adminOnly ? ' (관리자만 쓸 수 있어요)' : ''}. 올릴 게시판을 직접 골라 주세요.
-                </p>
-              )}
-              {mustPick && (
-                <p role="status" className="text-[13px] font-bold text-warn">
-                  이 글은 지금 「{postBoardName}」 게시판에 있어요. 지금은 그곳에 쓸 수 없어서, 저장하려면 옮길 게시판을 직접 골라 주세요.
-                </p>
-              )}
-            </div>
+            <BoardPicker
+              boards={boards}
+              boardError={boardError}
+              onRetry={() => setTick((t) => t + 1)}
+              boardId={boardId}
+              onPick={setPicked}
+              blocked={blocked}
+              mustPick={mustPick}
+              postBoardName={postBoardName}
+            />
 
-            <div className="flex flex-col gap-2">
-              <div className="flex justify-between text-sm">
-                <label htmlFor="w-title" className="font-bold">
-                  제목
-                </label>
-                <span className={titleCount >= TITLE_MAX ? 'text-bad' : 'text-ink-soft'}>
-                  {titleCount} / {TITLE_MAX}
-                </span>
-              </div>
-              <div className={cn(box, 'flex h-[54px] items-center px-4', lineOf(tried && noTitle))}>
-                <input
-                  id="w-title"
-                  value={form.title}
-                  onChange={(e) => setForm({ ...form, title: cutChars(e.target.value, TITLE_MAX) })}
-                  placeholder="한눈에 알 수 있게 적어 주세요"
-                  aria-invalid={tried && noTitle}
-                  className="w-full bg-transparent text-lg font-bold outline-none placeholder:font-medium placeholder:text-ink-mute"
-                />
-              </div>
-              {tried && noTitle && (
-                <span role="alert" className="text-[13px] font-bold text-bad">
-                  제목을 적어 주세요
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <div className="flex justify-between text-sm">
-                <label htmlFor="w-text" className="font-bold">
-                  내용
-                </label>
-                <span className="text-ink-soft">
-                  {contentCount.toLocaleString('ko-KR')} / {CONTENT_MAX.toLocaleString('ko-KR')}
-                </span>
-              </div>
-              <div className={cn(box, 'p-4', lineOf(tried && noContent))}>
-                <textarea
-                  id="w-text"
-                  rows={11}
-                  value={form.content}
-                  onChange={(e) => setForm({ ...form, content: cutContent(e.target.value) })}
-                  placeholder="동료에게 말하듯 편하게 적어 주세요"
-                  aria-invalid={tried && noContent}
-                  className="block w-full resize-y bg-transparent text-base leading-[1.75] outline-none placeholder:text-ink-mute"
-                />
-              </div>
-              {tried && noContent && (
-                <span role="alert" className="text-[13px] font-bold text-bad">
-                  내용을 적어 주세요
-                </span>
-              )}
-            </div>
+            <TextFields form={form} onChange={setForm} tried={tried} noTitle={noTitle} noContent={noContent} />
 
             <PhotoPicker photos={photos} disabled={busy} />
 
@@ -545,36 +444,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         )}
       </section>
 
-      {!done && (
-        <aside className="flex w-full min-w-0 flex-col gap-4 lg:w-auto lg:max-w-[330px] lg:flex-[1_1_280px]">
-          <h2 className="mx-1 mt-1 text-[15px] font-extrabold">목록에서는 이렇게 보여요</h2>
-          <div className="glass-card flex min-w-0 flex-col gap-2.5 p-5">
-            <div className="flex items-center gap-2 text-[13px]">
-              <Avatar name={member?.nickname ?? '?'} photo={member?.photo} className="size-8 text-sm" />
-              <b className="min-w-0 truncate">{member?.nickname}</b>
-              <span className="shrink-0 text-ink-soft">· 방금</span>
-              {boardName && (
-                <span className="ml-auto shrink-0 rounded-[9px] px-[9px] py-1 text-xs font-extrabold" style={boardTone(boardName)}>
-                  {boardName}
-                </span>
-              )}
-            </div>
-            <b className="break-words text-[17px] leading-snug [overflow-wrap:anywhere]">{clip(form.title.trim() || '제목이 여기에 보여요', 60)}</b>
-            <span className="text-sm leading-relaxed text-ink-sub [overflow-wrap:anywhere]">{clip(form.content.trim() || '내용 앞부분이 여기에 보여요', 90)}</span>
-            {photos.items.length > 0 && (
-              <span className="inline-flex items-center gap-1.5 text-[13px] font-bold text-good">
-                <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="5" width="18" height="14" rx="3" />
-                  <circle cx="9" cy="10" r="1.6" />
-                  <path d="M21 16l-5-5-8 8" />
-                </svg>
-                사진 {photos.items.length}장
-              </span>
-            )}
-          </div>
-          <p className="mx-1 text-[13px] leading-relaxed text-ink-sub">이름은 닉네임으로 저절로 들어가요. 올린 글은 나만 고치거나 지울 수 있어요.</p>
-        </aside>
-      )}
+      {!done && <PostPreview form={form} boardName={boardName} photoCount={photos.items.length} />}
 
       {asking && (
         <ConfirmDialog
