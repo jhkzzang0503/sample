@@ -1,7 +1,7 @@
 import { useQueryClient, type Query } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, bumpAuthGen, currentAuthGen, login as apiLogin, logout as apiLogout, me, setUnauthorizedHandler, type Member } from '@/api';
-import { dropDraftExcept, dropNotesExcept, runRescues } from '@/lib/draft';
+import { dropDraftExcept, dropNotesExcept, forgetDrafts, runRescues } from '@/lib/draft';
 
 type Auth = {
   /** 로그인한 회원 — 없으면 null. ready 가 false 인 동안은 아직 모른다. */
@@ -116,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (gen !== currentAuthGen()) return;
     bumpAuthGen();
     dropCached();
+    forgetDrafts(); // 스스로 나간 것 — 맡긴 글을 남기지 않는다 (#1287)
     setSessionEnded(false);
     setMember(null);
   }, [setMember, dropCached]);

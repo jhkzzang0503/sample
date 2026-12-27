@@ -16,7 +16,7 @@ import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Notice } from '@/components/Notice';
-import { PhotoPicker, usePhotos } from '@/components/PhotoPicker';
+import { PhotoPicker, usePhotos, type SavedPhoto } from '@/components/PhotoPicker';
 
 type Loaded = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing' } | { kind: 'forbidden' } | { kind: 'error'; message: string };
 type Done = { kind: 'posted' | 'edited'; postId: number; boardName: string } | { kind: 'gone' };
@@ -71,7 +71,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
 
   // 세션이 끝나 401 이 났던 새 글이 있으면(같은 회원일 때만) 되살린다 — 메모리에만 있는 것
   // 고치던 글이면 같은 글일 때만 — 새 글 · 다른 글의 것은 되살리지 않는다
-  const [restored] = useState(() => (member ? peekDraft(member.loginId, editing ? (editId ?? -1) : null) : null));
+  const [restored, setRestored] = useState(() => (member ? peekDraft(member.loginId, editing ? (editId ?? -1) : null) : null));
   const [form, setForm] = useState({ title: restored?.title ?? '', content: restored?.content ?? '' });
   // 고른 게시판 — 되살린 글의 것 > 주소(?board=) > 처음 쓸 수 있는 게시판. null 이면 아직 정하지 않음
   const [picked, setPicked] = useState<number | null>(restored?.boardId ?? parseCount(params.get('board')));
@@ -94,10 +94,18 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const photos = usePhotos((lostUpload) => {
     const { form: f, picked: p, loadedOk } = latest.current;
     if (!member || (editing && !(loadedOk && editId !== null))) return;
-    const snap = photos.snapshot(lostUpload);
-    saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f, photos: snap.photos, photosLost: snap.lost, unsure: unsureRef.current });
-    photos.keep();
+    if (keepDraft(p, f, photos.snapshot(lostUpload), unsureRef.current)) photos.keep();
   });
+  /** 쓰던 글을 메모리에 맡긴다. 새 글은 제목 · 내용 · 올라간 사진이 하나도 없으면 맡기지 않는다 (#1287) — 맡겼으면 true */
+  function keepDraft(boardOf: number | null, f: { title: string; content: string }, snap: { photos: SavedPhoto[]; lost: boolean }, unsure: boolean): boolean {
+    if (!member) return false;
+    if (!editing && !f.title.trim() && !f.content.trim() && snap.photos.length === 0) {
+      clearDraft(null);
+      return false;
+    }
+    saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: boardOf, ...f, photos: snap.photos, photosLost: snap.lost, unsure });
+    return true;
+  }
   // 되살린 글이면 그때 올려 둔 사진을 번호째 되살린다 (#1118)
   useEffect(() => {
     if (restored?.photos?.length) photos.restore(restored.photos);
@@ -115,7 +123,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   }, [done, onFinished]);
   useEffect(() => {
     // 새 글은 한 번 되살렸으면 더는 들고 있지 않는다. 고치던 글은 글을 불러온 뒤에 지운다 — 불러오기가 실패해도 다시 시도하면 되살린다
-    if (!editing) clearDraft();
+    if (!editing) clearDraft(null);
     mounted.current = true;
     return () => {
       mounted.current = false;
@@ -123,9 +131,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       const l = leaving.current;
       const f = latest.current.form;
       if (unsureRef.current && member && !l.done && (!editing || (l.ok && editId !== null))) {
-        const snap = photosRef.current.snapshot();
-        saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: l.boardId, ...f, photos: snap.photos, photosLost: snap.lost, unsure: true });
-        photosRef.current.keep();
+        if (keepDraft(l.boardId, f, photosRef.current.snapshot(), true)) photosRef.current.keep();
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 열 때와 떠날 때 한 번씩만 돈다 — 떠날 때 필요한 최신 값은 latest · ref 로 읽는다
@@ -149,7 +155,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
           setForm({ title: post.title, content: post.content });
           setPicked(post.boardId);
         }
-        clearDraft(); // 되살린 내용은 이제 화면이 들고 있다
+        clearDraft(editId); // 되살린 내용은 이제 화면이 들고 있다 — 이 글의 것만 지운다
         if (!restored) photos.load(post.images ?? []); // 글에 붙어 있던 사진 (#1118) — 되살린 글이면 그때 담아 둔 사진이 먼저다
         setLoaded({ kind: 'ok', post });
       })
@@ -171,23 +177,22 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         // 세션이 끝났으면 로그인 화면으로 가니 쓰던 글을 맡겨 둔다 — 게시판을 아직 못 골랐어도(boardId 없음) 되살아난다
         const { form: f, picked: p, loadedOk } = latest.current;
         // 아무것도 안 썼으면 맡기지 않는다 — 안 그러면 「쓰던 글을 되살렸습니다」가 빈 글로 나온다. 고치던 글은 글을 불러온 뒤의 것만.
+        // 사진은 ref 로 읽는 snapshot 으로 본다 — 이 안의 photos.items 는 요청을 보낼 때의 옛 값이다 (#1287)
+        const snap = photos.snapshot();
         if (
           e instanceof ApiError &&
           e.status === 401 &&
-          member &&
           (!editing || (loadedOk && editId !== null)) &&
-          (f.title.trim() !== '' || f.content.trim() !== '' || photos.items.length > 0)
+          (f.title.trim() !== '' || f.content.trim() !== '' || snap.photos.length > 0)
         ) {
-          const snap = photos.snapshot();
-          saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId: p, ...f, photos: snap.photos, photosLost: snap.lost, unsure: unsureRef.current });
-          photos.keep(); // 되살릴 사진이니 버리지 않는다
+          if (keepDraft(p, f, snap, unsureRef.current)) photos.keep(); // 되살릴 사진이니 버리지 않는다
         }
         if (alive) setBoardError(e.message);
       });
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick(다시 시도)이 바뀔 때만 게시판을 다시 불러온다 — 안에서 읽는 다른 값 때문에 되풀이하지 않는다 (사진은 옛 값을 읽는다 — #1287)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick(다시 시도)이 바뀔 때만 게시판을 다시 불러온다 — 안에서 읽는 다른 값 때문에 되풀이하지 않는다 (사진은 snapshot 이 ref 로 읽는다)
   }, [tick]);
 
   // 쓸 수 있는 게시판 중에서만 고른 것으로 친다 — 그렇지 않으면 첫 번째
@@ -223,24 +228,20 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     photos.beginSave(); // 요청이 나가 있는 동안에는 화면을 떠나도 사진을 버리지 않는다
     try {
       const post = editing && editId !== null ? await updatePost(editId, { ...form, boardId, imageIds: photos.ids }) : await createPost({ ...form, boardId, imageIds: photos.ids });
-      clearDraft();
+      clearDraft(editing ? editId : null);
       unsureRef.current = false;
       photos.endSave(true);
       // 응답이 늦어 이미 다른 화면으로 옮겨 갔으면 화면을 끌고 가지 않는다
       if (mounted.current) setDone({ kind: editing ? 'edited' : 'posted', postId: post.id, boardName: post.boardName });
     } catch (err) {
       // 세션이 끝났으면 로그인 화면으로 가게 되니 쓰던 새 글을 메모리에 맡겨 둔다
-      if (err instanceof ApiError && err.status === 401 && member) {
-        const snap = photos.snapshot();
-        saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form, photos: snap.photos, photosLost: snap.lost, unsure: unsureRef.current });
-        photos.keep();
+      if (err instanceof ApiError && err.status === 401) {
+        if (keepDraft(boardId, form, photos.snapshot(), unsureRef.current)) photos.keep();
       }
       // 시간 안에 응답이 없었다 — 서버가 받았는지 모른다. 쓰던 글 · 사진을 맡겨 두고(사진은 버리지 않는다) 다시 들어오면 되살리며 먼저 확인하게 한다 (#1243)
       if (err instanceof TimeoutError && member) {
         unsureRef.current = true;
-        const snap = photos.snapshot();
-        saveDraft({ loginId: member.loginId, postId: editing ? editId : null, boardId, ...form, photos: snap.photos, photosLost: snap.lost, unsure: true });
-        photos.keep();
+        if (keepDraft(boardId, form, photos.snapshot(), true)) photos.keep();
       }
       photos.endSave(false); // 실패가 확인됐다 — 이미 떠난 화면이면 이제 올린 사진을 버린다(되살릴 것이면 keep 으로 남김)
       if (mounted.current) {
@@ -268,6 +269,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
     setBusy(true);
     try {
       await deletePost(editId);
+      clearDraft(editId);
       markGone(editId); // 뒤로 가기로 지운 글 화면이 다시 나오지 않게 (#1243)
       if (mounted.current) {
         setAsking(false);
@@ -294,6 +296,39 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
       if (mounted.current) setBusy(false);
     }
   };
+
+  // 되살린 글을 「버리기」 (#1287) — 새 글은 빈 칸으로, 고치기는 지금 글의 내용으로. 새로 올린 사진은 버린다
+  const discard = () => {
+    clearDraft(editing ? editId : null);
+    unsureRef.current = false;
+    for (const it of photos.items) if (!it.attached) photos.remove(it.key);
+    if (loaded.kind === 'ok') {
+      setForm({ title: loaded.post.title, content: loaded.post.content });
+      setPicked(loaded.post.boardId);
+      photos.load(loaded.post.images ?? []);
+    } else setForm({ title: '', content: '' });
+    setRestored(null);
+    setTried(false);
+    setError('');
+  };
+
+  // 새로 고침 · 탭 닫기 전에 브라우저가 묻게 한다 (#1287) — 잃을 것이 있을 때만. 고치기는 원래 글에서 바뀐 것이 있을 때
+  const attachedIds = loaded.kind === 'ok' ? (loaded.post.images ?? []).map((i) => i.id).join() : '';
+  const dirty =
+    !done &&
+    (editing
+      ? loaded.kind === 'ok' &&
+        (form.title !== loaded.post.title || form.content !== loaded.post.content || picked !== loaded.post.boardId || photos.uploading || photos.ids.join() !== attachedIds)
+      : !noTitle || !noContent || photos.items.length > 0);
+  useEffect(() => {
+    if (!dirty) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = ''; // 옛 브라우저
+    };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [dirty]);
 
   if (editing && navType === 'POP' && isGone(editId) && !done) return <Navigate to={from ?? '/boards'} replace />;
   if (editing && loaded.kind === 'loading') return <p className="py-10 text-center text-ink-mute">불러오는 중…</p>;
@@ -346,6 +381,14 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                   ? `서버 응답이 늦었던 ${editing ? '고치던' : '쓰던'} 글을 되살렸습니다 · ${editing ? '저장됐을 수 있으니 글을 열어' : '올라갔을 수 있으니 내 정보의 「내 활동」에서'} 먼저 확인한 뒤 ${editing ? '저장' : '올려'} 주세요`
                   : `로그인이 끝나기 전에 ${editing ? '고치던' : '쓰던'} 글을 되살렸습니다`}
                 {restored.photosLost ? ' · 사진은 다시 넣어 주세요' : ''}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={discard}
+                  className="ml-2 h-9 rounded-[10px] bg-ink/5 px-3 text-[13px] font-bold text-ink hover:bg-ink/10 disabled:opacity-50"
+                >
+                  버리기
+                </button>
               </p>
             )}
             <h1 className="text-[28px] font-black tracking-[-0.03em]">{editing ? '글 고치기' : '새 글 쓰기'}</h1>

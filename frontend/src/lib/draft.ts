@@ -13,19 +13,31 @@ type Draft = {
   /** 등록 요청이 시간 초과로 끝났다 — 올라갔는지 모른다. 되살릴 때 「먼저 확인」을 함께 보인다 (#1243) */
   unsure?: boolean;
 };
-let draft: Draft | null = null;
+// 글마다 한 칸(#1287) — 새 글은 null. 다른 글의 「수정」이 맡긴 새 글을 덮거나 지우지 않는다.
+const drafts = new Map<number | null, Draft>();
+// 스스로 로그아웃한 뒤에는 맡기지 않는다 — 로그아웃으로 내려가는 글쓰기 화면이 방금 지운 것을 다시 맡기지 못하게 (#1287)
+let closed = false;
 
 export const saveDraft = (d: Draft) => {
-  draft = d;
+  if (!closed) drafts.set(d.postId ?? null, d);
 };
 /** 같은 회원 · 같은 글(postId — 새 글은 null)의 것만 돌려준다(지우지는 않는다 — 지우기는 clearDraft). */
-export const peekDraft = (loginId: string, postId: number | null = null): Draft | null => (draft && draft.loginId === loginId && (draft.postId ?? null) === postId ? draft : null);
-export const clearDraft = () => {
-  draft = null;
+export const peekDraft = (loginId: string, postId: number | null = null): Draft | null => {
+  const d = drafts.get(postId);
+  return d && d.loginId === loginId ? d : null;
 };
-/** 다른 회원이 로그인했으면 앞 회원의 글은 버린다. */
+export const clearDraft = (postId: number | null = null) => {
+  drafts.delete(postId);
+};
+/** 스스로 로그아웃하면 맡긴 글을 모두 버린다 — 다시 로그인할 때까지 새로 맡기지도 않는다. */
+export const forgetDrafts = () => {
+  drafts.clear();
+  closed = true;
+};
+/** 로그인했을 때 — 다른 회원이 맡긴 글은 버리고, 다시 맡길 수 있게 한다. */
 export const dropDraftExcept = (loginId: string) => {
-  if (draft && draft.loginId !== loginId) draft = null;
+  closed = false;
+  for (const [k, d] of drafts) if (d.loginId !== loginId) drafts.delete(k);
 };
 
 // ---- 쓰던 짧은 것 (#1243) — 내 정보 · 댓글 · 답글 · 신고 내용 ----

@@ -76,7 +76,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     member
       ? {
           top: peekNote<string>(member.loginId, topKey),
-          reply: peekNote<{ parentId: number; text: string }>(member.loginId, replyKey),
+          reply: peekNote<{ parentId: number | null; texts: Record<number, string> }>(member.loginId, replyKey),
           report: peekNote<{ commentId: number; why: ReportReason; text: string }>(member.loginId, reportKey),
         }
       : { top: null, reply: null, report: null },
@@ -86,7 +86,9 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const [focus, setFocus] = useState(false);
   const [error, setError] = useState('');
   const [replyTo, setReplyTo] = useState<number | null>(kept.reply?.parentId ?? null);
-  const [replyDraft, setReplyDraft] = useState(kept.reply?.text ?? '');
+  // 답글은 댓글마다 따로 둔다 — 칸을 닫았다 열거나 다른 댓글의 답글을 눌러도 쓰던 것이 남는다 (#1287)
+  const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>(kept.reply?.texts ?? {});
+  const replyDraft = replyTo === null ? '' : (replyDrafts[replyTo] ?? '');
   const [replyError, setReplyError] = useState('');
   const [sending, setSending] = useState(false);
   const [asking, setAsking] = useState<Comment | null>(null);
@@ -108,8 +110,8 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const touched = useRef(new Map<number, number>()); // 댓글 → 마지막으로 공감을 건드린 눈금
   const confirmed = useRef(new Map<number, CommentLikeState>()); // 댓글 → 서버가 마지막으로 알려 준 공감 상태
   // 응답이 올 때의 칸 상태를 보기 위한 최신 값 — 보내는 사이 새로 쓴 글 · 다른 답글 칸을 지우지 않는다
-  const latest = useRef({ draft: '', replyTo: null as number | null, replyDraft: '' });
-  latest.current = { draft, replyTo, replyDraft };
+  const latest = useRef({ draft: '', replyTo: null as number | null, replyDrafts: {} as Record<number, string> });
+  latest.current = { draft, replyTo, replyDrafts };
   // 로그인이 풀리면(보내기 · 공감 · 정렬 · 삭제 · 신고 · 어떤 요청의 401 이든) 쓰던 댓글 · 답글을 맡긴다 — 한 곳에서 (#1243)
   const loginId = member?.loginId;
   useEffect(
@@ -118,7 +120,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         if (!loginId) return;
         const l = latest.current;
         if (l.draft.trim()) saveNote(loginId, topKey, l.draft);
-        if (l.replyTo !== null && l.replyDraft.trim()) saveNote(loginId, replyKey, { parentId: l.replyTo, text: l.replyDraft });
+        if (Object.values(l.replyDrafts).some((t) => t.trim())) saveNote(loginId, replyKey, { parentId: l.replyTo, texts: l.replyDrafts });
       }),
     [loginId, topKey, replyKey],
   );
@@ -206,10 +208,10 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       // 보낸 글과 지금 칸의 글이 같을 때만 비운다 — 기다리는 사이 새로 쓴 글을 지우지 않는다. 답글 칸도 보낸 그 칸일 때만 닫는다.
       if (parentId === undefined) {
         if (latest.current.draft === content) setDraft('');
-      } else if (latest.current.replyTo === parentId && latest.current.replyDraft === content) {
-        // 그 칸이 아직 열려 있고 보낸 글 그대로일 때만 비우고 닫는다 — 보내는 사이 같은 칸에 이어 쓴 글은 남긴다
-        setReplyDraft('');
-        setReplyTo(null);
+      } else if (latest.current.replyDrafts[parentId] === content) {
+        // 보낸 글 그대로일 때만 비우고(닫아 둔 칸이어도) 그 칸이 열려 있으면 닫는다 — 보내는 사이 같은 칸에 이어 쓴 글은 남긴다
+        setReplyDrafts((d) => Object.fromEntries(Object.entries(d).filter(([id]) => Number(id) !== parentId)));
+        setReplyTo((open) => (open === parentId ? null : open));
       }
       setFresh(c.id);
       say(parentId === undefined ? '댓글을 남겼어요' : '답글을 남겼어요');
@@ -408,7 +410,6 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                           className={textBtn}
                           onClick={() => {
                             setReplyTo(replyTo === c.id ? null : c.id);
-                            setReplyDraft('');
                             setReplyError('');
                           }}
                         >
@@ -448,7 +449,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                           aria-label="답글 쓰기"
                           placeholder={`${c.author}님에게 답글`}
                           value={replyDraft}
-                          onChange={(e) => setReplyDraft(clamp(e.target.value))}
+                          onChange={(e) => setReplyDrafts((d) => ({ ...d, [c.id]: clamp(e.target.value) }))}
                           onKeyDown={enter(() => send(replyDraft, c.id))}
                           className="w-full min-w-0 scroll-mb-28 border-0 bg-transparent text-sm outline-none"
                         />
@@ -479,14 +480,17 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       <div className="glass-card fixed inset-x-0 bottom-[var(--dock)] z-[5] flex items-center gap-2 !rounded-none border-0 border-t !border-[rgba(25,31,40,0.08)] !bg-[rgba(255,255,255,0.88)] px-3.5 pb-[18px] pt-2.5 fold:hidden">
         <LikeButton kind="LIKE" size="md" />
         <label className="flex h-12 min-w-0 flex-1 items-center rounded-[14px] bg-ink/5 px-3.5">
-          <input
+          {/* 위 칸과 같은 글을 담으므로 줄바꿈을 담는 칸이어야 한다 (#1287) — 한 줄 높이 · Enter 는 등록, Shift+Enter 는 줄바꿈 */}
+          <textarea
             aria-label="댓글 쓰기 (아래 입력줄)"
             placeholder="댓글 남기기"
+            rows={1}
+            enterKeyHint="send"
             value={draft}
             disabled={list === null}
             onChange={(e) => setDraft(clamp(e.target.value))}
-            onKeyDown={enter(() => send(draft))}
-            className="w-full min-w-0 border-0 bg-transparent text-[15px] outline-none"
+            onKeyDown={(e) => !e.shiftKey && enter(() => send(draft))(e)}
+            className="h-6 w-full min-w-0 resize-none border-0 bg-transparent text-[15px] leading-6 outline-none"
           />
         </label>
         <button
