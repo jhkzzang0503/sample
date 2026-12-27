@@ -1,5 +1,6 @@
 package demo.board.admin;
 
+import demo.board.TextRules;
 import demo.board.comment.CommentRepository;
 import demo.board.member.Member;
 import demo.board.member.MemberPrincipal;
@@ -15,6 +16,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.data.domain.Page;
@@ -139,6 +141,9 @@ public class AdminModerationController {
                               @RequestParam(defaultValue = "") String q,
                               @AuthenticationPrincipal MemberPrincipal me, Authentication auth) {
         requireAdmin(auth);
+        if (TextRules.hasNul(q)) { // DB 가 받지 못하는 글자 — 질의 전에 막는다 (#1295)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, TextRules.NUL_MESSAGE);
+        }
         return memberPage(paging(page, size), q, me.id());
     }
 
@@ -230,7 +235,7 @@ public class AdminModerationController {
 
     /** 닉네임 검색어 → like 패턴. 검색어 안의 % _ ! 는 글자 그대로 찾는다. */
     private static String pattern(String q) {
-        String w = q.strip().toLowerCase();
+        String w = q.strip().toLowerCase(Locale.ROOT);
         return "%" + w.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
     }
 
