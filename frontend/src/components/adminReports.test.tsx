@@ -62,9 +62,38 @@ const again = async (state: { asked: number }) => {
   const before = state.asked;
   fireEvent(document, new Event('visibilitychange'));
   await waitFor(() => expect(state.asked).toBeGreaterThan(before));
-  await new Promise((r) => setTimeout(r, 30));
+  await tick();
 };
 const named = (name: string) => screen.queryAllByRole('link', { name });
+const tick = () => new Promise((r) => setTimeout(r, 30));
+/** 개수 답을 붙잡아 둔다 — 돌려준 목록의 함수를 부르는 차례대로 답이 나간다 */
+function hold() {
+  const held: ((reports: number) => void)[] = [];
+  server.use(
+    http.get('*/api/alerts/count', async () => {
+      const reports = await new Promise<number>((r) => held.push(r));
+      return HttpResponse.json({ unread: 0, reports });
+    }),
+  );
+  return held;
+}
+
+const row = {
+  id: 7,
+  createdAt: '2026-12-01T00:00:00Z',
+  kind: 'POST',
+  title: '글',
+  content: '내용',
+  author: '남',
+  reason: 'ABUSE',
+  detail: null,
+  status: 'WAIT',
+  postId: 1,
+  commentId: null,
+  deleted: false,
+  hidden: false,
+  reporter: '회원',
+};
 
 describe('처리할 신고 수', () => {
   it.each([
@@ -92,20 +121,53 @@ describe('처리할 신고 수', () => {
     expect(named('관리자, 처리할 신고 2')).toHaveLength(2);
   });
 
+  it('관리자가 아니면 메뉴에도 내 정보에도 숫자가 없다', async () => {
+    const state = serve(3); // 서버는 보내지 않지만, 와도 화면에는 없어야 한다
+    server.use(
+      http.get('*/api/auth/me', () => HttpResponse.json(who('kim', false))),
+      http.get('*/api/me/*', () => HttpResponse.json(empty)),
+    );
+    app('/profile');
+    await screen.findByRole('button', { name: '내 정보 고치기' });
+    await again(state);
+    expect(screen.queryByRole('link', { name: /관리자|처리할 신고/ })).toBeNull();
+  });
+
+  it('숫자가 있다가 칸이 없는 답이 오면 사라진다', async () => {
+    const state = serve(3);
+    app('/x');
+    await screen.findAllByRole('link', { name: '관리자, 처리할 신고 3' });
+    state.reports = undefined;
+    await again(state);
+    expect(screen.queryByRole('link', { name: /처리할 신고/ })).toBeNull();
+    expect(named('관리자')[0].textContent).toBe('관리자');
+  });
+
+  it('늦게 온 옛 답은 새 수를 덮지 않는다', async () => {
+    const state = serve(1);
+    app('/x');
+    await screen.findAllByRole('link', { name: '관리자, 처리할 신고 1' });
+    const held = hold();
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => expect(held).toHaveLength(2));
+    held[1](5); // 나중에 보낸 확인이 먼저 답한다
+    await screen.findAllByRole('link', { name: '관리자, 처리할 신고 5' });
+    held[0](9);
+    await tick();
+    expect(named('관리자, 처리할 신고 5')).toHaveLength(2);
+    expect(state.asked).toBeGreaterThan(0);
+  });
+
   it('알림 화면이 목록을 받아도 그대로다', async () => {
     serve(4);
-    let listed = false;
-    server.use(
-      http.get('*/api/alerts', () => {
-        listed = true;
-        return HttpResponse.json({ items: [], unread: 0 });
-      }),
-    );
+    const held = hold();
+    server.use(http.get('*/api/alerts', () => HttpResponse.json({ items: [], unread: 2 })));
     app('/alerts');
-    await waitFor(() => expect(listed).toBe(true));
+    await screen.findByText('안 읽음 2'); // 목록이 먼저 — 화면이 안 읽은 수를 직접 정한 뒤에
+    await waitFor(() => expect(held).toHaveLength(1));
+    held[0](4); // 화면을 열 때의 확인이 답한다
     await screen.findAllByRole('link', { name: '관리자, 처리할 신고 4' });
-    await new Promise((r) => setTimeout(r, 30));
-    expect(named('관리자, 처리할 신고 4')).toHaveLength(2);
   });
 
   it('로그아웃하고 다른 관리자가 들어오면 앞 사람의 수가 남지 않는다', async () => {
@@ -133,22 +195,6 @@ describe('처리할 신고 수', () => {
 
   it('신고를 처리하면 30초를 기다리지 않고 메뉴의 수가 준다', async () => {
     const state = serve(1);
-    const row = {
-      id: 7,
-      createdAt: '2026-12-01T00:00:00Z',
-      kind: 'POST',
-      title: '글',
-      content: '내용',
-      author: '남',
-      reason: 'ABUSE',
-      detail: null,
-      status: 'WAIT',
-      postId: 1,
-      commentId: null,
-      deleted: false,
-      hidden: false,
-      reporter: '회원',
-    };
     server.use(
       http.get('*/api/admin/reports', () => HttpResponse.json({ ...empty, content: state.reports ? [row] : [], totalPages: 1, totalElements: 1, open: state.reports })),
       http.put('*/api/admin/reports/7/status', () => {
@@ -160,5 +206,32 @@ describe('처리할 신고 수', () => {
     await screen.findAllByRole('link', { name: '관리자, 처리할 신고 1' });
     fireEvent.click(await screen.findByRole('button', { name: '문제없음' }));
     await waitFor(() => expect(screen.queryByRole('link', { name: /처리할 신고/ })).toBeNull());
+  });
+
+  it('처리의 답이 오기 전에 화면을 떠나도 메뉴의 수는 다시 받고, 떠난 화면의 목록은 받지 않는다', async () => {
+    const state = serve(1);
+    let lists = 0;
+    let answer = () => {};
+    const waiting = new Promise<void>((r) => (answer = r));
+    server.use(
+      http.get('*/api/admin/reports', () => {
+        lists++;
+        return HttpResponse.json({ ...empty, content: [row], totalPages: 1, totalElements: 1, open: 1 });
+      }),
+      http.put('*/api/admin/reports/7/status', async () => {
+        await waiting;
+        state.reports = 0;
+        return HttpResponse.json({ done: true });
+      }),
+      http.get('*/api/me/*', () => HttpResponse.json(empty)),
+    );
+    app('/admin');
+    await screen.findAllByRole('link', { name: '관리자, 처리할 신고 1' });
+    fireEvent.click(await screen.findByRole('button', { name: '문제없음' }));
+    fireEvent.click(screen.getAllByRole('link', { name: /^내 정보$/ })[0]);
+    await screen.findByRole('button', { name: '내 정보 고치기' });
+    answer();
+    await waitFor(() => expect(screen.queryByRole('link', { name: /처리할 신고/ })).toBeNull());
+    expect(lists).toBe(1);
   });
 });
