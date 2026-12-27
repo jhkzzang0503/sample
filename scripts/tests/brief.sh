@@ -274,6 +274,11 @@ EOF
     rm -f "$W/pm/ax-wt/handoff-41.md"
     echo x > "$W/pm/ax-wt/handoff-41.md"
     rm -f "$W/pm/ax-wt/handoff-41.md"
+    # (#1291) AI 도구 변경의 「다음:」 순서 — 「이슈 세션 닫기 → issues.sh finish」(지침 3.14-9) · 팀이면 개발자가 세션을 닫은 뒤 릴리스 담당 tool-done · 이슈가 닫히면 개발자 cleanup
+    echo x > "$W/pm/ax-wt/handoff-41.md"
+    check "(정상 #1291) AI 도구 변경 prod 머지(혼자) — 다음: 완료 조건 체크 → 이슈 세션 닫기 → finish" 0 "보고를 받고 완료 조건 체크 → 이슈 세션 닫기 → 완료 처리 · 정리: bash scripts/issues.sh finish 41" "tool-done" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
+    rm -f "$W/pm/ax-wt/handoff-41.md"
+    check "(정상 #1291) AI 도구 변경 prod 머지(팀) — 개발자: 체크 → 세션 닫기 · 릴리스 담당: tool-done · 개발자: 닫히면 cleanup" 0 "보고를 받고 완료 조건 체크 → 이슈 세션 닫기 · 릴리스 담당 쪽: 그 뒤 완료 처리 bash scripts/issues.sh tool-done 41 · 담당 개발자 쪽: 이슈가 닫히면 bash scripts/issues.sh cleanup 41" "" -- bash scripts/review.sh approve prod pr:43 --head "$sha" --merge
     # (#976) 앱 파일 이슈(backend) — 「다음:」 줄: qa 머지 = QAS 릴리스 · prod PR 지시 / prod 머지 = PROD 릴리스 · 마무리 · 완료 처리 없음(AI 도구 변경 문구가 아님)
     local asha
     branch "$work" issue/42-app prod backend/src/main/java/A.java "#42 앱 변경" || exit 1
@@ -479,6 +484,7 @@ STUBEOF
     [ ! -s "$STUB_LOG" ] && ok "일반 이슈 — 머지 호출 없음" || bad "일반 이슈인데 머지됨" "$(cat "$STUB_LOG")"
     check "qa+prod 승인 — --head 가 하나면 인자 오류" 2 "카드의 값 둘" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --merge
     check "qa+prod 승인 — 문서만: qa → prod 차례로 머지 · 릴리스 없음" 0 "qa + prod 머지 완료 — 릴리스 없음" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge
+    grep -qF "완료 조건 체크 → 이슈 세션 닫기 → 완료 처리 · 정리 bash scripts/issues.sh finish 60" <<< "$OUT" && ok "(정상 #1291) qa+prod 머지 뒤 「다음」 — 이슈 세션 닫기 → finish" || bad "(#1291) qa+prod 머지 뒤 순서 문구 이상" "$(grep -F '머지 완료' <<< "$OUT")"
     [ "$(tr '\n' ' ' < "$STUB_LOG")" = "MERGE 43 MERGE 44 " ] && ok "머지 순서 qa(43) → prod(44)" || bad "머지 순서가 다름" "$(cat "$STUB_LOG")"
     : > "$STUB_LOG"
     check "qa+prod 승인 — (#662) 같은 이슈 브랜치 · 같은 HEAD 면 혼입 · 보안 검사는 한 번만 · 실제 머지 두 단계는 결과를 재사용" 0 "앞에서 한 검사 결과 재사용" "" -- env STUB_HR=issue/60-doc STUB_SHA="$shaD" bash scripts/review.sh approve qa+prod pr:43 pr:44 --head "$shaD" --head "$shaD" --merge

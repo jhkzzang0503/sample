@@ -174,7 +174,9 @@ GHEOF
     # 보고 틀 (#382) — 성공 · 도중 멈춤 모두 HEAD 전체 SHA · PR · 검사 결과
     check "pr.sh 보고 틀 — 실제 HEAD 전체 SHA" 0 "- HEAD: $(git rev-parse origin/issue/12-z) (origin/issue/12-z)" "" -- "${PRX[@]}" bash scripts/pr.sh issue/12-z 12 dev
     grep -qE -- "^- \[dev\] PR: #77 · 열림 · 머지 전$" <<< "$OUT" && grep -qF -- "- [dev] 충돌: 없음" <<< "$OUT" && grep -qF "사람이 할 일: 원래 세션의 지시 대기" <<< "$OUT" && grep -qF "스스로 정한 것 (없으면" <<< "$OUT" && grep -qF "지우거나 합친 것 — 전 · 후 문장" <<< "$OUT" && ok "pr.sh 보고 틀 — PR 번호 · 검사 결과 · 두 칸 (#558)" || bad "보고 틀에 PR · 검사 결과 없음" "$OUT"
+    grep -qE '^걸린 시간: [0-9]+분 [0-9]+초$' <<< "$OUT" && [ "$(tail -1 <<< "$OUT")" = "----" ] && [ "$(grep -n '^걸린 시간' <<< "$OUT" | cut -d: -f1)" -lt "$(grep -n '^---- 원래 세션에 보낼 보고' <<< "$OUT" | cut -d: -f1)" ] && ok "pr.sh — (정상 #1291) 끝날 때 걸린 시간 한 줄 · 보고 틀 앞 · 마지막 줄은 그대로" || bad "(#1291) 걸린 시간 줄 또는 보고 틀 이상" "$(tail -14 <<< "$OUT")"
     check "pr.sh 보고 틀 — 도중에 멈추면 멈춘 단계 · 이유" 1 "멈춘 단계: GitHub 판정 — PR #77 GitHub 판정 충돌" "" -- "${PRX[@]}" STUB_MG=CONFLICTING bash scripts/pr.sh issue/12-z 12 dev
+    grep -qE '^걸린 시간: [0-9]+분 [0-9]+초$' <<< "$OUT" && ok "pr.sh — (예외 #1291) 도중에 멈춰도(종료 1) 걸린 시간 한 줄" || bad "(#1291) 멈춘 실행에 걸린 시간 줄 없음" "$(tail -14 <<< "$OUT")"
     check "GitHub 판정을 못 받으면 「판정 못 함」 · 사전 확인 결과로 계속(종료 0)" 0 "GitHub 판정: 못 함(UNKNOWN)" "" -- "${PRX[@]}" STUB_MG=UNKNOWN bash scripts/pr.sh issue/12-z 12 dev
     # #403 — 열린 PR 이 있으면 본문의 검사 · 시험 줄만 이번 결과로
     SB="$W/conflict/stub/body.md"
