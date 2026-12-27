@@ -35,6 +35,8 @@
 #   --temp 는 시작 전에 그 conflict 브랜치가 어느 작업 폴더에 체크아웃돼 있는지 보고, 있으면 멈춰 되돌리는 명령을 안내 (#100)
 # 보고 틀 (#382): 끝나면(성공 · 도중 멈춤 모두 · --dry-run 제외) 원래 세션에 보낼 보고 틀을 출력 — HEAD 전체 SHA · PR · 검사 결과는 채워져 있고 「한 일」 · 「확인한 것」 · 「못 한 것」 · 「스스로 정한 것」 · 「지우거나 합친 것」만 채워 보냄
 #   (검사 출처 #503) 혼입 · 보안 검사 · 스크립트 시험 실행기 · AI 도구 변경 판정은 origin/prod 의 scripts/ 판으로 실행 — 이슈 브랜치가 고친 검사의 새 판정은 시험 묶음으로만 확인
+#   (도구 판 #1356) 이슈가 scripts/ 를 고치지 않았는데 실행한 판이 origin/prod 와 다르면 origin/prod 판으로 한 번 다시 실행(「도구 판: …」 한 줄) · 고친 이슈는 실행한 판 그대로
+#   (GitHub 예상 충돌 #1356) dev · qa 사전 확인이 깨끗해도 공통 조상이 여럿이고 그 하나만 기준으로 합치면 충돌이면 PR 을 만들지 않고 conflict-merge.sh 로 안내(종료 1 · 표본으로 맞춘 추정 · PR_PREDICT_MAX_BASES 기본 10)
 # 종료 코드: 0 성공 · 1 혼입 검사 · 보안 검사 · 빌드 · 머지 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
@@ -44,7 +46,7 @@ fi
 
 die()  { R_WHY="$1"; printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 glog() { [ "$DRY" = 0 ] && [ -f "$HERE/gate-log.sh" ] && bash "$HERE/gate-log.sh" add pr.sh "$1" "${N:-}" 막음 "$2" || true; }   # 잡은 것 기록 (#891) — 검사로 멈출 때 한 줄 · 실패해도 멈추지 않음
-usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; }
 
 B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0 DECIDED="" REMOVED=""
 ARGS=("$@")   # 도구 판 맞춤(#1356)이 같은 인자로 다시 실행할 때 쓴다
@@ -395,6 +397,31 @@ elif [ "$TGT" != prod ] && [ -z "$T" ]; then
     echo "Git 2.38 이상으로 올려야 함 (지금 $(git --version)) — 충돌 사전 확인을 못 해 PR 을 만들지 않고 멈춤" >&2; exit 2
   fi
   if mt="$(git merge-tree --write-tree --name-only "origin/$TGT" "origin/$SRC" 2>&1)"; then
+    # GitHub 예상 충돌 (#1356) — 자동 머지는 깨끗한데 GitHub 만 충돌로 보는 경우를 PR 을 만들기 전에 가려, 초안으로 남는 처음 PR 없이 임시 브랜치 PR 하나로 간다.
+    #   규칙: 공통 조상이 둘 이상이고 그 가운데 하나만 기준으로 합치면 충돌. 근거는 표본뿐이다(2026-12-27 · 실제 충돌 없이 임시 PR 로 간 7건 모두 해당 · 바로 머지된 공통 조상 둘 이상 39건은 해당 없음) —
+    #   GitHub 의 안쪽 동작은 확인하지 못한 추정. 틀려서 필요 없이 임시 브랜치로 가도 검사(4.2)는 그대로 받고, 놓치면 아래 PR 뒤 GitHub 판정 · 빌드 확인이 지금처럼 잡는다.
+    #   공통 조상이 PR_PREDICT_MAX_BASES(기본 10)개를 넘거나 PR_PREDICT_MAX_SECS(기본 20)초를 넘기면 예상을 건너뛴다(지금 흐름 그대로). git 이 --merge-base 를 모르면(2.40 미만)도 건너뛴다.
+    pb="$(git merge-base --all "origin/$TGT" "origin/$SRC" 2>/dev/null)" || pb=""
+    pn="$(grep -c . <<< "$pb")"; pred=0; pskip=""
+    if [ "$pn" -ge 2 ]; then
+      if [ "$pn" -gt "${PR_PREDICT_MAX_BASES:-10}" ]; then pskip="공통 조상 ${pn}개 — 상한 ${PR_PREDICT_MAX_BASES:-10}개를 넘음"
+      else
+        pt0=$SECONDS
+        for b1 in $pb; do
+          if [ $((SECONDS - pt0)) -gt "${PR_PREDICT_MAX_SECS:-20}" ]; then pskip="${PR_PREDICT_MAX_SECS:-20}초를 넘김"; break; fi
+          git merge-tree --write-tree --merge-base="$b1" "origin/$TGT" "origin/$SRC" >/dev/null 2>&1; prc=$?
+          case "$prc" in 0) ;; 1) pred=1; break ;; *) pskip="git merge-tree --merge-base 를 실행하지 못함(종료 코드 $prc)"; break ;; esac
+        done
+      fi
+    fi
+    if [ "$pred" = 1 ]; then
+      R_CONF="GitHub 예상 충돌 (자동 머지는 깨끗 · 공통 조상 ${pn}개)"; R_WHY="origin/$TGT 와 GitHub 예상 충돌 — 임시 브랜치 PR 로"
+      echo "충돌 사전 확인: GitHub 가 충돌로 볼 것으로 예상 — 공통 조상이 여럿(${pn}개)이고 그 하나만 기준으로 합치면 충돌. 자동 머지 결과는 깨끗해 풀 것은 없음 · 이슈 브랜치 PR 을 만들지 않음" >&2
+      echo "  다음(이슈 세션): bash scripts/conflict-merge.sh $N $TGT — 충돌이 없으면 바로 임시 브랜치 PR 까지 감(conflict/$N-$TGT · 지침 3.15)$([ "$TGT" = dev ] && echo " → 이어서 bash scripts/pr.sh $B $N dev --temp conflict/$N-dev --merge")" >&2
+      echo "  이미 올린 이슈 브랜치 PR 이 있으면 닫지 않고 그대로 둠 — 임시 PR 이 머지되면 함께 머지됨(임시 브랜치가 이슈 브랜치를 품음)" >&2
+      exit 1
+    fi
+    [ -z "$pskip" ] || echo "GitHub 예상 충돌 확인: 건너뜀 — $pskip (PR 뒤 GitHub 판정으로 확인)"
     R_CONF="없음 (origin/$TGT)"; echo "충돌 사전 확인: 없음 (origin/$TGT)"
   else
     mrc=$?
@@ -584,7 +611,8 @@ if [ "$TGT" != qa ]; then
       if [ "$TGT" = prod ]; then
         echo "  다음: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod PR 다시 (지침 3.15-5)" >&2
       else
-        echo "  다음: bash scripts/conflict-merge.sh $N $TGT — 임시 브랜치 conflict/$N-$TGT 에서 풀고 다시 (지침 3.15 · 상대 이슈는 issues.sh overlap $N)" >&2
+        echo "  다음(이슈 세션): bash scripts/conflict-merge.sh $N $TGT — 임시 브랜치 conflict/$N-$TGT 로 다시 올림(자동 머지가 깨끗하면 풀 것 없이 바로 임시 PR · 지침 3.15 · 상대 이슈는 issues.sh overlap $N)$([ "$TGT" = dev ] && echo " → 이어서 bash scripts/pr.sh $B $N dev --temp conflict/$N-dev --merge")" >&2
+        echo "  처음 PR #$PRN 은 닫지 않고 그대로 둠 — 임시 PR 이 머지되면 함께 머지됨(임시 브랜치가 이슈 브랜치를 품음)" >&2
       fi
       exit 1 ;;
     *) echo "GitHub 판정: 못 함(${mg:-응답 없음}) — 사전 확인 결과만 믿음 · PR 화면의 충돌 표시를 직접 확인" >&2 ;;
@@ -603,7 +631,10 @@ elif [ "$TGT" = qa ]; then
   if [ "$mg" = CONFLICTING ]; then
     R_CONF="origin/qa 와 충돌"; R_WHY="qa 와 충돌"
     note "PR #$PRN ($SRC → qa) 초안 · qa 와 충돌 — conflict/$N-qa 임시 브랜치로 (지침 3.15)"
-    echo "빌드 확인: qa 와 충돌 — PR 은 초안으로 둠 · conflict/$N-qa 임시 브랜치로" >&2; exit 1
+    echo "빌드 확인: qa 와 충돌 — PR 은 초안으로 둠 · conflict/$N-qa 임시 브랜치로" >&2
+    echo "  다음(이슈 세션): bash scripts/conflict-merge.sh $N qa — 자동 머지가 깨끗하면 풀 것 없이 바로 임시 PR 까지 감(지침 3.15) → 임시 PR 번호를 보고" >&2
+    echo "  처음 PR #$PRN(초안)은 닫지 않고 그대로 둠 — 임시 PR 이 머지되면 함께 머지됨(임시 브랜치가 이슈 브랜치를 품음)" >&2
+    exit 1
   fi
   echo "[빌드 확인] PR #$PRN 의 qa 머지 결과(GitHub 계산 · refs/pull/$PRN/merge) · 바뀐 쪽만 → 고정 검사 폴더"
   if bash "$HERE/check-build.sh" "refs/pull/$PRN/merge" origin/qa > "$TMP/build.log" 2>&1; then
