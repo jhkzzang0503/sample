@@ -497,6 +497,9 @@ scripts_only() {
   local n="$1" s="$2" f="$3" b
   fetch_pr_commit "$n" "$s"
   b="${MOVEBASE[$n]:-}"; [ -n "$b" ] || b="$(git merge-base origin/prod "$s" 2>/dev/null)" || return 1
+  # HEAD 가 이미 prod 에 있거나(역반영) 그 첫 부모가 prod 에 든 머지(먼저 prod 에 든 이슈의 충돌 임시 PR)면 이 이슈의 변경이 비교에서 빠진다 — 경고를 띄움
+  git merge-base --is-ancestor "$s" origin/prod 2>/dev/null && return 1
+  if git rev-parse -q --verify "$s^2" >/dev/null && git merge-base --is-ancestor "$s^1" origin/prod 2>/dev/null; then return 1; fi
   [ -n "$b" ] && git show "$b:$f" > "$TMP/pj.old" 2>/dev/null && git show "$s:$f" > "$TMP/pj.new" 2>/dev/null || return 1
   pj_rest "$TMP/pj.old" > "$TMP/pj.old.rest" && pj_rest "$TMP/pj.new" > "$TMP/pj.new.rest" && cmp -s "$TMP/pj.old.rest" "$TMP/pj.new.rest"
 }

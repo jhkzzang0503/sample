@@ -1463,6 +1463,8 @@ t_subcount() {
   local run=(env -u TEST_SCRIPTS_INNER -u AX_RUNNER _AX_GITBASH_INNER=1 bash "$S/test-scripts.sh")
   check "실패 수 — (정상) 하위 셸의 실패 3건이 결과 줄에 · 종료 1" 1 "결과: 통과 2 · 실패 3" "" -- "${run[@]}" s1
   check "실패 수 — (정상) 묶음 여럿을 함께 돌려도 같음"            1 "결과: 통과 4 · 실패 6" "" -- "${run[@]}" s1 s2
+  printf 'bundle_s3() { ( CNTD="$W/없는/곳"; bad "못 씀" ); }\n' > "$S/tests/s3.sh"
+  check "실패 수 — (예외) 세는 파일을 못 쓰면 실패로 끝냄"          1 "사례 수를 세지 못함" "" -- "${run[@]}" s3
 }
 
 t_cardfix() {
@@ -1510,6 +1512,15 @@ STUBEOF
     : > "$STUB_PRS"
     check "brief — (예외) PR 번호를 적으면 조회 전에 이슈 번호를 넣으라고 알림" 0 "#77 은 PR 번호입니다 — 이슈 번호를 넣으세요 (이 PR 의 이슈: 50)" "PR 브리핑 ·" -- bash scripts/review.sh brief qa 77
     check "brief — (경계) PR 번호와 이슈 번호를 섞으면 알리고 이슈 번호만 브리핑" 0 "PR 브리핑 ·" "" -- bash scripts/review.sh brief qa 77 41
+    [[ "$OUT" == *"#77 은 PR 번호입니다"* ]] || bad "brief — 섞었을 때 PR 번호 알림이 없음" "$OUT"
+    # HEAD 가 이미 prod 에 든 PR(역반영) · 먼저 prod 에 든 이슈의 충돌 임시 PR — 비교가 비어도 경고는 남는다
+    pjson issue/53-in '{"name":"x","version":"1","scripts":{"build":"echo"},"dependencies":{"b":"2"}}' || exit 1
+    git checkout -q -b conflict/53-qa issue/53-in && git checkout -q -b side53 prod && echo s > docs/s.md && git add -A && git commit -qm "#99 곁" && git checkout -q conflict/53-qa && git merge -q --no-ff -m "#53 qa 받음" side53 && git push -q origin conflict/53-qa 2>/dev/null || exit 1
+    git checkout -q prod && git merge -q --no-ff -m "prod 반영 #53" issue/53-in && git push -q origin prod 2>/dev/null && git fetch -q origin || exit 1
+    pr_kv5 issue/53-in "$pj" "이미 prod"
+    check "카드 — (예외) HEAD 가 이미 prod 에 있으면 「라이브러리 변경」을 지우지 않음" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
+    pr_kv5 conflict/53-qa "$pj" "충돌 임시"
+    check "카드 — (예외) 먼저 prod 에 든 이슈의 충돌 임시 PR 도 「라이브러리 변경」" 0 "라이브러리 변경" "" -- bash scripts/review.sh brief qa
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/cardfix/pass"
   ) || { bad "카드 고침 시험"; return; }
   PASS="$(cat "$W/cardfix/pass")"
