@@ -10,6 +10,7 @@ import { AlertBell } from '@/components/AlertBell';
 import { HeaderSearchBox, SearchButton } from '@/components/HeaderSearch';
 import { AlertsProvider, useAlerts } from '@/lib/alerts';
 import { Button } from '@/components/ui/button';
+import { ThemeToggle } from '@/components/ThemeToggle';
 import { GLOWS, glowIdFor, lightStyle, trimSlash } from '@/lib/glow';
 
 type Item = { label: string; icon: ReactNode; to?: string; match?: (path: string) => boolean };
@@ -153,6 +154,7 @@ function Frame() {
           <HeaderSearchBox />
           <div className="ml-auto flex min-w-0 items-center gap-2">
             <SearchButton />
+            <ThemeToggle />
             {/* 휴대폰의 머리는 로고 + 돋보기뿐 — 알림은 아래 메뉴 · 로그아웃은 내 정보 화면에서 (#1189) */}
             <div className="contents max-xs:hidden">
               <AlertBell />

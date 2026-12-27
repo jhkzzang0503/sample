@@ -36,6 +36,13 @@ test('npm run build 의 산출물에 시험 코드 · 시험 도구가 없다', 
       if (/(^|[\\/])e2e[\\/]/.test(path.relative(out, f))) bad.push(`${path.relative(out, f)} (e2e 폴더)`);
     }
     assert.deepEqual(bad, [], `산출물에 시험 흔적이 있다: ${bad.join(' · ')}`);
+    // 시험 파일의 낱말은 스타일에 들어가지 않는다 — src/lib/theme.test.ts 의 표시 낱말로 본다 (#1129)
+    const css = files.filter((f) => f.endsWith('.css')).map((f) => fs.readFileSync(f, 'utf8'));
+    assert.ok(css.length > 0, '스타일 파일이 없다');
+    assert.ok(!css.join('').includes('test-canary'), '시험 파일의 낱말이 운영 스타일에 들어갔다');
+    // 첫 화면 테마 파일이 들어 있고, 내용이 바뀌면 주소가 바뀌게 ?v= 가 붙는다 (#1129)
+    assert.ok(fs.existsSync(path.join(out, 'theme.js')), 'theme.js 가 산출물에 없다');
+    assert.match(fs.readFileSync(path.join(out, 'index.html'), 'utf8'), /<script src="\/theme\.js\?v=[0-9a-f]{8}"><\/script>/);
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
   }

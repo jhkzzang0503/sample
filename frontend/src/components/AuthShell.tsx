@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { MessageCircle } from 'lucide-react';
+import { ThemeToggle } from '@/components/ThemeToggle';
 
 /** 로그인 · 가입 화면의 틀 — 시안의 둘로 나뉜 모양(왼쪽 소개 · 오른쪽 폼). 1000px 아래에서는 소개가 위로 올라온다 (#1071).
     intro 로 왼쪽 글을 바꾸고(가입), cards 로 떠다니는 카드를 둔다(로그인 · 꾸밈이라 1000px 아래에서는 숨는다) (#1159). */
@@ -61,7 +62,8 @@ export function AuthShell({ children, intro, cards, phoneCards }: { children: Re
           <p className="relative hidden text-sm text-white/70 fold2:block">회원만 글을 읽고 쓸 수 있는 공간이에요</p>
         )}
       </section>
-      <section className="flex flex-1 items-center justify-center px-5 py-7 fold2:px-6 fold2:py-12">
+      <section className="relative flex flex-1 items-center justify-center px-5 py-7 fold2:px-6 fold2:py-12">
+        <ThemeToggle className="absolute right-3 top-3" />
         <div className="flex w-full max-w-[400px] flex-col gap-[18px]">{children}</div>
       </section>
     </div>
@@ -87,7 +89,7 @@ export function LoginCards() {
         </div>
       </div>
       <div
-        className={`${glass} left-[clamp(0px,calc(100%-270px),190px)] top-[150px] box-border w-[270px] rounded-[20px] bg-white/90 px-4 py-3.5 text-ink shadow-[0_20px_50px_rgba(0,0,0,0.3)] [--anim-delay:-2s]`}
+        className={`${glass} left-[clamp(0px,calc(100%-270px),190px)] top-[150px] box-border w-[270px] rounded-[20px] on-light bg-white/90 px-4 py-3.5 text-ink shadow-[0_20px_50px_rgba(0,0,0,0.3)] [--anim-delay:-2s]`}
       >
         <div className="text-xs font-extrabold text-[#c2410c]">오늘의 투표</div>
         <div className="mt-2 text-sm font-bold">연말 회식, 어떤 메뉴?</div>
@@ -139,7 +141,7 @@ export function SignupIntro({ nickname }: { nickname: string }) {
         <br />
         이렇게 보여요
       </h2>
-      <div className="mt-7 flex items-center gap-3.5 rounded-[22px] bg-white/95 p-5 text-ink backdrop-blur-[18px]">
+      <div className="mt-7 flex items-center gap-3.5 rounded-[22px] on-light bg-white/95 p-5 text-ink backdrop-blur-[18px]">
         <span className="inline-flex size-[54px] flex-none items-center justify-center rounded-full bg-gradient-to-br from-[#ffd9a0] to-[#ffb4c6] text-[21px] font-black text-[#7a3d00]">
           {name ? Array.from(name)[0] : '나'}
         </span>

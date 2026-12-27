@@ -62,6 +62,66 @@
   --glass-line: rgba(255, 255, 255, 0.9);
 }
 
+/* 어두운 테마 (#1129) — 확정 시안(홈)의 값. 다른 화면은 이 값에서 이끌어 냈다. <html data-theme> 은 public/theme.js · lib/theme.ts 가 정한다. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-page: #0c0e16;
+  --color-ink: #f2f4f8;
+  --color-ink-sub: #c1c7d3;
+  --color-ink-mute: #97a0b0;
+  --color-line: rgba(255, 255, 255, 0.09);
+  --color-accent-strong: #b4b4ff;
+  --color-accent-soft: #24264a;
+  --color-danger: #ff8a8a;
+  --color-surface: #1e2130;
+  --color-raised: #383c52;
+  --color-bar: #0c0e16;
+  --color-edge: rgba(255, 255, 255, 0.08);
+  --color-toast: #282c40;
+  --color-scrim: #000000;
+  --color-on-ink: #0c0e16;
+  --color-ink-body: #dfe3ea;
+  --color-ink-soft: #aab2c1;
+  --color-accent-text: #a5a5ff;
+  --color-accent-deep: #b9b9ff;
+  --color-like: #ff7a8a;
+  --color-good: #5fd6ad;
+  --color-good-icon: #35c495;
+  --color-bad: #ff9aa2;
+  --color-danger-soft: rgba(240, 68, 82, 0.14);
+  --color-warn: #ffce6b;
+  --color-gold: #ffd45c;
+  --color-gold-deep: #f0c96a;
+  --color-hero-from: #2a2414;
+  --color-hero-to: #3a2f12;
+  --color-mark: #4d3d00;
+  --meter-track: rgba(255, 255, 255, 0.12);
+  --meter-fg-0: #97a0b0;
+  --meter-fg-1: #ff9aa2;
+  --meter-fg-2: #ffd45c;
+  --meter-fg-3: #8ec5ff;
+  --meter-fg-4: #5fd6ad;
+  --chip-waiting-fg: #ff9aa2;
+  --chip-answered-bg: rgba(255, 255, 255, 0.08);
+  --reply-bar-bg: rgba(12, 14, 22, 0.88);
+  --reply-bar-line: rgba(255, 255, 255, 0.09);
+  --glass-bg: rgba(30, 33, 48, 0.62);
+  --glass-line: rgba(255, 255, 255, 0.08);
+}
+/* 배경 빛의 진하기 — 시안의 0.42 → 0.32 와 같은 비율 */
+:root[data-theme='dark'] .glow {
+  opacity: calc(var(--o) * 0.76);
+}
+/* 늘 어두운 로그인 · 가입 왼쪽 판 위의 흰 카드 — 테마와 상관없이 밝은 글자색 (@theme 의 값과 같게 둔다) */
+.on-light {
+  --color-ink: #191f28;
+  --color-ink-sub: #4e5968;
+}
+.theme-switching,
+.theme-switching * {
+  transition: none !important;
+}
+
 /* 움직임 — 확정 시안의 값 (#1159). 화면이 이름으로 가져다 쓴다: 배경 빛 drift · 떠다님 float · 흔들림 shake(shake2 는 같은 모양 — 번갈아 붙여 다시 흔들게 한다).
    엇갈린 박자 · 거리는 변수로 받는다(--anim-delay · --drift-t · --drift-x · --drift-y · --drift-s) — 레이어 밖의 animation 축약이 animation-delay 유틸리티를 0 으로 되돌리기 때문.
    「움직임 줄이기」를 켠 기기에서는 아래 맨 끝의 규칙이 모두 멈춘다. */
