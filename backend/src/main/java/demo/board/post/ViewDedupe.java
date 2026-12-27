@@ -23,8 +23,17 @@ final class ViewDedupe {
     }
 
     /** 이 세션이 이 글을 지금 세어야 하면 true 로 답하며 열었다고 적는다. */
-    @SuppressWarnings("unchecked")
     static boolean shouldCount(HttpSession session, Long postId, long nowMillis) {
+        try {
+            return count(session, postId, nowMillis);
+        } catch (IllegalStateException e) {
+            // 글을 여는 사이 로그아웃이 겹쳐 세션이 끝났다 — 적어 둘 곳이 없으니 세지 않는다. 글은 그대로 보여 준다 (#1285)
+            return false;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean count(HttpSession session, Long postId, long nowMillis) {
         Map<Long, Long> seen;
         synchronized (CREATE_LOCK) { // 읽고 만드는 사이에 다른 요청이 끼어들면 두 번 세게 된다
             Object o = session.getAttribute(ATTR);

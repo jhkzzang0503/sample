@@ -207,7 +207,7 @@ class ImageScrubberTest {
         assertThat(text(out)).doesNotContain("EXIF").doesNotContain("XMP ");
         assertThat(out[20] & 0x0C).isZero(); // VP8X 의 Exif · XMP 비트
         assertThat(riffSizeOk(out)).isTrue();
-        assertThat(indexOf(out, hex(1, 2, 3, 4))).isPositive();
+        assertThat(indexOf(out, TestImages.VP8_1X1)).isPositive();
     }
 
     @Test

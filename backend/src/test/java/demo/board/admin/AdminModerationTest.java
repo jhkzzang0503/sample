@@ -76,6 +76,9 @@ class AdminModerationTest {
     @Autowired AdminActionRepository actions;
     @Autowired NotificationRepository alerts;
     @Autowired JdbcTemplate jdbc;
+    @Autowired javax.sql.DataSource dataSource;
+    @Autowired org.springframework.security.crypto.password.PasswordEncoder encoder;
+    @Autowired jakarta.persistence.EntityManagerFactory emf;
 
     Board 자유;
 
@@ -98,6 +101,11 @@ class AdminModerationTest {
     }
 
     private void 가입(String id, String nick) throws Exception {
+        if (id.startsWith("boss")) {
+            // 관리자 목록의 아이디는 가입으로 만들 수 없다(#1285) — 「먼저 가입한 회원이 목록에 든」 상태를 직접 만든다. 로그인은 실제 경로 그대로다
+            members.saveAndFlush(new Member(id, nick, encoder.encode(PW)));
+            return;
+        }
         Cookie c = xsrf();
         mvc.perform(post("/api/auth/signup").cookie(c).header("X-XSRF-TOKEN", c.getValue())
                 .contentType(MediaType.APPLICATION_JSON)
@@ -771,6 +779,68 @@ class AdminModerationTest {
         assertThat(JsonPath.<String>read(body, "$.content[0].nickname")).isEqualTo("글쓴이"); // 많이 받은 사람 먼저
     }
 
+    // ── 잠금을 기다린 뒤의 숨김 판단 (#1285) ──
+
+    /** 다른 처리가 댓글을 잠근 채 일하는 것을 흉내 낸다 — 요청이 그 잠금에 걸려 기다리게 한 뒤 커밋한다. */
+    private int 잠금_뒤에_요청(Long commentId, java.util.function.Consumer<JdbcTemplate> other,
+                          java.util.function.Supplier<MockHttpServletRequestBuilder> req) throws Exception {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try (java.sql.Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            JdbcTemplate tx = new JdbcTemplate(new org.springframework.jdbc.datasource.SingleConnectionDataSource(c, true));
+            tx.queryForObject("select id from post_comment where id = ? for update", Long.class, commentId);
+            other.accept(tx);
+            Future<Integer> f = pool.submit(() -> mvc.perform(req.get()).andReturn().getResponse().getStatus());
+            Thread.sleep(700); // 요청이 댓글 잠금에 닿아 기다릴 시간
+            assertThat(f.isDone()).as("요청이 댓글 잠금을 기다린다").isFalse();
+            c.commit();
+            return f.get(20, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void 숨김_풀기와_다른_신고의_숨김이_겹쳐도_신고_기록_댓글의_보임이_서로_맞다() throws Exception {
+        Login b = 가입하고_로그인("boss0002", "부관리");
+        가입("rep00001", "신고자");
+        가입("rep00002", "신고자둘");
+        가입("writer01", "글쓴이");
+        Post 글 = posts.save(new Post(자유, "글", "본문", 회원("writer01")));
+        Comment c = comments.saveAndFlush(new Comment(글.getId(), null, 회원("writer01"), "댓글"));
+        Report r1 = 댓글신고(c, 글, 회원("rep00001"));
+        Report r2 = 댓글신고(c, 글, 회원("rep00002"));
+        // 처음: 댓글은 숨김 · r1 숨김 · r2 기다림
+        jdbc.update("insert into comment_hidden (comment_id) values (?)", c.getId());
+        jdbc.update("update report set status = 'HIDE' where id = ?", r1.getId());
+        // 한 관리자가 r1 로 숨김을 푸는 중(잠금을 쥠)에 다른 관리자가 r2 로 숨긴다
+        int got = 잠금_뒤에_요청(c.getId(), tx -> {
+            tx.update("delete from comment_hidden where comment_id = ?", c.getId());
+            tx.update("update report set status = 'WAIT' where id = ?", r1.getId());
+        }, 처리(b, r2.getId(), "HIDE"));
+        assertThat(got).isEqualTo(200);
+        assertThat(reports.findById(r2.getId()).orElseThrow().getStatus()).isEqualTo("HIDE");
+        assertThat(jdbc.queryForObject("select count(*) from comment_hidden where comment_id = ?", Long.class, c.getId()))
+                .as("신고가 숨김이면 댓글도 숨김이어야 한다").isEqualTo(1L);
+        assertThat(jdbc.queryForObject("select count(*) from report where comment_id = ? and status = 'WAIT'", Long.class, c.getId())).isZero();
+        assertThat(actions.findAll()).singleElement().satisfies(a -> {
+            assertThat(a.getBeforeValue()).isEqualTo("보임");
+            assertThat(a.getAfterValue()).isEqualTo("숨김");
+        });
+    }
+
+    @Test
+    void 숨기는_순간_보낸_답글은_저장되지_않고_409다() throws Exception {
+        Login 쓴이 = 가입하고_로그인("writer01", "글쓴이");
+        Post 글 = posts.save(new Post(자유, "글", "본문", 회원("writer01")));
+        Comment c = comments.saveAndFlush(new Comment(글.getId(), null, 회원("writer01"), "댓글"));
+        int got = 잠금_뒤에_요청(c.getId(),
+                tx -> tx.update("insert into comment_hidden (comment_id) values (?)", c.getId()),
+                () -> 쓰기(post("/api/posts/" + 글.getId() + "/comments"), 쓴이, "{\"content\":\"답글\",\"parentId\":" + c.getId() + "}"));
+        assertThat(got).isEqualTo(409);
+        assertThat(jdbc.queryForObject("select count(*) from post_comment where parent_id = ?", Long.class, c.getId())).isZero();
+    }
+
     // ── 게시판 처리도 기록에 남는다 ──
 
     @Test
@@ -787,5 +857,83 @@ class AdminModerationTest {
         } finally {
             boards.deleteById(id);
         }
+    }
+
+    /** 다른 관리자가 게시판 숨김을 바꾸는 중(행 잠금 · 아직 커밋 전)에 숨김 요청을 보내고, 요청이 닿을 시간을 준 뒤 커밋한다. 응답 본문을 돌려준다. */
+    private String 게시판_겹침(Login admin, long boardId, boolean other, boolean mine) throws Exception {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try (java.sql.Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            try (var st = c.prepareStatement("update board set hidden = ? where id = ?")) {
+                st.setBoolean(1, other);
+                st.setLong(2, boardId);
+                st.executeUpdate();
+            }
+            Future<String> f = pool.submit(() -> mvc.perform(쓰기(put("/api/admin/boards/" + boardId + "/hidden"), admin, "{\"hidden\":" + mine + "}"))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+            Thread.sleep(700);
+            c.commit();
+            return f.get(20, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void 게시판_숨김이_겹치면_응답과_실제가_같고_기록이_겹치지_않는다() throws Exception {
+        Login admin = 가입하고_로그인("boss0001", "관리인");
+        MvcResult r = mvc.perform(쓰기(post("/api/admin/boards"), admin, "{\"name\":\"겹침판\"}")).andExpect(status().isCreated()).andReturn();
+        long id = ((Number) JsonPath.read(r.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8), "$.id")).longValue();
+        try {
+            actions.deleteAll();
+            // 다른 관리자가 숨기는 중에 「보임」으로 정한다 — 뒤에 끝난 이 요청의 답과 실제가 같아야 한다
+            String body = 게시판_겹침(admin, id, true, false);
+            assertThat(JsonPath.<Boolean>read(body, "$.hidden")).isFalse();
+            assertThat(jdbc.queryForObject("select hidden from board where id = ?", Boolean.class, id)).as("응답과 실제").isFalse();
+            assertThat(actions.findAll()).singleElement().satisfies(a -> assertThat(a.getAction()).isEqualTo("SHOW_BOARD"));
+            actions.deleteAll();
+            // 다른 관리자가 숨기는 중에 같은 「숨김」을 보낸다 — 이미 숨겨졌으니 이 요청의 기록은 남지 않는다
+            body = 게시판_겹침(admin, id, true, true);
+            assertThat(JsonPath.<Boolean>read(body, "$.hidden")).isTrue();
+            assertThat(jdbc.queryForObject("select hidden from board where id = ?", Boolean.class, id)).isTrue();
+            assertThat(actions.count()).as("겹친 기록").isZero();
+        } finally {
+            actions.deleteAll();
+            boards.deleteById(id);
+        }
+    }
+
+    // ── 신고 목록의 질의 수 (#1285) ──
+
+    private long 신고_목록_질의_수(Login admin, int rows) throws Exception {
+        org.hibernate.stat.Statistics stats = emf.unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        stats.setStatisticsEnabled(true);
+        try {
+            stats.clear();
+            mvc.perform(읽기(get("/api/admin/reports?size=50"), admin)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.content.length()").value(rows));
+            return stats.getPrepareStatementCount();
+        } finally {
+            stats.setStatisticsEnabled(false);
+        }
+    }
+
+    @Test
+    void 신고_목록의_질의_수는_줄_수와_댓글_쓴_사람_수에_따라_늘지_않는다() throws Exception {
+        Login admin = 가입하고_로그인("boss0001", "관리인");
+        가입("rep00001", "신고자");
+        가입("writer01", "글쓴이");
+        Post 글 = posts.save(new Post(자유, "글", "본문", 회원("writer01")));
+        long two = 0;
+        for (int i = 0; i < 10; i++) { // 댓글마다 쓴 사람이 다르다
+            Member w = members.saveAndFlush(new Member("cmt0000" + i, "댓글이" + i, "해시"));
+            Comment c = comments.saveAndFlush(new Comment(글.getId(), null, w, "댓글" + i));
+            댓글신고(c, 글, 회원("rep00001"));
+            if (i == 1) {
+                two = 신고_목록_질의_수(admin, 2);
+            }
+        }
+        long ten = 신고_목록_질의_수(admin, 10);
+        assertThat(ten).as("신고 10줄의 질의 수 = 2줄의 질의 수").isEqualTo(two);
     }
 }
