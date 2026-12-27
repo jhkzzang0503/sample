@@ -189,7 +189,22 @@ FAKE
     cp "$stub/prs.tsv" "$stub/prs.bak"; printf '36\tprod\tissue/777-tool\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n37\tqa\tissue/778-held\tfalse\tMERGEABLE\ttrue\t%sT01:00:00Z\n' "$today" "$today" >> "$stub/prs.tsv"
     check "now — (정상) 배포 마일스톤 밖 · 이슈 목록에 없는 이슈의 열린 prod PR(#36)도 승인 대기로 나옴" 0 "승인 대기 — #36 (이슈 #777) prod 선택 창" "" -- $R $I now
     ! grep -q '#37' <<< "$OUT" && grep -c '#35 (이슈 #1) qa 선택 창' <<< "$OUT" | grep -qx 1 && ok "now — 보류 PR(#37)은 안 나오고 마일스톤 안 #35 는 한 번만" || bad "now PR 줄 이상" "$OUT"
+    # 카드 대기 수 (#1291) — 세 줄에 잘려도 장수는 맞게 · 조회 실패는 0 이라고 하지 않음
+    printf '38\tqa\tissue/779-a\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n39\tprod\tissue/780-b\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n' "$today" "$today" >> "$stub/prs.tsv"
+    check "now — (경계 #1291) 승인 대기 카드 4장이면 「카드 대기 4장」 · 줄은 여전히 세 줄까지" 0 "카드 대기 4장 (승인 대기 PR 4건)" "" -- $R $I now
+    [ "$(grep -c '^· ' <<< "$OUT")" -le 3 ] && ok "now — (#1291) 카드가 넷이어도 할 일 줄은 세 줄까지" || bad "now 줄 수 이상" "$OUT"
+    sed -i '/^39\t/d' "$stub/prs.tsv"
+    check "now — (경계 #1291) 3장이면 「카드 대기 3장」" 0 "카드 대기 3장 (승인 대기 PR 3건)" "" -- $R $I now
+    check "now — (예외 #1291) 열린 PR 조회 실패면 장수를 내지 않음(0 이라고 하지 않음)" 0 "확인 못 함 — 열린 PR" "카드 대기" -- env STUB_PERM=maintain STUB_ME=rel STUB_PRS_FAIL=1 $I now
+    # 헛도는 프로그램 보이기 (#1291) — 가짜 목록(BUSY_PROCS_FILE): 8일째 코어 하나를 쓰는 bash 만 나오고, 쉬는 개발 서버 · 셸 도구가 아닌 것(백신) · 한 시간 안 된 것은 안 나옴
+    printf '111\t700000\t690000\t12-19 10:00\tbash.exe\tbash -c while :; do :; done\n222\t18000\t360\t12-27 09:00\tjava.exe\tjava -jar dev.jar\n333\t900000\t800000\t12-16 19:00\tMsMpEng.exe\tMsMpEng\n444\t1800\t1790\t12-27 13:00\tnode.exe\tnode build.js\n555\t9000\t8000\t12-27 11:00\tnode.exe\tnode run.js --token=abcdef123456 x\n' > "$W/issues/busy.tsv"
+    check "status — (정상 #1291) 한 시간 넘게 CPU 를 쓰는 셸 도구가 있으면 한 줄씩(번호 · 시작 · CPU 시간 · 명령 앞부분)" 0 "  번호 111 · 시작 12-19 10:00 · CPU 191.7시간 · bash -c while" "번호 222" -- env BUSY_PROCS_FILE="$W/issues/busy.tsv" $R $I status
+    grep -qF "⚠ 한 시간 넘게 CPU 를 쓰는 프로그램 2개" <<< "$OUT" && ! grep -qE '번호 (333|444)' <<< "$OUT" && grep -qF "번호 555" <<< "$OUT" && ! grep -qF "abcdef123456" <<< "$OUT" && ok "status — (#1291) 셸 도구가 아닌 것 · 한 시간 안 된 것은 빠지고 명령줄의 token 값은 가림" || bad "헛도는 프로그램 줄 이상" "$(grep -A3 '한 시간 넘게' <<< "$OUT")"
+    check "status — (정상 #1291) 쉬는 개발 서버뿐이면 아무 줄도 없음" 0 "[열린 PR]" "한 시간 넘게" -- $R $I status
+    check "status — (예외 #1291) 프로그램 목록을 읽지 못하면 「확인 못 함」 한 줄 · 상황판은 그대로 끝남(종료 0)" 0 "한 시간 넘게 CPU 를 쓰는 프로그램: 확인 못 함" "" -- env BUSY_PROCS_FILE="$W/issues/no-such-file" $R $I status
+    grep -qF "[열린 PR]" <<< "$OUT" && ok "status — (#1291) 목록을 못 읽어도 상황판 구역은 그대로 나옴" || bad "목록 실패 때 상황판이 끊김" "$OUT"
     cp "$stub/prs.bak" "$stub/prs.tsv"
+    check "now — (경계 #1291) 내 몫 카드가 없으면 「카드 대기 0장」" 0 "카드 대기 0장" "" -- env STUB_PERM=write STUB_ME=dev3 $I now
     : > "$stub/log"
     $R $I now >/dev/null 2>&1; [ ! -s "$stub/log" ] && cmp -s "$stub/issues.tsv" "$stub/issues.bak" && ok "now — 쓰기(PATCH · 댓글) 없음" || bad "now 가 뭔가 씀" "$(cat "$stub/log")"
     # 커밋 기준으로 판정 못 하는 경우(#290 보완) — dev 에만 커밋 · qa 에는 다른 이슈 커밋이 같은 파일 내용(#30) 또는 번호 언급(#32). 시험 뒤 원래 ref 로 되돌림
@@ -412,7 +427,8 @@ y
     check "cleanup --yes — 다시 열린 이슈는 정리하지 않음" 0 "#1 정리 건너뜀 — 이슈가 닫혀 있지 않음" "" -- $R $I cleanup --yes
     [ -d "$AX/1" ] && ok "다시 열린 #1 폴더 그대로" || bad "다시 열린 이슈를 지움" "$OUT"
     cp "$stub/issues.bak" "$stub/issues.tsv"
-    check "cleanup --yes — 잠금 푼 #1 정리" 0 "#1 정리: 작업 폴더" "" -- $R $I cleanup --yes
+    check "cleanup --yes — 잠금 푼 #1 정리 · (#1291) 끝에 헛도는 프로그램 한 줄" 0 "#1 정리: 작업 폴더" "" -- env BUSY_PROCS_FILE="$W/issues/busy.tsv" $R $I cleanup --yes
+    grep -qF "번호 111 · 시작 12-19 10:00" <<< "$OUT" && ok "cleanup — (#1291) 정리 명령 끝에 헛도는 프로그램이 보임" || bad "cleanup 끝에 헛도는 프로그램 줄 없음" "$OUT"
     [ ! -d "$AX/1" ] && ! git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null && grep -qx "DELETE-REF issue/1-run" "$stub/log" && [ ! -e "$AX/handoff-1.md" ] && [ ! -e "$AX/first-1.txt" ] \
       && ok "cleanup — #1 작업 폴더 · 브랜치 · 원격 · 작업지시서 지움" || bad "cleanup 정리 이상" "$OUT"
     ! grep -qF "out-1/" <<< "$OUT" && [ ! -e "$AX/out-1" ] && ok "결과물 폴더가 없는 번호(#1)를 실제로 정리 — 출력에 out-1/ 없음 · 만들지도 않음" || bad "없는 결과물 폴더가 출력됨" "$OUT"
