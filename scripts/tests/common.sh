@@ -7,6 +7,8 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file
 # 시험 모드 — gh-lib.sh 가 진짜 gh 설치를 확인하지 않음(시험은 PATH 의 가짜 gh · WSL 에 gh 불필요)
 export GH_LIB_TEST=1
+# 같은 명령 안 나눠 쓰기 저장 폴더(STACK_MEMO_DIR · pr.sh · review.sh 가 정함)를 물려받지 않음 — 서로 다른 가짜 레포가 본문 · 커밋 관계 저장을 함께 쓰면 안 됨 (#1246)
+unset STACK_MEMO_DIR
 # 잡은 것 기록 (#891) — 시험이 이 PC 의 실제 기록 파일에 쓰지 않게 임시 폴더로
 export GATE_LOG_FILE="$W/gate-log.tsv"
 export TEST_LEDGER_FILE="$W/test-ledger.tsv"   # 시험 장부 (#1012) — 시험이 이 PC 의 실제 장부에 쓰지 않게

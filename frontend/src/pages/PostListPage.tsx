@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus } from 'lucide-react';
-import { AnswerStats, answerStats, ApiError, Board, listBoards, listPosts, Post, QuestionStatus } from '@/api';
+import { AnswerStats, answerStats, ApiError, listBoards, listPosts, Post, QuestionStatus } from '@/api';
 import { formatDate } from '@/formatDate';
+import { useAuth } from '@/lib/auth';
 import { parseCount } from '@/lib/author';
 import { QUESTION_BOARD, questionStatus } from '@/lib/board';
 import { pageItems } from '@/lib/text';
@@ -25,11 +27,17 @@ export default function PostListPage() {
   const [params] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
+  // 게시판의 「쓸 수 있는지」처럼 회원마다 다른 값이 있어 key 에 회원 아이디를 넣는다 (lib/query.ts 의 규칙)
+  const me = useAuth().member?.loginId;
   const page = Math.max(0, (parseCount(params.get('page'), PAGE_CAP) ?? 1) - 1);
   // 게시판은 주소(?board=)에 둔다 — 새로 고침 · 뒤로 가기에서 유지된다. 없으면 전체.
   const boardParam = params.get('board');
   const board = parseCount(boardParam);
-  const [boards, setBoards] = useState<Board[] | null>(null);
+  const badBoard = boardParam !== null && board === null; // 숫자가 아닌 주소 — 글을 받지 않는다
+
+  const boardsQuery = useQuery({ queryKey: ['boards', me], queryFn: listBoards });
+  const boards = boardsQuery.data ?? null;
+  const boardsError = boardsQuery.isError && !boardsQuery.isFetching ? boardsQuery.error.message : '';
   // 질문 게시판의 거르기 (#1117) — 「답 기다림」은 해결 안 된 글 전부. 질문 게시판이 아니면 쓰지 않는다.
   const current = boards?.find((b) => b.id === board);
   const isQuestion = current?.name === QUESTION_BOARD;
@@ -38,40 +46,33 @@ export default function PostListPage() {
   const status = isQuestion ? wanted : undefined;
   // 거르는 주소인데 게시판 목록이 아직 없으면 질문 게시판인지 몰라 글을 받지 않고 기다린다
   const waitBoards = wanted !== undefined && board !== null && boards === null;
-  // 어느 게시판의 숫자인지 함께 둔다 — 다른 게시판 · 앞 쪽의 숫자가 이 목록 옆에 남지 않게
-  const [statsData, setStats] = useState<{ board: number; stats: AnswerStats } | null>(null);
-  const stats = statsData !== null && statsData.board === board ? statsData.stats : null;
-  const [data, setData] = useState<Data | null>(null);
-  const [error, setError] = useState(''); // 글 목록 오류
-  const [boardsError, setBoardsError] = useState(''); // 게시판 목록 오류 — 글 목록 오류와 따로 둔다
-  const [tick, setTick] = useState(0); // 글 목록 「다시 시도」
-  const [boardsTick, setBoardsTick] = useState(0); // 게시판 「다시 시도」
-  const [missing, setMissing] = useState(false); // 없는 · 숨긴 게시판
-  const [notice, setNotice] = useState<Post | null>(null); // 목록 상자 맨 위의 공지 한 줄
 
-  // 공지 게시판 = 「관리자만 쓰는」 게시판 (이름으로 알아보지 않는다). 최신 글 1건만 가져온다.
-  const noticeBoard = boards?.find((b) => b.adminOnly)?.id ?? null;
-  useEffect(() => {
-    let alive = true;
-    setNotice(null);
-    if (noticeBoard === null) return;
-    // 불러오지 못하면 그 줄만 없다 — 목록은 그대로
-    listPosts(0, 1, noticeBoard)
-      .then((r) => alive && setNotice(r.content[0] ?? null))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [noticeBoard, tick]);
+  // 글 목록 — 게시판 · 거르기 · 쪽이 key 다. key 가 바뀌면 늦게 온 옛 응답은 옛 key 에 들어가 이 목록을 덮지 못한다.
+  const postsQuery = useQuery({
+    queryKey: ['posts', me, board, status, page],
+    queryFn: async (): Promise<Data> => {
+      const r = await listPosts(page, undefined, board ?? undefined, status);
+      return { board, status, page, posts: r.content, totalPages: r.totalPages, totalElements: r.totalElements };
+    },
+    enabled: !badBoard && !waitBoards,
+    // 같은 게시판 · 같은 거르기에서 쪽만 넘길 때만 앞 쪽을 둔다(빈 화면이 번쩍이지 않게) — 다른 게시판의 자료는 새 게시판 것처럼 보이지 않게 두지 않는다
+    placeholderData: (prev, prevQuery) => (prev && prev.board === board && prev.status === status && prevQuery?.queryKey[1] === me ? prev : undefined),
+  });
+  const failed = postsQuery.isError && !postsQuery.isFetching ? postsQuery.error : null; // 「다시 시도」로 다시 받는 동안은 안내를 내린다
+  const missing = badBoard || (failed instanceof ApiError && failed.status === 404); // 없는 · 숨긴 게시판
+  const error = failed && !missing ? failed.message : '';
 
-  const go = (p: number, replace = false) => {
-    const q = new URLSearchParams();
-    if (board !== null) q.set('board', String(board));
-    if (status) q.set('status', status);
-    if (p > 0) q.set('page', String(p + 1));
-    const s = q.toString();
-    navigate(s ? `/boards?${s}` : '/boards', { replace });
-  };
+  const go = useCallback(
+    (p: number, replace = false) => {
+      const q = new URLSearchParams();
+      if (board !== null) q.set('board', String(board));
+      if (status) q.set('status', status);
+      if (p > 0) q.set('page', String(p + 1));
+      const s = q.toString();
+      navigate(s ? `/boards?${s}` : '/boards', { replace });
+    },
+    [board, status, navigate],
+  );
   // 거르기를 바꾸면 1쪽부터
   const filterTo = (next: QuestionStatus | undefined) => {
     const q = new URLSearchParams();
@@ -81,63 +82,46 @@ export default function PostListPage() {
     navigate(s ? `/boards?${s}` : '/boards');
   };
 
+  // 마지막 쪽을 넘으면(글을 지워 쪽이 줄었을 때) 마지막 쪽으로 돌아간다.
+  // 받아 둔 빈 쪽은 믿지 않는다 — 그 사이 글이 늘어 그 쪽이 생겼을 수 있으니, 다시 받기가 끝난 뒤에만 넘었다고 본다(그동안은 목록 자리를 비워 둔다)
+  const got = postsQuery.isPlaceholderData ? undefined : postsQuery.data;
+  const beyond = got !== undefined && got.posts.length === 0 && got.totalPages > 0 && page >= got.totalPages;
+  const past = beyond && !postsQuery.isFetching;
+  const lastPage = (got?.totalPages ?? 1) - 1;
+  useEffect(() => {
+    if (past) go(lastPage, true);
+  }, [past, go, lastPage]);
+
+  // 공지 게시판 = 「관리자만 쓰는」 게시판 (이름으로 알아보지 않는다). 최신 글 1건만 가져온다. 불러오지 못하면 그 줄만 없다 — 목록은 그대로
+  const noticeBoard = boards?.find((b) => b.adminOnly)?.id ?? null;
+  const noticeQuery = useQuery({
+    queryKey: ['posts', me, 'notice', noticeBoard],
+    queryFn: async () => (await listPosts(0, 1, noticeBoard ?? undefined)).content[0] ?? null,
+    enabled: noticeBoard !== null,
+  });
+  const notice = noticeQuery.data ?? null;
+
   // 질문 게시판 위 안내 띠의 숫자 — 못 받으면 띠의 숫자만 감춘다
-  // 글 목록을 다시 받을 때(쪽 · 거르기 · 다시 시도 · 이 화면에 다시 들어올 때)마다 숫자도 다시 받는다 — 숫자가 목록과 어긋나지 않게
-  useEffect(() => {
-    let alive = true;
-    if (!isQuestion || board === null) return;
-    answerStats(board)
-      .then((r) => alive && setStats({ board, stats: r }))
-      .catch(() => alive && setStats(null));
-    return () => {
-      alive = false;
-    };
-  }, [isQuestion, board, tick, page, status]);
+  // 글 목록을 다시 받을 때(쪽 · 거르기 · 다시 시도 · 이 화면에 다시 들어올 때)마다 숫자도 다시 받는다 — 숫자가 목록과 어긋나지 않게(그래서 key 에 쪽 · 거르기가 있다)
+  const statsOn = isQuestion && board !== null;
+  const statsQuery = useQuery({
+    queryKey: ['answer-stats', me, board, page, status],
+    queryFn: async () => ({ board, stats: await answerStats(board as number) }),
+    enabled: statsOn,
+    // 같은 게시판에서 쪽 · 거르기만 바뀔 때는 앞 숫자를 둔다 — 다른 게시판의 숫자가 이 목록 옆에 남지 않게
+    placeholderData: (prev, prevQuery) => (prev && prev.board === board && prevQuery?.queryKey[1] === me ? prev : undefined),
+  });
+  const stats = statsOn && !statsQuery.isError ? (statsQuery.data?.stats ?? null) : null;
 
-  useEffect(() => {
-    let alive = true;
-    setBoardsError('');
-    listBoards()
-      .then((r) => alive && setBoards(r))
-      .catch((e) => alive && setBoardsError(e.message));
-    return () => {
-      alive = false;
-    };
-  }, [boardsTick]);
+  // 글 목록 「다시 시도」 — 공지 줄 · 숫자도 함께 다시 받는다
+  const retry = () => {
+    void postsQuery.refetch();
+    if (noticeBoard !== null) void noticeQuery.refetch();
+    if (statsOn) void statsQuery.refetch();
+  };
 
-  useEffect(() => {
-    let alive = true;
-    setError('');
-    if (boardParam !== null && board === null) {
-      setData(null);
-      setMissing(true);
-      return;
-    }
-    setMissing(false);
-    if (waitBoards) return;
-    listPosts(page, undefined, board ?? undefined, status)
-      .then((r) => {
-        if (!alive) return;
-        // 마지막 쪽을 넘으면(글을 지워 쪽이 줄었을 때) 마지막 쪽으로 돌아간다
-        if (r.content.length === 0 && r.totalPages > 0 && page >= r.totalPages) return go(r.totalPages - 1, true);
-        setData({ board, status, page, posts: r.content, totalPages: r.totalPages, totalElements: r.totalElements });
-      })
-      .catch((e) => {
-        if (!alive) return;
-        // 불러오지 못하면 다른 쪽 글을 이 쪽인 것처럼 보이지 않는다
-        setData(null);
-        if (e instanceof ApiError && e.status === 404) setMissing(true);
-        else setError(e.message);
-      });
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 요청을 다시 보내는 때는 이 목록뿐이다 — 안에서 읽는 다른 값이 바뀌었다고 다시 부르면 요청이 되풀이된다
-  }, [page, board, boardParam, tick, status, waitBoards]);
-
-  // 쪽을 넘기는 동안은 앞 쪽의 목록을 흐리게 두어 빈 화면이 번쩍이지 않게 한다 (오류가 나면 data 가 비워져 보이지 않는다)
-  // 다른 게시판의 자료는 새 게시판 것처럼 보이지 않게 아예 가린다 — 같은 게시판에서 쪽만 넘길 때만 흐리게 둔다
-  const shown = data !== null && data.board === board && data.status === status ? data : null;
+  // 쪽을 넘기는 동안은 앞 쪽의 목록을 흐리게 두어 빈 화면이 번쩍이지 않게 한다 (오류가 나면 자료가 없어 보이지 않는다)
+  const shown = postsQuery.data !== undefined && !beyond && !missing ? postsQuery.data : null;
   const loading = shown !== null && shown.page !== page;
   const from = location.pathname + location.search;
   useScrollMemory(shown !== null && !loading); // 글을 보고 뒤로 오면 보던 자리에서 이어진다 (#1243)
@@ -207,7 +191,7 @@ export default function PostListPage() {
       {boardsError && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
           <span className="min-w-0 flex-1 break-words">{boardsError}</span>
-          <Button variant="outline" size="sm" onClick={() => setBoardsTick((t) => t + 1)}>
+          <Button variant="outline" size="sm" onClick={() => void boardsQuery.refetch()}>
             다시 시도
           </Button>
         </div>
@@ -215,7 +199,7 @@ export default function PostListPage() {
       {error && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
           <span className="min-w-0 flex-1 break-words">{error}</span>
-          <Button variant="outline" size="sm" onClick={() => setTick((t) => t + 1)}>
+          <Button variant="outline" size="sm" onClick={retry}>
             다시 시도
           </Button>
         </div>
