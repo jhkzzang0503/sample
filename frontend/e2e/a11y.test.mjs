@@ -39,17 +39,17 @@ async function prepare(ctx) {
   return { path: `/posts/${post.id}`, title };
 }
 
-/** ready — 그 화면이 맞게 떴을 때만 있는 요소(주소만으로는 로그인으로 튕기거나 「글이 없습니다」가 떠도 모른다) */
+/** ready — 그 화면이 맞게 떴을 때만 있는 요소(하나 또는 여러 개 · 홈은 제목만으로는 자료를 못 받아도 보이니 만든 글의 제목도)(주소만으로는 로그인으로 튕기거나 「글이 없습니다」가 떠도 모른다) */
 async function scan(ctx, t, name, path, ready) {
   const page = await ctx.newPage();
   page.setDefaultNavigationTimeout(90_000);
   await page.goto(`${base}${path}`);
   // 로그인으로 튕겨 다른 화면을 검사하는 일이 없게 — 주소가 그대로여야 한다
   assert.equal(new URL(page.url()).pathname, path, `${name} 화면이 열리지 않고 ${page.url()} 로 옮겨졌다`);
-  await expect(ready(page)).toBeVisible();
+  for (const el of [ready(page)].flat()) await expect(el).toBeVisible();
   await page.waitForLoadState('networkidle');
   assert.equal(new URL(page.url()).pathname, path, `${name} 화면이 검사 도중 ${page.url()} 로 옮겨졌다`);
-  await expect(ready(page)).toBeVisible();
+  for (const el of [ready(page)].flat()) await expect(el).toBeVisible();
   const { violations } = await new AxeBuilder({ page }).analyze();
   t.diagnostic(`[axe] ${name} ${path} — 걸린 것 ${violations.length}건`);
   for (const v of violations) {
@@ -66,7 +66,7 @@ test('접근성(axe) — 홈 · 글 보기 · 글쓰기 · 로그인', async (t)
   try {
     await scan(anon, t, '로그인', '/login', (pg) => pg.getByRole('button', { name: '로그인', exact: true }));
     const post = await prepare(authed);
-    await scan(authed, t, '홈', '/', (pg) => pg.getByRole('heading', { name: '지금 뜨는 글' }));
+    await scan(authed, t, '홈', '/', (pg) => [pg.getByRole('heading', { name: '지금 뜨는 글' }), pg.getByText(post.title)]);
     await scan(authed, t, '글 보기', post.path, (pg) => pg.getByRole('heading', { name: post.title }));
     await scan(authed, t, '글쓰기', '/write', (pg) => pg.getByLabel('제목'));
   } finally {
