@@ -2,7 +2,7 @@
 # 새 PC 점검 (#471) — 작업 전에 빠진 것만 출력한다. 설치 · 로그인 · 설정은 사람이 한다(아무것도 설치하지 않음).
 #
 #   bash scripts/pc-check.sh
-#   보는 것: gh(설치 · 로그인) · git 사용자 · push 막기 훅(원래 레포 폴더) · 도구 설정의 명령 직전 훅 연결 · 금지 설정(#680) · 작업 폴더 자리 · JDK 21 · Node 22 (tools/ 또는 PC 설치) · WSL(선택 · 「참고」) · 빌드 캐시(Gradle · npm)
+#   보는 것: gh(설치 · 로그인) · git 사용자 · push 막기 훅(원래 레포 폴더) · 도구 설정의 명령 직전 훅 연결 · 금지 설정(#680) · 작업 폴더 자리 · JDK 21 · Node 22 (tools/ 또는 PC 설치) · shellcheck · OSV-Scanner 없음 알림(참고) · WSL(선택 · 「참고」) · 빌드 캐시(Gradle · npm)
 #   도구 설정 파일 자리는 레포에 박지 않는다 — <작업 폴더 자리>/local.env 의 HOOK_CONFIG_FILE · DENY_CONFIG_FILE(경로) 로 받고, 키 · 파일이 없으면 「참고: 확인 못 함」(빠진 것으로 세지 않음).
 #   빠진 것이 없으면 「빠진 것 없음」 한 줄. WSL 점검 저장 파일이 없으면 wsl-run.sh 가 한 번 점검해 저장한다.
 #   권한 묶음(#728) — 묶음마다 「정한 것(씀 · 안 씀 · 미정) · 사실(있음 · 없음 · 확인 못 함) · 켜는 법」 한 장. 정한 것은 local.env 의 USE_RELEASE · USE_BOARD · USE_WIKI · USE_TOOLS(0 안 씀 · 1 씀 · 없음 미정) — 사실은 적지 않고 볼 때마다 읽는다.
@@ -140,6 +140,14 @@ done < <(
   v="$(command -v "$j" >/dev/null 2>&1 && major "$j" -version)"; echo "JDK 21 ${v:--}"
   v="$(command -v node >/dev/null 2>&1 && major node --version)"; echo "Node 22 ${v:--}"
 )
+
+# 무설치 도구(shellcheck · OSV-Scanner) — 없으면 알리기만 한다(「참고」 · 빠진 것으로 세지 않음). 없으면 shellcheck 를 쓰는 시험이 건너뛰어지고 취약점 확인이 못 돈다(#1290). 받는 일은 하지 않는다
+if [ "$D_TOOLS" != "안 씀" ] && [ -f "$HERE/tools.list" ]; then
+  for tn in shellcheck osv-scanner; do
+    command -v "$tn" >/dev/null 2>&1 && continue
+    bash "$HERE/tools.sh" check "$tn" >/dev/null 2>&1 || echo "참고: $tn 없음(PATH · tools/ 모두) — bash scripts/tools.sh get $tn · 내부망은 bash scripts/tools.sh -h 의 bundle · unpack"
+  done
+fi
 
 # 빌드 캐시 — build.sh 는 받아 둔 라이브러리만 쓴다
 [ -d "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2" ] || miss "Gradle 캐시 — 처음 한 번: OFFLINE=0 bash scripts/build.sh prod --be"
