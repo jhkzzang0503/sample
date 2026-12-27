@@ -117,7 +117,7 @@ class BadQueryRealPortTest {
         // 쓰는 요청 — 주소의 질의 값이 깨졌을 때
         String put = raw("PUT", "/api/posts/1/save?x=%zz", true, null, null);
         assertThat(put).startsWith("HTTP/1.1 4").doesNotStartWith("HTTP/1.1 500").doesNotContain("correlationId");
-        // CSRF 머리글 없이 보낸 쓰는 요청은 깨진 값이 있어도 500 이 아니다(토큰을 값에서 찾다가 터지지 않는다)
+        // CSRF 머리글 없이 보낸 쓰는 요청은 깨진 값이 있어도 500 이 아니다 — 보안 필터에서 먼저 걸려 틀의 기본 400 모양으로 나간다
         String noCsrf = raw("POST", "/api/posts?x=%zz", false, "application/json", "{\"boardId\":1,\"title\":\"t\",\"content\":\"c\"}");
         assertThat(noCsrf).doesNotStartWith("HTTP/1.1 500").doesNotContain("correlationId");
         assertThat(noCsrf).startsWith("HTTP/1.1 4");
