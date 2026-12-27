@@ -1,11 +1,12 @@
 package demo.board.image;
 
+import demo.board.Times;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 /** 올린 사진 한 장 (#1118). 원래 파일 이름은 저장하지 않는다 — 저장 이름은 서버가 만든 UUID + 확장자. */
 @Entity
@@ -46,7 +47,7 @@ public class Image {
     private int sortOrder;
 
     @Column(nullable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
     protected Image() {
     }
@@ -57,7 +58,7 @@ public class Image {
         this.contentType = contentType;
         this.byteSize = byteSize;
         this.kind = kind;
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = Times.now();
     }
 
     public Long getId() { return id; }

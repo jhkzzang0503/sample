@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Home, HomeCard, HomeSort, getHome, getHomePosts } from '@/api';
-import { formatAgo, formatDate } from '@/formatDate';
+import { formatAgo, formatDate, seoulHour } from '@/formatDate';
 import { boardDot, boardTone } from '@/lib/board';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
@@ -63,7 +63,7 @@ export default function HomePage() {
   const [params] = useSearchParams();
   const sortParam = params.get('sort');
   const sort: HomeSort = sortParam === 'latest' || sortParam === 'comments' ? sortParam : 'popular';
-  const [hour] = useState(() => new Date().getHours());
+  const [hour] = useState(() => seoulHour()); // 보는 PC 의 시간대가 아니라 서울의 시(時)
 
   const [home, setHome] = useState<Home | null>(null);
   const [homeError, setHomeError] = useState('');

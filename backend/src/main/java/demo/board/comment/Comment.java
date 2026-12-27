@@ -1,5 +1,6 @@
 package demo.board.comment;
 
+import demo.board.Times;
 import demo.board.member.Member;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -9,7 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 /**
  * 댓글 (#1117). parentId 가 없으면 댓글, 있으면 그 댓글의 대댓글(한 단계만).
@@ -44,7 +45,7 @@ public class Comment {
     private boolean hidden;
 
     @Column(nullable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
     protected Comment() {
     }
@@ -54,7 +55,7 @@ public class Comment {
         this.parentId = parentId;
         this.member = member;
         this.content = content;
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = Times.now();
     }
 
     public Long getId() { return id; }
@@ -66,5 +67,5 @@ public class Comment {
     public boolean isHidden() { return hidden; }
     /** 보여 줄 수 없는 댓글 — 쓴 사람이 지웠거나 관리자가 숨겼다. 화면 · 반응 · 신고에서는 둘이 같다. */
     public boolean isGone() { return deleted || hidden; }
-    public LocalDateTime getCreatedAt() { return createdAt; }
+    public Instant getCreatedAt() { return createdAt; }
 }
