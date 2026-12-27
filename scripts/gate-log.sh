@@ -9,7 +9,7 @@
 #       기록을 못 써도 경고 한 줄만 내고 종료 0 — 부른 도구의 결과 · 종료 코드를 바꾸지 않는다.
 #   bash scripts/gate-log.sh table [--since YYYY-MM-DD]
 #       도구 · 검사 · 결과별 건수 표(많은 순). 기록이 없으면 「기록 없음」. 종료 0 (인자 오류만 2)
-#   bash scripts/gate-log.sh ledger add <부른 곳> <묶음> <초> <통과|실패> <WSL|Git Bash> <예|아니오>   (#1012 시험 장부)
+#   bash scripts/gate-log.sh ledger add <부른 곳> <묶음> <초> <통과|실패> <WSL|Git Bash|Git Bash(지정)|Git Bash(자동)> <예|아니오>   (#1012 시험 장부)
 #       <작업 폴더 자리>/test-ledger.tsv(gate-log.tsv 옆 · 시험용 TEST_LEDGER_FILE)에 탭 7칸 한 줄: 날짜(한국) · 부른 곳 · 묶음 · 초 · 통과|실패 · 실행 환경 · 재사용(예|아니오)
 #       test-scripts.sh · tool-tests.sh 가 시험이 끝날 때 스스로 남긴다 — 사람 · AI 가 손으로 더하지 않는다. 못 써도 경고만 · 종료 0.
 #   bash scripts/gate-log.sh ledger table [--since YYYY-MM-DD]
@@ -87,7 +87,7 @@ case "$sub" in
         who="$(clean "$1" 30)"; bun="$(clean "$2" 30)"; sec="$3"; res="$4"; env_="$5"; reu="$6"
         [[ "$sec" =~ ^[0-9]+$ ]] || { echo "사용법: 초는 숫자" >&2; exit 2; }
         case "$res" in 통과|실패) ;; *) echo "사용법: 결과는 통과 또는 실패" >&2; exit 2 ;; esac
-        case "$env_" in WSL|"Git Bash") ;; *) echo "사용법: 실행 환경은 WSL 또는 Git Bash" >&2; exit 2 ;; esac
+        case "$env_" in WSL|"Git Bash"|"Git Bash(지정)"|"Git Bash(자동)") ;; *) echo "사용법: 실행 환경은 WSL 또는 Git Bash" >&2; exit 2 ;; esac
         case "$reu" in 예|아니오) ;; *) echo "사용법: 재사용은 예 또는 아니오" >&2; exit 2 ;; esac
         [ -n "$who" ] && [ -n "$bun" ] || exit 2
         f="$(ledger_file)" || { echo "주의: 시험 장부의 자리를 정하지 못해 남기지 않음" >&2; exit 0; }

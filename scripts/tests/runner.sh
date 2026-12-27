@@ -97,7 +97,10 @@ EOF
   # 환경 실패로 Git Bash 가 된 실행은 장부에도 Git Bash (#1364) · 실행기 없이 공용 파일을 직접 읽으면 멈춤
   cp "$HERE/test-cache.sh" "$HERE/gate-log.sh" "$S/"; reset; echo "ok Ubuntu" > "$R/probe"
   gb FAKE_DISTROS=Ubuntu FAKE_BROKEN=1 TEST_LEDGER_FILE="$R/ledger.tsv" env -u TEST_SCRIPTS_INNER bash "$S/test-scripts.sh" g1 >/dev/null 2>&1
-  [ "$(cut -f6 "$R/ledger.tsv" 2>/dev/null)" = "Git Bash" ] && ok "환경 실패 뒤 장부의 실행 환경 = Git Bash" || bad "장부의 실행 환경 이상" "$(cat "$R/ledger.tsv" 2>/dev/null)"
+  [ "$(cut -f6 "$R/ledger.tsv" 2>/dev/null)" = "Git Bash(자동)" ] && ok "환경 실패 뒤 장부의 실행 환경 = Git Bash(자동)" || bad "장부의 실행 환경 이상" "$(cat "$R/ledger.tsv" 2>/dev/null)"
+  rm -f "$R/ledger.tsv"; reset
+  gb FAKE_DISTROS=Ubuntu TEST_LEDGER_FILE="$R/ledger.tsv" env -u TEST_SCRIPTS_INNER bash "$S/test-scripts.sh" --gitbash g1 >/dev/null 2>&1
+  [ "$(cut -f6 "$R/ledger.tsv" 2>/dev/null)" = "Git Bash(지정)" ] && ok "--gitbash 로 돈 것은 장부에 Git Bash(지정)" || bad "--gitbash 장부 이상" "$(cat "$R/ledger.tsv" 2>/dev/null)"
   check "실행기 없이 시험 공용 파일을 직접 읽으면 까닭 · 옳은 명령을 알리고 멈춤" 2 "bash scripts/test-scripts.sh <묶음>" "읽은 뒤" -- env -u _AX_FROM_RUNNER bash -c '. "$1"; echo "읽은 뒤"' _ "$HERE/tests/common.sh"
   unset FAKE_LOG TOOL_TESTS_RUNS
 }

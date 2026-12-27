@@ -83,7 +83,7 @@ if [ "$MULTI" = 0 ] && [ "$WHAT" != -h ] && [ -z "${TEST_SCRIPTS_INNER:-}" ] && 
   res=통과; [ "$rc" = 0 ] || res=실패
   grep -E '^  ❌ ' "$LT/log" | sed 's/^  ❌ //' | sort -u > "$LT/f"; grep -cE '^  ✅ ' "$LT/log" > "$LT/p"
   if [ -n "$CF" ] && grep -q '^결과: ' "$LT/log" && { [ "$rc" = 0 ] || [ "$rc" = 1 ]; }; then tc_write "$CF" "$LT/p" "$LT/f"; fi
-  tc_ledger "${TEST_CALLER:-직접}" "$WHAT" "$((SECONDS - t0))" "$res" "$([[ "$(grep '^실행: ' "$LT/log" | tail -1)" == '실행: WSL'* ]] && echo wsl || echo gitbash)" 아니오
+  tc_ledger "${TEST_CALLER:-직접}" "$WHAT" "$((SECONDS - t0))" "$res" "$(tc_log_env "$LT/log")" 아니오
   rm -rf "$LT"; exit "$rc"
 fi
 
