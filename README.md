@@ -20,7 +20,7 @@
 
 | 폴더 | 내용 |
 |---|---|
-| `backend/` | Spring Boot 4.2 · Java 21 · H2 파일 DB · Flyway · `/api/boards` · `/api/posts` · `/api/auth` · `/api/alerts` |
+| `backend/` | Spring Boot 4.2 · Java 21 · PostgreSQL 17 · Flyway · `/api/boards` · `/api/posts` · `/api/auth` · `/api/alerts` |
 | `frontend/` | React 19 · Vite · `/api` 는 8080으로 프록시 |
 | `AGENTS.md` | AI 작업 규칙 (어떤 AI 도구든 같음) |
 | `.github/` | 이슈 · PR 템플릿 |
@@ -59,6 +59,24 @@
 
 ## 실행
 
+### PostgreSQL 준비 (#1299)
+
+DB 는 PostgreSQL 17 이다 — 개발 · 시험 · 검수 · 운영이 같은 DB 를 쓴다(H2 는 뺐다). 설치하지 않고 실행 파일 폴더를 레포 최상위 `tools/pgsql/`(`bin` · `lib` · `share` · git 에 올리지 않음)에 풀어 쓴다. 이슈 작업 폴더에서는 원래 레포 폴더의 `tools/pgsql` 을 찾아 쓴다.
+
+```bash
+bash scripts/pg-local.sh init     # 처음 한 번 — 자료 폴더 backend/data/pg 와 빈 데이터베이스 board (약 10초)
+bash scripts/pg-local.sh start    # 띄우기 (127.0.0.1:5432) · 끄기는 stop · 새로 만들기는 reset · 그 밖은 -h
+```
+
+- **갖추기**: 받는 명령은 없다 — `tools/pgsql` 이 있는 PC 에서 폴더를 통째로 옮긴다(104MB · PostgreSQL 17.12 Windows 64비트). 다른 자리에 두었거나 설치판을 쓰면 환경 변수 `BOARD_PG_HOME` 으로 그 폴더(`bin/` 에 `initdb` · `pg_ctl` · `postgres`)를 가리킨다.
+- **한글 경로**: 실행 파일 폴더의 경로에 한글 등 영문이 아닌 글자가 있으면 뜨지 않는다 — 스크립트와 서버 시험이 띄우기 전에 알리고 멈춘다. 영문 경로로 옮기거나 `BOARD_PG_HOME` 을 쓴다. 자료 폴더는 한글 경로여도 된다.
+- **서버 접속 값**(환경 변수 · 키 이름): `BOARD_DB_URL`(기본 `jdbc:postgresql://localhost:5432/board`) · `BOARD_DB_USER`(기본 `board`) · `BOARD_DB_PASSWORD`(기본 비움). 포트를 바꿔 띄웠으면(`--port` · `BOARD_PG_PORT`) `BOARD_DB_URL` 도 그 포트로 준다. DB 가 꺼져 있으면 서버는 뜨지 않고 로그에 접속 실패가 남는다.
+- **`BOARD_DB_PATH` 는 없어졌다**(H2 파일 경로였다). 올린 사진 폴더는 `BOARD_UPLOAD_PATH`(기본 `./data/board-images` — 전과 같은 자리). 옛 H2 파일(`backend/data/board.mv.db`)은 쓰이지 않고, 지우지 않고 둔다 — 자료는 옮기지 않고 빈 DB 로 시작한다.
+- **개발 PC 전용이다**: `pg-local.sh` 가 만든 DB 는 주인 계정(`board`)이 관리자 권한이고 비밀번호 없이 `127.0.0.1` 에서만 받는다. 운영에서는 권한을 줄인 계정과 비밀번호(`BOARD_DB_PASSWORD`)로 따로 만든다(#1301).
+- **백업**: 묶음에 `psql` · `pg_dump` 가 없다 — `pg-local.sh backup` 은 꺼져 있을 때 자료 폴더를 통째로 복사한다(같은 큰 판 · 같은 종류의 PC 로만 되살릴 수 있다). 사진 폴더는 따로 복사한다.
+- **서버 시험 · 빌드**: `./gradlew test` · `build`(= `scripts/build.sh`)는 `tools/pgsql` 을 직접 띄운다 — 시험 한 번에 임시 서버 하나(빈 포트 · 임시 자료 폴더 · `127.0.0.1`)를 띄워 쓰고 끝나면 끄고 지운다. 개발 DB(`backend/data/pg`)에는 닿지 않는다. `tools/pgsql` 이 없으면 건너뛰지 않고 이유를 알리며 실패한다.
+- **라이선스**: PostgreSQL 은 PostgreSQL License(BSD 계열 · 허가 없이 쓰고 고치고 나눠 줄 수 있고, 저작권 표시와 이 허가 글을 사본에 함께 둔다)다. 묶음에 글 파일이 들어 있지 않으므로 나눠 줄 때는 원문을 함께 둔다 — https://www.postgresql.org/about/licence/
+
 ```bash
 cd backend && ./gradlew bootRun          # http://localhost:8080 — 모든 /api 는 로그인이 필요하다(화면에서 가입 · 로그인, 서버만 보면 먼저 GET /api/auth/me 로 XSRF-TOKEN 쿠키를 받고, POST /api/auth/signup → /api/auth/login 에 그 값을 X-XSRF-TOKEN 머리글로 보낸다)
 cd frontend && npm install && npm run dev  # http://localhost:5173
@@ -72,7 +90,7 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 
 핵심 길을 브라우저로 눌러 보는 시험이다 — 화면을 고친 뒤 명령 하나로 확인한다. `cd frontend && npm ci && npm run e2e`
 
-- 하는 일: 백엔드 jar 를 빌드해(`gradlew bootJar`) 임시 DB · 사진 폴더(레포 밖 임시 폴더)와 **운영체제가 주는 빈 포트**로 백엔드와 `vite` 를 띄우고, 시험한 뒤 **자기가 띄운 것만** 끄고 임시 폴더를 지운다(중간에 실패하거나 Ctrl+C 로 끊어도 같다). 5173 · 8080 에 떠 있는 서버는 쓰지도 끄지도 않는다.
+- 하는 일: 백엔드 jar 를 빌드해(`gradlew bootJar`) 임시 PostgreSQL(`tools/pgsql` · `frontend/e2e/pg.mjs` 가 `scripts/pg-local.sh` 로 띄움 · #1299) · 사진 폴더(레포 밖 임시 폴더)와 **운영체제가 주는 빈 포트**로 백엔드와 `vite` 를 띄우고, 시험한 뒤 **자기가 띄운 것만** 끄고 임시 폴더를 지운다(중간에 실패하거나 Ctrl+C 로 끊어도 같다). 5173 · 8080 에 떠 있는 서버는 쓰지도 끄지도 않는다.
 - 시험(9): 가입 → 로그인 → 글쓰기 → 상세 → 댓글 · 답글 → 공감 · 저장 → 검색 → 내 활동 → 로그아웃 · 다른 사람 글 신고 · 로그인 없이 막힌 화면에 가면 로그인으로 갔다가 돌아옴 · 폭 390px · 1280px 에서 주요 화면(그 화면이 맞게 뜬 것을 확인한 뒤)이 가로로 넘치지 않음 · `vite build` 산출물에 시험 코드 · 도구 없음(playwright · vitest · msw · testing-library · axe) · 화면 소스가 e2e 폴더 · `src/test` · 시험 도구를 가져오지 않음 · 접근성(axe) 검사(#1253 · 로그인 · 홈 · 글 보기 · 글쓰기 — 걸린 것은 실패시키지 않고 `[axe]` 줄로 보임). 시험마다 따로 돌 수 있다(`E2E_ONLY`).
 - 브라우저: PC 에 설치된 Edge · Chrome 을 찾아 쓴다(`playwright-core` 만 개발용으로 설치 · 브라우저는 내려받지 않는다). 못 찾으면 실패하고 안내한다 — `E2E_BROWSER_PATH` 에 실행 파일 경로를 적으면 그것을 쓴다. 이미 빌드한 jar 는 `E2E_BACKEND_JAR` · 시험만 고르려면 `E2E_ONLY=<이름 일부>`(예: `폭 390` — 맞는 시험이 없으면 0개를 돌린 것이라 실패) · 임시 폴더를 남기려면 `E2E_KEEP=1`. gradle 은 `--no-daemon` 으로 돌려 데몬이 남지 않고, 개발자의 `SPRING_DATASOURCE_*` · `BOARD_*` 환경변수는 자식에게 넘기지 않는다.
 - 걸린 시간(2026-12-27 · 이 PC · PC 에서 다른 작업이 돌아 바쁜 때 값 — 한가하면 더 짧다): 전체를 돌리면 한가한 때 약 80초(jar 빌드 18 · 백엔드 뜨기 12 · 화면 서버 2 · 시험 7개 47), 바쁜 때 약 210초(jar 빌드 5 ~ 41 · 백엔드 뜨기 약 20 · 시험 약 140). gradle 이 이미 받아 둔 것이 없는 PC 는 jar 빌드가 더 걸린다. 끝에 단계별 시간이 찍힌다. 접근성 검사 · 산출물 검사를 더한 시험 9개(#1253 · 2026-12-27 · 이 PC)는 전체 약 131초(jar 빌드 28 · 백엔드 뜨기 23 · 화면 서버 2 · 시험 78), 접근성(axe) 시험은 약 12초이다.
@@ -96,7 +114,7 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 - 모양만 바꾼 커밋은 `.git-blame-ignore-revs` 에 있다 — `git config blame.ignoreRevsFile .git-blame-ignore-revs` 를 한 번 해 두면 `git blame` 이 건너뛴다.
 - `jsdom` 31 은 Node 22.22.2 이상을 요구한다(그 아래 PC 는 `npm test` 가 안 돈다).
 
-빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
+빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0` · 서버 시험이 돌므로 `tools/pgsql` 이 있어야 한다 — 위 「PostgreSQL 준비」)
 
 ## 취약점 확인
 
