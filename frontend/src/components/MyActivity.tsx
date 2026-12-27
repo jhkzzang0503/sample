@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { listMyComments, listMyLikes, listMyPosts, listMySaves } from '@/api';
 import { formatAgo, formatDate, formatLong } from '@/formatDate';
@@ -44,6 +45,29 @@ function savedWhen(iso: string): string {
   return /^(방금|어제)$|전$/.test(w) ? `${w} 저장` : `${w}에 저장`;
 }
 
+/** 한 탭 · 한 쪽을 받아 화면의 줄 모양으로 바꾼다. */
+async function load(tab: Tab, page: number): Promise<Data> {
+  if (tab === 'comments') {
+    const r = await listMyComments(page);
+    const rows = r.content.map((c) => ({ key: `c${c.id}`, postId: c.postId, board: c.boardName, title: c.postTitle, sub: `「${clip(c.content, 60)}」 · ${when(c.createdAt)}` }));
+    return { tab, page, rows, totalPages: r.totalPages };
+  }
+  if (tab === 'saves') {
+    const r = await listMySaves(page);
+    const rows = r.content.map((s) => ({ key: `s${s.postId}`, postId: s.postId, board: s.boardName, title: s.title, sub: `${s.author} · ${savedWhen(s.savedAt)}` }));
+    return { tab, page, rows, totalPages: r.totalPages };
+  }
+  const r = await (tab === 'posts' ? listMyPosts : listMyLikes)(page);
+  const rows = r.content.map((p) => ({
+    key: `p${p.id}`,
+    postId: p.id,
+    board: p.boardName,
+    title: p.title,
+    sub: tab === 'posts' ? `${when(p.createdAt)} · 공감 ${p.likeCount} · 댓글 ${p.commentCount}` : `${p.author} · ${when(p.createdAt)}`,
+  }));
+  return { tab, page, rows, totalPages: r.totalPages };
+}
+
 /**
  * 내 활동 — 확정 시안의 「내 정보의 내 활동」 (#1125). 쓴 글 · 댓글 · 공감한 글을 쪽으로 넘겨 본다.
  * 탭 · 쪽은 주소(`/profile?tab=comments&page=2` · 쪽은 1부터 · 첫 탭 · 첫 쪽은 생략)에 둬서, 글을 보고 뒤로 오면 보던 곳으로 돌아온다.
@@ -54,80 +78,42 @@ export function MyActivity() {
   const location = useLocation();
   // 글을 열면 「목록」 단추 · 글을 지운 뒤 이동이 이 주소(탭 · 쪽)로 돌아오게 넘긴다 — 게시판 목록과 같은 방식
   const from = location.pathname + location.search;
+  const member = useAuth().member;
+  const loginId = member?.loginId;
   // 닉네임을 바꿔 저장하면 목록을 다시 받는다 — 「공감한 글」 부제의 작성자 · 내 글의 이름이 새 닉네임으로 보이게(탭 · 쪽 · 화면 자리는 그대로)
-  const nickname = useAuth().member?.nickname;
+  const nickname = member?.nickname;
   const tab = TABS.find((t) => t.key === params.get('tab'))?.key ?? 'posts';
   const page = Math.max(0, (parseCount(params.get('page'), PAGE_CAP) ?? 1) - 1);
-  const [data, setData] = useState<Data | null>(null);
-  const [error, setError] = useState('');
-  const [tick, setTick] = useState(0); // 「다시 시도」
 
-  const go = (nextTab: Tab, p: number, replace = false) => {
-    const q = new URLSearchParams(params);
-    if (nextTab === 'posts') q.delete('tab');
-    else q.set('tab', nextTab);
-    if (p > 0) q.set('page', String(p + 1));
-    else q.delete('page');
-    setParams(q, { replace });
-  };
+  const go = useCallback(
+    (nextTab: Tab, p: number, replace = false) => {
+      const q = new URLSearchParams(params);
+      if (nextTab === 'posts') q.delete('tab');
+      else q.set('tab', nextTab);
+      if (p > 0) q.set('page', String(p + 1));
+      else q.delete('page');
+      setParams(q, { replace });
+    },
+    [params, setParams],
+  );
 
+  // 불러오기 (#1250) — 회원 · 닉네임 · 탭 · 쪽이 key 다. key 가 바뀌면 늦게 온 옛 응답은 옛 key 에 들어가 이 목록을 덮지 못한다.
+  const query = useQuery({
+    queryKey: ['my-activity', loginId, nickname, tab, page],
+    queryFn: () => load(tab, page),
+    // 같은 회원 · 같은 탭에서 쪽만 넘길 때만 앞 쪽을 둔다(빈 화면이 번쩍이지 않게) — 다른 탭 · 다른 회원의 줄은 두지 않는다
+    placeholderData: (prev, prevQuery) => (prev && prev.tab === tab && prev.rows.length > 0 && prevQuery?.queryKey[1] === loginId ? prev : undefined),
+  });
+  // 「다시 시도」로 다시 받는 동안은 안내를 내리고 「불러오는 중」을 보인다
+  const error = query.isError && !query.isFetching ? (query.error instanceof Error ? query.error.message : '내 활동을 불러오지 못했어요') : '';
+  // 마지막 쪽을 넘으면(지우거나 취소해 쪽이 줄었을 때 · 주소를 손으로 고쳤을 때) 마지막 쪽으로 돌아간다
+  const past = query.data !== undefined && !query.isPlaceholderData && query.data.rows.length === 0 && page > 0;
+  const lastPage = Math.max(0, (query.data?.totalPages ?? 1) - 1);
   useEffect(() => {
-    // 탭 · 쪽이 바뀌거나 화면을 떠나면 이 요청의 결과는 버린다 — 늦게 온 옛 응답이 새 목록을 덮지 못하게
-    let alive = true;
-    setError('');
-    const done = (rows: Row[], totalPages: number) => {
-      if (!alive) return;
-      // 마지막 쪽을 넘으면(지우거나 취소해 쪽이 줄었을 때 · 주소를 손으로 고쳤을 때) 마지막 쪽으로 돌아간다
-      if (rows.length === 0 && page > 0) return go(tab, Math.max(0, totalPages - 1), true);
-      setData({ tab, page, rows, totalPages });
-    };
-    const failed = (e: unknown) => {
-      if (!alive) return;
-      setData(null); // 다른 쪽 · 다른 탭의 줄을 이 목록인 것처럼 두지 않는다
-      setError(e instanceof Error ? e.message : '내 활동을 불러오지 못했어요');
-    };
-    if (tab === 'comments') {
-      listMyComments(page)
-        .then((r) =>
-          done(
-            r.content.map((c) => ({ key: `c${c.id}`, postId: c.postId, board: c.boardName, title: c.postTitle, sub: `「${clip(c.content, 60)}」 · ${when(c.createdAt)}` })),
-            r.totalPages,
-          ),
-        )
-        .catch(failed);
-    } else if (tab === 'saves') {
-      listMySaves(page)
-        .then((r) =>
-          done(
-            r.content.map((s) => ({ key: `s${s.postId}`, postId: s.postId, board: s.boardName, title: s.title, sub: `${s.author} · ${savedWhen(s.savedAt)}` })),
-            r.totalPages,
-          ),
-        )
-        .catch(failed);
-    } else {
-      (tab === 'posts' ? listMyPosts : listMyLikes)(page)
-        .then((r) =>
-          done(
-            r.content.map((p) => ({
-              key: `p${p.id}`,
-              postId: p.id,
-              board: p.boardName,
-              title: p.title,
-              sub: tab === 'posts' ? `${when(p.createdAt)} · 공감 ${p.likeCount} · 댓글 ${p.commentCount}` : `${p.author} · ${when(p.createdAt)}`,
-            })),
-            r.totalPages,
-          ),
-        )
-        .catch(failed);
-    }
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 탭 · 쪽 · 다시 시도 · 닉네임이 바뀔 때만 불러온다 — 안에서 읽는 다른 값 때문에 다시 부르면 요청이 되풀이된다
-  }, [tab, page, tick, nickname]);
+    if (past) go(tab, lastPage, true);
+  }, [past, go, tab, lastPage]);
 
-  // 다른 탭의 줄은 가린다 — 같은 탭에서 쪽만 넘길 때만 앞 쪽을 흐리게 둔다(빈 화면이 번쩍이지 않게)
-  const shown = data !== null && data.tab === tab ? data : null;
+  const shown = query.data !== undefined && !past ? query.data : null;
   const loading = shown !== null && shown.page !== page;
   const empty = TABS.find((t) => t.key === tab)?.empty;
 
@@ -159,7 +145,7 @@ export function MyActivity() {
         {error && (
           <div role="alert" className="flex flex-col items-center gap-3 py-8 text-center">
             <span className="text-sm font-semibold text-danger">{error}</span>
-            <Button type="button" variant="outline" className="h-11 rounded-[14px] px-4 text-sm" onClick={() => setTick((n) => n + 1)}>
+            <Button type="button" variant="outline" className="h-11 rounded-[14px] px-4 text-sm" onClick={() => void query.refetch()}>
               다시 시도
             </Button>
           </div>
