@@ -100,7 +100,7 @@ trap rm_tmp EXIT
 # qa 이슈 PR 의 파일 · +/− · 변경 내용은 이슈가 바꾼 것(origin/prod...HEAD) 기준 (#459 · #473) — qa 와는 공통 조상이 여럿이라 GitHub 값에 다른 이슈 변경이 섞인다.
 # own_summary <PR 번호> <HEAD SHA> <머리 브랜치> — 0: $TMP/own-files · own-stat 에 씀 · 1: GitHub 값 그대로(대상 아님 · 이미 prod 에 있음) · 2: 확인 못 함
 # conflict/ 는 qa 를 받아 온 브랜치라 GitHub 값 그대로. 부르기 전에 origin/prod 를 fetch 하고 그 성공 여부를 local_ok 에 둔다.
-OWN_STACKED=0 OWN_BASE=""   # OWN_BASE — 이어 쌓은 이슈의 「이 이슈 첫 커밋의 부모」(옮기기만 한 파일 판정의 기준 · #1284)
+OWN_STACKED=0 OWN_BASE=""   # OWN_STACKED=1 이면 $TMP/own-commits 에 이 이슈의 커밋 제목도 씀(#1364) · OWN_BASE — 이어 쌓은 이슈의 「이 이슈 첫 커밋의 부모」(옮기기만 한 파일 판정의 기준 · #1284)
 # 이어 쌓기 판정 함수는 origin/prod 판 gh-lib.sh 로 하위 셸에서 부른다 — 이슈 브랜치가 고친 판정으로 자기를 통과시키지 않는다. 그 판에 함수가 없으면 2
 stack_call() { prod_tools || return 2; ( . "$TMP/prod-tools/gh-lib.sh" >/dev/null 2>&1 || exit 2; type "$1" >/dev/null 2>&1 || exit 2; "$@" ); }
 own_summary() {
@@ -130,6 +130,8 @@ own_summary() {
         while IFS= read -r p; do [ -z "$p" ] || git -c core.quotePath=false diff --numstat "$fo^" "$2" -- "$p" >> "$TMP/own-stat" 2>/dev/null || return 2; done < "$TMP/own-files"
       fi
       git -c core.quotePath=false log -p --no-merges --format= "$2" "^origin/prod" "${ex[@]}" > "$TMP/own-diff" 2>/dev/null || return 2
+      # 카드 「변경」 줄 — GitHub 의 커밋 목록에는 앞 이슈 것이 섞여 이 이슈의 커밋만 (pr.sh 의 PR 본문과 같은 기준 · #1364)
+      git -c i18n.logOutputEncoding=UTF-8 log --reverse --no-merges --format=%s "$2" "^origin/prod" "${ex[@]}" > "$TMP/own-commits" 2>/dev/null || return 2
       OWN_STACKED=1
     elif [ "$tiprc" != 3 ]; then return 2; fi
   fi
@@ -463,6 +465,44 @@ api_new() {
   pf="${pf#@RequestMapping(\"}"; pf="${pf%\")}"; [ "$one" = 1 ] || pf=""
   API_NEW="$(grep -v '^=' <<< "$v" | while IFS= read -r k; do [ -n "$k" ] || continue; o="$(grep -oE '"[^"]*"' <<< "$k" | tr -d '"' | paste -sd, -)" || o=""; printf '%s\n' "${o:-${k%%(*}${pf:+ $pf}}"; done | paste -sd, - || true)"
 }
+# 명령 줄만 바뀐 package.json (#1364) — scripts_only <PR> <SHA> <경로>: 맨 바깥의 "scripts" 묶음을 뺀 나머지가 같으면 0(「라이브러리 변경」을 띄우지 않음).
+# 나머지(dependencies · devDependencies · overrides · engines 등)가 하나라도 다르거나 읽지 못하면(새 파일 · 지운 파일 · 깨진 JSON) 1 — 지금처럼 띄운다. 기준은 옮기기 판정과 같다.
+pj_rest() {   # pj_rest <package.json> → 「scripts」를 뺀 글자 묶음을 한 줄에 하나(빈칸 · 쉼표는 빼고) · 읽지 못하면 1
+  LC_ALL=C awk '
+    { s = s $0 "\n" }
+    END {
+      len = length(s); i = 1
+      while (i <= len) {
+        c = substr(s, i, 1)
+        if (c ~ /[ \t\r\n,]/) { i++; continue }
+        if (c == "\"") { j = i + 1; while (j <= len) { d = substr(s, j, 1); if (d == "\\") { j += 2; continue } if (d == "\"") break; j++ } if (j > len) exit 1; t[++n] = substr(s, i, j - i + 1); i = j + 1; continue }
+        if (c ~ /[][{}:]/) { t[++n] = c; i++; continue }
+        j = i; while (j <= len && substr(s, j, 1) !~ /[][{}:, \t\r\n"]/) j++
+        t[++n] = substr(s, i, j - i); i = j
+      }
+      if (t[1] != "{" || t[n] != "}") exit 1
+      for (k = 1; k <= n; k++) {
+        if (dep == 1 && t[k] == "\"scripts\"" && t[k+1] == ":" && t[k+2] == "{") {
+          e = 0; for (k += 2; k <= n; k++) { if (t[k] == "{" || t[k] == "[") e++; else if (t[k] == "}" || t[k] == "]") { if (--e == 0) break } }
+          if (e != 0) exit 1
+          continue
+        }
+        if (t[k] == "{" || t[k] == "[") dep++; else if (t[k] == "}" || t[k] == "]") { if (--dep < 0 || (dep == 0 && k < n)) exit 1 }
+        print t[k]
+      }
+      if (dep != 0) exit 1
+    }' "$1"
+}
+scripts_only() {
+  local n="$1" s="$2" f="$3" b
+  fetch_pr_commit "$n" "$s"
+  b="${MOVEBASE[$n]:-}"; [ -n "$b" ] || b="$(git merge-base origin/prod "$s" 2>/dev/null)" || return 1
+  # HEAD 가 이미 prod 에 있거나(역반영) 그 첫 부모가 prod 에 든 머지(먼저 prod 에 든 이슈의 충돌 임시 PR)면 이 이슈의 변경이 비교에서 빠진다 — 경고를 띄움
+  git merge-base --is-ancestor "$s" origin/prod 2>/dev/null && return 1
+  if git rev-parse -q --verify "$s^2" >/dev/null && git merge-base --is-ancestor "$s^1" origin/prod 2>/dev/null; then return 1; fi
+  [ -n "$b" ] && git show "$b:$f" > "$TMP/pj.old" 2>/dev/null && git show "$s:$f" > "$TMP/pj.new" 2>/dev/null || return 1
+  pj_rest "$TMP/pj.old" > "$TMP/pj.old.rest" && pj_rest "$TMP/pj.new" > "$TMP/pj.new.rest" && cmp -s "$TMP/pj.old.rest" "$TMP/pj.new.rest"
+}
 # 옮기기만 한 파일 (#1284) — moved_only <PR> <SHA> → $TMP/moved-<PR> 에 새 경로를 한 줄에 하나. 0 · 판정하지 못하면 1(부르는 곳은 「옮긴 것 아님」으로 받는다 — 경고가 그대로 뜸)
 # 부르는 곳은 **내용** 패턴에만 걸린 파일에 쓴다 — **경로** 패턴(*.sql · 마이그레이션 폴더 등)에 걸린 파일은 이름만 바뀌어도 실제 DB 변경일 수 있어(V1__init.sql → V2__init.sql) 빼지 않는다.
 # 옮기기만 = git 이 이름 바꿈으로 알아본 파일이면서 바뀐 줄이 없거나(100%) package · import · 빈 줄뿐. 내용도 바꿨거나 이름 바꿈으로 안 잡히면(새 파일로 보임) 넣지 않는다.
@@ -654,6 +694,19 @@ if [ "$CMD" = brief ]; then
   # 속도(#62): GitHub 조회를 PR 마다 하지 않고 모아서 한 번에 — 열린 PR 전부(GraphQL 1번) · 연결 이슈 전부(1번) ·
   # 새 API 확인용 diff 는 동시에. 최신 QAS 태그는 로컬에 있으면 fetch 생략. 출력(표 · 선택 창)은 그대로.
   REPO="$(gh_repo)" || die "origin 주소를 읽지 못했습니다"
+  # 적은 번호가 PR 번호면 오래 조회한 뒤 빈 표만 나온다 — 먼저 보고 알린다 (#1364 · 이슈 · PR 은 번호를 나눠 써서 PR 로 읽히면 이슈가 아님 · 읽지 못하면 지금처럼 그대로)
+  if [ "${#NUMS[@]}" -gt 0 ]; then
+    left=()
+    for x in "${NUMS[@]}"; do
+      ph=""; [[ "$x" == pr:* ]] || ph="$(gh_ api "repos/$REPO/pulls/$x" --jq '"PR " + .head.ref' 2>/dev/null | tr -d '\r')" || ph=""
+      if [[ "$ph" == "PR "* ]]; then
+        hint=""; [[ "${ph#PR }" =~ ^(issue|hotfix|conflict)/([0-9]+)- ]] && hint=" (이 PR 의 이슈: ${BASH_REMATCH[2]})"
+        echo "#$x 은 PR 번호입니다 — 이슈 번호를 넣으세요$hint · PR 번호로 보려면 pr:$x" >&2
+      else left+=("$x"); fi
+    done
+    [ "${#left[@]}" -gt 0 ] || exit 0
+    NUMS=("${left[@]}")
+  fi
   local_ok=1; git fetch --quiet origin prod 2>/dev/null || local_ok=0   # prod 충돌 확인용 (#282) · qa 요약 기준 (#459) — 실패하면 카드에 「확인 못 함」
   qa_ok=1; [[ " ${TGTS[*]} " != *" qa "* ]] || git fetch --quiet origin qa 2>/dev/null || qa_ok=0   # qa PR 끼리의 순서 충돌 확인용 (#436)
   git ls-remote --tags --refs origin 'refs/tags/QAS-*' > "$TMP/qtags" 2>/dev/null &
@@ -688,7 +741,8 @@ if [ "$CMD" = brief ]; then
     f="$TMP/pr-$n.kv"
     h="$(grep -m1 '^head=' "$f" | cut -d= -f2-)"; s="$(grep -m1 '^sha=' "$f" | cut -d= -f2-)"
     own_summary "$n" "$s" "$h"; case $? in 1) continue ;; 2) SUMFAIL[$n]=1; continue ;; esac
-    { grep -vE '^(add|del|file)=' "$f"
+    { if [ "$OWN_STACKED" = 1 ]; then grep -vE '^(add|del|file|commits)=' "$f"; printf 'commits=%s\n' "$(sed 's/^#[0-9]* //' "$TMP/own-commits" | awk '{ printf "%s%s", (NR > 1 ? " ¦ " : ""), $0 }')"
+      else grep -vE '^(add|del|file)=' "$f"; fi
       awk '{a+=$1; d+=$2} END{printf "add=%d\ndel=%d\n", a, d}' "$TMP/own-stat"
       sed 's/^/file=/' "$TMP/own-files"; } > "$f.own" && mv "$f.own" "$f"
     if [ "$OWN_STACKED" = 1 ]; then cp "$TMP/own-diff" "$TMP/diff-$n" 2>/dev/null || true   # 이어 쌓은 이슈 — 새 API 주소도 이 이슈의 커밋 것만
@@ -973,7 +1027,8 @@ if [ "$CMD" = brief ]; then
         [[ "$f" == backend/src/test/* ]] && f_test=1
         [[ "$f" == scripts/* ]] && f_scr=1
         [[ "$f" =~ ^(scripts/|\.github/|AGENTS\.md|.*\.gradle$|.*package(-lock)?\.json$|.*application.*\.ya?ml$) ]] && f_cfg=1
-        [[ "$f" =~ (^|/)build\.gradle$|(^|/)package(-lock)?\.json$ ]] && f_lib=1
+        if [[ "$f" =~ (^|/)package\.json$ ]]; then scripts_only "$n" "$sha" "$f" || f_lib=1
+        elif [[ "$f" =~ (^|/)build\.gradle$|(^|/)package-lock\.json$ ]]; then f_lib=1; fi
         [[ "$f" =~ application.*\.ya?ml$ ]] && f_yml=1
       done <<<"$files"
       iss=""; [[ "$head" =~ ^(issue|hotfix|conflict)/([0-9]+)- ]] && iss="${BASH_REMATCH[2]}"

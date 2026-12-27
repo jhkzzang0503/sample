@@ -66,7 +66,7 @@ t_init() {
   local R="$d/work" S="$d/stub"; mkinit_stub "$S"
   cp "$HERE/init.list" "$R/scripts/"
   git -C "$R" remote set-url origin https://github.com/test/sample.git
-  run() { ( cd "$R" && env WORKTREE_DIR="$d/ax-wt" PATH="$S:$PATH" NO_WSL=1 bash scripts/init.sh "$@" ); }
+  run() { ( cd "$R" && env WORKTREE_DIR="$d/ax-wt" PATH="$S:$PATH" _AX_GITBASH_INNER=1 bash scripts/init.sh "$@" ); }
   reset() {   # reset — 아무것도 없는 레포(브랜치 · 권한은 정상)
     rm -f "$S/log" "$S/calls" "$S/nologin" "$S/epic.md"; : > "$S/items"; : > "$S/labels.tsv"; : > "$S/pf"; : > "$S/records"
     printf 'prod\nqa\ndev\n' > "$S/branches"; echo prod > "$S/default"; echo maintain > "$S/perm"
@@ -112,7 +112,7 @@ t_init() {
     && ok "(정상) 라벨 7 · 보드 1 · 칸 2 · 보기 4 를 만듦" || bad "(정상) 만든 수 이상" "$(cat "$S/log")"
   grep -qF "VIEW 로드맵 roadmap is:open -label:에픽" "$S/log" && grep -q '^ICREATE .*--label 에픽' "$S/log" && grep -q '^ILABEL .*개선기록' "$S/log" \
     && ok "(정상) 로드맵 보기 필터 · 개선 기록 에픽(라벨 에픽 + 개선기록)" || bad "(정상) 보기 · 에픽 이상" "$(cat "$S/log")"
-  head -1 "$S/epic.md" | grep -qxF "종류: 계속 가는 묶음" && ok "(정상) 개선 기록 본문 첫 줄 = 종류: 계속 가는 묶음(틀 검사 통과)" || bad "(정상) 에픽 본문 이상" "$(head -3 "$S/epic.md")"
+  grep -qxF "종류: 계속 가는 묶음" <<< "$(head -1 "$S/epic.md")" && ok "(정상) 개선 기록 본문 첫 줄 = 종류: 계속 가는 묶음(틀 검사 통과)" || bad "(정상) 에픽 본문 이상" "$(head -3 "$S/epic.md")"
   grep -qF "보드: #50 넣음" <<< "$OUT" && [ "$(addlog)" = 1 ] && ok "(정상) 새 개선 기록 에픽(#50)이 진척 보드에 들어감" || bad "(정상) 새 에픽이 보드에 안 들어감" "$OUT $(cat "$S/log")"
   cp "$S/epic.md" "$d/epic-body.md"
   [ "$(grep -c '^DELVIEW ' "$S/log")" = 1 ] && grep -qF "지움: 새 보드의 기본 보기 「View 1」" <<< "$OUT" && ! grep -q 'View 1' "$S/pf" \
@@ -183,7 +183,7 @@ t_init() {
 
   # ---- 에픽을 보드에 넣기 (#815) — epic.sh new 와 에픽으로 바꾼 이슈(gh_board_add) ----
   full; : > "$S/records"
-  check "(정상) epic.sh new 로 만든 에픽이 보드에 들어감" 0 "보드: #50 넣음" "" -- bash -c "cd '$R' && env PATH='$S:$PATH' WORKTREE_DIR='$d/ax-wt' NO_WSL=1 bash scripts/epic.sh new --title 시험 --body-file '$d/epic-body.md' --yes"
+  check "(정상) epic.sh new 로 만든 에픽이 보드에 들어감" 0 "보드: #50 넣음" "" -- bash -c "cd '$R' && env PATH='$S:$PATH' WORKTREE_DIR='$d/ax-wt' _AX_GITBASH_INNER=1 bash scripts/epic.sh new --title 시험 --body-file '$d/epic-body.md' --yes"
   [ "$(addlog)" = 1 ] && ok "(정상) 넣기 호출 1건" || bad "(정상) 넣기 호출 수 이상" "$(cat "$S/log")"
   gadd() { ( cd "$R" && . scripts/gh-lib.sh && WORKTREE_DIR="$d/ax-wt" PATH="$S:$PATH" gh_board_add "$1" ); }
   : > "$S/log"; : > "$S/items"
@@ -216,7 +216,7 @@ echo "없음: 가짜 항목"
 [ -z "${FAKE_UNDECIDED:-}" ] || echo "정할 것: $FAKE_UNDECIDED"
 exit "${FAKE_RC:-0}"
 FAKE
-  run() { ( cd "$R" && env WORKTREE_DIR="${WT:-$W2}" NO_WSL=1 bash scripts/init.sh pc "$@" ); }
+  run() { ( cd "$R" && env WORKTREE_DIR="${WT:-$W2}" _AX_GITBASH_INNER=1 bash scripts/init.sh pc "$@" ); }
   FAKE_UNDECIDED="BOARD WIKI" FAKE_RC=1 check "(정상) 미정이 있으면 pc-check 결과를 그대로 보이고 「정할 것: BOARD WIKI」 · 종료 4" 4 "정할 것: BOARD WIKI" "" -- run
   grep -qF "없음: 가짜 항목" <<< "$OUT" && ok "(정상) pc-check 출력을 다시 쓰지 않고 그대로" || bad "(정상) pc-check 출력 이상" "$OUT"
   FAKE_RC=1 check "(정상) 정할 것이 없으면 「정할 것 없음」 · pc-check 의 종료 코드 그대로(1)" 1 "정할 것 없음" "" -- run
