@@ -189,6 +189,43 @@ FAKE
     cp "$stub/prs.tsv" "$stub/prs.bak"; printf '36\tprod\tissue/777-tool\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n37\tqa\tissue/778-held\tfalse\tMERGEABLE\ttrue\t%sT01:00:00Z\n' "$today" "$today" >> "$stub/prs.tsv"
     check "now — (정상) 배포 마일스톤 밖 · 이슈 목록에 없는 이슈의 열린 prod PR(#36)도 승인 대기로 나옴" 0 "승인 대기 — #36 (이슈 #777) prod 선택 창" "" -- $R $I now
     ! grep -q '#37' <<< "$OUT" && grep -c '#35 (이슈 #1) qa 선택 창' <<< "$OUT" | grep -qx 1 && ok "now — 보류 PR(#37)은 안 나오고 마일스톤 안 #35 는 한 번만" || bad "now PR 줄 이상" "$OUT"
+    # 카드 대기 수 (#1291) — 세 줄에 잘려도 장수는 맞게 · 조회 실패는 0 이라고 하지 않음
+    printf '38\tqa\tissue/779-a\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n39\tprod\tissue/780-b\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n' "$today" "$today" >> "$stub/prs.tsv"
+    check "now — (경계 #1291) 승인 대기 카드 4장이면 「카드 대기 4장」 · 줄은 여전히 세 줄까지" 0 "카드 대기 4장 (승인 대기 PR 4건)" "" -- $R $I now
+    [ "$(grep -c '^· ' <<< "$OUT")" -le 3 ] && ok "now — (#1291) 카드가 넷이어도 할 일 줄은 세 줄까지" || bad "now 줄 수 이상" "$OUT"
+    sed -i '/^39\t/d' "$stub/prs.tsv"
+    check "now — (경계 #1291) 3장이면 「카드 대기 3장」" 0 "카드 대기 3장 (승인 대기 PR 3건)" "" -- $R $I now
+    check "now — (예외 #1291) 열린 PR 조회 실패면 장수를 내지 않음(0 이라고 하지 않음)" 0 "확인 못 함 — 열린 PR" "카드 대기" -- env STUB_PERM=maintain STUB_ME=rel STUB_PRS_FAIL=1 $I now
+    # 헛도는 프로그램 보이기 (#1291) — 가짜 목록(BUSY_PROCS_FILE): 8일째 코어 하나를 쓰는 bash 만 나오고, 쉬는 개발 서버 · 셸 도구가 아닌 것(백신) · 한 시간 안 된 것은 안 나옴
+    printf '111\t700000\t690000\t12-19 10:00\tbash.exe\tbash -c while :; do :; done\n222\t18000\t360\t12-27 09:00\tjava.exe\tjava -jar dev.jar\n333\t900000\t800000\t12-16 19:00\tMsMpEng.exe\tMsMpEng\n444\t1800\t1790\t12-27 13:00\tnode.exe\tnode build.js\n555\t9000\t8000\t12-27 11:00\tnode.exe\tnode run.js --token=abcdef123456 x\n666\t9000\t8000\t12-27 11:00\tgit.exe\tgit fetch https://ghx_SECRETURL@host/r.git\n777\t9000\t8000\t12-27 11:00\tpython.exe\tpython - SECRETSTDIN\n888\t9000\t8000\t12-27 11:00\tbash.exe\t"C:\\Program Files\\Git\\bin\\bash.exe" -pSECRETP -u name:SECRETU /c/work/loop.sh\n999\t9000\t8000\t12-27 11:00\tbash.exe\tbash /c/work/run-loop.sh --password hunter2\n' > "$W/issues/busy.tsv"
+    check "status — (정상 #1291) 한 시간 넘게 CPU 를 쓰는 셸 도구가 있으면 한 줄씩(번호 · 시작 · CPU 시간 · 프로그램 이름) · bash -c 는 「(글 생략)」" 0 "  번호 111 · 시작 12-19 10:00 · CPU 191.7시간 · bash.exe (글 생략)" "번호 222" -- env BUSY_PROCS_FILE="$W/issues/busy.tsv" $R $I status
+    grep -qF "⚠ 한 시간 넘게 CPU 를 쓰는 프로그램 6개" <<< "$OUT" && ! grep -qE '번호 (333|444)' <<< "$OUT" && ok "status — (#1291) 셸 도구가 아닌 것 · 한 시간 안 된 것은 빠짐" || bad "헛도는 프로그램 줄 이상" "$(grep -A7 '한 시간 넘게' <<< "$OUT")"
+    # 명령 글은 보이지 않음 — 프로그램 이름과 스크립트 파일 이름만(주소 안의 토큰 · -p값 · -u 이름:값 · --token= · --password 값 · bash -c 의 글 · python - 뒤 글이 하나도 안 나옴)
+    ! grep -qE 'abcdef123456|ghx_SECRETURL|SECRETSTDIN|SECRETP|SECRETU|hunter2|while|host/r|--token|--password|name:' <<< "$OUT" && ok "status — (예외 #1291) 헛도는 프로그램 줄에 명령 글 · 비밀값 모양이 하나도 나오지 않음" || bad "헛도는 프로그램 줄에 명령 글이 나옴" "$(grep -A7 '한 시간 넘게' <<< "$OUT")"
+    grep -qxF "  번호 555 · 시작 12-27 11:00 · CPU 2.2시간 · node.exe run.js" <<< "$OUT" && grep -qxF "  번호 999 · 시작 12-27 11:00 · CPU 2.2시간 · bash.exe run-loop.sh" <<< "$OUT" && grep -qxF "  번호 666 · 시작 12-27 11:00 · CPU 2.2시간 · git.exe (글 생략)" <<< "$OUT" && grep -qxF "  번호 777 · 시작 12-27 11:00 · CPU 2.2시간 · python.exe (글 생략)" <<< "$OUT" && grep -qxF "  번호 888 · 시작 12-27 11:00 · CPU 2.2시간 · bash.exe (글 생략)" <<< "$OUT" && ok "status — (정상 #1291) 스크립트 파일 이름만 보이고(경로 · 인자 없음) 스크립트가 없으면 「(글 생략)」" || bad "헛도는 프로그램 줄 모양 이상" "$(grep -A7 '한 시간 넘게' <<< "$OUT")"
+    check "status — (정상 #1291) 쉬는 개발 서버뿐이면 아무 줄도 없음" 0 "[열린 PR]" "한 시간 넘게" -- $R $I status
+    check "status — (예외 #1291) 프로그램 목록을 읽지 못하면 「확인 못 함」 한 줄 · 상황판은 그대로 끝남(종료 0)" 0 "한 시간 넘게 CPU 를 쓰는 프로그램: 확인 못 함" "" -- env BUSY_PROCS_FILE="$W/issues/no-such-file" $R $I status
+    grep -qF "[열린 PR]" <<< "$OUT" && ok "status — (#1291) 목록을 못 읽어도 상황판 구역은 그대로 나옴" || bad "목록 실패 때 상황판이 끊김" "$OUT"
+    cp "$stub/prs.bak" "$stub/prs.tsv"
+    check "now — (경계 #1291) 내 몫 카드가 없으면 「카드 대기 0장」" 0 "카드 대기 0장" "" -- env STUB_PERM=write STUB_ME=dev3 $I now
+    # 재작업(#1291): GitHub 가 충돌 여부를 아직 계산 중(UNKNOWN)인 PR 은 장수 옆에 따로 · 한 장으로 세는 것은 AI 도구 변경의 qa · prod 뿐 · 「확인 필요」 · 「오래 멈춤」이 있어도 승인 대기 줄이 남음
+    printf '44\tqa\tissue/783-u\tfalse\tUNKNOWN\tfalse\t%sT01:00:00Z\n' "$today" >> "$stub/prs.tsv"
+    check "now — (예외 #1291) 충돌 확인 중인 PR 은 「+ 충돌 확인 중 1건」으로 보임(없는 것처럼 세지 않음)" 0 "카드 대기 1장 (승인 대기 PR 1건) + 충돌 확인 중 1건" "" -- $R $I now
+    mkbr() {   # mkbr <브랜치> <파일> — origin/prod 위에 그 파일 하나를 더한 커밋을 origin 에 올림(작업 폴더 · 브랜치는 건드리지 않음)
+      local t c
+      t="$(export GIT_INDEX_FILE="$W/issues/idx-$$"; git read-tree origin/prod && git update-index --add --cacheinfo "100644,$(printf x | git hash-object -w --stdin),$2" && git write-tree)" && c="$(git commit-tree "$t" -p origin/prod -m "#781 x")" && git update-ref "refs/remotes/origin/$1" "$c"
+    }
+    mkbr issue/781-tool scripts/x-1291.sh && mkbr issue/782-app backend/X1291.java || bad "준비 실패 — 가짜 브랜치"
+    cp "$stub/prs.bak" "$stub/prs.tsv"; printf '40\tqa\tissue/781-tool\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n41\tprod\tissue/781-tool\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n42\tqa\tissue/782-app\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n43\tprod\tissue/782-app\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n' "$today" "$today" "$today" "$today" >> "$stub/prs.tsv"
+    check "now — (경계 #1291) qa · prod PR 을 한 장으로 세는 것은 AI 도구 변경뿐 — 도구 이슈 1장 + 앱 이슈 2장 + 기존 1장" 0 "카드 대기 4장 (승인 대기 PR 5건)" "" -- $R $I now
+    sed -i 's#^40\tqa\tissue/781-tool#40\tqa\tconflict/781-qa#; s#^42\tqa\tissue/782-app#42\tqa\tconflict/782-qa#' "$stub/prs.tsv"
+    check "now — (경계 #1291) qa 를 충돌 임시 PR(conflict/<번호>-qa)로 올린 도구 이슈도 한 장 · 앱 이슈는 그대로 두 장" 0 "카드 대기 4장 (승인 대기 PR 5건)" "" -- $R $I now
+    sed -i 's#^40\tqa\tconflict/781-qa#40\tqa\tconflict/999-qa#' "$stub/prs.tsv"
+    check "now — (예외 #1291) 다른 이슈의 임시 브랜치가 낀 쌍은 한 장으로 세지 않음" 0 "승인 대기 PR 5건" "카드 대기 4장" -- $R $I now
+    git update-ref -d refs/remotes/origin/issue/781-tool; git update-ref -d refs/remotes/origin/issue/782-app
+    cp "$stub/prs.bak" "$stub/prs.tsv"
+    check "now — (회귀 #1291) 내 몫 「오래 멈춤」이 있어도 「승인 대기」 줄이 지워지지 않음" 0 "· 승인 대기 — #35 (이슈 #1) qa 선택 창" "" -- env STUB_PERM=maintain STUB_ME=dev2 $I now
+    grep -qF "· 오래 멈춤 — PR #31" <<< "$OUT" && ok "now — (#1291) 그 출력에 「오래 멈춤」 줄도 함께 있음" || bad "now 오래 멈춤 줄 없음(시험 전제)" "$OUT"
     cp "$stub/prs.bak" "$stub/prs.tsv"
     : > "$stub/log"
     $R $I now >/dev/null 2>&1; [ ! -s "$stub/log" ] && cmp -s "$stub/issues.tsv" "$stub/issues.bak" && ok "now — 쓰기(PATCH · 댓글) 없음" || bad "now 가 뭔가 씀" "$(cat "$stub/log")"
@@ -412,7 +449,8 @@ y
     check "cleanup --yes — 다시 열린 이슈는 정리하지 않음" 0 "#1 정리 건너뜀 — 이슈가 닫혀 있지 않음" "" -- $R $I cleanup --yes
     [ -d "$AX/1" ] && ok "다시 열린 #1 폴더 그대로" || bad "다시 열린 이슈를 지움" "$OUT"
     cp "$stub/issues.bak" "$stub/issues.tsv"
-    check "cleanup --yes — 잠금 푼 #1 정리" 0 "#1 정리: 작업 폴더" "" -- $R $I cleanup --yes
+    check "cleanup --yes — 잠금 푼 #1 정리 · (#1291) 끝에 헛도는 프로그램 한 줄" 0 "#1 정리: 작업 폴더" "" -- env BUSY_PROCS_FILE="$W/issues/busy.tsv" $R $I cleanup --yes
+    grep -qF "번호 111 · 시작 12-19 10:00" <<< "$OUT" && ok "cleanup — (#1291) 정리 명령 끝에 헛도는 프로그램이 보임" || bad "cleanup 끝에 헛도는 프로그램 줄 없음" "$OUT"
     [ ! -d "$AX/1" ] && ! git rev-parse --verify --quiet refs/heads/issue/1-run >/dev/null && grep -qx "DELETE-REF issue/1-run" "$stub/log" && [ ! -e "$AX/handoff-1.md" ] && [ ! -e "$AX/first-1.txt" ] \
       && ok "cleanup — #1 작업 폴더 · 브랜치 · 원격 · 작업지시서 지움" || bad "cleanup 정리 이상" "$OUT"
     ! grep -qF "out-1/" <<< "$OUT" && [ ! -e "$AX/out-1" ] && ok "결과물 폴더가 없는 번호(#1)를 실제로 정리 — 출력에 out-1/ 없음 · 만들지도 않음" || bad "없는 결과물 폴더가 출력됨" "$OUT"
