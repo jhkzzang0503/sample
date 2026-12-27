@@ -193,7 +193,9 @@ export function PhotoPicker({ photos, disabled }: { photos: ReturnType<typeof us
   return (
     <div className="flex flex-col gap-2">
       <div className="flex justify-between gap-3 text-sm">
-        <span className="font-bold">사진 {photos.items.length} / {PHOTO_MAX}</span>
+        <span className="font-bold">
+          사진 {photos.items.length} / {PHOTO_MAX}
+        </span>
         <span className="text-[#5a6472]">jpg · png · webp, 한 장에 5MB까지</span>
       </div>
       <div className="flex flex-wrap gap-2.5">

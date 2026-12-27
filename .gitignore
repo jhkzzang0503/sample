@@ -33,3 +33,4 @@ docs/requests/inbox/
 /backend/data/
 *.mv.db
 *.trace.db
+frontend/stats.html
