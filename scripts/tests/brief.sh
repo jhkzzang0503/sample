@@ -335,8 +335,8 @@ t_prodconf() {
   ( cd "$work" && git checkout -q prod && echo "// prod 먼저" >> docs/a.md && git add -A && git commit -qm "#49 prod 먼저" && git push -q origin prod ) || { bad "prod 앞서가기 실패"; return; }
   cat > "$stub/gh" <<STUBEOF
 #!/usr/bin/env bash
-pr() { # pr <대상> <번호> <머리> <SHA> <mergeable> [혼입 검사 줄]
-  printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev1\ndate=12/14\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=%s\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/a.md\n' "\$1" "\$2" "\$2" "\$3" "\$4" "\$5" "\$2" "\${6:-혼입 검사: 통과}"
+pr() { # pr <대상> <번호> <머리> <SHA> <mergeable> [혼입 검사 줄] [보안 검사 줄]
+  printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev1\ndate=12/14\nhead=%s\nsha=%s\nmg=%s\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=%s\nsec=%s\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/a.md\n' "\$1" "\$2" "\$2" "\$3" "\$4" "\$5" "\$2" "\${6:-혼입 검사: 통과}" "\${7:-보안 검사: 통과 · 실패 0건 · 확인 0건}"
 }
 case "\$1 \$2" in
   "auth status") exit 0 ;;
@@ -352,7 +352,8 @@ case "\$1 \$2" in
         pr qa 55 conflict/55-qa $s55 MERGEABLE
         pr prod 56 issue/56-w $sd CONFLICTING
         pr qa 58 issue/58-rv $s58 MERGEABLE
-        pr qa 57 conflict/57-qa $sd MERGEABLE "혼입 검사: 통과 (새 내용 1(🟡 확인: docs/b.md) · ⑥ 서명 0건)" ;;
+        pr qa 57 conflict/57-qa $sd MERGEABLE "혼입 검사: 통과 (새 내용 1(🟡 확인: docs/b.md) · ⑥ 서명 0건)"
+        pr qa 59 issue/58-rv $s58 MERGEABLE "혼입 검사: 통과" "보안 검사: 통과 · 실패 0건 · 확인 1건: SEC-003" ;;
     esac ;;
   "pr diff") exit 0 ;;
   *) exit 1 ;;
@@ -375,6 +376,25 @@ STUBEOF
     check "(#436) qa 임시 PR 끼리 같은 파일 — 순서 충돌 · --remake 안내" 0 "PR #54 이 먼저 머지되면 충돌" "" -- bash scripts/review.sh brief qa pr:54 pr:55 --dialog questions
     check "(#436) 혼입 검사 「새 내용 N(🟡 확인)」 → 카드 ⚠ 혼입 · 🟡 확인 후" 0 "⚠ 혼입" "✅ 혼입" -- bash scripts/review.sh brief qa pr:57
     grep -qF "🟡 확인 후" <<< "$OUT" && grep -qF "충돌 없던 파일을 바꿈 1건: docs/b.md" <<< "$OUT" && ok "(#436) 카드에 바뀐 파일 목록" || bad "(#436) 카드의 🟡 표시 · 파일 목록 없음" "$OUT"
+    # (#1404) 카드 만들기를 WSL 디스크의 복사본에서 — 가짜 wsl.exe(이 PC 에서 그대로 실행) · 안쪽 git 은 진짜 레포를 대면 실패(99)하고 적는다
+    local rg U="$d/origin.git" a b ra rb k
+    rg="$(command -v git)"; ! command -v cygpath >/dev/null 2>&1 || U="$(cygpath -m "$U")"
+    mkdir -p "$stub/in" "$d/w"
+    printf '#!/usr/bin/env bash\ncase "$(pwd -P 2>/dev/null)/" in */pc/work/*) echo "cwd: $*" >> "%s/poison.log"; exit 99 ;; esac\nfor a in "$@" "${GIT_DIR:-}"; do case "$a" in */pc/work*|*\\\\pc\\\\work*) echo "arg: $*" >> "%s/poison.log"; exit 99 ;; esac; done\nexec "%s" "$@"\n' "$d" "$d" "$rg" > "$stub/in/git"
+    printf '#!/usr/bin/env bash\nif [ "$1" = -l ]; then echo Ubuntu; exit 0; fi\n[ "$1" = -d ] && [ "$3" = -e ] || exit 1\nshift 3\nexec env -i PATH="%s/in:$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" GIT_ALLOW_PROTOCOL=file "$@"\n' "$stub" > "$d/w/wsl.exe"
+    command -v wslpath >/dev/null 2>&1 || printf '#!/bin/sh\n[ "$1" = -u ] && shift\ncygpath -u "$1"\n' > "$d/w/wslpath"
+    chmod +x "$stub/in/git" "$d/w"/*
+    viacopy() { env -u AX_RUNNER -u WSL_COPY WSL_EXE="$d/w/wsl.exe" WSL_PROBE_FILE="$d/probe" WSL_COPY_OFF_FILE="$d/off" WSL_COPY_DIR="$d/copies" WSL_COPY_URL="$U" WSL_COPY_GH="$stub/gh" GATE_LOG_FILE="$d/gl-copy.tsv" PATH="$d/w:$PATH" "$@"; }
+    for k in "prod pr:51" "prod pr:50" "qa pr:57" "qa pr:54 pr:55" "qa pr:59"; do
+      # shellcheck disable=SC2086
+      a="$(bash scripts/review.sh brief $k --dialog questions 2>/dev/null)"; ra=$?
+      # shellcheck disable=SC2086
+      b="$(viacopy bash scripts/review.sh brief $k --dialog questions 2>"$d/copy.err")"; rb=$?
+      [ "$ra" = 0 ] && [ "$rb" = 0 ] && [ -n "$a" ] && [ "$a" = "$b" ] && grep -qF "실행: WSL 복사본" "$d/copy.err" && ok "(#1404) 복사본에서 만든 카드 = 바로 만든 카드 · 종료 코드 같음 ($k)" || bad "(#1404) 복사본 카드가 다름 ($k) — 종료 $ra · $rb" "$(diff <(printf '%s\n' "$a") <(printf '%s\n' "$b") | head -8)"$'\n'"$(cat "$d/copy.err")"
+    done
+    grep -qF "보안" "$d/gl-copy.tsv" 2>/dev/null && ok "(#1404) 잡은 것 기록은 부른 쪽이 넘긴 자리에 남음(복사본 쪽에 따로 쌓이지 않음)" || bad "(#1404) 잡은 것 기록이 넘긴 자리에 없음" "$(cat "$d/gl-copy.tsv" 2>&1)"
+    [ ! -s "$d/poison.log" ] && ok "(#1404) 카드를 만드는 동안 안쪽 git 이 진짜 레포에 닿지 않음" || bad "(#1404) 안쪽 git 이 진짜 레포를 댐" "$(cat "$d/poison.log")"
+    OUT="$(viacopy bash scripts/review.sh show 51 2>&1)"; grep -qF "WSL 복사본" <<< "$OUT" && bad "(#1404) brief 가 아닌 명령(show)이 복사본으로 옮겨짐" "$OUT" || ok "(#1404) brief 가 아닌 명령(show)은 복사본으로 옮기지 않음"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$d/pass"
   ) || { bad "prod 충돌 표시"; return; }
   PASS="$(cat "$d/pass")"

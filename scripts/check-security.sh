@@ -25,6 +25,7 @@ if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && 
 fi
 usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
 
+ARGV=("$@")   # 복사본에서 돌릴 때 같은 인자로 (#1404)
 B="" BASE="origin/prod" PRIOR=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -39,6 +40,16 @@ done
 
 git rev-parse --git-dir >/dev/null 2>&1 || die "git 레포 안에서 실행하세요"
 git remote get-url origin >/dev/null 2>&1 || die "origin 원격이 없습니다"
+# WSL 디스크의 복사본에서 돌리기 (#1404 · wsl-run.sh) — origin 에 올라간 브랜치를 볼 때만. HEAD(올리지 않은 커밋) · 기준이 origin · 릴리스 태그가 아닌 호출은 지금처럼.
+# 못 옮기면 까닭 한 줄 뒤 아래로 이어진다(Git Bash). 앞 이슈 끝 커밋(--prior)이 복사본에 없으면 옮기지 않는다(나누지 않고 조용히 달라지지 않게).
+if [ "$B" != HEAD ] && [ -f "$(dirname "$0")/wsl-run.sh" ]; then
+  case "$BASE" in origin/*|PROD-[0-9]*|QAS-[0-9]*)
+    # shellcheck disable=SC1091
+    . "$(dirname "$0")/wsl-run.sh"
+    WSL_COPY_ENV=(NO_FETCH=1); WSL_COPY_NEED="$(git rev-parse --verify --quiet "origin/$B^{commit}" 2>/dev/null || true) ${PRIOR[*]+"${PRIOR[*]}"}"
+    wsl_copy_dispatch "$0" ${ARGV[@]+"${ARGV[@]}"} || : ;;
+  esac
+fi
 if [ "${NO_FETCH:-}" != 1 ]; then
   git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인)"
   git fetch --quiet --tags origin 2>/dev/null || printf '주의: 일부 태그를 받지 못했습니다 (로컬 태그가 origin 과 다름)\n' >&2
