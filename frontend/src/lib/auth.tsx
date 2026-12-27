@@ -1,3 +1,4 @@
+import { useQueryClient, type Query } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, bumpAuthGen, currentAuthGen, login as apiLogin, logout as apiLogout, me, setUnauthorizedHandler, type Member } from '@/api';
 import { dropDraftExcept, dropNotesExcept, runRescues } from '@/lib/draft';
@@ -28,6 +29,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loadError, setLoadError] = useState('');
   const [sessionEnded, setSessionEnded] = useState(false);
   const [tick, setTick] = useState(0);
+  // 회원이 바뀌는 세 자리(로그인 · 로그아웃 · 세션 끝)에서 받아 둔 서버 자료를 지운다 (#1250) — 앞 회원의 자료가 뒤 회원에게도, 메모리에도 남지 않게.
+  // 화면이 보고 있지 않은 것은 바로 지운다. 보고 있는 것은 그 화면이 내려갈 때 지운다:
+  // 보고 있는 것을 바로 지우면(clear) 받는 중이던 요청의 결과가 버려져 그 화면이 「불러오는 중」에 멈춘다.
+  const queryClient = useQueryClient();
+  const leaving = useRef(new WeakSet<Query>());
+  const dropCached = useCallback(() => {
+    queryClient.removeQueries({ type: 'inactive' });
+    for (const q of queryClient.getQueryCache().findAll({ type: 'active' })) leaving.current.add(q);
+  }, [queryClient]);
+  useEffect(() => {
+    const cache = queryClient.getQueryCache();
+    return cache.subscribe((e) => {
+      if (e.type === 'observerRemoved' && e.query.getObserversCount() === 0 && leaving.current.has(e.query)) cache.remove(e.query);
+    });
+  }, [queryClient]);
 
   const setMember = useCallback((m: Member | null) => {
     memberRef.current = m;
@@ -44,12 +60,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSessionEnded(true);
       }
       setMember(null);
+      dropCached();
     });
     return () => {
       alive = false;
       setUnauthorizedHandler(() => {});
     };
-  }, [setMember]);
+  }, [setMember, dropCached]);
 
   useEffect(() => {
     let alive = true;
@@ -77,6 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (loginId: string, password: string) => {
       const m = await apiLogin(loginId, password);
       bumpAuthGen();
+      dropCached();
       dropDraftExcept(m.loginId);
       dropNotesExcept(m.loginId);
       setSessionEnded(false);
@@ -84,7 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoadError('');
       setMember(m);
     },
-    [setMember],
+    [setMember, dropCached],
   );
 
   const logout = useCallback(async () => {
@@ -97,9 +115,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 응답을 기다리는 사이 새로 로그인했으면(번호가 바뀌었으면) 새 로그인 상태를 건드리지 않는다
     if (gen !== currentAuthGen()) return;
     bumpAuthGen();
+    dropCached();
     setSessionEnded(false);
     setMember(null);
-  }, [setMember]);
+  }, [setMember, dropCached]);
 
   const setProfile = useCallback(
     (m: Member, gen: number) => {

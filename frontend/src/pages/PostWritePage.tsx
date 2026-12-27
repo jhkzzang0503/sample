@@ -1,9 +1,11 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 import { Check, Lock } from 'lucide-react';
 import { ApiError, Board, Post, TimeoutError, createPost, deletePost, getPost, listBoards, updatePost } from '@/api';
 import { isGone, markGone } from '@/lib/gone';
 import { setFlash } from '@/lib/flash';
+import { forgetPostLists } from '@/lib/query';
 import { clearDraft, peekDraft, saveDraft } from '@/lib/draft';
 import { parseCount } from '@/lib/author';
 import { boardDot, boardTone } from '@/lib/board';
@@ -57,6 +59,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
   const location = useLocation();
   const navType = useNavigationType();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { id } = useParams();
   const [params] = useSearchParams();
   const { member } = useAuth();
@@ -251,6 +254,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         } else setError((err as Error).message);
       }
     } finally {
+      forgetPostLists(queryClient); // 올렸거나 · 고쳤거나 · 지웠거나 · 응답이 늦어 모르는 경우 모두 — 받아 둔 목록을 믿지 않는다 (#1250)
       inflight.current = false;
       if (mounted.current) setBusy(false);
     }
@@ -285,6 +289,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
         }
       }
     } finally {
+      forgetPostLists(queryClient); // 올렸거나 · 고쳤거나 · 지웠거나 · 응답이 늦어 모르는 경우 모두 — 받아 둔 목록을 믿지 않는다 (#1250)
       inflight.current = false;
       if (mounted.current) setBusy(false);
     }
