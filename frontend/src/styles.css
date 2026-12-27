@@ -222,10 +222,11 @@
   transform: translateY(-3px);
   box-shadow: 0 18px 40px rgba(60, 60, 140, 0.14);
 }
-.float {
-  animation: float 5s ease-in-out infinite alternate;
+/* 홈 인사 그림의 떠다님 — 로그인 카드의 .float(위 · 시안 박자)와 이름이 같아 서로 덮던 것을 나눴다 (#1244) */
+.float-home {
+  animation: float-home 5s ease-in-out infinite alternate;
 }
-@keyframes float {
+@keyframes float-home {
   to {
     transform: translateY(-10px);
   }
