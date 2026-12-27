@@ -339,6 +339,11 @@ t_inject4() {
   done
   check "epic.sh start · card-ready · review.sh brief · 옵션이 앞에 온 start.sh 를 친 세션 — 지시 글이 들어와도 역할 기록 없음" 0 "" "" -- bash -c 'for s in E1 E2 E3 E4; do [ ! -e "$1/role-$s" ] || { echo "$s"; exit 1; }; done' _ "$st"
   check "브리핑한 원래 세션 — 지시 글이 들어온 뒤에도 승인이 통과"   0 "" "[block]" -- show E2 "bash scripts/review.sh approve qa pr:1 --head abc --merge"
+  for c in "E6|bash scripts/start.sh --parallel 7 abc" "E7|bash scripts/start.sh --from local_x --parallel 7 abc" "E8|bash scripts/start.sh --from local_x ack 7" "E9|bash scripts/start.sh --parallel ack 7"; do
+    show "${c%%|*}" "${c#*|}" >/dev/null 2>&1; show "${c%%|*}" "${c#*|}" >/dev/null 2>&1; bash "$g" msg-in --session "${c%%|*}" --text-file "$m1" >/dev/null 2>&1
+  done
+  check "값 없는 옵션이 앞에 온 start.sh — 원래 세션 표시가 남음(역할 기록 없음)" 0 "" "" -- bash -c '[ ! -e "$1/role-E6" ] && [ ! -e "$1/role-E7" ]' _ "$st"
+  check "옵션 뒤의 start.sh ack — 표시 아님(지시 글로 이슈 세션)"     0 "" "" -- bash -c '[ -e "$1/role-E8" ] && [ -e "$1/role-E9" ]' _ "$st"
   show E5 "bash scripts/epic.sh list" >/dev/null 2>&1; show E5 "bash scripts/epic.sh start -h" >/dev/null 2>&1; bash "$g" msg-in --session E5 --text-file "$m1" >/dev/null 2>&1
   check "epic.sh list · start -h 만 친 세션 — 표시 없음(지시 글로 이슈 세션)" 2 "[block]" "" -- show E5 "bash scripts/issues.sh finish 7"
   # 들어온 글의 실제 모양 — 역슬래시 경로 · 빈칸 든 경로 · CRLF · 꼬리 빈칸 · 아주 긴 한 줄 · 끄기
@@ -365,7 +370,7 @@ t_inject4() {
   printf '%s\n' "${first//first-7.txt/first-9.txt}" > "$r/q.txt"; bash "$g" msg-in --session N3 --text-file "$r/q.txt" >/dev/null 2>&1
   printf '%s\n' "${first//first-7.txt/first-8.txt}" > "$r/q.txt"; bash "$g" msg-in --session N3 --text-file "$r/q.txt" >/dev/null 2>&1
   bash "$g" msg-in --session N3 --text-file "$r/없는글.txt" >/dev/null 2>&1; bash "$g" msg-in --text-file "$m1" >/dev/null 2>&1
-  check "없는 지시 파일 · 번호가 다른 파일 · 읽지 못한 글 · 세션 ID 없음 — 기록 안 함" 0 "" "" -- bash -c '[ ! -e "$1/role-N3" ] && [ "$(ls "$1" | grep -c "^role-")" = 8 ]' _ "$st"
+  check "없는 지시 파일 · 번호가 다른 파일 · 읽지 못한 글 · 세션 ID 없음 — 기록 안 함" 0 "" "" -- bash -c '[ ! -e "$1/role-N3" ] && [ "$(ls "$1" | grep -c "^role-")" = 10 ]' _ "$st"
   printf '깨진 기록\n' > "$st/role-N4"; printf 'issue\t일곱\t%s\n' "$wt/first-7.txt" > "$st/role-N5"; : > "$st/role-N6"
   check "깨진 역할 기록(모양 다름) — 원래 세션"                   0 "" "[block]" -- nob N4 "bash scripts/issues.sh finish 7"
   check "깨진 역할 기록(번호 아님 · 빈 파일) — 원래 세션"          0 "" "[block]" -- bash -c 'bash "$1" show --session N5 --cmd "bash scripts/release.sh QAS 7"; a=$?; bash "$1" show --session N6 --cmd "bash scripts/release.sh QAS 7"; [ $a != 2 ] && [ $? != 2 ]' _ "$g"
