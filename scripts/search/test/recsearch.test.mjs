@@ -1,11 +1,11 @@
 // 실행: node --test scripts/search/test/recsearch.test.mjs — 가짜 자료만 쓴다(네트워크 없음)
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { FILE, loadStore, normalizeRepo, redact, saveStore, search, split, tokenize } from '../lib.mjs';
+import { FILE, loadStore, normalizeRepo, redact, render, saveStore, search, split, tokenize } from '../lib.mjs';
 import { assertIgnored, main, parseArgs } from '../recsearch.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'recsearch-'));
@@ -25,9 +25,23 @@ function fake(data) {
   };
 }
 const comment = (id, n, body, updatedAt = '2026-12-01T00:00:00Z') => ({ id, n, body, url: `u/${n}#${id}`, createdAt: '2026-12-01T00:00:00Z', updatedAt });
-async function call(argv, where, data, repo = 'example.test/fake/one') {
+// 가짜 지침 — 진짜 docs/ 에 흔들리지 않게
+function guide(name, files) {
+  const at = dir(name);
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(join(at, path, '..'), { recursive: true });
+    writeFileSync(join(at, path), text);
+  }
+  return at;
+}
+const GUIDE = guide('guide', {
+  'AGENTS.md': '# 규칙\n자동 빌드는 지시받았을 때만 한다 — 가짜 지침 줄\n```bash\n# 자동 빌드 주석은 절 이름이 아니다\n```\n',
+  'docs/guide/a.md': `### 3.16 이슈 세션\n**5. 수명**\n${'앞말 '.repeat(80)}창은 검수 뒤에도 닫지 않는다 ${'뒷말 '.repeat(80)}\n`,
+  'docs/requests/r.md': '# 요청서\n자동 빌드를 해 주세요 요청서 줄\n',
+});
+async function call(argv, where, data, repo = 'example.test/fake/one', root = GUIDE) {
   const out = [];
-  const code = await main(argv, { env: { RECSEARCH_DIR: where }, api: data && fake(data), log: (s) => out.push(s), repo });
+  const code = await main(argv, { env: { RECSEARCH_DIR: where }, api: data && fake(data), log: (s) => out.push(s), repo, root });
   return { code, text: out.join('\n') };
 }
 const sample = () => ({
@@ -238,4 +252,69 @@ test('긴 글은 나누고, 쓰는 법이 틀리면 2', async () => {
   assert.ok(tokenize('빌드했다').includes('빌드'));
   for (const bad of [[], ['--update', '말'], ['--until', '어제', '말'], ['--x']]) assert.equal(parseArgs(bad), null);
   assert.equal((await call([], dir('z'))).code, 2);
+});
+
+const records = (text) => text.split('\n\n── 지금 지침의 줄')[0];
+
+test('옵션 없는 찾기의 기록 결과는 그대로이고 지침 줄은 뒤에 파일 · 절과 함께 따로 붙는다', async () => {
+  const d = dir('g1');
+  await call(['--update'], d, sample());
+  const s = loadStore(d);
+  const r = await call(['자동 빌드'], d);
+  assert.equal(records(r.text), render(s, [{ query: '자동 빌드', hits: search(s, '자동 빌드') }], 'example.test/fake/one'));
+  assert.match(r.text, /── 지금 지침의 줄[^\n]*\n- AGENTS\.md § 규칙\n {3}자동 빌드는 지시받았을 때만/);
+  assert.ok(!r.text.includes('요청서 줄') && !r.text.includes('주석은 절 이름'));
+  assert.match(r.text, /조건이 달라졌으면 무엇이 달라졌는지 말하고 제안한다\.$/);
+  const long = (await call(['검수 뒤에도'], d)).text;
+  assert.match(long, /- docs\/guide\/a\.md § 3\.16-5 수명\n {3}…[^\n]*창은 검수 뒤에도 닫지 않는다[^\n]*…/);
+  assert.ok(long.split('\n').every((l) => !l.includes('창은 검수') || l.length < 200));
+});
+
+test('--decided 는 정한 줄과 본문의 「하지 않는 것」 줄만 · 같은 말도 찾고 날짜 · 번호를 적는다', async () => {
+  const d = dir('g2');
+  const data = {
+    issues: [
+      { number: 1, title: '도구', body: '## 목적\nWSL 에서 돌리면 빨라지는지 본다\n## 하지 않는 것\n- WSL 에서 운영 스크립트 실행하기' },
+      { number: 2, title: '기록', body: 'WSL 이야기만 있는 본문' },
+    ],
+    comments: [
+      comment(11, 2, '## 하지 않는 것\n- WSL 댓글의 목록 줄은 빼야 한다'),
+      comment(12, 2, '사람 결정: WSL 실행기는 시험에만 쓴다'),
+    ],
+  };
+  await call(['--update'], d, data);
+  const r = await call(['--decided', '우분투'], d);
+  assert.equal(r.code, 0);
+  assert.match(r.text, /2026-12-01 · #1 \[열림\] 본문[^\n]*\n {3}- WSL 에서 운영 스크립트 실행하기/);
+  assert.match(r.text, /2026-12-01 · #2 \[열림\] 댓글[^\n]*\n {3}사람 결정: WSL 실행기는 시험에만 쓴다/);
+  assert.ok(!r.text.includes('빨라지는지') && !r.text.includes('빼야 한다') && !r.text.includes('이야기만'));
+  assert.match(r.text, /조건이 달라졌으면/);
+  assert.equal(parseArgs(['--update', '--decided']), null);
+});
+
+test('사본 없음 · 낡음 · 지침을 못 읽음은 한 줄로 알리고 나머지는 보인다', async () => {
+  const d = dir('g3');
+  let r = await call(['--decided', '자동 빌드'], d);
+  assert.equal(r.code, 1);
+  assert.match(r.text, /사본이 없습니다[\s\S]*AGENTS\.md § 규칙/);
+  await call(['--update'], d, sample());
+  saveStore(d, { ...loadStore(d), syncedAt: '2020-01-01T00:00:00Z' });
+  r = await call(['--decided', '자동 빌드'], d);
+  assert.match(r.text, /사본을 만든 때: 2020-01-01[\s\S]*사본이 오래됐습니다[^\n]*--update\n[\s\S]*#1 [\s\S]*AGENTS\.md/);
+  const bare = guide('noagents', { 'docs/b.md': '# 절\n자동 빌드 문서 줄은 그대로 보인다\n' });
+  r = await call(['--decided', '자동 빌드'], d, undefined, undefined, bare);
+  assert.equal(r.code, 0);
+  assert.match(r.text, /#1 [\s\S]*⚠ 지침 파일을 읽지 못한[^\n]*\n- docs\/b\.md/);
+});
+
+test('물음은 어디에도 남기지 않고 비밀값 모양의 줄은 보이지 않는다', async () => {
+  const d = dir('g4');
+  const pass = 'Zx9!' + 'qLm42vv';
+  await call(['--update'], d, { issues: [{ number: 1, title: '키', body: '' }], comments: [comment(1, 1, `사람 결정: 저장소 password: ${pass} 는 바꾼다\n사람 결정: 저장소 주소는 둔다`)] });
+  const root = guide('secret', { 'AGENTS.md': `# 절\n저장소 password: ${pass}\n저장소 이름은 적지 않는다\n` });
+  const before = [readFileSync(join(d, FILE), 'utf8'), readFileSync(join(root, 'AGENTS.md'), 'utf8'), readdirSync(d), readdirSync(root)];
+  const r = await call(['--decided', '저장소 물음표식zzz'], d, undefined, undefined, root);
+  assert.match(r.text, /저장소 주소는 둔다[\s\S]*저장소 이름은 적지 않는다/);
+  assert.ok(!r.text.includes(pass) && !r.text.includes('비밀값 모양'));
+  assert.deepEqual([readFileSync(join(d, FILE), 'utf8'), readFileSync(join(root, 'AGENTS.md'), 'utf8'), readdirSync(d), readdirSync(root)], before);
 });
