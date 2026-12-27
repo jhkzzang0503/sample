@@ -284,7 +284,7 @@ export default function PostDetailPage() {
                       setAskError('');
                       setAsking(true);
                     }}
-                    className="h-10 rounded-xl bg-[#ffeef0] px-4 text-sm font-extrabold text-[#b4232f] disabled:opacity-50"
+                    className="h-10 rounded-xl bg-bad-soft px-4 text-sm font-extrabold text-bad disabled:opacity-50"
                   >
                     삭제
                   </button>

@@ -521,7 +521,7 @@ function WriteForm({ onFinished }: { onFinished: (finished: boolean) => void }) 
                     setAskError('');
                     setAsking(true);
                   }}
-                  className="h-[52px] rounded-2xl bg-[#ffeef0] px-5 font-extrabold text-[#b4232f] disabled:opacity-50"
+                  className="h-[52px] rounded-2xl bg-bad-soft px-5 font-extrabold text-bad disabled:opacity-50"
                 >
                   글 삭제
                 </button>
