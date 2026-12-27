@@ -4,6 +4,7 @@ import demo.board.image.ImageRules;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.UUID;
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -54,6 +55,18 @@ public class ApiExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public Map<String, String> typeMismatch(MethodArgumentTypeMismatchException e) {
         return Map.of("message", "요청 값이 올바르지 않습니다");
+    }
+
+    /**
+     * 주소 · 폼의 값을 풀어 읽지 못한 경우 (#1252) — `%zz` 처럼 깨진 값은 서버 오류가 아니라 보낸 쪽 잘못이라 400 이다(오류 로그도 남기지 않는다).
+     * 같은 예외가 「값이 너무 많다 · 너무 크다」(413)를 뜻할 때는 그 코드를 그대로 쓴다.
+     */
+    @ExceptionHandler(InvalidParameterException.class)
+    public ResponseEntity<Map<String, String>> badParameter(InvalidParameterException e) {
+        if (e.getErrorCode() == HttpStatus.PAYLOAD_TOO_LARGE.value()) {
+            return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(Map.of("message", BodyLimitFilter.TOO_LARGE));
+        }
+        return ResponseEntity.badRequest().body(Map.of("message", "요청 값이 올바르지 않습니다"));
     }
 
     /**
