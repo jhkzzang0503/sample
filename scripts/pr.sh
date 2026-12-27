@@ -140,6 +140,7 @@ if [ -n "$(git ls-tree --name-only origin/prod scripts/)" ]; then
   mkdir -p "$TMP/prod" && git archive origin/prod scripts > "$TMP/prod.tar" && tar -xf "$TMP/prod.tar" -C "$TMP/prod" || die "origin/prod 의 scripts/ 를 내려받지 못했습니다"
 fi
 SCR="scripts"   # 안내에 적는 pr.sh · conflict-merge.sh 의 자리 — 판 맞춤이 정한다(고치지 않은 이슈는 원래 레포 폴더)
+scr() { if [ "$SCR" = scripts ]; then printf 'scripts/%s' "$1"; else printf '"%s"/%s' "$SCR" "$1"; fi; }   # 안내에 적는 명령의 스크립트 자리 — 원래 레포 폴더 경로는 빈칸이 있어도 되게 따옴표로
 # ---- 도구 판 맞춤 (#1356) — scripts/ 를 고치지 않은 이슈는 origin/prod 판 pr.sh 로 돈다 ----
 # 앞 이슈 위에 쌓은 이슈의 작업 폴더는 갈라진 때의 scripts/ 를 그대로 들고 있어 이미 고친 문제로 멈춘다(#1254). 검사는 전부터 prod 판이고(#503) 여기서는 pr.sh 자신을 맞춘다.
 #   이 이슈가 scripts/ 를 고쳤으면(이 이슈 번호의 커밋이 scripts/ 를 건드림 — 머지 커밋 · 앞 이슈의 커밋은 세지 않음 · 실행한 폴더의 scripts/ 에 커밋 안 한 변경) 실행한 판 그대로 돌고 한 줄로 알린다.
@@ -188,11 +189,11 @@ tool_align
 # ---- /도구 판 맞춤 ----
 # temp_next <dev|qa> — 임시 브랜치로 갈 때 이슈 세션이 할 일을 끝까지 적는다 (#1356 · 명령은 판 맞춤이 정한 자리 SCR 의 것으로)
 temp_next() {
-  echo "  다음(이슈 세션): ① bash $SCR/conflict-merge.sh $N $1 — 자동 머지가 깨끗하면 풀 것 없이 바로 임시 브랜치 PR 까지 감(conflict/$N-$1 · 지침 3.15)" >&2
-  if [ "$1" = dev ]; then echo "    ② 이어서 머지: bash $SCR/pr.sh $B $N dev --temp conflict/$N-dev --merge" >&2
+  echo "  다음(이슈 세션): ① bash $(scr conflict-merge.sh) $N $1 — 자동 머지가 깨끗하면 풀 것 없이 바로 임시 브랜치 PR 까지 감(conflict/$N-$1 · 지침 3.15)$([ "$1" = dev ] || echo ' → 임시 PR 번호를 보고')" >&2
+  if [ "$1" = dev ]; then echo "    ② 이어서 머지: bash $(scr pr.sh) $B $N dev --temp conflict/$N-dev --merge" >&2
   else
-    echo "    ② 보고 두 칸을 임시 PR 에도 붙임(안 붙이면 카드에 「⚠ 비어 있음」): bash $SCR/pr.sh $B $N qa --temp conflict/$N-qa --decided <글> --removed <글>" >&2
-    [ -z "${PR_REPORT_OUT:-}" ] || echo "    ③ qa+prod 로 올리던 것이면 prod PR 은 따로 올림: bash $SCR/pr.sh $B $N prod --decided <글> --removed <글>" >&2
+    echo "    ② 보고 두 칸을 임시 PR 에도 붙임(안 붙이면 카드에 「⚠ 비어 있음」): bash $(scr pr.sh) $B $N qa --temp conflict/$N-qa --decided \"없음\" --removed \"없음\" (「없음」 자리에 보고 두 칸의 글)" >&2
+    [ -z "${PR_REPORT_OUT:-}" ] || echo "    ③ qa+prod 로 올리던 것이면 prod PR 은 따로 올림: bash $(scr pr.sh) $B $N prod --decided \"없음\" --removed \"없음\" (「없음」 자리에 보고 두 칸의 글)" >&2
   fi
 }
 # origin/prod 에 그 파일이 아예 없을 때만 실행 폴더 것
@@ -420,6 +421,7 @@ elif [ "$TGT" != prod ] && [ -z "$T" ]; then
     #   공통 조상이 PR_PREDICT_MAX_BASES(기본 10)개를 넘으면 예상을 건너뛴다(지금 흐름 그대로). PR_PREDICT_MAX_SECS(기본 20)초는 공통 조상 하나를 계산하기 전에만 본다 — 한 번의 계산은 끊지 않음. git 이 --merge-base 를 모르면(2.40 미만)도 건너뛴다.
     pb="$(git merge-base --all "origin/$TGT" "origin/$SRC" 2>/dev/null)" || pb=""
     pn="$(grep -c . <<< "$pb")"; pred=0; pskip=""
+    case "$B" in issue/*) ;; *) pn=0 ;; esac   # 핫픽스 등 issue/ 가 아닌 브랜치에는 적용하지 않는다 — conflict-merge.sh 는 issue/ 브랜치만 찾는다 · 지금 흐름 그대로
     if [ "$pn" -ge 2 ]; then
       if [ "$pn" -gt "${PR_PREDICT_MAX_BASES:-10}" ]; then pskip="공통 조상 ${pn}개 — 상한 ${PR_PREDICT_MAX_BASES:-10}개를 넘음"
       else
@@ -447,7 +449,7 @@ elif [ "$TGT" != prod ] && [ -z "$T" ]; then
       echo "충돌 사전 확인: origin/$TGT 와 충돌 — 이슈 브랜치 PR 을 만들지 않음" >&2
       printf '%s\n' "$mt" | sed -n '2,$p' | sed '/^$/,$d' | sed 's/^/  충돌 파일: /' >&2
       if git merge-tree --write-tree origin/prod "origin/$SRC" >/dev/null 2>&1; then
-        echo "  origin/prod 와는 충돌 없음 → 상대는 dev · qa 에만 있음: bash $SCR/conflict-merge.sh $N $TGT (임시 브랜치 conflict/$N-$TGT · 지침 3.15)" >&2
+        echo "  origin/prod 와는 충돌 없음 → 상대는 dev · qa 에만 있음 — 임시 브랜치로 (지침 3.15)" >&2; temp_next "$TGT"
       else
         echo "  origin/prod 와도 충돌 → 이슈 브랜치에 origin/prod 를 머지해 이슈 브랜치에서 풀고 다시 (지침 3.2의 5번 · 3.15)" >&2
       fi
@@ -676,7 +678,7 @@ if [ "$MERGE" != 1 ]; then
   # AI 도구 변경이면 qa+prod 로 올릴 수 있다는 안내 한 줄만 (qa 동작은 그대로 · #327)
   if [ "$TGT" = qa ] && [ -z "$T" ]; then
     if prod_judge is_tool_only "$B" "${BASE:-origin/prod}"; then
-      echo "안내: AI 도구 변경 — bash $SCR/pr.sh $B $N qa+prod 로 qa · prod PR 을 함께 올릴 수 있음 (QAS · PROD 릴리스 없이 카드 한 장 승인 · 지침 3.4-7)"
+      echo "안내: AI 도구 변경 — bash $(scr pr.sh) $B $N qa+prod 로 qa · prod PR 을 함께 올릴 수 있음 (QAS · PROD 릴리스 없이 카드 한 장 승인 · 지침 3.4-7)"
     fi
   fi
   # 다음 할 일은 지시한 계정의 권한으로 정한다 — AI 가 승인하지 않는다 (지침 0장 · 3.10)

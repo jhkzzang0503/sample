@@ -291,7 +291,7 @@ GHEOF
     git checkout -q issue/22-app
     check "(정상 #1356) 옛 conflict-merge.sh 를 돌려도 prod 판으로 — 종료 코드 3 이 그대로" 3 "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행" "OLD-BODY" -- env "TMPDIR=$tmpd" bash scripts/conflict-merge.sh 22 qa
     grep -qF "직접 풀 파일:" <<< "$OUT" && [ -d "$CONFLICT_DIR/22-qa" ] && [ -z "$(ls -A "$tmpd")" ] && ok "(#1356) 해결 폴더가 만들어지고 임시 폴더는 남지 않음" || bad "(#1356) conflict-merge 다시 실행 결과 이상" "$OUT"
-    grep -qF "bash $M/scripts/conflict-merge.sh 22 qa --finish" <<< "$OUT" && ! grep -qF "$tmpd" <<< "$OUT" && ok "(#1356) 다음 명령은 원래 레포 폴더의 것 · 임시 폴더 경로가 안내에 없음" || bad "(#1356) 안내의 명령 자리 이상" "$OUT"
+    grep -qF "bash \"$M/scripts\"/conflict-merge.sh 22 qa --finish" <<< "$OUT" && ! grep -qF "$tmpd" <<< "$OUT" && ok "(#1356) 다음 명령은 원래 레포 폴더의 것 · 임시 폴더 경로가 안내에 없음" || bad "(#1356) 안내의 명령 자리 이상" "$OUT"
     echo "line=resolved22" > "$CONFLICT_DIR/22-qa/docs/c.md"
     check "(정상 #1356) --finish 도 prod 판으로 끝남 — push · 정리" 0 "push: conflict/22-qa" "OLD-BODY" -- bash scripts/conflict-merge.sh 22 qa --finish --no-pr
     # 옛 판으로 시작한 해결 폴더를 prod 판이 이어받는다
@@ -303,7 +303,7 @@ GHEOF
     # pr.sh 의 안내도 같은 자리 · conflict-merge 가 안에서 부르는 pr.sh 도 prod 판
     git checkout -q issue/22-app
     OUT="$(TMPDIR="$tmpd" bash scripts/pr.sh issue/22-app 22 dev --dry-run 2>&1)"
-    grep -qF "bash $M/scripts/conflict-merge.sh 22 dev" <<< "$OUT" && ! grep -qF "bash scripts/conflict-merge.sh" <<< "$OUT" && ! grep -qF "$tmpd" <<< "$OUT" && ok "(정상 #1356) pr.sh 의 충돌 안내 — 고치지 않은 이슈는 원래 레포 폴더의 conflict-merge.sh · 임시 폴더 경로 없음" || bad "(#1356) pr.sh 충돌 안내의 명령 자리 이상" "$OUT"
+    grep -qF "bash \"$M/scripts\"/conflict-merge.sh 22 dev" <<< "$OUT" && ! grep -qF "bash scripts/conflict-merge.sh" <<< "$OUT" && ! grep -qF "$tmpd" <<< "$OUT" && ok "(정상 #1356) pr.sh 의 충돌 안내 — 고치지 않은 이슈는 원래 레포 폴더의 conflict-merge.sh · 임시 폴더 경로 없음" || bad "(#1356) pr.sh 충돌 안내의 명령 자리 이상" "$OUT"
     git checkout -q issue/26-app
     check "(정상 #1356) conflict-merge 가 안에서 부르는 pr.sh 도 prod 판 — 임시 브랜치 PR 까지" 0 "PR #77 생성: conflict/26-dev → dev" "OLD-BODY" -- env "PATH=$stub:$PATH" PR_JUDGE_TRIES=1 PR_JUDGE_SLEEP=0 "TMPDIR=$tmpd" bash scripts/conflict-merge.sh 26 dev
     [ "$(grep -c '^도구 판: origin/prod' <<< "$OUT")" = 1 ] && [ -z "$(ls -A "$tmpd")" ] && ok "(#1356) 다시 실행은 한 번뿐 · 임시 폴더 없음" || bad "(#1356) 다시 실행이 한 번이 아님" "$OUT"
@@ -351,12 +351,15 @@ t_predict() {
     [ "$(git merge-base --all origin/dev origin/issue/31-x | grep -c .)" = 2 ] && git merge-tree --write-tree origin/dev origin/issue/31-x >/dev/null 2>&1 && [ "$(git merge-base --all origin/dev origin/issue/32-y | grep -c .)" = 2 ] \
       && ok "(#1356) 시험 준비 — 공통 조상 둘 · 자동 머지는 깨끗" || bad "(#1356) 시험 준비 실패 — 공통 조상 · 자동 머지 상태가 다름"
     check "(정상 #1356) GitHub 예상 충돌 — 이슈 브랜치 PR 을 만들지 않고 임시 브랜치로 안내 (종료 1)" 1 "GitHub 가 충돌로 볼 것으로 예상 — 공통 조상이 여럿(2개)" "[--dry-run] PR:" -- bash scripts/pr.sh issue/31-x 31 dev --dry-run
-    grep -qF "① bash $M/scripts/conflict-merge.sh 31 dev" <<< "$OUT" && grep -qF "② 이어서 머지: bash $M/scripts/pr.sh issue/31-x 31 dev --temp conflict/31-dev --merge" <<< "$OUT" && grep -qF "임시 PR 이 머지되면 함께 머지됨" <<< "$OUT" && grep -qF "혼입 검사: 통과" <<< "$OUT" && grep -qF "보안 검사:" <<< "$OUT" && ok "(#1356) 다음 명령 · 처음 PR 처리 안내 · 혼입 · 보안 검사는 그 앞에 그대로 돎" || bad "(#1356) 예상 충돌 안내가 모자람" "$OUT"
+    grep -qF "① bash \"$M/scripts\"/conflict-merge.sh 31 dev" <<< "$OUT" && grep -qF "② 이어서 머지: bash \"$M/scripts\"/pr.sh issue/31-x 31 dev --temp conflict/31-dev --merge" <<< "$OUT" && grep -qF "임시 PR 이 머지되면 함께 머지됨" <<< "$OUT" && grep -qF "혼입 검사: 통과" <<< "$OUT" && grep -qF "보안 검사:" <<< "$OUT" && ok "(#1356) 다음 명령 · 처음 PR 처리 안내 · 혼입 · 보안 검사는 그 앞에 그대로 돎" || bad "(#1356) 예상 충돌 안내가 모자람" "$OUT"
     check "(예외 #1356) 공통 조상이 여럿이어도 어느 것으로 합쳐도 깨끗하면 — 지금처럼 진행" 0 "충돌 사전 확인: 없음 (origin/dev)" "GitHub 가 충돌로 볼 것으로 예상" -- bash scripts/pr.sh issue/32-y 32 dev --dry-run
     check "(경계 #1356) 공통 조상이 상한을 넘으면 예상을 건너뛰고 지금 흐름으로" 0 "GitHub 예상 충돌 확인: 건너뜀 — 공통 조상 2개" "GitHub 가 충돌로 볼 것으로 예상" -- env PR_PREDICT_MAX_BASES=1 bash scripts/pr.sh issue/31-x 31 dev --dry-run
     # qa — 보고 두 칸을 임시 PR 에 붙이는 명령까지 · qa+prod 가 부른 실행이면 prod PR 을 따로 올리는 명령까지
-    check "(정상 #1356) qa 예상 충돌 — 임시 PR 에 보고 두 칸을 붙이는 명령까지 적음" 1 "② 보고 두 칸을 임시 PR 에도 붙임(안 붙이면 카드에 「⚠ 비어 있음」): bash $M/scripts/pr.sh issue/31-x 31 qa --temp conflict/31-qa --decided" "③ qa+prod" -- bash scripts/pr.sh issue/31-x 31 qa --dry-run
-    check "(정상 #1356) qa+prod 가 예상 충돌로 멈출 때 — prod PR 을 따로 올리는 명령까지 적음" 1 "③ qa+prod 로 올리던 것이면 prod PR 은 따로 올림: bash $M/scripts/pr.sh issue/31-x 31 prod --decided" "" -- env "PR_REPORT_OUT=$W/predict/rep.txt" PR_NO_NEXT=1 bash scripts/pr.sh issue/31-x 31 qa --dry-run
+    check "(정상 #1356) qa 예상 충돌 — 임시 PR 에 보고 두 칸을 붙이는 명령까지 적음" 1 "② 보고 두 칸을 임시 PR 에도 붙임(안 붙이면 카드에 「⚠ 비어 있음」): bash \"$M/scripts\"/pr.sh issue/31-x 31 qa --temp conflict/31-qa --decided \"없음\" --removed \"없음\"" "③ qa+prod" -- bash scripts/pr.sh issue/31-x 31 qa --dry-run
+    check "(정상 #1356) qa+prod 가 예상 충돌로 멈출 때 — prod PR 을 따로 올리는 명령까지 적음" 1 "③ qa+prod 로 올리던 것이면 prod PR 은 따로 올림: bash \"$M/scripts\"/pr.sh issue/31-x 31 prod --decided" "" -- env "PR_REPORT_OUT=$W/predict/rep.txt" PR_NO_NEXT=1 bash scripts/pr.sh issue/31-x 31 qa --dry-run
+    # 핫픽스 브랜치(issue/ 가 아님)에는 예상 충돌을 적용하지 않는다 — conflict-merge.sh 는 issue/ 브랜치만 찾는다
+    git push -q origin origin/issue/31-x:refs/heads/hotfix/31-x 2>/dev/null; git fetch -q origin
+    check "(예외 #1356) 핫픽스 브랜치에는 예상 충돌을 적용하지 않음 — 지금 흐름 그대로" 0 "충돌 사전 확인: 없음" "GitHub 가 충돌로 볼 것으로 예상" -- bash scripts/pr.sh hotfix/31-x 31 dev --dry-run
     # 예상 충돌 뒤의 길 — conflict-merge 는 충돌이 없어 바로 마무리하고, 임시 브랜치는 혼입 검사 4.2 를 그대로 받는다
     check "(정상 #1356) 예상 충돌 뒤 conflict-merge — 풀 것 없이 바로 마무리 · push" 0 "origin/dev 머지: 충돌 없음 — 바로 마무리합니다" "" -- bash scripts/conflict-merge.sh 31 dev --no-pr
     check "(정상 #1356) 그 임시 브랜치의 혼입 검사(4.2) 는 그대로 통과" 0 "혼입 검사: 통과" "혼입 검사: 실패" -- bash scripts/check-mix.sh issue/31-x 31 --temp conflict/31-dev --target dev
@@ -376,9 +379,9 @@ esac
 GHEOF
     chmod +x "$stub/gh"
     check "(정상 #1356) qa — GitHub 만 충돌로 보면 처음 PR(초안)은 닫지 않음 · 이슈 세션이 할 일" 1 "처음 PR #77(초안)은 닫지 않고 그대로 둠 — 임시 PR 이 머지되면 함께 머지됨" "" -- env "PATH=$stub:$PATH" STUB_MG=CONFLICTING bash scripts/pr.sh issue/32-y 32 qa
-    grep -qF "다음(이슈 세션): ① bash $M/scripts/conflict-merge.sh 32 qa" <<< "$OUT" && grep -qF "qa --temp conflict/32-qa --decided" <<< "$OUT" && ok "(#1356) qa — 다음 명령이 출력에 나옴" || bad "(#1356) qa 다음 명령 없음" "$OUT"
+    grep -qF "다음(이슈 세션): ① bash \"$M/scripts\"/conflict-merge.sh 32 qa" <<< "$OUT" && grep -qF "qa --temp conflict/32-qa --decided" <<< "$OUT" && ok "(#1356) qa — 다음 명령이 출력에 나옴" || bad "(#1356) qa 다음 명령 없음" "$OUT"
     check "(정상 #1356) dev — GitHub 만 충돌로 보면 처음 PR 은 닫지 않음 · 이어서 할 명령" 1 "처음 PR #77 은 닫지 않고 그대로 둠 — 임시 PR 이 머지되면 함께 머지됨" "" -- env "PATH=$stub:$PATH" PR_JUDGE_TRIES=1 PR_JUDGE_SLEEP=0 STUB_MG=CONFLICTING bash scripts/pr.sh issue/32-y 32 dev
-    grep -qF "bash $M/scripts/pr.sh issue/32-y 32 dev --temp conflict/32-dev --merge" <<< "$OUT" && ok "(#1356) dev — 임시 PR 머지 명령까지 나옴" || bad "(#1356) dev 이어서 할 명령 없음" "$OUT"
+    grep -qF "bash \"$M/scripts\"/pr.sh issue/32-y 32 dev --temp conflict/32-dev --merge" <<< "$OUT" && ok "(#1356) dev — 임시 PR 머지 명령까지 나옴" || bad "(#1356) dev 이어서 할 명령 없음" "$OUT"
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/predict/pass"
   ) || { bad "GitHub 예상 충돌"; return; }
   PASS="$(cat "$W/predict/pass")"

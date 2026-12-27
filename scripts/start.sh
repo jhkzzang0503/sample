@@ -562,7 +562,7 @@ if [ "$MODE" = next ]; then
     sseen=1; [ -z "$sc" ] || schg="$sc"
   done
   if [ "$sseen" = 1 ] && [ -z "$schg" ]; then
-    SCR="$(cygpath -m "$MAIN" 2>/dev/null || printf '%s' "$MAIN")/scripts"
+    SCR="\"$(cygpath -m "$MAIN" 2>/dev/null || printf '%s' "$MAIN")/scripts\""   # 경로에 빈칸이 있어도 되게 따옴표로 감싼다
     SCRNOTE=" pr.sh · conflict-merge.sh 는 **작업 폴더에서** 원래 레포 폴더의 것(\`bash $SCR/…\`)으로 실행한다 — 이 이슈는 scripts/ 를 고치지 않았고 작업 폴더의 scripts/ 는 갈라진 때의 옛 판일 수 있다."
   fi
   QA3="3. dev 머지가 끝나면 \`bash $SCR/pr.sh $NB $N qa\` 로 qa PR 을 올리기만 한다(\`--merge\` 없음 · 보고 두 칸을 \`--decided\` · \`--removed\` 로 붙임 — 지침 3.4-2). qa 승인 · 머지는 릴리스 담당이 브리핑 선택 창에서 고른 것만 — 하지 않는다."
