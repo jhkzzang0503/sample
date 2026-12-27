@@ -31,6 +31,13 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
     @Query(value = "select count(*) from comment_hidden where comment_id = :id", nativeQuery = true)
     long hiddenCount(@Param("id") Long id);
 
+    /**
+     * 관리자 신고 목록용 (#1285) — [번호, 글 번호, 지움, 숨김]. 엔티티로 읽으면 쓴 사람(member)을 댓글마다 따로 읽으므로 쓰는 값만 한 번에 읽는다.
+     * 없는 댓글은 나오지 않는다.
+     */
+    @Query("select c.id, c.postId, c.deleted, c.hidden from Comment c where c.id in :ids")
+    List<Object[]> statesOf(@Param("ids") java.util.Collection<Long> ids);
+
     default boolean hiddenNow(Long id) {
         return hiddenCount(id) > 0;
     }

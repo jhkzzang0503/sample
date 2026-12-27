@@ -30,10 +30,7 @@ export function makeLayout(list: Comment[], sort: Sort): Layout {
   const tops = list.filter((c) => c.parentId === null);
   const live = tops.filter((c) => !c.deleted).sort((a, b) => b.likeCount - a.likeCount || a.id - b.id);
   const best = live[0] && live[0].likeCount >= 1 ? live[0].id : null;
-  const order =
-    sort === '인기'
-      ? [...live, ...tops.filter((c) => c.deleted).sort((a, b) => a.id - b.id)]
-      : [...tops].sort((a, b) => b.id - a.id);
+  const order = sort === '인기' ? [...live, ...tops.filter((c) => c.deleted).sort((a, b) => a.id - b.id)] : [...tops].sort((a, b) => b.id - a.id);
   return { sort, tops: order.map((c) => c.id), bestId: sort === '인기' ? best : null };
 }
 
@@ -44,13 +41,19 @@ export function makeLayout(list: Comment[], sort: Sort): Layout {
 export function placeRows(list: Comment[], layout: Layout): { rows: Comment[]; bestId: number | null } {
   const byId = new Map(list.map((c) => [c.id, c]));
   const known = new Set(layout.tops);
-  const fresh = list.filter((c) => c.parentId === null && !known.has(c.id)).sort((a, b) => a.id - b.id).map((c) => c.id);
+  const fresh = list
+    .filter((c) => c.parentId === null && !known.has(c.id))
+    .sort((a, b) => a.id - b.id)
+    .map((c) => c.id);
   const rows: Comment[] = [];
   for (const id of [...layout.tops, ...fresh]) {
     const t = byId.get(id);
     if (!t) continue;
     rows.push(t);
-    list.filter((r) => r.parentId === id).sort((a, b) => a.id - b.id).forEach((r) => rows.push(r));
+    list
+      .filter((r) => r.parentId === id)
+      .sort((a, b) => a.id - b.id)
+      .forEach((r) => rows.push(r));
   }
   const best = layout.bestId !== null && byId.get(layout.bestId) && !byId.get(layout.bestId)!.deleted ? layout.bestId : null;
   return { rows, bestId: layout.sort === '인기' ? best : null };
@@ -71,7 +74,11 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const reportKey = `report-comment:${postId}`;
   const [kept] = useState(() =>
     member
-      ? { top: peekNote<string>(member.loginId, topKey), reply: peekNote<{ parentId: number; text: string }>(member.loginId, replyKey), report: peekNote<{ commentId: number; why: ReportReason; text: string }>(member.loginId, reportKey) }
+      ? {
+          top: peekNote<string>(member.loginId, topKey),
+          reply: peekNote<{ parentId: number; text: string }>(member.loginId, replyKey),
+          report: peekNote<{ commentId: number; why: ReportReason; text: string }>(member.loginId, reportKey),
+        }
       : { top: null, reply: null, report: null },
   );
   const [draft, setDraft] = useState(kept.top ?? '');
@@ -129,6 +136,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     return () => {
       alive.current = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 열 때 한 번만 되살린다 — 키(topKey · replyKey · reportKey)가 바뀌었다고 다시 지우면 안 된다
   }, []);
 
   const load = (nextSort?: Sort, byButton = false) => {
@@ -173,7 +181,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     touched.current.set(id, ++clock.current);
     if (res) confirmed.current.set(id, res);
   };
-  useEffect(load, [postId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [postId]);
   useEffect(() => {
     const r = restoredReport.current;
     if (!r || !list) return;
@@ -213,7 +221,10 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     } catch (e) {
       if (!alive.current) return;
       // 시간 안에 응답이 없었다 — 올라갔을 수 있다. 자동으로 다시 보내지 않고 목록을 새로 받아 확인하게 한다 (#1243)
-      const message = e instanceof TimeoutError ? `서버 응답이 늦어요. ${parentId === undefined ? '댓글' : '답글'}이 올라갔을 수 있으니 목록을 확인한 뒤 다시 등록해 주세요` : (e as Error).message;
+      const message =
+        e instanceof TimeoutError
+          ? `서버 응답이 늦어요. ${parentId === undefined ? '댓글' : '답글'}이 올라갔을 수 있으니 목록을 확인한 뒤 다시 등록해 주세요`
+          : (e as Error).message;
       setErr(message);
       say(message); // 아래 입력줄에서 보냈거나 아래쪽 칸이면 위의 문구가 안 보인다 — 늘 보이는 자리에도 알린다
       // 그사이 글 · 댓글이 지워졌으면 보이는 목록이 틀린 것이다 — 다시 불러온다
@@ -303,7 +314,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         </div>
 
         <div className="flex items-start gap-2.5">
-          <Avatar name={me || '?'} className="size-10 text-[15px]" />
+          <Avatar name={me || '?'} photo={member?.photo} className="size-10 text-[15px]" />
           <div
             className={cn(
               'flex min-w-0 flex-1 flex-col gap-2 rounded-[18px] border-[1.5px] bg-white px-3.5 py-3 transition-all duration-200',
@@ -329,19 +340,29 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                 type="button"
                 disabled={!hasDraft || sending || list === null}
                 onClick={() => send(draft)}
-                className={cn('ml-auto h-10 rounded-xl px-[18px] text-sm font-extrabold transition-all duration-200', hasDraft ? `${grad} text-white` : 'bg-ink/[0.06] text-ink-mute', 'disabled:opacity-70')}
+                className={cn(
+                  'ml-auto h-10 rounded-xl px-[18px] text-sm font-extrabold transition-all duration-200',
+                  hasDraft ? `${grad} text-white` : 'bg-ink/[0.06] text-ink-mute',
+                  'disabled:opacity-70',
+                )}
               >
                 등록
               </button>
             </div>
           </div>
         </div>
-        {error && <p role="alert" className="break-words text-sm text-danger">{error}</p>}
+        {error && (
+          <p role="alert" className="break-words text-sm text-danger">
+            {error}
+          </p>
+        )}
 
         {loadError && (
           <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
             <span className="min-w-0 flex-1 break-words">{loadError}</span>
-            <button type="button" onClick={() => load()} className="h-9 rounded-lg bg-white px-3 text-sm font-bold text-ink">다시 시도</button>
+            <button type="button" onClick={() => load()} className="h-9 rounded-lg bg-white px-3 text-sm font-bold text-ink">
+              다시 시도
+            </button>
           </div>
         )}
         {list === null && !loadError && <p className="py-4 text-center text-sm text-ink-mute">댓글을 불러오는 중…</p>}
@@ -351,7 +372,15 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
           const reply = c.parentId !== null;
           const best = c.id === bestId;
           return (
-            <div key={c.id} className={cn('flex gap-2.5 rounded-[18px]', best ? 'bg-[linear-gradient(135deg,rgba(255,154,60,0.08),rgba(255,92,138,0.08))] p-3.5' : 'py-1', fresh === c.id && 'pop', reply && 'ml-9 xs:ml-12')}>
+            <div
+              key={c.id}
+              className={cn(
+                'flex gap-2.5 rounded-[18px]',
+                best ? 'bg-[linear-gradient(135deg,rgba(255,154,60,0.08),rgba(255,92,138,0.08))] p-3.5' : 'py-1',
+                fresh === c.id && 'pop',
+                reply && 'ml-9 xs:ml-12',
+              )}
+            >
               {c.deleted ? (
                 <span aria-hidden="true" className="inline-flex size-[38px] shrink-0 rounded-full bg-ink/5" />
               ) : (
@@ -387,10 +416,14 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                         </button>
                       )}
                       {c.mine ? (
-                        <button type="button" className={cn(textBtn, 'hover:text-[#b4232f]')} onClick={() => {
+                        <button
+                          type="button"
+                          className={cn(textBtn, 'hover:text-[#b4232f]')}
+                          onClick={() => {
                             setAskError('');
                             setAsking(c);
-                          }}>
+                          }}
+                        >
                           삭제
                         </button>
                       ) : (
@@ -429,7 +462,11 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                         답글
                       </button>
                     </div>
-                    {replyError && <p role="alert" className="break-words text-sm text-danger">{replyError}</p>}
+                    {replyError && (
+                      <p role="alert" className="break-words text-sm text-danger">
+                        {replyError}
+                      </p>
+                    )}
                   </>
                 )}
               </div>
