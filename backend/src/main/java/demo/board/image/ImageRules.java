@@ -118,10 +118,10 @@ public final class ImageRules {
 
     /** 첫 조각으로 가른다 — VP8X(캔버스 크기) · VP8(손실) · VP8L(무손실). */
     private static long[] webpSize(byte[] b) {
-        if (b.length < 30) {
-            return null;
-        }
         if (startsWith(b, 12, "VP8X".getBytes())) {
+            if (b.length < 30) {
+                return null; // 확장 머리는 캔버스 크기까지 30바이트
+            }
             long[] canvas = {1 + u24le(b, 24), 1 + u24le(b, 27)};
             return insideCanvas(b, canvas) ? canvas : null;
         }
@@ -134,17 +134,17 @@ public final class ImageRules {
     /** 그림 조각(VP8 · VP8L) 하나의 크기를 그 조각의 머리에서 읽는다. at 은 조각 이름의 자리. 읽지 못하면 null. */
     private static long[] bitstreamSize(byte[] b, int at, int end) {
         int d = at + 8;
-        if (d + 10 > end) {
-            return null;
-        }
         if (startsWith(b, at, "VP8 ".getBytes())) {
+            if (d + 10 > end) {
+                return null; // 손실 그림의 크기 머리는 10바이트
+            }
             if ((b[d] & 1) != 0 || (b[d + 3] & 0xFF) != 0x9D || (b[d + 4] & 0xFF) != 0x01 || (b[d + 5] & 0xFF) != 0x2A) {
                 return null; // 첫 프레임이 아니거나 시작 표시가 없다
             }
             return new long[] {u24le(b, d + 6) & 0x3FFF, ((b[d + 8] & 0xFF) | ((b[d + 9] & 0xFF) << 8)) & 0x3FFF};
         }
-        if ((b[d] & 0xFF) != 0x2F) {
-            return null;
+        if (d + 5 > end || (b[d] & 0xFF) != 0x2F) {
+            return null; // 무손실 그림의 크기 머리는 5바이트
         }
         long bits = u24le(b, d + 1) | ((long) (b[d + 4] & 0xFF) << 24);
         return new long[] {(bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1};

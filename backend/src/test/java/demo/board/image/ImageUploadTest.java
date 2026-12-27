@@ -385,6 +385,14 @@ class ImageUploadTest {
         올리기(s, "post", "a.png", "image/png", shortPng).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(ImageScrubber.UNREADABLE));
         assertThat(images.count()).isZero();
+        // 아주 작은 정상 무손실 webp(26바이트 · 11330×446 · 브라우저에서 열림) — 크기 머리는 5바이트면 된다
+        byte[] tiny = java.util.Base64.getDecoder().decode("UklGRhIAAABXRUJQVlA4TAYAAAAvQWxvAGs=");
+        assertThat(ImageRules.sizeOf(ImageRules.Type.WEBP, tiny)).containsExactly(11330L, 446L);
+        올리기(s, "post", "tiny.webp", "image/webp", tiny).andExpect(status().isCreated());
+        // 그보다 짧게 잘린 것은 범위 밖을 읽지 않고 400
+        for (int cut = 12; cut < tiny.length - 1; cut++) {
+            올리기(s, "post", "cut.webp", "image/webp", java.util.Arrays.copyOf(tiny, cut)).andExpect(status().isBadRequest());
+        }
         // 손실 webp 의 첫 프레임 머리에서 읽는 크기(14비트)
         assertThat(ImageRules.sizeOf(ImageRules.Type.WEBP,
                 TestImages.riff(TestImages.wchunk("VP8 ", bytes(0x10, 0, 0, 0x9D, 0x01, 0x2A, 0xC0, 0x0F, 0xD0, 0x0B))))).containsExactly(4032L, 3024L);
