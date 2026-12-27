@@ -17,17 +17,17 @@ repositories {
     mavenCentral()
 }
 
-// H2 는 2.4.240 으로 고정한다 (#1252) — Boot 4.2.1 이 기본으로 쓰는 2.5.252 에는 강제 종료 뒤 커밋한 자료를 잃는 결함이 있다(H2 #4446).
-// PostgreSQL 로 바꾸면 이 줄은 지운다.
-ext['h2.version'] = '2.4.240'
-
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-security'
     implementation 'org.springframework.boot:spring-boot-starter-flyway'
-    runtimeOnly 'com.h2database:h2'
+    // PostgreSQL (#1299) — 드라이버 · Flyway 모듈의 판은 Boot 가 정한다. checker-qual 은 드라이버가 실행 때 쓰지 않는 주석 라이브러리라 뺀다.
+    runtimeOnly('org.postgresql:postgresql') {
+        exclude group: 'org.checkerframework', module: 'checker-qual'
+    }
+    runtimeOnly 'org.flywaydb:flyway-database-postgresql'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
     testImplementation 'org.springframework.boot:spring-boot-starter-security-test'

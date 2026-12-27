@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell } from 'lucide-react';
 import { ApiError, listAlerts, readAlert, readAllAlerts, type Alert } from '@/api';
-import { formatAgo, formatDate, formatLong, seoulDay } from '@/formatDate';
+import { formatAgo, formatDate, formatLong, isSeoulToday } from '@/formatDate';
 import { countLabel, useAlerts } from '@/lib/alerts';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
@@ -26,10 +26,6 @@ function alertTime(iso: string): string {
   if (ago === '방금' || ago.endsWith('전')) return ago;
   if (formatDate(iso).short.startsWith('어제')) return '어제';
   return formatLong(iso).replace(/ \d{1,2}:\d{2}$/, '');
-}
-
-function isToday(iso: string, now = new Date()): boolean {
-  return iso.slice(0, 10) === seoulDay(now);
 }
 
 type Filter = '전체' | '안 읽음';
@@ -84,8 +80,8 @@ export default function AlertsPage() {
 
   const shown = (items ?? []).filter((a) => filter === '전체' || !a.read);
   const groups = [
-    { name: '오늘', items: shown.filter((a) => isToday(a.createdAt)) },
-    { name: '이전', items: shown.filter((a) => !isToday(a.createdAt)) },
+    { name: '오늘', items: shown.filter((a) => isSeoulToday(a.createdAt)) },
+    { name: '이전', items: shown.filter((a) => !isSeoulToday(a.createdAt)) },
   ].filter((g) => g.items.length > 0);
   const hasUnread = unread > 0;
   useScrollMemory(items !== null); // 글을 보고 뒤로 오면 보던 자리에서 이어진다 (#1243)

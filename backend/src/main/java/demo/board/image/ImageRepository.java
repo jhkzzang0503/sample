@@ -1,6 +1,6 @@
 package demo.board.image;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -29,7 +29,7 @@ public interface ImageRepository extends JpaRepository<Image, Long> {
     boolean existsByStoredName(String storedName);
 
     /** 기한이 지난 임시 사진. */
-    List<Image> findByUsedFalseAndCreatedAtBefore(LocalDateTime cutoff);
+    List<Image> findByUsedFalseAndCreatedAtBefore(Instant cutoff);
 
     /** 글에 붙인다 — 내 글 사진이고, 아직 안 쓰거나 이 글에 이미 붙은 것만. 0 이면 못 붙인 것(남의 것 · 이미 다른 글에 붙음 · 버려짐 · 밀려남). */
     @Transactional

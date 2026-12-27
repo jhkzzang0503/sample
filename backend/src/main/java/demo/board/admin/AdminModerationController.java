@@ -11,7 +11,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -48,7 +48,7 @@ public class AdminModerationController {
 
     /** 신고 한 줄. 사본은 신고할 때의 것이고, available 은 글(댓글)이 아직 있는가 · postId 는 지금 볼 수 있는 글로 가는 주소(없으면 null). */
     public record ReportItem(Long id, String kind, String title, String content, String context, String author, String reason,
-                             String detail, LocalDateTime createdAt, String status, boolean available, Long postId) {
+                             String detail, Instant createdAt, String status, boolean available, Long postId) {
     }
 
     /** 신고 한 쪽 — open 은 처리를 기다리는 신고 전체 수. page 는 0부터(글 목록과 같은 모양). */
@@ -76,7 +76,7 @@ public class AdminModerationController {
     public record SuspendRequest(@NotNull(message = "정지 여부를 정해 주세요") Boolean suspended) {
     }
 
-    public record LogItem(Long id, LocalDateTime at, String by, String what, String before, String after) {
+    public record LogItem(Long id, Instant at, String by, String what, String before, String after) {
     }
 
     private static final Map<String, String> REASONS = Map.of(
