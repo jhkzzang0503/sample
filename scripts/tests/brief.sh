@@ -65,7 +65,12 @@ EOF
     git config url."$W/approval/origin.git".insteadOf https://github.com/test/sample.git
     git remote set-url origin https://github.com/test/sample.git || exit 1
     export PATH="$stub:$PATH" STUB_HEAD="$sha"
-    check "동일 PR · HEAD → 승인 · 머지" 0 "머지 완료" "" -- bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    # (#1404) 승인 직전 재확인은 복사본으로 옮기지 않는다 — WSL 이 있는 PC 처럼 차려 놓고 실제 승인을 돌려 wsl.exe 를 한 번도 부르지 않는지 본다
+    printf '#!/bin/sh\necho "$*" >> "%s/approval/wsl.log"\n[ "$1" = -l ] && { echo Ubuntu; exit 0; }\nexit 0\n' "$W" > "$stub/wsl.exe"; chmod +x "$stub/wsl.exe"; echo "ok Ubuntu" > "$W/approval/wsl-probe"
+    check "동일 PR · HEAD → 승인 · 머지" 0 "머지 완료" "WSL 복사본" -- env -u AX_RUNNER WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$W/approval/wsl-probe" WSL_COPY_GH="$stub/gh" bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
+    [ ! -s "$W/approval/wsl.log" ] && ok "(#1404) 승인 · 직전 재확인(혼입 · 보안)은 Git Bash 에서 — wsl.exe 호출 0" || bad "(#1404) 승인 중에 wsl.exe 를 부름" "$(cat "$W/approval/wsl.log")"
+    check "(#1404) 같은 차림에서 카드 만들기(brief)는 복사본으로 가려 함 — 위 시험의 차림이 실제로 듣는다는 확인" 0 "" "" -- env -u AX_RUNNER WSL_EXE="$stub/wsl.exe" WSL_PROBE_FILE="$W/approval/wsl-probe" WSL_COPY_GH="$stub/gh" WSL_COPY_URL=x bash -c 'bash scripts/review.sh brief 41 --dialog questions >/dev/null 2>&1; exit 0'
+    [ -s "$W/approval/wsl.log" ] && ok "(#1404) 카드 만들기는 wsl.exe 를 부름(차림 확인)" || bad "(#1404) 차림이 듣지 않음 — 위 「호출 0」 이 증명이 아님"
     check "다른 HEAD → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- bash scripts/review.sh approve qa pr:43 --head "$other" --merge
     check "브리핑 PR 대신 다른 PR 탐색 금지" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_STATE=CLOSED bash scripts/review.sh approve qa pr:43 --head "$sha" --merge
     check "대상 브랜치 변경 → 승인 전 중단" 1 "다시 브리핑" "리뷰 SHA 확인" -- env STUB_BASE=prod bash scripts/review.sh approve qa pr:43 --head "$sha" --merge

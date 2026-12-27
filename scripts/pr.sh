@@ -305,6 +305,9 @@ fi
 # ---- 1. 혼입 검사 ----
 CM=("$B" "$N"); [ -z "$BASE" ] || CM+=(--base "$BASE"); [ -z "$T" ] || CM+=(--temp "$T" --target "$TGT")
 R_STAGE="혼입 검사"
+# 이 레포의 origin/… (이슈 브랜치 · dev · qa)을 여기서 스스로 받는다 (#1404) — 아래의 선행 확인 · 충돌 사전 확인 · 커밋 목록이 이어 읽는다.
+# 전에는 혼입 검사가 받아 주는 것에 기대고 있었다. 검사가 WSL 복사본에서 돌아도 · 어느 판의 검사가 돌아도 여기서 받은 것을 본다.
+[ "${NO_FETCH:-}" = 1 ] || git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인) — origin 의 지금 것을 받지 못해 검사 · 충돌 확인을 하지 않음"
 bash "$(prod_script check-mix.sh)" "${CM[@]}" | tee "$TMP/mix.txt"; rc="${PIPESTATUS[0]}"
 case "$rc" in 0) ;; 1) MIXLINE="$(tail -1 "$TMP/mix.txt")"; R_WHY="혼입 검사 실패"; glog 혼입 "$TGT PR · 혼입 검사 실패"; exit 1 ;; *) die "혼입 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
 MIXLINE="$(tail -1 "$TMP/mix.txt")"

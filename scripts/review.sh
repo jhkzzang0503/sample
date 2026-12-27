@@ -94,6 +94,7 @@ if [ "$CMD" = brief ] && [ -f "$HERE/wsl-run.sh" ]; then
     [ -n "$_gl" ] || _gl=/dev/null   # 자리를 못 정하면 남기지 않는다(안쪽이 진짜 레포에서 자리를 찾지 않게)
     WSL_COPY_PATHENV=("GATE_LOG_FILE=$_gl" "SEEN_BASE=${SEEN_BASE:-$_cm}")
     [ -z "${SHOW_LINES:-}" ] || WSL_COPY_ENV=("SHOW_LINES=$SHOW_LINES")
+    WSL_COPY_TAGS=must   # 카드는 QAS · PROD 태그를 읽는다 — 복사본이 태그를 못 받으면 옮기지 않는다
     wsl_copy_dispatch "$0" ${ARGV[@]+"${ARGV[@]}"} || :
   fi
 fi
