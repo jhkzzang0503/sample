@@ -175,8 +175,11 @@ final class TestImages {
         return cat(ascii(type), hex(n, n >> 8, n >> 16, n >> 24), data, pad);
     }
 
+    /** 손실 그림의 첫 프레임 머리 — 표시 3바이트 · 시작 표시(9D 01 2A) · 가로 1 · 세로 1 (#1285: 서버가 머리에서 크기를 읽는다). */
+    static final byte[] VP8_1X1 = hex(0x10, 0, 0, 0x9D, 0x01, 0x2A, 1, 0, 1, 0);
+
     static byte[] webp() {
-        return riff(wchunk("VP8 ", hex(1, 2, 3, 4)));
+        return riff(wchunk("VP8 ", VP8_1X1));
     }
 
     /** VP8X(flags 에 Exif · XMP 비트) + 그림 + EXIF + XMP 가 든 webp. */
@@ -184,7 +187,7 @@ final class TestImages {
         byte[] x = wchunk("VP8X", hex(0x08 | 0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0));
         byte[] exif = wchunk("EXIF", cat(ascii("Exif\0\0"), tiff(orientation, true)));
         byte[] xmp = wchunk("XMP ", ascii("<x>" + GPS + "</x>"));
-        return riff(cat(x, wchunk("VP8 ", hex(1, 2, 3, 4)), exif, xmp));
+        return riff(cat(x, wchunk("VP8 ", VP8_1X1), exif, xmp));
     }
 
     /** 움직이는 webp — 프레임(ANMF) 안쪽에 EXIF · XMP 가 든 것. frames 개의 프레임, 프레임마다 머리 16바이트 + (ALPH) + VP8. */
