@@ -78,9 +78,9 @@ export function MyActivity() {
   const location = useLocation();
   // 글을 열면 「목록」 단추 · 글을 지운 뒤 이동이 이 주소(탭 · 쪽)로 돌아오게 넘긴다 — 게시판 목록과 같은 방식
   const from = location.pathname + location.search;
+  // 닉네임을 바꿔 저장하면 목록을 다시 받는다 — 「공감한 글」 부제의 작성자 · 내 글의 이름이 새 닉네임으로 보이게(탭 · 쪽 · 화면 자리는 그대로)
   const member = useAuth().member;
   const loginId = member?.loginId;
-  // 닉네임을 바꿔 저장하면 목록을 다시 받는다 — 「공감한 글」 부제의 작성자 · 내 글의 이름이 새 닉네임으로 보이게(탭 · 쪽 · 화면 자리는 그대로)
   const nickname = member?.nickname;
   const tab = TABS.find((t) => t.key === params.get('tab'))?.key ?? 'posts';
   const page = Math.max(0, (parseCount(params.get('page'), PAGE_CAP) ?? 1) - 1);
@@ -104,7 +104,7 @@ export function MyActivity() {
     // 같은 회원 · 같은 탭에서 쪽만 넘길 때만 앞 쪽을 둔다(빈 화면이 번쩍이지 않게) — 다른 탭 · 다른 회원의 줄은 두지 않는다
     placeholderData: (prev, prevQuery) => (prev && prev.tab === tab && prev.rows.length > 0 && prevQuery?.queryKey[1] === loginId ? prev : undefined),
   });
-  // 「다시 시도」로 다시 받는 동안은 안내를 내리고 「불러오는 중」을 보인다
+  // 「다시 시도」로 다시 받는 동안은 안내를 내린다. 받아 둔 목록이 있는데 뒤에서 다시 받다 실패하면 목록은 둔 채 안내만 더한다
   const error = query.isError && !query.isFetching ? (query.error instanceof Error ? query.error.message : '내 활동을 불러오지 못했어요') : '';
   // 마지막 쪽을 넘으면(지우거나 취소해 쪽이 줄었을 때 · 주소를 손으로 고쳤을 때) 마지막 쪽으로 돌아간다
   const past = query.data !== undefined && !query.isPlaceholderData && query.data.rows.length === 0 && page > 0;
@@ -155,8 +155,8 @@ export function MyActivity() {
             불러오는 중이에요
           </p>
         )}
-        {!error && shown && shown.rows.length === 0 && <p className="py-8 text-center text-sm text-ink-mute">{empty}</p>}
-        {!error && shown && shown.rows.length > 0 && (
+        {shown && shown.rows.length === 0 && <p className="py-8 text-center text-sm text-ink-mute">{empty}</p>}
+        {shown && shown.rows.length > 0 && (
           <ul className={cn('transition-opacity', loading && 'opacity-50')}>
             {shown.rows.map((r) => (
               <li key={r.key}>
@@ -179,7 +179,7 @@ export function MyActivity() {
         )}
       </div>
 
-      {!error && shown && shown.totalPages > 1 && (
+      {shown && shown.totalPages > 1 && (
         <nav aria-label="페이지" className="flex flex-wrap justify-center gap-1.5 pt-1.5">
           {pageItems(page, shown.totalPages).map((it, i) =>
             it === '…' ? (

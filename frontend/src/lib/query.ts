@@ -6,6 +6,7 @@ import { QueryClient } from '@tanstack/react-query';
  *
  * 회원이 바뀔 때의 규칙 — 회원마다 달라지는 값(좋아요 · 저장 · 내 글 표시)이 든 자료는 key 에 회원 아이디를 넣는다.
  * 비우기(lib/auth.tsx)는 화면이 보고 있지 않은 것만 지운다: 보고 있는 것을 지우면 받는 중인 요청이 버려져 화면이 멈춘다.
+ * 보고 있던 것은 그 화면이 내려갈 때 지운다 — 앞 회원의 자료가 5분 동안 메모리에 남지 않게.
  */
 export function createQueryClient(): QueryClient {
   return new QueryClient({
@@ -16,9 +17,18 @@ export function createQueryClient(): QueryClient {
         refetchOnReconnect: false,
         // 끊긴 동안 요청을 멈춰 두지 않고 바로 보낸다 — 「서버에 연결할 수 없습니다」와 「다시 시도」가 나오게
         networkMode: 'always',
-        // 화면을 떠나면 받아 둔 자료를 버린다 — 돌아왔을 때 옛 목록이 먼저 보이지 않게
-        gcTime: 0,
+        // 화면을 떠나도 받아 둔 자료를 5분 기억한다 — 글을 보고 뒤로 오면 목록이 바로 뜨고, 뒤에서 한 번 다시 받아 바뀐 것만 갈아 끼운다(자료는 받자마자 낡은 것으로 본다)
+        gcTime: 5 * 60_000,
+        staleTime: 0,
       },
     },
   });
+}
+
+/**
+ * 글을 쓰기 · 고치기 · 지우기 한 뒤 부른다 — 받아 둔 글 목록 · 내 활동을 버려, 돌아갔을 때 옛 목록이 새것인 듯 먼저 보이지 않게 한다.
+ * 공감 · 댓글 · 저장으로 바뀌는 숫자는 버리지 않는다: 돌아가면 받아 둔 것이 먼저 보이고 뒤에서 다시 받아 바뀐다.
+ */
+export function forgetPostLists(client: QueryClient) {
+  for (const key of ['posts', 'answer-stats', 'my-activity']) client.removeQueries({ queryKey: [key], type: 'inactive' });
 }

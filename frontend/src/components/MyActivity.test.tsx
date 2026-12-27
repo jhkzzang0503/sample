@@ -54,9 +54,12 @@ function show(gate = true) {
       <QueryClientProvider client={client}>
         <AuthProvider>
           {gate ? (
-            <Gate>
-              <MyActivity />
-            </Gate>
+            <>
+              <Switch />
+              <Gate>
+                <MyActivity />
+              </Gate>
+            </>
           ) : (
             <>
               <Switch />
@@ -194,5 +197,42 @@ describe('내 활동', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '나가기' }));
     await waitFor(() => expect(drop.mock.calls.length).toBeGreaterThan(afterEnd));
+  });
+
+  it('로그아웃하거나 세션이 끝나 화면이 내려가면 받아 둔 자료가 메모리에 남지 않고, 그 순간 요청이 더 나가지 않는다', async () => {
+    let calls = 0;
+    server.use(
+      http.get('*/api/auth/me', () => HttpResponse.json(A)),
+      http.post('*/api/auth/logout', () => new HttpResponse(null, { status: 204 })),
+      http.get('*/api/me/posts', () => {
+        calls += 1;
+        return HttpResponse.json(pageOf([post(1, '앞 회원의 글')]));
+      }),
+      http.get('*/api/me/saves', () => {
+        calls += 1;
+        return HttpResponse.json(pageOf([]));
+      }),
+      http.get('*/api/me/comments', () => HttpResponse.json({ message: '로그인이 필요합니다' }, { status: 401 })),
+    );
+    // 로그아웃 — 다른 탭을 다녀와 보고 있지 않은 자료와 보고 있는 자료가 함께 있다
+    const first = show();
+    expect(await screen.findByText('앞 회원의 글')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '저장한 글' }));
+    expect(await screen.findByText('아직 저장한 글이 없어요')).toBeTruthy();
+    expect(first.client.getQueryCache().getAll().length).toBe(2);
+    fireEvent.click(screen.getByRole('button', { name: '나가기' }));
+    expect(await screen.findByText('로그인 안 함')).toBeTruthy();
+    expect(first.client.getQueryCache().getAll()).toEqual([]);
+    // 회원이 바뀌는 순간 요청이 더 나가지 않는다
+    await delay(150);
+    expect(calls).toBe(2);
+    first.unmount();
+
+    // 세션 끝(401)
+    const second = show();
+    expect(await screen.findByText('앞 회원의 글')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '댓글' }));
+    expect(await screen.findByText('로그인 안 함')).toBeTruthy();
+    expect(second.client.getQueryCache().getAll()).toEqual([]);
   });
 });

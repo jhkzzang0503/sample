@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom';
 import { ChevronLeft, Flag, Link2 } from 'lucide-react';
 import { ApiError, deletePost, getPost, listPosts, Post, reportPost, setSolved, TimeoutError } from '@/api';
@@ -8,6 +9,7 @@ import { safeBack, useAuth } from '@/lib/auth';
 import { peekNote, dropNote, saveNote } from '@/lib/draft';
 import { isGone, markGone } from '@/lib/gone';
 import { setFlash } from '@/lib/flash';
+import { forgetPostLists } from '@/lib/query';
 import { boardTone, QUESTION_BOARD, questionStatus } from '@/lib/board';
 import { readMinutes } from '@/lib/text';
 import { Avatar } from '@/components/Avatar';
@@ -26,6 +28,7 @@ type State = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing
 export default function PostDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const location = useLocation();
   const navType = useNavigationType();
   // 목록에서 열었으면 보던 쪽으로 · 주소로 바로 열었으면 1쪽
@@ -185,6 +188,7 @@ export default function PostDetailPage() {
         }
       }
     } finally {
+      forgetPostLists(queryClient); // 지웠거나 · 이미 없거나 · 응답이 늦어 모르는 경우 모두 — 받아 둔 목록을 믿지 않는다 (#1250)
       inflight.current = false;
       if (mounted.current) setBusy(false);
     }
