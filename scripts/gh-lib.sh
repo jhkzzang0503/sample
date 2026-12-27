@@ -742,7 +742,7 @@ gh_board_add() {
       --jq '.data.repository.issue.projectItems.nodes[].project.id' 2>"$err")"; then
     echo "보드에 넣기 실패 — 건너뜀: $(head -1 "$err" | cut -c1-100)"; rm -f "$err"; return 0
   fi
-  if printf '%s\n' "$have" | tr -d '\r' | grep -qxF -- "$pid"; then echo "보드: #$num 이미 있음 — 그대로"; rm -f "$err"; return 0; fi
+  if grep -qxF -- "$pid" <<< "${have//$'\r'/}"; then echo "보드: #$num 이미 있음 — 그대로"; rm -f "$err"; return 0; fi
   nid="$("$GH" api "repos/$repo/issues/$num" --jq .node_id 2>"$err")" && [ -n "$nid" ] || { echo "보드에 넣기 실패 — 건너뜀(이슈 #$num 을 읽지 못함)"; rm -f "$err"; return 0; }
   if "$GH" api graphql -f p="$pid" -f c="$(printf '%s' "$nid" | tr -d '\r')" -f query='mutation($p:ID!,$c:ID!){addProjectV2ItemById(input:{projectId:$p,contentId:$c}){item{id}}}' >/dev/null 2>"$err"; then
     echo "보드: #$num 넣음"
@@ -935,7 +935,8 @@ stack_pre_get() {   # stack_pre_get <번호> [bulk] → STACK_PREV(본문 「선
     STACK_BULK_TRIED=1
     if stack_memo_get "bulk" && [[ "$STACK_MEMO_VAL" == *$'\n'END ]]; then out="${STACK_MEMO_VAL%$'\n'END}"
     else
-      out="$(gh_ issue list --state all --limit 3000 --json number,body --jq '.[] | "\(.number)\t" + ((first((.body // "") | split("\n")[] | select(test("^\\s*선행\\s*:")))) // "")' 2>/dev/null)" || out=""
+      # 열린 이슈만 받는다(#1288 — 닫힌 이슈가 쌓여도 느려지지 않게). 닫힌 앞 이슈는 여기 없으므로 아래에서 그 이슈만 하나씩 읽는다(못 읽으면 실패 — 「선행 없음」이 아님)
+      out="$(gh_ issue list --state open --limit 3000 --json number,body --jq '.[] | "\(.number)\t" + ((first((.body // "") | split("\n")[] | select(test("^\\s*선행\\s*:")))) // "")' 2>/dev/null)" || out=""
       [ -z "$out" ] || stack_memo_put "bulk" "$out"$'\n'END
     fi
     while IFS=$'\t' read -r n l; do [[ "$n" =~ ^[0-9]+$ ]] && STACK_BULK[$n]="$l"; done <<< "$out"

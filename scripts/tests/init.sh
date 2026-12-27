@@ -112,7 +112,7 @@ t_init() {
     && ok "(정상) 라벨 7 · 보드 1 · 칸 2 · 보기 4 를 만듦" || bad "(정상) 만든 수 이상" "$(cat "$S/log")"
   grep -qF "VIEW 로드맵 roadmap is:open -label:에픽" "$S/log" && grep -q '^ICREATE .*--label 에픽' "$S/log" && grep -q '^ILABEL .*개선기록' "$S/log" \
     && ok "(정상) 로드맵 보기 필터 · 개선 기록 에픽(라벨 에픽 + 개선기록)" || bad "(정상) 보기 · 에픽 이상" "$(cat "$S/log")"
-  head -1 "$S/epic.md" | grep -qxF "종류: 계속 가는 묶음" && ok "(정상) 개선 기록 본문 첫 줄 = 종류: 계속 가는 묶음(틀 검사 통과)" || bad "(정상) 에픽 본문 이상" "$(head -3 "$S/epic.md")"
+  grep -qxF "종류: 계속 가는 묶음" <<< "$(head -1 "$S/epic.md")" && ok "(정상) 개선 기록 본문 첫 줄 = 종류: 계속 가는 묶음(틀 검사 통과)" || bad "(정상) 에픽 본문 이상" "$(head -3 "$S/epic.md")"
   grep -qF "보드: #50 넣음" <<< "$OUT" && [ "$(addlog)" = 1 ] && ok "(정상) 새 개선 기록 에픽(#50)이 진척 보드에 들어감" || bad "(정상) 새 에픽이 보드에 안 들어감" "$OUT $(cat "$S/log")"
   cp "$S/epic.md" "$d/epic-body.md"
   [ "$(grep -c '^DELVIEW ' "$S/log")" = 1 ] && grep -qF "지움: 새 보드의 기본 보기 「View 1」" <<< "$OUT" && ! grep -q 'View 1' "$S/pf" \

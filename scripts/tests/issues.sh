@@ -191,7 +191,7 @@ FAKE
     check "now — 인자는 받지 않음" 1 "now 는 인자가 없습니다" "" -- $R $I now 3
     cp "$stub/prs.tsv" "$stub/prs.bak"; printf '36\tprod\tissue/777-tool\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n37\tqa\tissue/778-held\tfalse\tMERGEABLE\ttrue\t%sT01:00:00Z\n' "$today" "$today" >> "$stub/prs.tsv"
     check "now — (정상) 배포 마일스톤 밖 · 이슈 목록에 없는 이슈의 열린 prod PR(#36)도 승인 대기로 나옴" 0 "승인 대기 — #36 (이슈 #777) prod 선택 창" "" -- $R $I now
-    ! grep -q '#37' <<< "$OUT" && grep -c '#35 (이슈 #1) qa 선택 창' <<< "$OUT" | grep -qx 1 && ok "now — 보류 PR(#37)은 안 나오고 마일스톤 안 #35 는 한 번만" || bad "now PR 줄 이상" "$OUT"
+    ! grep -q '#37' <<< "$OUT" && grep -qx 1 <<< "$(grep -c '#35 (이슈 #1) qa 선택 창' <<< "$OUT")" && ok "now — 보류 PR(#37)은 안 나오고 마일스톤 안 #35 는 한 번만" || bad "now PR 줄 이상" "$OUT"
     # 카드 대기 수 (#1291) — 세 줄에 잘려도 장수는 맞게 · 조회 실패는 0 이라고 하지 않음
     printf '38\tqa\tissue/779-a\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n39\tprod\tissue/780-b\tfalse\tMERGEABLE\tfalse\t%sT01:00:00Z\n' "$today" "$today" >> "$stub/prs.tsv"
     check "now — (경계 #1291) 승인 대기 카드 4장이면 「카드 대기 4장」 · 줄은 여전히 세 줄까지" 0 "카드 대기 4장 (승인 대기 PR 4건)" "" -- $R $I now
@@ -287,7 +287,7 @@ y
     check "status — (#913) 마일스톤 없이 완료 처리 밖에서 닫힌 앱 이슈 #76 도 미체크면 「닫힘」으로 나옴(3.14-9 마일스톤과 상관없이)" 0 "#76 마일스톤 없이 닫힌 앱 이슈 — 미체크 1개 · 닫힘" "" -- $R $I status
     check "status — (#618) 본문을 읽지 못한 #74 는 「확인 못 함」 (종료 0)" 0 "#74 본문 없는 이슈 — 확인 못 함" "" -- $R $I status
     check "status — (#618) 모두 체크한 #71 · AI 도구 변경 #72 · 완료 조건 절 없는 #75 · PROD 태그에 이미 들어간 #1 은 구역에 안 나옴" 0 "[prod 머지 · 완료 조건 미체크" "#71 미체크" -- $R $I status
-    ! awk '/^\[prod 머지 · 완료 조건 미체크/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE '^  #(72|75|1) ' && ok "status — (#618) #72 · #75 · #1 은 미체크 구역에 없음" || bad "미체크 구역에 안 나와야 할 이슈가 나옴" "$OUT"
+    ! grep -qE '^  #(72|75|1) ' <<< "$(awk '/^\[prod 머지 · 완료 조건 미체크/{s=1;next} /^\[/{s=0} s' <<< "$OUT")" && ok "status — (#618) #72 · #75 · #1 은 미체크 구역에 없음" || bad "미체크 구역에 안 나와야 할 이슈가 나옴" "$OUT"
     check "status — (#618) 번호를 지정하면 미체크 구역은 생략" 0 "#70 " "[prod 머지 · 완료 조건 미체크" -- $R $I status 70
     # (#726) prod 에 들어갔는데 배포 마일스톤이 없는 열린 이슈 — 다음 할 일 「배포 마일스톤에 넣기」 · AI 도구 변경(#72)은 뺌 · 마일스톤이 있는 이슈에는 안 붙음
     check "status — (#726) 마일스톤 없이 prod 에 들어간 #70 은 「배포 마일스톤에 넣기」" 0 "다음: 배포 마일스톤에 넣기 → " "" -- $R $I status
@@ -309,9 +309,9 @@ y
     # ---- (#869) 오래 멈춘 것 — 기준 일수(STALE_DAYS) 이상 그대로인 것을 담당자별로 · 미만은 안 보임 · 날짜를 못 읽으면 그 줄만 「확인 못 함」 ----
     check "status — (#869) 정상: qa PR #31 은 5일째 그대로(담당 dev2 · 이슈 #3)" 0 "[오래 멈춘 것 — 3일 이상 그대로" "" -- $R $I status
     grep -qE '^    PR #31 → qa \(이슈 #3\) \[충돌\] — 마지막 변경 뒤 5일째 그대로$' <<< "$OUT" && ok "status — (#869) PR 줄 모양(5일 · 충돌 표시)" || bad "PR 줄 이상" "$OUT"
-    awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE '^  dev2$' && ok "status — (#869) 담당자(dev2)별로 묶음" || bad "담당자 묶음 이상" "$OUT"
-    ! awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE 'PR #35|PR #32' && ok "status — (#869) 경계: 오늘 바뀐 PR #35 · dev 대상 PR #32 는 안 보임" || bad "기준 미만 · dev PR 이 보임" "$OUT"
-    awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT" | grep -qE '^    PR #33 → prod \(이슈 #2\) \[보류\] — 확인 못 함' && ok "status — (#869) 예외: 날짜가 없는 PR #33 만 「확인 못 함」" || bad "확인 못 함 줄 이상" "$OUT"
+    grep -qE '^  dev2$' <<< "$(awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT")" && ok "status — (#869) 담당자(dev2)별로 묶음" || bad "담당자 묶음 이상" "$OUT"
+    ! grep -qE 'PR #35|PR #32' <<< "$(awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT")" && ok "status — (#869) 경계: 오늘 바뀐 PR #35 · dev 대상 PR #32 는 안 보임" || bad "기준 미만 · dev PR 이 보임" "$OUT"
+    grep -qE '^    PR #33 → prod \(이슈 #2\) \[보류\] — 확인 못 함' <<< "$(awk '/^\[오래 멈춘 것/{s=1;next} /^\[/{s=0} s' <<< "$OUT")" && ok "status — (#869) 예외: 날짜가 없는 PR #33 만 「확인 못 함」" || bad "확인 못 함 줄 이상" "$OUT"
     check "status — (#869) 이슈: 검수에만 있는 #2 는 기준 0일이면 보임(qa 에 직접 커밋한 날 = 오늘)" 0 "#2 검수 중인 일 — QAS 릴리스 대기 · 0일째 그대로" "" -- $R env STALE_DAYS=0 $I status
     check "status — (#869) 경계: 기준 3일이면 오늘 들어간 이슈는 안 보임" 0 "[오래 멈춘 것" "QAS 릴리스 대기 · 0일째" -- $R $I status
     check "status — (#869) 기준 일수가 숫자가 아니면 거부" 1 "STALE_DAYS" "" -- $R env STALE_DAYS=abc $I status
@@ -368,7 +368,7 @@ y
     check "comments — (예외 #868) 번호가 아니면 사용법 오류" 1 "comments 인자는 이슈 번호" "" -- $R $I comments abc
     check "list — (#726) 본문 「에픽: #n」 이 있는 이슈 줄에 「에픽 #90」" 0 "#3 개발 반영된 일 · dev 반영" "" -- env STUB_ME=dev2 $I list
     grep -qE '^#3 .* · 에픽 #90$' <<< "$OUT" && ok "list — (#726) 줄 끝에 에픽 표시" || bad "에픽 표시 없음" "$OUT"
-    ! grep -E '^#[0-9]+ ' <<< "$OUT" | grep -v '^#3 ' | grep -q '에픽 #' && ok "list — (#726) 에픽 줄이 없는 이슈는 그대로(표시 없음)" || bad "에픽 없는 이슈에 표시가 붙음" "$OUT"
+    ! grep -q '에픽 #' <<< "$(grep -E '^#[0-9]+ ' <<< "$OUT" | grep -v '^#3 ')" && ok "list — (#726) 에픽 줄이 없는 이슈는 그대로(표시 없음)" || bad "에픽 없는 이슈에 표시가 붙음" "$OUT"
     check "milestone add — (#726) 에픽은 거부(종료 3) · 아무것도 바꾸지 않음" 3 "#90 제외 — 에픽은 배포 마일스톤에 넣지 않음" "" -- $R $I milestone add 배포-20261215 90 --yes
     cp "$stub/issues.bak" "$stub/issues.tsv"; rm -f "$stub/body-90.md"
     # ---- 담당자 · 조회 범위 (요청서 시험 1 ~ 18) ----
@@ -614,7 +614,7 @@ t_rerun() {
     grep -q '^PATCH 95 .*"state":"closed"' "$stub/log" && ! grep -q '^COMMENT 95' "$stub/log" && ok "milestone close 재실행 — #95 닫기만 · 코멘트 없음" || bad "milestone close 재실행 기록이 다름" "$(cat "$stub/log")"
     # ---- 2. 도구 변경으로 닫은 이슈의 완료 표시 ----
     check "list --done — 마일스톤 없이 닫은 도구 변경은 「완료(릴리스 없음)」" 0 "완료(릴리스 없음)" "" -- $R $I list all --done
-    grep -E '#91 ' <<< "$OUT" | grep -q '완료(릴리스 없음)' && grep -E '#92 ' <<< "$OUT" | grep -q '닫힘' && ok "list --done — #91 완료 · 완료 코멘트 없는 #92 는 닫힘" || bad "완료 표시 이상" "$OUT"
+    grep -q '완료(릴리스 없음)' <<< "$(grep -E '#91 ' <<< "$OUT")" && grep -q '닫힘' <<< "$(grep -E '#92 ' <<< "$OUT")" && ok "list --done — #91 완료 · 완료 코멘트 없는 #92 는 닫힘" || bad "완료 표시 이상" "$OUT"
     # ---- 3. 되돌린 이슈 정리 ----
     PF="$(git rev-parse --path-format=absolute --git-common-dir)/cleanup-pending"; rm -f "$PF"
     check "cleanup <번호> — 기록 없이 번호만 줘도 순 변경 0 인 되돌린 #92 는 정리" 0 "#92 정리: 작업 폴더" "" -- $R $I cleanup 92 93 94 --yes
@@ -632,7 +632,7 @@ t_rerun() {
     row 97 closed dev1 dev2 "$now" "$today" "" "완료 처리된 일" >> "$stub/issues.tsv"; row 98 open dev1 dev2 "$now" "$today" "" "머지돼 열려 있는 일" >> "$stub/issues.tsv"
     check "status — (#816) 담당 개발자는 머지돼 이어서 할 이슈를 봄 · 닫힌 #97 은 cleanup 안내 · 열린 #98 은 마무리 지시 안내" 0 "[내 이슈 중 머지돼 내가 이어서 할 것" "" -- env STUB_ME=dev2 $I status
     grep -qF "#97 완료 처리된 일 — 닫힘(완료 처리됨) · 세션을 닫은 뒤: bash scripts/issues.sh cleanup 97" <<< "$OUT" && grep -qF "#98 머지돼 열려 있는 일 — prod 머지 · 열림 → 마무리 지시(start.sh next 98 close)" <<< "$OUT" && ok "status — #97 · #98 안내가 보임" || bad "status 안내가 다름" "$OUT"
-    ! grep -F "내 이슈 중 머지돼" -A6 <<< "$(env STUB_ME=dev3 $I status 2>&1)" | grep -qE '#9[78] ' && ok "status — 담당 · 생성자가 아닌 개발자 dev3 에게는 안 보임" || bad "dev3 에게 보임" ""
+    ! grep -qE '#9[78] ' <<< "$(grep -F "내 이슈 중 머지돼" -A6 <<< "$(env STUB_ME=dev3 $I status 2>&1)")" && ok "status — 담당 · 생성자가 아닌 개발자 dev3 에게는 안 보임" || bad "dev3 에게 보임" ""
     : > "$stub/log"
     check "cleanup — (#816) 닫힌 이슈 중 내가 담당인 #97 은 개발자도 내 PC 것만 정리" 0 "#97 정리: 작업 폴더" "" -- env STUB_ME=dev2 $I cleanup 97 --yes
     [ ! -d "$AX/97" ] && ! git rev-parse --verify --quiet refs/heads/issue/97-x >/dev/null && [ ! -e "$AX/handoff-97.md" ] && ! grep -q "DELETE-REF" "$stub/log" && grep -q '^issue/97-x' "$stub/refs.tsv" \
@@ -821,10 +821,10 @@ t_notice() {
     [ "$rc" = 0 ] && ok "notice — 태그 하나 = 같은 종류 앞 태그와 비교 · 종료 0" || bad "notice 종료 코드 $rc" "$out"
     grep -qF "비교 PROD-20261201-01 · 포함 이슈 5건" <<< "$out" && ! grep -qF "=== #9 ===" <<< "$out" && ok "앞 태그 쪽 이슈(#9)는 빼고 5건" || bad "포함 이슈 범위" "$out"
     blk() { awk -v h="=== #$1 ===" '$0 == h { on = 1; next } /^=== / { on = 0 } on' <<< "$out"; }
-    blk 10 | grep -qF "안내: 대상 — 라벨 기능" && blk 10 | grep -qF "체크 1 · 미체크 2" && blk 10 | grep -qF "제목이 너무 길면" && ok "#10 — 안내 대상 · 체크 1 · 미체크 2 · 목적" || bad "#10 블록" "$(blk 10)"
-    blk 11 | grep -qF "안내: 판단 필요" && ok "#11 — BE · DB 만 = 판단 필요(단정하지 않음)" || bad "#11 블록" "$(blk 11)"
-    blk 12 | grep -qF "안내: 대상 아님 — AI 도구 변경" && blk 14 | grep -qF "안내: 대상 아님 — AI 도구 변경" && ok "#12 · #14 — 지침 · 스크립트만 = 안내 대상 아님" || bad "#12 · #14 블록" "$(blk 12)$(blk 14)"
-    blk 13 | grep -qF "완료 조건: 확인 못 함" && grep -qF "=== #14 ===" <<< "$out" && ok "#13 — 본문 못 읽음은 「확인 못 함」으로 표시하고 뒤 이슈도 계속" || bad "#13 블록" "$(blk 13)"
+    grep -qF "안내: 대상 — 라벨 기능" <<< "$(blk 10)" && grep -qF "체크 1 · 미체크 2" <<< "$(blk 10)" && grep -qF "제목이 너무 길면" <<< "$(blk 10)" && ok "#10 — 안내 대상 · 체크 1 · 미체크 2 · 목적" || bad "#10 블록" "$(blk 10)"
+    grep -qF "안내: 판단 필요" <<< "$(blk 11)" && ok "#11 — BE · DB 만 = 판단 필요(단정하지 않음)" || bad "#11 블록" "$(blk 11)"
+    grep -qF "안내: 대상 아님 — AI 도구 변경" <<< "$(blk 12)" && grep -qF "안내: 대상 아님 — AI 도구 변경" <<< "$(blk 14)" && ok "#12 · #14 — 지침 · 스크립트만 = 안내 대상 아님" || bad "#12 · #14 블록" "$(blk 12)$(blk 14)"
+    grep -qF "완료 조건: 확인 못 함" <<< "$(blk 13)" && grep -qF "=== #14 ===" <<< "$out" && ok "#13 — 본문 못 읽음은 「확인 못 함」으로 표시하고 뒤 이슈도 계속" || bad "#13 블록" "$(blk 13)"
     check "notice — (예외) 다른 종류 태그 둘은 거부" 1 "같은 종류" "" -- $R $I notice PROD-20261202-01 QAS-20261201-01
     check "notice — (예외) 없는 태그는 멈춤" 1 "없습니다" "" -- $R $I notice PROD-20269999-01
     [ ! -s "$stub/log" ] && [ "$(git log --format=%H | cmp - "$W/nt/head0" && echo same)" = same ] && [ "$(git for-each-ref | cmp - "$W/nt/refs0" && echo same)" = same ] && ok "읽기만 — GitHub 쓰기 0 · 커밋 · 참조 그대로" || bad "notice 가 무언가를 바꿈" "$(cat "$stub/log" 2>/dev/null)"

@@ -353,7 +353,7 @@ STUBEOF
     # 빌드 줄이 없는 본문 — 「## 검사 결과」 절 안(그 절 마지막 목록 줄 뒤)에 넣는다 · 절이 없으면 쓰지 않고 알리기만(머지는 됨)
     setbody $'## 검사 결과\n- 충돌 확인: 없음\n\n## 기타\n- 메모'
     check "(정상) 본문에 빌드 줄이 없으면 「## 검사 결과」 절 안에 넣음" 0 "머지 완료 → qa" "" -- ap qa issue/21-b --merge
-    sed -n 3p "$STUB_EDIT" 2>/dev/null | grep -qF -- "- 빌드 확인: qa 머지 결과 · " && grep -qF "## 기타" "$STUB_EDIT" && ok "빌드 줄이 검사 결과 절의 마지막 목록 줄 뒤에 들어감" || bad "빌드 줄 위치가 다름" "$(cat "$STUB_EDIT" 2>/dev/null)"
+    grep -qF -- "- 빌드 확인: qa 머지 결과 · " <<< "$(sed -n 3p "$STUB_EDIT" 2>/dev/null)" && grep -qF "## 기타" "$STUB_EDIT" && ok "빌드 줄이 검사 결과 절의 마지막 목록 줄 뒤에 들어감" || bad "빌드 줄 위치가 다름" "$(cat "$STUB_EDIT" 2>/dev/null)"
     setbody $'목적\n절 없는 본문'
     check "(정상) 「## 검사 결과」 절이 없는 본문 — 머지는 되고 본문은 쓰지 않고 알리기만" 0 "머지 완료 → qa" "" -- ap qa issue/21-b --merge
     [ ! -e "$STUB_EDIT" ] && grep -qF "절이 없어" <<< "$OUT" && ok "절 없음 — 본문을 쓰지 않고 알림만" || bad "절이 없는 본문 처리가 다름" "$OUT"
@@ -872,7 +872,7 @@ t_stackcount() {
   local work="$W/sc/work" stub="$W/sc/stub" gb="$W/sc/gitbin" BD="$W/sc/bodies"
   mkdir -p "$stub" "$BD" "$gb"
   # 가짜 gh — 본문 파일이 없으면 실패 · 부를 때마다 한 줄 기록. 가짜 git — 부를 때마다 한 줄 기록 · FAKE_GIT_FAIL 이 인자에 들면 실패
-  printf '#!/usr/bin/env bash\necho x >> "$GH_COUNT"\nif [ "$2" = list ]; then for f in "$FAKE_BODY_DIR"/*; do printf "%%s\\t%%s\\n" "$(basename "$f")" "$(grep -m1 선행 "$f")"; done; exit 0; fi\nf="$FAKE_BODY_DIR/$3"; [ -f "$f" ] && cat "$f" || exit 1\n' > "$stub/gh"; chmod +x "$stub/gh"
+  printf '#!/usr/bin/env bash\necho "$*" >> "$GH_COUNT"\nif [ "$2" = list ]; then for f in "$FAKE_BODY_DIR"/*; do case " ${FAKE_CLOSED:-} " in *" $(basename "$f") "*) case "$*" in *"--state open"*) continue ;; esac ;; esac; printf "%%s\\t%%s\\n" "$(basename "$f")" "$(grep -m1 선행 "$f")"; done; exit 0; fi\nf="$FAKE_BODY_DIR/$3"; [ -f "$f" ] && cat "$f" || exit 1\n' > "$stub/gh"; chmod +x "$stub/gh"
   cat > "$gb/git" <<'GITEOF'
 #!/usr/bin/env bash
 echo x >> "$GIT_COUNT"
@@ -914,6 +914,19 @@ GITEOF
     o1="$(env PATH="$GP" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$? $STACK_INFO | $STACK_TIPS"' 2>&1)"
     o2="$(env PATH="$GP" STACK_MEMO_DIR="$md" bash -c '. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$? $STACK_INFO | $STACK_TIPS"' 2>&1)"
     if [ "$o1" = "$o2" ] && [[ "$o1" == rc=0\ \#301* ]]; then ok "저장 결과를 나눠 써도 허용 선행 · 끝 커밋이 같음"; else bad "저장 결과를 쓴 판과 다름" "$o1 /// $o2"; fi
+
+    # (#1288) 묶음 읽기는 열린 이슈만 — 닫혔지만 prod 에 없는 앞 이슈는 하나씩 읽어 같은 결과 · 그 밖의 닫힌 이슈가 늘어도 부르는 수는 그대로 · 못 읽으면 실패
+    local oc c1 c2 q='. scripts/gh-lib.sh; stack_allow 305 origin/prod origin/issue/305-c; echo "rc=$? $STACK_INFO | $STACK_TIPS"'
+    : > "$GH_COUNT"; oc="$(env PATH="$GP" FAKE_CLOSED="303" bash -c "$q" 2>&1)"; c1="$(wc -l < "$GH_COUNT" | tr -d ' ')"
+    if [ "$oc" = "$o1" ] && grep -q '^issue list --state open ' "$GH_COUNT"; then ok "(#1288) 닫혔지만 prod 에 없는 앞 이슈(#303)도 찾음 · 묶음은 열린 이슈만 (gh ${c1}번)"; else bad "닫힌 앞 이슈를 놓쳤거나 닫힌 것까지 받음" "$oc /// $o1 /// $(cat "$GH_COUNT")"; fi
+    for i in $(seq 900 929); do printf '목적\n' > "$BD/$i"; done
+    : > "$GH_COUNT"; env PATH="$GP" FAKE_CLOSED="303 $(seq -s ' ' 900 929)" bash -c "$q" > /dev/null 2>&1; c2="$(wc -l < "$GH_COUNT" | tr -d ' ')"
+    if [ "$c1" = "$c2" ]; then ok "(#1288) 닫힌 이슈가 30개 늘어도 gh 호출은 그대로 ($c1 → $c2)"; else bad "닫힌 이슈를 따라 gh 호출이 늘어남: $c1 → $c2" ""; fi
+    for i in $(seq 900 929); do rm -f "$BD/$i"; done
+    mv "$BD/303" "$W/sc/body303"
+    oc="$(env PATH="$GP" FAKE_CLOSED="303" bash -c "$q" 2>&1)"
+    if [[ "$oc" == rc=1* ]]; then ok "(#1288) 묶음에 없는 앞 이슈의 본문을 못 읽으면 실패(「선행 없음」이 아님)"; else bad "못 읽은 앞 이슈를 없음으로 읽음" "$oc"; fi
+    mv "$W/sc/body303" "$BD/303"
 
     # 예외: 나눠 쓰는 결과 파일이 비었거나 쓰다 만 것이면 「쌓지 않음」으로 읽지 않고 다시 계산한다
     local f o3 mdx="$W/sc/memox"; mkdir -p "$mdx"
