@@ -83,6 +83,7 @@ bundles_for() {
     review.sh) echo "brief stack" ;;
     start.sh) echo "handoff brief stack" ;;
     thread.sh) echo "thread" ;;
+    card-ready.sh) echo "cardready" ;;
     test-cache.sh) echo "brief gatelog" ;;
     tool-tests.sh|test-change.sh) echo "brief" ;;
     wsl-run.sh) echo "runner" ;;
