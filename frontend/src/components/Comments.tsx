@@ -314,7 +314,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         </div>
 
         <div className="flex items-start gap-2.5">
-          <Avatar name={me || '?'} className="size-10 text-[15px]" />
+          <Avatar name={me || '?'} photo={member?.photo} className="size-10 text-[15px]" />
           <div
             className={cn(
               'flex min-w-0 flex-1 flex-col gap-2 rounded-[18px] border-[1.5px] bg-white px-3.5 py-3 transition-all duration-200',

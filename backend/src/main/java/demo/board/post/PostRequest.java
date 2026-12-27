@@ -18,12 +18,23 @@ import java.util.List;
  */
 public record PostRequest(
         @NotNull(message = "게시판을 고르세요") Long boardId,
-        @NotBlank String title,
-        @NotBlank String content,
+        @NotBlank(message = "제목을 입력하세요") String title,
+        @NotBlank(message = "내용을 입력하세요") String content,
         @Size(max = ImageRules.MAX_PER_POST, message = "사진은 3장까지 넣을 수 있어요") List<Long> imageIds) {
 
     public static final int TITLE_MAX = 100;
     public static final int CONTENT_MAX = 4000;
+
+    // @NotBlank 는 전각 공백(U+3000) 같은 공백을 빈 글로 보지 않는다 — 글자 수를 세는 strip() 과 같은 기준으로 한 번 더 막는다 (#1244)
+    @AssertTrue(message = "제목을 입력하세요")
+    boolean isTitleNotOnlySpaces() {
+        return title == null || !title.strip().isEmpty(); // null 은 @NotBlank 가 막는다
+    }
+
+    @AssertTrue(message = "내용을 입력하세요")
+    boolean isContentNotOnlySpaces() {
+        return content == null || !content.strip().isEmpty(); // null 은 @NotBlank 가 막는다
+    }
 
     @AssertTrue(message = "제목은 " + TITLE_MAX + "자 이하로 입력하세요")
     boolean isTitleWithinLimit() {

@@ -143,7 +143,7 @@ export default function HomePage() {
           width="300"
           height="210"
           viewBox="0 0 300 210"
-          className="float absolute -bottom-[18px] -right-1.5 origin-bottom-right scale-[.7] opacity-30 xs:scale-100 xs:opacity-100"
+          className="float-home absolute -bottom-[18px] -right-1.5 origin-bottom-right scale-[.7] opacity-30 xs:scale-100 xs:opacity-100"
         >
           <defs>
             <linearGradient id="hb1" x1="0" y1="0" x2="1" y2="1">
