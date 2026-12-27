@@ -150,7 +150,7 @@ export default function PostListPage() {
       {!missing && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           {isQuestion && (
-            <div role="group" aria-label="상태" className="inline-flex gap-0.5 rounded-[14px] bg-white/70 p-1">
+            <div role="group" aria-label="상태" className="inline-flex gap-0.5 rounded-[14px] bg-surface/70 p-1">
               {(
                 [
                   ['전체', undefined, stats?.total],
@@ -165,7 +165,7 @@ export default function PostListPage() {
                   onClick={() => filterTo(value)}
                   className={cn(
                     'h-[38px] rounded-[10px] px-3.5 text-sm',
-                    status === value ? 'bg-white font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'text-ink-sub',
+                    status === value ? 'bg-raised font-extrabold text-ink shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'text-ink-sub',
                   )}
                 >
                   {label} {n !== undefined && <span className="text-xs opacity-80">{n.toLocaleString('ko-KR')}</span>}
@@ -189,7 +189,7 @@ export default function PostListPage() {
       )}
 
       {boardsError && (
-        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-danger">
           <span className="min-w-0 flex-1 break-words">{boardsError}</span>
           <Button variant="outline" size="sm" onClick={() => void boardsQuery.refetch()}>
             다시 시도
@@ -197,7 +197,7 @@ export default function PostListPage() {
         </div>
       )}
       {error && (
-        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+        <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-danger">
           <span className="min-w-0 flex-1 break-words">{error}</span>
           <Button variant="outline" size="sm" onClick={retry}>
             다시 시도
@@ -247,7 +247,7 @@ export default function PostListPage() {
                           {p.author} · {formatDate(p.createdAt).short}
                         </span>
                         {!!p.imageCount && (
-                          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#00704f]">
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-good">
                             <svg
                               aria-hidden="true"
                               width="14"
@@ -290,7 +290,7 @@ export default function PostListPage() {
               <button
                 key={it}
                 type="button"
-                className={cn(pg, it === page ? 'pointer-events-none bg-ink font-extrabold text-white' : 'bg-white/70')}
+                className={cn(pg, it === page ? 'pointer-events-none bg-ink font-extrabold text-on-ink' : 'bg-surface/70')}
                 aria-current={it === page ? 'page' : undefined}
                 onClick={() => go(it)}
               >
@@ -326,16 +326,16 @@ const minutesText = (m: number) => (m < 60 ? `${m}분` : m < 60 * 24 ? `${Math.r
 
 /** 질문 게시판 위 안내 띠의 숫자 — 해결률과 첫 답까지 걸린 시간 (시안) */
 function QuestionStats({ stats }: { stats: AnswerStats }) {
-  const box = 'min-w-[84px] rounded-[18px] bg-white/80 px-[18px] py-3.5 text-center';
+  const box = 'min-w-[84px] rounded-[18px] bg-surface/80 px-[18px] py-3.5 text-center';
   return (
     <>
       <div className={box}>
         <div className="text-2xl font-black">{stats.total === 0 ? '-' : `${stats.solvedPercent}%`}</div>
-        <div className="text-xs text-[#6b4a00]">해결률</div>
+        <div className="text-xs text-gold-deep">해결률</div>
       </div>
       <div className={box}>
         <div className="text-2xl font-black">{stats.firstAnswerMinutes === null ? '-' : minutesText(stats.firstAnswerMinutes)}</div>
-        <div className="text-xs text-[#6b4a00]">첫 답까지</div>
+        <div className="text-xs text-gold-deep">첫 답까지</div>
       </div>
     </>
   );

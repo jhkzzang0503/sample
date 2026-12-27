@@ -23,7 +23,7 @@ export function NewPostsNotice({ news }: { news: ReturnType<typeof useNewPosts> 
       </span>
       {on && (
         <div className="pointer-events-none fixed inset-x-0 top-[72px] z-20 flex justify-center px-4 xs:top-[124px] md:top-[84px]">
-          <div className="drop-in pointer-events-auto flex w-full max-w-[380px] items-center gap-2.5 rounded-2xl bg-ink/90 py-1 pl-4 pr-1 text-sm text-white shadow-[0_16px_40px_rgba(0,0,0,0.25)]">
+          <div className="drop-in pointer-events-auto flex w-full max-w-[380px] items-center gap-2.5 rounded-2xl bg-toast/90 py-1 pl-4 pr-1 text-sm text-white shadow-[0_16px_40px_rgba(0,0,0,0.25)]">
             <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-[#36d6c3] shadow-[0_0_0_4px_rgba(54,214,195,0.25)]" />
             {failed ? (
               <span role="alert" className="min-w-0 flex-1">

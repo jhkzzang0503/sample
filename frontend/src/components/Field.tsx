@@ -47,13 +47,13 @@ export function Field({
           {...input}
         />
         {showCheck && (
-          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-[#00885f]">
+          <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-good-icon">
             <Check size={20} strokeWidth={2.8} />
           </span>
         )}
         {trailing && <div className="absolute inset-y-0 right-1.5 flex items-center">{trailing}</div>}
       </div>
-      <span id={msgId} aria-live="polite" className={cn('min-h-[18px] text-[13px]', error ? 'text-[#b4232f]' : ok ? 'text-[#00704f]' : 'text-ink-mute')}>
+      <span id={msgId} aria-live="polite" className={cn('min-h-[18px] text-[13px]', error ? 'text-bad' : ok ? 'text-good' : 'text-ink-mute')}>
         {error || (ok ? okText : hint) || ''}
       </span>
     </div>
