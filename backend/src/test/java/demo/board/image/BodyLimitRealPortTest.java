@@ -196,8 +196,8 @@ class BodyLimitRealPortTest {
     }
 
     @Autowired BodyLimitFilter limit;
-    @Autowired org.springframework.boot.web.servlet.filter.OrderedFormContentFilter formContent;
-    @Autowired org.springframework.boot.web.servlet.filter.OrderedCharacterEncodingFilter encoding;
+    @Autowired org.springframework.boot.servlet.filter.OrderedFormContentFilter formContent;
+    @Autowired org.springframework.boot.servlet.filter.OrderedCharacterEncodingFilter encoding;
 
     @Test
     void 본문_한도는_문자_인코딩_다음이고_본문을_읽는_다른_필터와_보안_필터보다_앞이다() {
