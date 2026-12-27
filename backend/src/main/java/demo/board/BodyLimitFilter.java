@@ -28,7 +28,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * - 길이를 알린 요청(Content-Length): 그 값이 한도를 넘으면 본문을 읽지 않고 거절한다.
  * - 길이를 알리지 않은 요청(나눠 보내기): 한도보다 1바이트 많은 데까지만 읽어 보고, 넘으면 거절 · 안 넘으면 읽은 것을 그대로 넘긴다.
  * 사진 올리기(POST /api/uploads — 방식과 주소가 정확히 맞을 때만)는 제 한도(한 장 5MB · 요청 6MB)를 그대로 쓴다.
- * 보안 필터보다 먼저 돈다 — 로그인 여부와 상관없이 같은 답이다. 가장 긴 글(4000자)은 글자마다 유니코드 표기로 풀어 보내도 약 50KB 다.
+ * 본문을 읽는 다른 필터 · 보안 필터보다 먼저 돈다 — 로그인 여부와 상관없이 같은 답이고, 보안 필터가 붙이는 머리글은 여기서 직접 붙인다. 가장 긴 글(4000자)은 글자마다 유니코드 표기로 풀어 보내도 약 50KB 다.
  */
 @Component
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
@@ -41,7 +41,9 @@ public class BodyLimitFilter extends OncePerRequestFilter implements Ordered {
 
     @Override
     public int getOrder() {
-        return -160; // 세션 확인(-150) · 보안 필터 체인(-100) 앞
+        // 폼 형식 본문을 미리 읽는 틀의 필터(FormContentFilter -9900)보다 앞 — 그 뒤에 두면 폼 형식의 PUT · PATCH · DELETE 는 이 한도에 닿기 전에 다 읽힌다.
+        // 문자 인코딩 필터(맨 앞)보다는 뒤라 본문의 글자 해석은 전과 같다. 세션 확인(-150) · 보안 필터 체인(-100)보다도 앞이다.
+        return -10000;
     }
 
     private static boolean upload(HttpServletRequest request) {
@@ -85,6 +87,13 @@ public class BodyLimitFilter extends OncePerRequestFilter implements Ordered {
     private static void tooLarge(HttpServletResponse response) throws IOException {
         response.setStatus(HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE);
         response.setHeader("Connection", "close"); // 남은 본문을 받지 않고 연결을 닫는다
+        // 보안 필터 앞에서 답하므로 보통 답에 붙는 보안 머리글을 같은 값으로 붙인다
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("X-Frame-Options", "DENY");
+        response.setHeader("X-XSS-Protection", "0");
+        response.setHeader("Cache-Control", "no-cache, no-store, max-age=0, must-revalidate");
+        response.setHeader("Pragma", "no-cache");
+        response.setHeader("Expires", "0");
         response.setContentType(MediaType.APPLICATION_JSON_VALUE + ";charset=UTF-8");
         response.getWriter().write("{\"message\":\"" + TOO_LARGE + "\"}");
     }

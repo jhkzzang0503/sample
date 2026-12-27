@@ -133,6 +133,48 @@ class BodyLimitRealPortTest {
         assertThat(got).startsWith("HTTP/1.1 413").contains(BodyLimitFilter.TOO_LARGE);
     }
 
+    /** 나눠 보내기 한 조각 — 끝 표시는 붙이지 않는다. */
+    private static byte[] oneChunk(int size) throws Exception {
+        ByteArrayOutputStream chunk = new ByteArrayOutputStream();
+        chunk.write((Integer.toHexString(size) + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+        byte[] data = new byte[size];
+        java.util.Arrays.fill(data, (byte) 'a');
+        chunk.write(data);
+        chunk.write("\r\n".getBytes(StandardCharsets.ISO_8859_1));
+        return chunk.toByteArray();
+    }
+
+    @Test
+    void 폼_형식의_PUT_PATCH_DELETE_도_로그인_전에_본문을_다_읽지_않고_413이다() throws Exception {
+        // 폼 형식(x-www-form-urlencoded)의 PUT · PATCH · DELETE 는 틀이 본문을 미리 읽어 값으로 푼다 — 그보다 앞에서 막아야 한다
+        String form = "Content-Type: application/x-www-form-urlencoded\r\n";
+        for (String method : new String[] {"PUT", "PATCH", "DELETE"}) {
+            String declared = raw(method + " /api/auth/me HTTP/1.1\r\nHost: localhost\r\n" + form + "Content-Length: 10000000\r\n\r\n", new byte[0]);
+            assertThat(declared).as(method + " 길이를 알림").startsWith("HTTP/1.1 413").contains(BodyLimitFilter.TOO_LARGE);
+            String chunked = raw(method + " /api/auth/me HTTP/1.1\r\nHost: localhost\r\n" + form + "Transfer-Encoding: chunked\r\n\r\n",
+                    oneChunk(BodyLimitFilter.MAX_BYTES + 1));
+            assertThat(chunked).as(method + " 나눠 보내기").startsWith("HTTP/1.1 413").contains(BodyLimitFilter.TOO_LARGE);
+        }
+    }
+
+    @Test
+    void 거절하는_413_답에도_보통_답과_같은_보안_머리글이_붙는다() throws Exception {
+        HttpResponse<String> normal = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/me")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> refused = client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/auth/login"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(new byte[BodyLimitFilter.MAX_BYTES + 1])).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(normal.statusCode()).isEqualTo(401);
+        assertThat(refused.statusCode()).isEqualTo(413);
+        for (String h : new String[] {"X-Content-Type-Options", "X-Frame-Options", "Cache-Control", "Pragma", "Expires"}) {
+            assertThat(normal.headers().firstValue(h)).as("보통 답의 " + h).isPresent();
+            assertThat(refused.headers().firstValue(h)).as("413 답의 " + h).isEqualTo(normal.headers().firstValue(h));
+        }
+        assertThat(refused.headers().firstValue("X-Content-Type-Options")).hasValue("nosniff");
+        assertThat(refused.headers().firstValue("X-Frame-Options")).hasValue("DENY");
+        assertThat(refused.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+    }
+
     @Test
     void 한도를_1바이트_넘으면_413이고_한도까지는_본문이_컨트롤러에_닿는다() throws Exception {
         json("GET", "/api/auth/me", null, false);
@@ -153,6 +195,17 @@ class BodyLimitRealPortTest {
         assertThat(send("POST", "/api/uploads/1", "application/octet-stream", big, true).status()).isEqualTo(413);
     }
 
+    @Autowired BodyLimitFilter limit;
+    @Autowired org.springframework.boot.web.servlet.filter.OrderedFormContentFilter formContent;
+    @Autowired org.springframework.boot.web.servlet.filter.OrderedCharacterEncodingFilter encoding;
+
+    @Test
+    void 본문_한도는_문자_인코딩_다음이고_본문을_읽는_다른_필터와_보안_필터보다_앞이다() {
+        assertThat(limit.getOrder()).isGreaterThan(encoding.getOrder()); // 글자 해석은 전과 같다
+        assertThat(limit.getOrder()).isLessThan(formContent.getOrder()); // 폼 형식 본문을 미리 읽는 필터보다 앞
+        assertThat(limit.getOrder()).isLessThan(-150); // 세션 확인(-150) · 보안 필터 체인(-100)보다 앞
+    }
+
     // ── 정상 ──
 
     private static String escaped(String s) {
@@ -166,6 +219,7 @@ class BodyLimitRealPortTest {
     @Test
     void 가장_긴_글은_전처럼_저장된다_글자마다_풀어_보내도_나눠_보내도() throws Exception {
         가입_로그인("long0001", "긴글이", true); // 가입 · 로그인도 나눠 보내기로 — 본문이 온전히 닿아야 성공한다
+        assertThat(members.findByLoginId("long0001").orElseThrow().getNickname()).isEqualTo("긴글이"); // 한글도 그대로(글자 해석이 전과 같다)
         String title = "제".repeat(100);
         String[] contents = {"가".repeat(4000), "😀".repeat(2000)}; // 둘 다 DB 칸(4000) 한도
         for (String content : contents) {

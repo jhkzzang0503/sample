@@ -280,12 +280,35 @@ class ImageUploadTest {
                 TestImages.SOS, TestImages.SCAN, TestImages.EOI);
     }
 
-    /** 확장 머리(VP8X)에 캔버스 크기를 적은 webp. */
+    private static byte[] le24(int v) {
+        return bytes(v, v >> 8, v >> 16);
+    }
+
+    /** 손실 그림 조각(VP8) — 첫 프레임 머리에 가로 · 세로. */
+    private static byte[] vp8(int w, int h) {
+        return TestImages.wchunk("VP8 ", bytes(0x10, 0, 0, 0x9D, 0x01, 0x2A, w, w >> 8, h, h >> 8));
+    }
+
+    private static byte[] vp8x(int flags, int w, int h) {
+        return TestImages.wchunk("VP8X", TestImages.cat(bytes(flags, 0, 0, 0), le24(w - 1), le24(h - 1)));
+    }
+
+    /** 확장 머리(VP8X)에 캔버스 크기를 적은 webp — 안쪽 그림은 iw × ih. */
+    private static byte[] webpCanvas(int w, int h, int iw, int ih) {
+        return TestImages.riff(TestImages.cat(vp8x(0, w, h), vp8(iw, ih)));
+    }
+
     private static byte[] webpCanvas(int w, int h) {
-        int a = w - 1;
-        int b = h - 1;
-        return TestImages.riff(TestImages.cat(TestImages.wchunk("VP8X", bytes(0, 0, 0, 0, a, a >> 8, a >> 16, b, b >> 8, b >> 16)),
-                TestImages.wchunk("VP8 ", bytes(1, 2, 3, 4))));
+        return webpCanvas(w, h, w, h);
+    }
+
+    /** 움직이는 webp 의 프레임 하나 — 자리 (x, y) · 프레임 크기 fw × fh · 안쪽 그림 iw × ih. */
+    private static byte[] frame(int x, int y, int fw, int fh, int iw, int ih) {
+        return TestImages.wchunk("ANMF", TestImages.cat(le24(x / 2), le24(y / 2), le24(fw - 1), le24(fh - 1), bytes(100, 0, 0, 0), vp8(iw, ih)));
+    }
+
+    private static byte[] animated(int w, int h, byte[]... frames) {
+        return TestImages.riff(TestImages.cat(vp8x(0x02, w, h), TestImages.wchunk("ANIM", bytes(0, 0, 0, 0, 0, 0)), TestImages.cat(frames)));
     }
 
     /** 무손실(VP8L) webp — 머리 5바이트에 가로 · 세로(각 14비트, 1 을 뺀 값). */
@@ -297,25 +320,53 @@ class ImageUploadTest {
     @Test
     void 가로_세로가_한도를_넘는_사진은_400과_안내로_거절하고_요즘_휴대폰_사진은_된다() throws Exception {
         MockHttpSession s = 가입_로그인("writer01", "글쓴이");
-        // 되는 것 — 5천만 화소 휴대폰(8160×6120) · 넓은 파노라마(16384×3000) · 흔한 1200만 화소
+        // 되는 것 — 5천만 화소 휴대폰(8160×6120 · 8192×6144) · 넓은 파노라마(16384×3000) · 흔한 1200만 화소
         올리기(s, "post", "phone.png", "image/png", png(8160, 6120)).andExpect(status().isCreated());
+        올리기(s, "post", "phone2.png", "image/png", png(8192, 6144)).andExpect(status().isCreated());
+        올리기(s, "post", "phone2.jpg", "image/jpeg", jpg(8192, 6144)).andExpect(status().isCreated());
+        올리기(s, "post", "phone2.webp", "image/webp", webpCanvas(8192, 6144)).andExpect(status().isCreated());
         올리기(s, "post", "pano.jpg", "image/jpeg", jpg(16384, 3000)).andExpect(status().isCreated());
         올리기(s, "post", "p.webp", "image/webp", webpCanvas(4032, 3024)).andExpect(status().isCreated());
         올리기(s, "post", "l.webp", "image/webp", webpLossless(4032, 3024)).andExpect(status().isCreated());
         long before = images.count();
-        // 안 되는 것 — 한 변이 16384 를 넘거나 화소 수가 5천만을 넘는다
-        byte[][] tooWide = {png(16385, 1), png(1, 16385), png(8000, 8000), png(4_000_000_000L, 4_000_000_000L),
+        // 안 되는 것 — 한 변이 16384 를 넘거나 화소 수가 5천2백만을 넘는다
+        byte[][] tooWide = {png(16385, 1), png(1, 16385), png(8000, 8000), png(8000, 6501), png(4_000_000_000L, 4_000_000_000L),
                 jpg(9000, 9000), jpg(65535, 65535)};
         for (byte[] big : tooWide) {
             boolean p = big[0] == (byte) 0x89;
             올리기(s, "post", p ? "big.png" : "big.jpg", p ? "image/png" : "image/jpeg", big).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.message").value(ImageRules.TOO_WIDE));
         }
-        올리기(s, "post", "big.webp", "image/webp", webpCanvas(16384, 16384)).andExpect(status().isBadRequest())
+        올리기(s, "post", "big.webp", "image/webp", webpCanvas(16384, 16384, 1, 1)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(ImageRules.TOO_WIDE));
         올리기(s, "post", "big.webp", "image/webp", webpLossless(16384, 16384)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(ImageRules.TOO_WIDE));
         assertThat(images.count()).isEqualTo(before);
+    }
+
+    @Test
+    void webp_확장_머리의_캔버스만_믿지_않고_안쪽_그림과_프레임의_크기도_본다() throws Exception {
+        MockHttpSession s = 가입_로그인("writer01", "글쓴이");
+        // 되는 것 — 캔버스와 같은 그림 · 투명(알파 조각이 앞에 옴) · 움직이는 것(프레임 둘 · 둘째는 캔버스 안쪽 한 구석)
+        올리기(s, "post", "a.webp", "image/webp", webpCanvas(4032, 3024)).andExpect(status().isCreated());
+        byte[] alpha = TestImages.riff(TestImages.cat(vp8x(0x10, 800, 600), TestImages.wchunk("ALPH", bytes(0, 9, 9)), vp8(800, 600)));
+        올리기(s, "post", "alpha.webp", "image/webp", alpha).andExpect(status().isCreated());
+        byte[] moving = animated(640, 480, frame(0, 0, 640, 480, 640, 480), frame(320, 240, 320, 240, 320, 240));
+        올리기(s, "post", "moving.webp", "image/webp", moving).andExpect(status().isCreated());
+        long before = images.count();
+        // 안 되는 것 — 캔버스는 작게 적고 안쪽은 크다 · 프레임이 캔버스를 벗어난다 · 프레임 안 그림이 프레임보다 크다 · 안쪽 그림의 머리를 못 읽는다
+        byte[][] lies = {
+                webpCanvas(1, 1, 16383, 16383),
+                webpCanvas(100, 100, 101, 100),
+                animated(640, 480, frame(0, 0, 16384, 16384, 1, 1)),
+                animated(640, 480, frame(322, 0, 320, 240, 320, 240)),
+                animated(640, 480, frame(0, 0, 640, 480, 16383, 16383)),
+                TestImages.riff(TestImages.cat(vp8x(0, 100, 100), TestImages.wchunk("VP8 ", bytes(1, 2, 3, 4)))),
+                animated(640, 480, TestImages.wchunk("ANMF", bytes(1, 2, 3)))};
+        for (int i = 0; i < lies.length; i++) {
+            올리기(s, "post", "lie.webp", "image/webp", lies[i]).andExpect(status().is(400));
+            assertThat(images.count()).as("거짓 크기 %d", i).isEqualTo(before);
+        }
     }
 
     @Test
@@ -334,6 +385,14 @@ class ImageUploadTest {
         올리기(s, "post", "a.png", "image/png", shortPng).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message").value(ImageScrubber.UNREADABLE));
         assertThat(images.count()).isZero();
+        // 아주 작은 정상 무손실 webp(26바이트 · 11330×446 · 브라우저에서 열림) — 크기 머리는 5바이트면 된다
+        byte[] tiny = java.util.Base64.getDecoder().decode("UklGRhIAAABXRUJQVlA4TAYAAAAvQWxvAGs=");
+        assertThat(ImageRules.sizeOf(ImageRules.Type.WEBP, tiny)).containsExactly(11330L, 446L);
+        올리기(s, "post", "tiny.webp", "image/webp", tiny).andExpect(status().isCreated());
+        // 그보다 짧게 잘린 것은 범위 밖을 읽지 않고 400
+        for (int cut = 12; cut < tiny.length - 1; cut++) {
+            올리기(s, "post", "cut.webp", "image/webp", java.util.Arrays.copyOf(tiny, cut)).andExpect(status().isBadRequest());
+        }
         // 손실 webp 의 첫 프레임 머리에서 읽는 크기(14비트)
         assertThat(ImageRules.sizeOf(ImageRules.Type.WEBP,
                 TestImages.riff(TestImages.wchunk("VP8 ", bytes(0x10, 0, 0, 0x9D, 0x01, 0x2A, 0xC0, 0x0F, 0xD0, 0x0B))))).containsExactly(4032L, 3024L);
