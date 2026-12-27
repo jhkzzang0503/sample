@@ -45,14 +45,14 @@ t_conflict() {
     grep -qF "  - docs/c.md" <<< "$OUT" && grep -qF "이미 끝남" <<< "$OUT" && ok "(#945) 충돌이 있던 파일 목록" || bad "(#945) 충돌 파일 목록 없음" "$OUT"
     # 빈 폴더 + worktree 기록이 남은 실제 상태 — 만든 뒤 안의 내용 · .git 만 지운다 (prune 경로 증명)
     git worktree add -q "$CONFLICT_DIR/2-dev" conflict/2-dev && find "$CONFLICT_DIR/2-dev" -mindepth 1 -delete
-    git worktree list --porcelain | grep -qE '^worktree .*/cw/2-dev$' && ok "(#945) 시험 준비 — 빈 폴더 + worktree 기록 남음" || bad "(#945) 시험 준비 실패 (기록)"
+    grep -qE '^worktree .*/cw/2-dev$' <<< "$(git worktree list --porcelain)" && ok "(#945) 시험 준비 — 빈 폴더 + worktree 기록 남음" || bad "(#945) 시험 준비 실패 (기록)"
     # rmdir 실패(그 폴더를 셸이 쓰는 중)를 흉내 — 이미 끝남으로 가지 않고 멈춤
     rmdir() { return 1; }; export -f rmdir
     check "(#945) 빈 폴더를 못 지우면 — 「못 지움」 안내로 멈춤 (종료 1) · 브랜치 가 아님 문구 아님" 1 "빈 폴더를 지우지 못했습니다" "가 아닙니다" -- $CM 2 dev --finish --no-pr
     unset -f rmdir
     check "(#945) 빈 해결 폴더 + worktree 기록이 남은 채 다시 — 빈 폴더만 치우고 이미 끝남" 0 "이미 끝남" "" -- $CM 2 dev --finish --no-pr
     [ ! -e "$CONFLICT_DIR/2-dev" ] && ok "(#945) 빈 폴더가 지워짐" || bad "(#945) 빈 폴더가 남음"
-    git worktree list --porcelain | grep -qE '^worktree .*/cw/2-dev$' && bad "(#945) worktree 기록이 남음" || ok "(#945) worktree 기록도 정리됨"
+    grep -qE '^worktree .*/cw/2-dev$' <<< "$(git worktree list --porcelain)" && bad "(#945) worktree 기록이 남음" || ok "(#945) worktree 기록도 정리됨"
     mkdir -p "$CONFLICT_DIR/2-dev"; echo keep > "$CONFLICT_DIR/2-dev/x.txt"
     check "(#945) 해결 폴더에 파일이 있으면 이미 끝남으로 보지 않음 — 멈춤 (종료 1)" 1 "가 아닙니다" "이미 끝남" -- $CM 2 dev --finish --no-pr
     [ -f "$CONFLICT_DIR/2-dev/x.txt" ] && ok "(#945) 파일이 있는 폴더는 지우지 않음" || bad "(#945) 폴더를 지움"
