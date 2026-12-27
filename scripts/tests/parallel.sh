@@ -16,8 +16,8 @@ t_parallel() {
     o=p2; [ "$n" = p2 ] && o=p1
     printf '# 묶음순서: %s\nbundle_%s() {\n  touch "$PAR_MARK/ran-%s" "$PAR_MARK/%s.start"; local i\n  for i in $(seq 1 30); do [ -e "$PAR_MARK/%s.start" ] && { touch "$PAR_MARK/%s.saw-%s"; break; }; sleep 0.1; done\n  for i in $(seq 1 30); do [ -e "$PAR_MARK/%s.saw-%s" ] && break; sleep 0.1; done\n  rm -f "$PAR_MARK/%s.start"; ok "%s 사례"\n}\n' "${n#p}" "$n" "$n" "$n" "$o" "$n" "$o" "$o" "$n" "$n" "$n" > "$S/tests/$n.sh"
   done
-  # q1 · q2 · q3 — 시작할 때 지금 도는 수를 기록하고 5초 붙들림(서로 기다리는 묶음): 동시 수 한도 시험
-  for n in q1 q2 q3; do
+  # q1 ~ q6 — 시작할 때 지금 도는 수를 기록하고 5초 붙들림(서로 기다리는 묶음): 동시 수 한도 시험
+  for n in q1 q2 q3 q4 q5 q6; do
     printf '# 묶음순서: 6\nbundle_%s() {\n  mkdir -p "$PAR_MARK/run"; touch "$PAR_MARK/run/%s"; ls "$PAR_MARK/run" | wc -l >> "$PAR_MARK/count"\n  sleep 5; rm -f "$PAR_MARK/run/%s"; ok "%s 사례"\n}\n' "$n" "$n" "$n" "$n" > "$S/tests/$n.sh"
   done
   printf '# 묶음순서: 3\nbundle_p3() { ok "p3 사례 하나"; ok "p3 사례 둘"; }\n' > "$S/tests/p3.sh"
@@ -39,7 +39,14 @@ t_parallel() {
   [ ! -e "$PAR_MARK/p1.saw-p2" ] && [ ! -e "$PAR_MARK/p2.saw-p1" ] && ok "JOBS=1 — 한 번에 한 묶음" || bad "JOBS=1 인데 동시에 돎" "$(ls "$PAR_MARK")"
   [ "$(norm <<< "$out1" | grep -v '묶음별 결과')" = "$(norm <<< "$outN" | grep -v '묶음별 결과')" ] && ok "동시 · 차례로 — 출력(시간 · 표 제목 제외)이 같음" || bad "동시 · 차례로 출력이 다름" "$(diff <(norm <<< "$out1") <(norm <<< "$outN"))"
 
-  check "정상 — TEST_SCRIPTS_JOBS 가 숫자가 아니면 제한 없이 동시(차례로가 아님)" 0 "동시 실행" "차례로" -- env TEST_SCRIPTS_JOBS=abc _AX_GITBASH_INNER=1 bash "$S/test-scripts.sh" p3 p1
+  # 기본 동시 수 (#1395) — 4 · 코어가 더 적은 PC 는 코어 수. 1 이상의 숫자가 아닌 값(글자 · 0 · 음수 · 빈 값)도 기본
+  local D v; D="$(nproc 2>/dev/null || echo 4)"; [ "$D" -lt 4 ] || D=4
+  local title="동시 실행 최대 $D"; [ "$D" != 1 ] || title="차례로"
+  for v in abc 0 -1 ""; do
+    check "정상 — TEST_SCRIPTS_JOBS='$v' 는 기본 동시 수 (#1395)" 0 "$title" "" -- env TEST_SCRIPTS_JOBS="$v" _AX_GITBASH_INNER=1 bash "$S/test-scripts.sh" p3 p1
+  done
+  mkdir -p "$P/bin"; printf '#!/bin/sh\necho 2\n' > "$P/bin/nproc"; chmod +x "$P/bin/nproc"
+  check "경계 — 코어가 4 보다 적으면 기본은 코어 수 (#1395)" 0 "동시 실행 최대 2" "" -- env -u TEST_SCRIPTS_JOBS PATH="$P/bin:$PATH" _AX_GITBASH_INNER=1 bash "$S/test-scripts.sh" p3 p1
   check "정상 — 같은 이름을 두 번 주면 한 번만" 0 "결과: 통과 2 · 실패 0" "" -- $run p3 p3
 
   check "예외 — 한 묶음 실패 · 다른 묶음 중단이어도 나머지 결과가 나오고 전체 실패" 1 "결과: 통과 3 · 실패 2" "" -- $run p3 f1 f2
@@ -48,6 +55,14 @@ t_parallel() {
   rm -rf "$PAR_MARK"; mkdir -p "$PAR_MARK"
   check "정상 — TEST_SCRIPTS_JOBS=2 면 서로 기다리는 묶음 셋이어도 동시에 최대 2" 0 "동시 실행 최대 2" "" -- env TEST_SCRIPTS_JOBS=2 _AX_GITBASH_INNER=1 bash "$S/test-scripts.sh" q1 q2 q3
   [ "$(sort -n "$PAR_MARK/count" | tail -1)" = 2 ] && [ "$(grep -c . "$PAR_MARK/count")" = 3 ] && grep -q 'q3 사례' <<< "$OUT" && ok "동시에 도는 묶음 수 최대 2 (셋 다 돌았고 한 번에 셋은 아님)" || bad "동시 수 한도 이상" "$(cat "$PAR_MARK/count" 2>/dev/null)"
+
+  local six="q1 q2 q3 q4 q5 q6"
+  rm -rf "$PAR_MARK"; mkdir -p "$PAR_MARK"
+  check "정상 — 정하지 않으면 묶음 여섯이어도 기본 동시 수까지 (#1395)" 0 "$title" "" -- env -u TEST_SCRIPTS_JOBS _AX_GITBASH_INNER=1 bash "$S/test-scripts.sh" $six
+  [ "$(sort -n "$PAR_MARK/count" | tail -1 | tr -d ' ')" = "$D" ] && [ "$(grep -c . "$PAR_MARK/count")" = 6 ] && ok "기본 — 동시에 도는 묶음 최대 $D · 여섯 다 돎" || bad "기본 동시 수가 다름" "$(cat "$PAR_MARK/count" 2>/dev/null)"
+  rm -rf "$PAR_MARK"; mkdir -p "$PAR_MARK"
+  check "정상 — TEST_SCRIPTS_JOBS=6 이면 기본보다 큰 그 수로 (#1395)" 0 "동시 실행 최대 6" "" -- env TEST_SCRIPTS_JOBS=6 _AX_GITBASH_INNER=1 bash "$S/test-scripts.sh" $six
+  [ "$(sort -n "$PAR_MARK/count" | tail -1 | tr -d ' ')" = 6 ] && ok "동시에 도는 묶음 최대 6" || bad "준 값으로 돌지 않음" "$(cat "$PAR_MARK/count" 2>/dev/null)"
 
   # 시작하지 않았음은 지우지 않는 표시(ran-*)와 출력으로 증명 — 묶음이 끝나면 지우는 start 표시로는 알 수 없음
   rm -rf "$PAR_MARK"; mkdir -p "$PAR_MARK"

@@ -776,6 +776,37 @@ t_toolcache() {
   PASS="$(cat "$W/cache/pass")"
 }
 
+# tool-tests.sh 동시 수 (#1395) — 가짜 실행기가 시작할 때 지금 도는 수를 적는다
+t_tooljobs() {
+  echo "[brief] tool-tests.sh 동시 수 (#1395) — 기본 4(코어가 적으면 코어 수) · TOOL_TESTS_JOBS"
+  mkrepo jobs || { bad "동시 수 시험 레포 준비 실패"; return; }
+  local work="$W/jobs/work"
+  (
+    cd "$work" || exit 1
+    export JOBS_MARK="$W/jobs/mark" TOOL_TESTS_NO_CACHE=1
+    git checkout -q -b issue/85-jobs prod || exit 1
+    cat > scripts/test-scripts.sh <<'STUB'
+mkdir -p "$JOBS_MARK/run"; touch "$JOBS_MARK/run/$1"; ls "$JOBS_MARK/run" | wc -l >> "$JOBS_MARK/count"
+sleep 3; rm -f "$JOBS_MARK/run/$1"; echo "  ✅ 통과 사례"; echo "결과: 끝"
+STUB
+    git commit -qam "#85 가짜 실행기" && git push -q origin issue/85-jobs 2>/dev/null && git checkout -q prod || exit 1
+    local D; D="$(nproc 2>/dev/null || echo 4)"; [ "$D" -lt 4 ] || D=4
+    one() {   # one <설명> <기대 최대> <env 인자…>
+      local what="$1" want="$2" max; shift 2
+      rm -rf "$JOBS_MARK"; mkdir -p "$JOBS_MARK"
+      check "동시 수 — $what" 0 "스크립트 시험: judge 통과 1" "" -- env "$@" bash scripts/tool-tests.sh issue/85-jobs --bundles "judge check release brief wiki issues"
+      max="$(sort -n "$JOBS_MARK/count" | tail -1 | tr -d ' ')"
+      [ "$max" = "$want" ] && ok "동시 수 — $what · 최대 $want" || bad "동시 수가 다름 (기대 $want)" "$(cat "$JOBS_MARK/count" 2>/dev/null)"
+    }
+    one "(정상) 정하지 않으면 기본" "$D" -u TOOL_TESTS_JOBS
+    one "(정상) TOOL_TESTS_JOBS=2" 2 TOOL_TESTS_JOBS=2
+    one "(정상) TOOL_TESTS_JOBS=6 — 기본보다 큰 값" 6 TOOL_TESTS_JOBS=6
+    one "(예외) 숫자가 아니면 기본" "$D" TOOL_TESTS_JOBS=abc
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/jobs/pass"
+  ) || { bad "tool-tests.sh 동시 수 시험"; return; }
+  PASS="$(cat "$W/jobs/pass")"
+}
+
 # tool-tests.sh 기준 쪽 (#402) — 이슈 브랜치에서 실패한 묶음만. 시험 실행기를 가짜로 바꿔 어느 쪽에서 무엇이 돌았는지 기록한다
 t_toollazy() {
   echo "[brief] tool-tests.sh 기준 쪽 (#402) — 실패한 묶음만 기준에서"
@@ -1566,4 +1597,4 @@ STUBEOF
   PASS="$(cat "$W/cardfix/pass")"
 }
 
-bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_mergeretry; before=$FAIL; t_ghfilter; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_multiprod; before=$FAIL; t_corerules; before=$FAIL; t_testchange; before=$FAIL; t_devver; before=$FAIL; t_subcount; before=$FAIL; t_cardfix; }
+bundle_brief() { t_brief; before=$FAIL; t_approval; before=$FAIL; t_mergeretry; before=$FAIL; t_ghfilter; before=$FAIL; t_prodmerge; before=$FAIL; t_recheck; before=$FAIL; t_prodconf; before=$FAIL; t_toolchg; before=$FAIL; t_prodcheck; before=$FAIL; t_toolcache; before=$FAIL; t_toollazy; before=$FAIL; t_tooljobs; before=$FAIL; t_toolpick; t_bundleauto; before=$FAIL; t_qasum; before=$FAIL; t_dbpre; t_prodsync; before=$FAIL; t_multiprod; before=$FAIL; t_corerules; before=$FAIL; t_testchange; before=$FAIL; t_devver; before=$FAIL; t_subcount; before=$FAIL; t_cardfix; }

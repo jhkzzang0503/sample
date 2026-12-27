@@ -8,7 +8,7 @@
 #   bash scripts/test-scripts.sh <이름>           해당 묶음만 기본 시험 — 이름은 아래 「묶음」
 #   bash scripts/test-scripts.sh <이름> <이름>…   고른 묶음 여럿을 동시에 (#959) — 출력은 준 순서대로 묶음마다 한 덩어리 · 묶음별 시간 표 · 모르는 이름이 있으면 아무것도 안 돌림
 #   묶음을 돌리면(#1012 · 하나 · 여럿 · 전체 — 여럿 · 전체는 묶음마다) 같은 열쇠로 통과한 저장 결과는 「(재사용)」 한 줄로 대신하고 시험 장부(gate-log.sh ledger)에 한 줄을 남긴다 — 부른 곳 TEST_CALLER(기본 직접) · 다시 돌리기 TOOL_TESTS_NO_CACHE=1
-#   TEST_SCRIPTS_JOBS=<수>                       동시에 돌릴 묶음 수 한도 (정하지 않으면 제한 없음 = 전체 실행이 하던 대로 · 1 이면 차례로 · 숫자가 아니면 제한 없음) — 묶음 여럿 · 전체일 때만 뜻이 있음
+#   TEST_SCRIPTS_JOBS=<수>                       동시에 돌릴 묶음 수 한도 (기본 4 · 코어가 적으면 코어 수 · 1 이면 차례로 · 1 이상의 숫자가 아니면 기본) — 묶음 여럿 · 전체일 때만 뜻이 있음
 #   bash scripts/test-scripts.sh <이름> --only <사례 함수>  묶음의 사례 함수(t_…) 하나만 (#1364) — 저장 결과를 읽지도 남기지도 않음 · 묶음을 통과한 것이 아님 · 장부에는 「<이름>:<사례>」
 #   bash scripts/test-scripts.sh [<이름>] --full  기본에서 뺀 사례까지 전부 (사례를 지우지 않고 --full 에 남김 · #266)
 #   bash scripts/test-scripts.sh --gitbash [<이름>…]  Git Bash 로만 돌림 (#1011 · PROD 릴리스 뒤 한 번 · release.md 3.7-6) — WSL 이 있는 PC 에서만 뜻이 있고, 없으면 「건너뜀」을 알리고 종료 0 · 바깥의 NO_WSL · AX_RUNNER 는 무시(#1364)
@@ -68,7 +68,9 @@ if [ -n "$ONLY" ] && [ "$WHAT" != -h ]; then
   CASES="$(sed -n 's/^\(t_[A-Za-z0-9_-]*\)().*/\1/p' "$HERE/tests/$WHAT.sh")"
   grep -qxF -- "$ONLY" <<< "$CASES" || { echo "ERROR: $WHAT 묶음에 없는 사례: $ONLY — 있는 이름:" >&2; printf '  %s\n' $CASES >&2; exit 2; }
 fi
-JOBS="${TEST_SCRIPTS_JOBS:-0}"; [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || JOBS=0     # 0 = 제한 없음(전체 실행이 지금까지 하던 대로) · 양수만 한도
+# 동시 수 (#1395) — 준 값이 1 이상의 숫자면 그 값 · 아니면 기본 4(코어가 더 적으면 코어 수). tool-tests.sh 도 이 한 줄을 읽어 쓴다 — 여러 줄로 나누지 않는다
+default_jobs() { local n; if [[ "${1:-}" =~ ^[1-9][0-9]*$ ]]; then echo "$1"; else n="$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")"; if [ "$n" -lt 4 ]; then echo "$n"; else echo 4; fi; fi; }
+JOBS="$(default_jobs "${TEST_SCRIPTS_JOBS:-}")"
 
 # WSL 이 있으면 같은 폴더를 WSL 에서 실행 (#448 · 「실행: …」 한 줄 · 없거나 --gitbash 면 Git Bash 그대로 · 환경 실패면 Git Bash 로 다시)
 # 묶음 하나씩 정한다 — 전체(all)는 여기서 정하지 않고 아래 묶음마다(나머지는 WSL · Windows 전용 묶음 release(빌드 사례만) 는 Git Bash · 동시)
@@ -122,7 +124,7 @@ export _AX_FROM_RUNNER=1   # common.sh 는 이 표시가 없으면 멈춘다 (#1
 if [ "$MULTI" = 1 ]; then
   mkdir -p "$W/par"; T0=$SECONDS
   for b in $RUNLIST; do
-    [ "$JOBS" = 0 ] || while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done
+    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null || true; done
     ( s=$SECONDS; if [ -n "$REAL_LEDGER" ]; then export TEST_LEDGER_FILE="$REAL_LEDGER"; else unset TEST_LEDGER_FILE; fi; if [ -n "$REAL_GATELOG" ]; then export GATE_LOG_FILE="$REAL_GATELOG"; else unset GATE_LOG_FILE; fi; bash "$0" "$b" $([ "$FULL" = 1 ] && echo --full) > "$W/par/$b.log" 2>&1; echo "$? $((SECONDS-s))" > "$W/par/$b.rc" ) &
   done
   wait
@@ -137,7 +139,7 @@ if [ "$MULTI" = 1 ]; then
     TP=$((TP+p)); TF=$((TF+f)); TS=$((TS+sk))
     ROWS+=("$(printf '  %-9s 통과 %-4s 실패 %-3s 기본 제외 %-3s %5ss' "$b" "$p" "$f" "$sk" "$sec")")
   done
-  echo; echo "묶음별 결과 ($([ "$FULL" = 1 ] && echo --full || echo 기본) · $(case "$JOBS" in 1) echo 차례로 ;; 0) echo 동시 실행 ;; *) echo "동시 실행 최대 $JOBS" ;; esac) · 전체 $((SECONDS-T0))초):"; printf '%s\n' "${ROWS[@]}"
+  echo; echo "묶음별 결과 ($([ "$FULL" = 1 ] && echo --full || echo 기본) · $(case "$JOBS" in 1) echo 차례로 ;; *) echo "동시 실행 최대 $JOBS" ;; esac) · 전체 $((SECONDS-T0))초):"; printf '%s\n' "${ROWS[@]}"
   echo; echo "결과: 통과 $TP · 실패 $TF$([ "$TS" -gt 0 ] && echo " · 기본 제외 $TS (--full 에서 실행)")"
   [ "$TF" = 0 ]; exit $?
 fi

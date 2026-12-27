@@ -13,7 +13,7 @@
 #               dev 판 시험(dev <커밋>): 묶음 n · 통과 n · 새 실패 n   (새 실패 = dev 판에서만 실패 · 기준 prod 와 이름 비교)
 #               막지 않음 — 못 읽거나 못 돌면 「dev 판 시험 확인 못 함 (이유)」 한 줄 · 종료 코드는 0 (이슈 브랜치 · 기준을 못 찾는 등 인자 오류만 2)
 #   --dev-ref   dev 판 시험의 dev 위치 (기본 origin/dev)
-#   TOOL_TESTS_JOBS  동시에 돌릴 시험 수 (기본 PC 코어 수)
+#   TOOL_TESTS_JOBS  동시에 돌릴 시험 수 (기본 4 · 코어가 적으면 코어 수 · 1 이상의 숫자가 아니면 기본)
 #   TOOL_TESTS_NO_CACHE=1  저장해 둔 결과를 쓰지 않고 다시 돌림 (우연한 실패가 저장됐을 때)
 # 결과 재사용 (#385): 묶음 결과를 git 공용 폴더(tool-tests-cache/)에 저장 — 이슈 브랜치 쪽은 scripts/ 트리 해시, 기준 쪽은 기준 커밋별.
 #   같으면 다시 돌리지 않고 「(재사용)」을 stderr 에 표시(PR 본문 줄의 형식은 그대로). 다르거나 저장 파일이 깨졌으면 다시 돌린다.
@@ -139,7 +139,9 @@ cache_write() { tc_write "$(cache_file "$1" "$2")" "$TMP/$1.$2.pass" "$TMP/$1.$2
 
 # 묶음 안에서 하위 셸이 센 합계는 실패가 있으면 사라지므로(결과 줄 신뢰 불가) ✅ · ❌ 줄을 직접 센다
 fails_of() { grep -E '^  ❌ ' "$1" | sed 's/^  ❌ //' | sort -u; }
-JOBS="${TOOL_TESTS_JOBS:-$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-4}")}"
+# 동시 수의 기본은 test-scripts.sh 의 default_jobs 한 줄 (#1395) · 그 줄을 못 읽으면 차례로
+eval "$(grep '^default_jobs() ' "$(dirname "$0")/test-scripts.sh" 2>/dev/null)"
+JOBS="$(default_jobs "${TOOL_TESTS_JOBS:-}" 2>/dev/null)" || JOBS=1
 run_side() {   # run_side <branch|base> <묶음…> — 묶음마다 $TMP/<side>.<묶음>.pass · .fails 를 만든다 (저장해 둔 결과가 없는 것만 돌림)
   local side="$1" b lg ref="$BASE" run="" what="기준 prod $BSHA · 실패한 묶음만"
   shift
