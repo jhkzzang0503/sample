@@ -11,6 +11,12 @@ public record CommentRequest(@NotBlank(message = "댓글을 입력하세요") St
 
     public static final int MAX = 300;
 
+    // @NotBlank 는 전각 공백(U+3000) 같은 공백을 빈 글로 보지 않는다 — strip() 과 같은 기준으로 한 번 더 막는다 (#1244)
+    @AssertTrue(message = "댓글을 입력하세요")
+    boolean isContentNotOnlySpaces() {
+        return content == null || !content.strip().isEmpty(); // null 은 @NotBlank 가 막는다
+    }
+
     @AssertTrue(message = "댓글은 " + MAX + "자 이하로 입력하세요")
     boolean isContentWithinLimit() {
         if (content == null) {

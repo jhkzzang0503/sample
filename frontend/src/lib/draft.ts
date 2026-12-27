@@ -19,8 +19,7 @@ export const saveDraft = (d: Draft) => {
   draft = d;
 };
 /** 같은 회원 · 같은 글(postId — 새 글은 null)의 것만 돌려준다(지우지는 않는다 — 지우기는 clearDraft). */
-export const peekDraft = (loginId: string, postId: number | null = null): Draft | null =>
-  draft && draft.loginId === loginId && (draft.postId ?? null) === postId ? draft : null;
+export const peekDraft = (loginId: string, postId: number | null = null): Draft | null => (draft && draft.loginId === loginId && (draft.postId ?? null) === postId ? draft : null);
 export const clearDraft = () => {
   draft = null;
 };
@@ -38,7 +37,7 @@ export const saveNote = (loginId: string, key: string, value: unknown) => {
   notes.set(key, { loginId, value });
 };
 /** 같은 회원이 맡긴 것만 돌려준다(지우지는 않는다 — 지우기는 dropNote). */
-export const peekNote = <T,>(loginId: string, key: string): T | null => {
+export const peekNote = <T>(loginId: string, key: string): T | null => {
   const n = notes.get(key);
   return n && n.loginId === loginId ? (n.value as T) : null;
 };

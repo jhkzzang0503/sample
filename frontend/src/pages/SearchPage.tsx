@@ -149,7 +149,7 @@ export default function SearchPage() {
     pushed.current = qParam.trim();
     locked.current = qParam.trim() !== '';
     setTyped(clampQuery(qParam));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 주소(location.key)가 바뀔 때만 입력칸을 주소에 맞춘다 — 안에서 읽는 값이 바뀌었다고 다시 맞추면 입력 중인 글자가 지워진다
   }, [location.key]);
 
   useEffect(() => {
@@ -194,7 +194,7 @@ export default function SearchPage() {
       alive = false;
       ac.abort();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 검색 조건 · 다시 시도가 바뀔 때만 요청한다 — 안에서 읽는 다른 값 때문에 되풀이하면 요청이 늘어난다
   }, [q, field, board, page, searchable, tick]);
 
   // 다른 조건의 결과는 이 조건의 것처럼 보이지 않게 가린다 — 같은 조건에서 쪽만 넘길 때만 앞 쪽을 흐리게 둔다
