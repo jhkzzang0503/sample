@@ -1,24 +1,21 @@
 package demo.board;
 
-import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.context.annotation.Bean;
+import org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
-@SpringBootApplication
+@EnableScheduling // 쓰지 않는 사진 정리 (#1118)
+@SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class) // 자동 생성 임시 비밀번호 계정을 만들지 않는다 (#1071)
 public class BoardApplication {
 
     public static void main(String[] args) {
-        SpringApplication.run(BoardApplication.class, args);
+        start(args);
     }
 
-    /** 시연용 첫 글. 메모리 DB라 기동할 때마다 다시 들어간다. */
-    @Bean
-    CommandLineRunner seed(PostRepository posts) {
-        return args -> {
-            if (posts.count() == 0) {
-                posts.save(new Post("게시판에 오신 것을 환영합니다", "AI와 함께 일하는 시연용 게시판입니다.", "관리자"));
-            }
-        };
+    /** 실제 시작 길 — 시간대를 고정하지 않는다 (#1300). 시각은 UTC 순간으로 저장 · 내보내므로 서버 PC 의 시간대와 무관하다(Times). */
+    static ConfigurableApplicationContext start(String... args) {
+        return SpringApplication.run(BoardApplication.class, args);
     }
 }

@@ -674,7 +674,7 @@ t_toolpick() {
     check "묶음 고르기 — (정상 #1141) review.sh 를 바꾸면 이어 쌓기 승인 시험이 든 stack 묶음도" 0 "brief stack" "" -- bash scripts/tool-tests.sh issue/74-r --print-bundles
     check "묶음 고르기 — (정상 #1141) check-mix.sh 를 바꾸면 stack 묶음도" 0 "stack" "" -- bash scripts/tool-tests.sh issue/75-m --print-bundles
     check "묶음 고르기 — (정상) 스크립트도 바뀌면 그 스크립트의 묶음을 더함" 0 "wiki thread" "brief" -- bash scripts/tool-tests.sh issue/72-b --print-bundles
-    check "묶음 고르기 — (예외) tests/common.sh 가 바뀌면 전체" 0 "judge check release brief wiki issues conflict handoff thread" "" -- bash scripts/tool-tests.sh issue/73-c --print-bundles
+    check "묶음 고르기 — (예외) tests/common.sh 가 바뀌면 전체" 0 "" "" -- bash -c 'o=" $(bash scripts/tool-tests.sh issue/73-c --print-bundles) " || exit 1; for b in judge check release brief wiki issues conflict handoff thread; do case "$o" in *" $b "*) ;; *) echo "빠짐: $b"; exit 1 ;; esac; done'   # 순서는 보지 않고 이름이 모두 있는지만(#1290 — 새 묶음이 끼어도 그대로)
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/pick/pass"
   ) || { bad "tool-tests.sh 묶음 고르기 시험"; return; }
   PASS="$(cat "$W/pick/pass")"
