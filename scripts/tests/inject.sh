@@ -92,6 +92,14 @@ X
   check "이슈 세션 — 모두용 절은 보임"              10 "PROD 본문" "" -- show s3 "bash scripts/conflict.sh 3" issue
   ( cd "$r" && git checkout -q -b issue/9-x ) && check "역할 생략 + 이슈 브랜치 — 이슈 세션으로 봄" 0 "" "본문" -- bash "$g" show --session s4 --cmd "bash scripts/release.sh QAS"
   ( cd "$r" && git checkout -q prod )
+  # 핫픽스 브랜치(hotfix/…)의 세션도 이슈 세션으로 봄 (#1291) — 실제 목록으로 승인 · 릴리스 · 완료 처리가 막히고, 원래 세션(prod)은 전처럼 막히지 않음
+  ( cd "$r" && git checkout -q -b hotfix/9-fix ) && check "역할 생략 + 핫픽스 브랜치 — (정상 #1291) 이슈 세션으로 봄(원래 세션 전용 절 안 보임)" 0 "" "본문" -- bash "$g" show --session s5 --cmd "bash scripts/release.sh QAS"
+  check "핫픽스 브랜치 — (예외 #1291) 승인은 막힘(2)"      2 "[block]" "" -- env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" show --session s5 --cmd "bash scripts/review.sh approve qa pr:1 --merge"
+  check "핫픽스 브랜치 — (예외 #1291) 릴리스는 막힘(2)"    2 "[block]" "" -- env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" show --session s5 --cmd "bash scripts/release.sh PROD 9"
+  check "핫픽스 브랜치 — (예외 #1291) 완료 처리는 막힘(2)" 2 "[block]" "" -- env GUIDE_INJECT_LIST="$HERE/guide-inject.list" bash "$g" show --session s5 --cmd "bash scripts/issues.sh finish 9 --yes"
+  check "핫픽스 브랜치 — (정상 #1291) 압축 뒤 읽을 파일의 <번호> 가 9 로" 0 "first-9.txt" "" -- bash "$g" reset --session s5h
+  ( cd "$r" && git checkout -q prod )
+  check "원래 세션(prod 브랜치 · 역할 생략) — (회귀 #1291) 완료 처리는 전처럼 막히지 않음" 0 "" "[block]" -- bash -c 'GUIDE_INJECT_LIST="$2" bash "$1" show --session s6p --cmd "bash scripts/issues.sh finish 9"; [ $? != 2 ]' _ "$g" "$HERE/guide-inject.list"
   check "압축 뒤 reset — 다시 읽을 파일 안내"        0  "docs/ai-work-guide.md" "" -- bash "$g" reset --session s1 --role origin
   check "reset 뒤 — 같은 절이 다시 보임"             10 "QAS 본문 첫 줄" "" -- show s1 "bash scripts/release.sh QAS" origin
   ( cd "$r" && git checkout -q issue/9-x ); check "reset 이슈 브랜치 — <번호> 가 9 로" 0 "first-9.txt" "<번호>" -- bash "$g" reset --session s4

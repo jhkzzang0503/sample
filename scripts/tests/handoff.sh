@@ -187,6 +187,7 @@ FAKE
     check "next — --note 와 --note-file 은 같이 못 씀" 2 "같이 쓰지 않습니다" "" -- bash scripts/start.sh next 5 dev --note a --note-file "$nf"
     check "next --note — 400자 초과 안내에 --note-file 언급" 2 "--note-file" "" -- bash scripts/start.sh next 5 dev --note "$(printf '%0500d' 0)"
     bash scripts/start.sh next 5 close >/dev/null 2>&1   # 아래 #292 시험은 close 문구가 들어 있는 상태에서 시작
+    grep -qF -- "- 첫 보고 전에 볼 것(앱 이슈" "$F5" && ok "(정상 #1291) 앱 파일을 적은 이슈의 첫 지시에 「첫 보고 전에 볼 것」 한 줄" || bad "(#1291) 앱 이슈 첫 지시에 볼 것 줄 없음" "$(head -8 "$F5" 2>&1)"
     # 예외 — 모르는 단계 · 작업지시서 없음 · 제목 못 찾음은 바꾸지 않고 멈춤
     check "next — (예외 #292) 모르는 단계는 거절" 2 "모르는 단계: zzz" "" -- bash scripts/start.sh next 5 zzz
     check "next — (예외 #292) 작업지시서가 없으면 멈춤" 2 "작업지시서가 없습니다" "" -- bash scripts/start.sh next 99 dev
@@ -199,6 +200,18 @@ FAKE
     sed 's#issue/5-validate#issue/56-tools#g' "$HF5" > "$W/handoff/wt/handoff-56.md"
     check "next dev — (정상 #327) AI 도구 변경이면 qa+prod 로 올리기 · --tests 안 씀 (#334)" 0 "pr.sh issue/56-tools 56 qa+prod" "--tests" -- nextf 56 dev
     check "next dev — (회귀 #327) 일반 이슈는 qa 만(qa+prod · tool-done 문구 없음)" 0 "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "qa+prod" -- nextf 5 dev
+    # 마치는 순서 (#1291 · 지침 3.14-9) — AI 도구 변경도 「이슈 세션 닫기 → issues.sh finish」 · 일반 이슈 문구에는 finish 없음
+    check "next close — (정상 #1291) AI 도구 변경은 세션을 닫은 뒤 issues.sh finish" 0 "이 세션을 닫은 뒤 \`issues.sh finish 56\`" "tool-done" -- nextf 56 close
+    check "next close — (회귀 #1291) 일반 이슈는 세션 닫기만(finish 없음)" 0 "완료 조건을 체크하고 이 세션을 닫는다" "issues.sh finish" -- nextf 5 close
+    # 앱 이슈 첫 지시 한 줄 (#1291) — 본문 「영향 범위」에 AI 도구 파일만 적혔으면 없음 · 경로를 안 적었으면 넣음
+    cp "$stub/body.md" "$stub/body.keep"
+    printf '## 목적\n도구를 고친다.\n\n## 영향 범위\n도구 — `scripts/start.sh` · `docs/guide/a.md`. 앱 변경 없음\n' > "$stub/body.md"
+    OUT="$(bash scripts/start.sh open 56 --new 2>&1; cat "$W/handoff/wt/first-56.txt" 2>&1)"
+    grep -qF "## 인계 블록" <<< "$OUT" && ! grep -qF "첫 보고 전에 볼 것" <<< "$OUT" && ok "(정상 #1291) AI 도구 파일만 적은 이슈의 첫 지시에는 볼 것 줄 없음" || bad "(#1291) 도구 이슈 첫 지시에 볼 것 줄이 있거나 첫 지시가 없음" "$OUT"
+    printf '## 목적\n무엇인가 고친다.\n\n## 영향 범위\n아직 모름\n' > "$stub/body.md"
+    OUT="$(bash scripts/start.sh open 56 --new 2>&1; cat "$W/handoff/wt/first-56.txt" 2>&1)"
+    grep -qF -- "- 첫 보고 전에 볼 것(앱 이슈" <<< "$OUT" && ok "(경계 #1291) 영향 범위에 경로가 없으면 볼 것 줄을 넣음(앱 이슈에서 빠지지 않게)" || bad "(#1291) 경로 없는 이슈 첫 지시에 볼 것 줄 없음" "$OUT"
+    mv "$stub/body.keep" "$stub/body.md"
     # open --new — 작업 폴더 · 작업지시서가 이미 있어도 진행 단계 · 기준 커밋을 채움 (#382 회귀)
     check "open --new — (회귀 #382) 진행 단계 「작업 중」 · 실제 기준 커밋" 0 "진행 단계 작업 중 (브랜치 있음) · 브랜치 issue/5-validate (origin/prod @ $(git merge-base issue/5-validate origin/prod | cut -c1-9))" "" -- first open 5 --new
     # 이미 시작한 이슈 (#254) — 종료 1 그대로 · open --new 안내

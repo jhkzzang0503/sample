@@ -28,7 +28,7 @@
 #       보내기 전 검사(C3): 글에 @report-shape 의 낱말이 모두 있으면 보고 모양 — 이때 @report-need 의 낱말(「스스로 정한 것」 · 「지우거나 합친 것」 등)이 하나라도 없으면 [block] 종료 2. 「없음」만 적어도 칸 이름이 있으면 통과.
 #   bash scripts/guide-inject.sh ask-check --role origin (--text-file <파일> | --text "<질문 글>")
 #       질문 창 검사(C6): 글에 @ask-block 의 낱말이 모두 있으면(예: 「릴리스」 · 「만들까요」) [block] 종료 2. 하나만 있으면 통과.
-#   --role 을 안 쓰면 이슈 브랜치(issue/…)에서 실행 중이면 issue, 아니면 origin. 줄의 역할(origin · issue · all)이 맞지 않으면 그 줄은 건너뛴다.
+#   --role 을 안 쓰면 이슈 · 핫픽스 브랜치(issue/… · hotfix/…)에서 실행 중이면 issue, 아니면 origin. 줄의 역할(origin · issue · all)이 맞지 않으면 그 줄은 건너뛴다.
 #   본 기록은 레포 밖(GUIDE_INJECT_STATE · 없으면 ~/.local/state/sample-guide-inject)에 세션마다 한 파일로 둔다.
 #   판정은 awk 한 번(GNU awk · #704)으로 빠르게 하고, GNU awk 가 아니면 예전 줄별 grep 판정으로 돌아간다(같은 결과 · 느림). GUIDE_INJECT_SLOW=1 이면 일부러 그 느린 길(시험용).
 #   절 = 「3.10」 · 「3.16-1」 · 머리 단락 「공통」(issue-admin). 절 길이는 9500자(글자 · 로캘 무관)까지 — 넘으면 줄여서 보이고 원문 위치를 붙인다(도구의 넣는 글 한도 10000자).
@@ -54,9 +54,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-role_of() {   # 이슈 브랜치면 issue · 아니면 origin
+role_of() {   # 이슈 · 핫픽스 브랜치면 issue(#1291) · 아니면 origin
   case "$ROLE" in origin|issue) return 0 ;; esac
-  case "$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null)" in issue/*) ROLE=issue ;; *) ROLE=origin ;; esac
+  case "$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null)" in issue/*|hotfix/*) ROLE=issue ;; *) ROLE=origin ;; esac
 }
 ilog() {   # ilog <검사> <막음|확인 필요> <사유> — 잡은 것 기록 (#891) · 출력 · 종료 코드를 바꾸지 않음(모두 버림 · 실패는 통과)
   [ -f "$HERE/gate-log.sh" ] || return 0
@@ -124,7 +124,7 @@ fragments() {   # 명령 줄(표준 입력) → 조각마다 한 줄. 따옴표 
     }
     END { flush() }'
 }
-issue_no() { git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null | sed -n 's|^issue/\([0-9][0-9]*\).*|\1|p'; }
+issue_no() { git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null | sed -nE 's#^(issue|hotfix)/([0-9]+).*#\2#p'; }
 
 at_line() {   # at_line <@종류> → 쓰는 세션이 맞는 첫 줄의 칸을 A_WORDS · A_ALT · A_WHY 에 담음(없으면 1) — 줄 모양: @종류 :: 역할 :: 낱말(' · ' 로 나눔 · 없으면 -) :: 안내 :: 근거
   local kind="$1" line rest who r2 r3
