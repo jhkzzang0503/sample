@@ -18,6 +18,7 @@
 # 되돌림(이슈 브랜치에 커밋은 있는데 prod 대비 바뀐 내용이 없음 · 지침 3.19)이면 rerere 를 끄고 머지 · 커밋한다 — 옛 해결이 거꾸로 적용되지 않게 (기록도 남기지 않음)
 # 같은 이름의 임시 브랜치나 작업 폴더가 이미 있으면 멈추고 알린다 — 지우거나 덮어쓰지 않는다. Git 2.38 이상 필요.
 # 종료 코드: 0 완료 · 1 사용법 · 입력 오류 · 2 git · 혼입 검사 · push · PR 실패 · 3 충돌 해결 필요
+# 종류: 일하는 명령
 set -uo pipefail
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
   printf 'ERROR: %s\n' "WSL 에서 실행됐습니다. Git Bash 의 bash 로 실행하세요 — Git Bash 창에서 실행하거나, PowerShell · cmd 는 PATH 맨 앞에 C:\\Program Files\\Git\\bin 추가(README 「Windows 에서 실행」) 또는 scripts\\sh 사용" >&2; exit 2
@@ -153,6 +154,9 @@ if [ "$MODE" = start ]; then
     rsha="${rsha%%[[:space:]]*}"
     if [ -n "$rsha" ]; then
       prn="$( . "$HERE/gh-lib.sh" >/dev/null 2>&1 && gh_ pr list --repo "$(gh_repo)" --head "$CB" --state open --json number --jq '.[].number' 2>/dev/null )" || prn="?"
+      # 옛 임시 PR 에 붙인 보고 두 칸은 새 PR 로 넘어가지 않음 (#1364)
+      old=""; [[ ! "$prn" =~ ^[0-9]+$ ]] || old="$( . "$HERE/gh-lib.sh" >/dev/null 2>&1 && gh_ pr view "$prn" --repo "$(gh_repo)" --json body --jq '.body // ""' 2>/dev/null )" || old=""
+      [[ "$old" != *'<!-- 이슈 세션 보고 -->'* ]] || echo "주의: 옛 임시 PR #$prn 의 「이슈 세션 보고」 두 칸은 새 PR 로 옮기지 않음 — 손으로 붙인 글이 있으면 다시 붙일 것"
       git push --quiet origin --delete "$CB" || die "원격 $CB 삭제 실패" 2
       echo "옛 원격 브랜치 삭제: $CB ($rsha)"
       case "$prn" in
@@ -323,5 +327,17 @@ PR_EXTRA=""
 [ -z "$reused_list" ] || PR_EXTRA="## rerere 로 풀린 파일"$'\n'"$(printf '%s\n' "$reused_list" | sed 's/^/- /')"
 export PR_EXTRA
 echo "PR: bash $(scr pr.sh) $IBN $N $TGT --temp $CB (머지는 하지 않음 — dev 는 지침 3.3 · qa 는 릴리스 담당 브리핑 3.10)"
-bash "$HERE/pr.sh" "$IBN" "$N" "$TGT" --temp "$CB"; rc=$?
+# 처음 올린 PR(qa · 없으면 prod)의 「이슈 세션 보고」 두 칸을 qa 임시 PR 로 옮김 (#1364) — PR 의 HEAD 가 지금 원격 이슈 브랜치와 같을 때만(지난 회차의 글은 옮기지 않음)
+# 없거나 읽지 못하면 지금처럼 비움
+REP=()
+if [ "$TGT" = qa ]; then
+  isha=""; ! git fetch -q origin "$IBN" 2>/dev/null || isha="$(git rev-parse --verify --quiet "refs/remotes/$IB")"
+  pbody="$( [ -n "$isha" ] && . "$HERE/gh-lib.sh" >/dev/null 2>&1 || exit 0
+    for b in qa prod; do x="$(gh_ pr list --repo "$(gh_repo)" --head "$IBN" --base "$b" --state all --json body,headRefOid --jq "map(select(.headRefOid == \"$isha\"))[0].body // \"\"" 2>/dev/null)"; [[ "$x" != *'<!-- 이슈 세션 보고 -->'* ]] || { printf '%s\n' "$x"; break; }; done )" || pbody=""
+  for pair in "--decided:스스로 정한 것" "--removed:지우거나 합친 것"; do
+    t="$(awk -v want="### ${pair#*:}" '{ sub(/\r$/, "") } $0 == "<!-- 이슈 세션 보고 -->" { s = 1; next } $0 == "<!-- /이슈 세션 보고 -->" { s = 0; c = 0; next } s && /^##/ { c = ($0 == want); next } s && c && /^>/ { sub(/^> ?/, ""); print }' <<< "$pbody")"
+    [ -z "$t" ] || REP+=("${pair%%:*}" "$t")
+  done
+fi
+bash "$HERE/pr.sh" "$IBN" "$N" "$TGT" --temp "$CB" ${REP[@]+"${REP[@]}"}; rc=$?
 [ "$rc" = 0 ] || { echo "PR 단계 실패(종료 코드 $rc) — 위 출력 확인 (혼입 검사 4.2 · 보안 검사 · GitHub)" >&2; exit 2; }

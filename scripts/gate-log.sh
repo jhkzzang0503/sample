@@ -19,6 +19,7 @@
 set -u
 export LC_ALL=C.UTF-8   # 한글을 글자 단위로 자르려고(바이트로 자르면 깨짐)
 HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || exit 0
+# 종류: 안쪽
 
 log_file() {   # 기록 파일 경로 — 못 정하면 1
   [ -z "${GATE_LOG_FILE:-}" ] || { printf '%s\n' "$GATE_LOG_FILE"; return 0; }

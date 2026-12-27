@@ -52,6 +52,7 @@
 #   예) bash scripts/start.sh 3 title-limit --from 1a2b3c4d
 #       bash scripts/start.sh new title-limit --title "게시글 제목 100자 제한" --body-file /tmp/3.md --assignee dev1
 # 종료 코드: 0 성공 · 1 이미 있음(브랜치 · 폴더 — start.sh open <번호> --new 안내) · 2 인자 · git · GitHub 오류
+# 종류: 일하는 명령
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
