@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell } from 'lucide-react';
 import { ApiError, listAlerts, readAlert, readAllAlerts, type Alert } from '@/api';
-import { formatAgo, formatDate, formatLong, seoulDay } from '@/formatDate';
+import { formatAgo, formatDate, formatLong, isSeoulToday } from '@/formatDate';
 import { countLabel, useAlerts } from '@/lib/alerts';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
@@ -26,10 +26,6 @@ function alertTime(iso: string): string {
   if (ago === '방금' || ago.endsWith('전')) return ago;
   if (formatDate(iso).short.startsWith('어제')) return '어제';
   return formatLong(iso).replace(/ \d{1,2}:\d{2}$/, '');
-}
-
-function isToday(iso: string, now = new Date()): boolean {
-  return iso.slice(0, 10) === seoulDay(now);
 }
 
 type Filter = '전체' | '안 읽음';
@@ -84,27 +80,24 @@ export default function AlertsPage() {
 
   const shown = (items ?? []).filter((a) => filter === '전체' || !a.read);
   const groups = [
-    { name: '오늘', items: shown.filter((a) => isToday(a.createdAt)) },
-    { name: '이전', items: shown.filter((a) => !isToday(a.createdAt)) },
+    { name: '오늘', items: shown.filter((a) => isSeoulToday(a.createdAt)) },
+    { name: '이전', items: shown.filter((a) => !isSeoulToday(a.createdAt)) },
   ].filter((g) => g.items.length > 0);
   const hasUnread = unread > 0;
   useScrollMemory(items !== null); // 글을 보고 뒤로 오면 보던 자리에서 이어진다 (#1243)
 
-  const open = async (a: Alert) => {
+  const open = (a: Alert) => {
     if (busy) return;
     if (!a.read) {
-      setBusy(true);
       setItems((cur) => cur && cur.map((x) => (x.id === a.id ? { ...x, read: true } : x)));
       if (unread < 100) setUnread(unread - 1); // 100 은 「100 이상」이라 줄이지 않고 서버 개수를 다시 받는다
-      try {
-        await readAlert(a.id);
-      } catch {
-        // 못 읽음으로 바꿔도 글로는 간다 — 개수는 서버 값으로 다시 맞춰진다
-      }
-      seq.current++; // 읽음이 끝난 뒤에 번호를 올려, 그 사이 떠난 옛 목록이 읽음 표시를 되돌리지 못하게
-      refresh();
-      if (!alive.current) return;
-      setBusy(false);
+      // 읽음 요청은 기다리지 않고 바로 글로 간다 (#1287). 실패해도 안내를 띄우지 않고, 개수는 서버 값으로 다시 맞춘다
+      void readAlert(a.id)
+        .catch(() => undefined)
+        .finally(() => {
+          seq.current++; // 읽음이 끝난 뒤에 번호를 올려, 그 사이 떠난 옛 목록이 읽음 표시를 되돌리지 못하게
+          refresh();
+        });
     }
     nav(`/posts/${a.postId}`, { state: { from: '/alerts' } }); // 글의 「목록」이 알림으로 돌아온다 (#1243)
   };

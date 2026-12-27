@@ -1,11 +1,12 @@
 package demo.board.notify;
 
+import demo.board.Times;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 /**
  * 알림 한 건 (#1120) — 받는 사람(recipient) · 한 사람(actor) · 종류 · 글 · (댓글). 읽으면 readAt 이 찬다.
@@ -42,9 +43,9 @@ public class Notification {
     private String dedupeKey;
 
     @Column(nullable = false)
-    private LocalDateTime createdAt;
+    private Instant createdAt;
 
-    private LocalDateTime readAt;
+    private Instant readAt;
 
     protected Notification() {
     }
@@ -56,7 +57,7 @@ public class Notification {
         this.postId = postId;
         this.commentId = commentId;
         this.dedupeKey = dedupeKey;
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = Times.now();
     }
 
     public Long getId() { return id; }
@@ -66,6 +67,6 @@ public class Notification {
     public Long getPostId() { return postId; }
     public Long getCommentId() { return commentId; }
     public String getDedupeKey() { return dedupeKey; }
-    public LocalDateTime getCreatedAt() { return createdAt; }
-    public LocalDateTime getReadAt() { return readAt; }
+    public Instant getCreatedAt() { return createdAt; }
+    public Instant getReadAt() { return readAt; }
 }

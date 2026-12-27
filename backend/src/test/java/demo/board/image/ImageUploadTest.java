@@ -777,7 +777,7 @@ class ImageUploadTest {
             JsonNode a = 올려서(s, "post", JPG, "a.jpg", "image/jpeg");
             long id = a.get("id").asLong();
             // 기한이 지난 것으로 만들어 정리 대상이 되게 한다
-            jdbc.update("update image set created_at = ? where id = ?", java.sql.Timestamp.valueOf(java.time.LocalDateTime.now().minusDays(3)), id);
+            jdbc.update("update image set created_at = ? where id = ?", java.sql.Timestamp.from(java.time.Instant.now().minus(Duration.ofDays(3))), id);
             List<Integer> r = 동시에(List.of(() -> 코드(글쓰기(s, "[" + id + "]")), () -> sweeper.sweep(Duration.ofHours(24))));
             assertThat(r.get(0)).isIn(201, 400);
             if (r.get(0) == 201) {

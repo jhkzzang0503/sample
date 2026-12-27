@@ -204,6 +204,8 @@ export default function PostListPage() {
           </Button>
         </div>
       )}
+      {/* 처음 받는 동안(#1287) — 게시판 목록을 못 받아 글을 기다리기만 하는 때는 위의 안내만 */}
+      {!missing && !error && !shown && !(boardsError && waitBoards) && <p className="py-10 text-center text-sm text-ink-mute">불러오는 중…</p>}
       {card && (
         <section aria-busy={loading} className={cn('glass-card overflow-hidden transition-opacity', loading && 'opacity-60')}>
           {/* 공지 게시판의 최신 글 한 줄 — 누르면 그 글로 간다 */}

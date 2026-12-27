@@ -40,6 +40,7 @@ export default function PostDetailPage() {
   const [savedReport] = useState(() => (member ? peekNote<{ why: ReportReason; text: string }>(member.loginId, reportKey) : null));
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [related, setRelated] = useState<Post[]>([]);
+  const [tick, setTick] = useState(0); // 글 불러오기 「다시 시도」 (#1287)
   const [error, setError] = useState('');
   const [asking, setAsking] = useState(false);
   const restoreId = useRef(savedReport ? id : undefined); // 되살린 신고 내용은 처음 연 그 글의 신고 창에서 한 번만
@@ -96,7 +97,7 @@ export default function PostDetailPage() {
     return () => {
       alive = false;
     };
-  }, [id]);
+  }, [id, tick]);
 
   // 읽은 정도 — 맨 위 가는 줄
   useEffect(() => {
@@ -118,8 +119,8 @@ export default function PostDetailPage() {
   // (뒤로 가기로 들어올 때만 — 다시 누르거나 주소로 열면 서버에 묻는다)
   if (navType === 'POP' && isGone(parseCount(id))) return <Navigate to={back} replace />;
   if (state.kind === 'loading') return <p className="py-10 text-center text-ink-mute">불러오는 중…</p>;
-  if (state.kind === 'missing') return <Notice title="글이 없습니다" detail="지워졌거나 주소가 잘못되었습니다." />;
-  if (state.kind === 'error') return <Notice title="글을 불러오지 못했습니다" detail={state.message} />;
+  if (state.kind === 'missing') return <Notice title="글이 없습니다" detail="지워졌거나 주소가 잘못되었습니다." back={back} />;
+  if (state.kind === 'error') return <Notice title="글을 불러오지 못했습니다" detail={state.message} back={back} onRetry={() => setTick((t) => t + 1)} />;
 
   const { post } = state;
   const say = (text: string) => {

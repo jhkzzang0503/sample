@@ -70,7 +70,14 @@ unmerged() { git -C "$DIR" diff --name-only --diff-filter=U; }
 REVERT=0; GM=(git -C "$DIR")
 if [ -n "$IB" ] && [ -n "$(git rev-list --no-merges "origin/prod..$IB" 2>/dev/null)" ] && git diff --quiet "origin/prod...$IB" 2>/dev/null; then REVERT=1; GM+=(-c rerere.enabled=false); fi
 # 이어 쌓은 이슈(#1141 · 선행 끝이 하나)는 이 이슈의 커밋만 되돌린 것이 선행 끝과 내용이 같은 상태 — prod 와는 선행의 변경만큼 다르다
-if [ "$REVERT" = 0 ] && [ -n "$IB" ] && ( . "$HERE/gh-lib.sh" >/dev/null 2>&1 && type stack_is_revert >/dev/null 2>&1 && stack_foreign "$IB" origin/prod "$N" && stack_is_revert "$IB" "$N" ); then REVERT=1; GM+=(-c rerere.enabled=false); fi
+if [ "$REVERT" = 0 ] && [ -n "$IB" ]; then
+  rrc=0
+  ( . "$HERE/gh-lib.sh" >/dev/null 2>&1 && type stack_is_revert >/dev/null 2>&1 || exit 1
+    fr=0; stack_foreign "$IB" origin/prod "$N" || fr=$?
+    [ "$fr" != 2 ] || exit 2   # 커밋 목록을 읽지 못함 — 되돌림인지 알 수 없어 멈춘다(#1236)
+    [ "$fr" = 0 ] && stack_is_revert "$IB" "$N" ) || rrc=$?
+  case "$rrc" in 0) REVERT=1; GM+=(-c rerere.enabled=false) ;; 2) die "되돌림인지 확인하지 못했습니다(이슈 브랜치의 커밋 목록을 읽지 못함) — 아무것도 바꾸지 않았습니다" 2 ;; esac
+fi
 
 if [ "$MODE" = abort ]; then
   [ -d "$DIR" ] || die "작업 폴더가 없습니다: $DIR — 취소할 것이 없음"

@@ -1,7 +1,7 @@
 package demo.board.admin;
 
 import jakarta.persistence.LockModeType;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -45,20 +45,20 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update Report r set r.status = :to, r.handledBy = :by, r.handledAt = :at where r.id = :id")
-    int mark(@Param("id") Long id, @Param("to") String to, @Param("by") Long by, @Param("at") LocalDateTime at);
+    int mark(@Param("id") Long id, @Param("to") String to, @Param("by") Long by, @Param("at") Instant at);
 
     /** 같은 글에 대한 신고 중 from 상태인 것을 모두 to 로 — 글을 숨기면 같은 글의 기다리는 신고도 함께 처리된다. */
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update Report r set r.status = :to, r.handledBy = :by, r.handledAt = :at where r.postId = :postId and r.status = :from")
     int markPost(@Param("postId") Long postId, @Param("from") String from, @Param("to") String to,
-                 @Param("by") Long by, @Param("at") LocalDateTime at);
+                 @Param("by") Long by, @Param("at") Instant at);
 
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update Report r set r.status = :to, r.handledBy = :by, r.handledAt = :at where r.commentId = :commentId and r.status = :from")
     int markComment(@Param("commentId") Long commentId, @Param("from") String from, @Param("to") String to,
-                    @Param("by") Long by, @Param("at") LocalDateTime at);
+                    @Param("by") Long by, @Param("at") Instant at);
 
     /** 회원마다 받은 신고 수 — [회원 번호, 개수]. 신고받은 적 없는 회원은 나오지 않는다. */
     @Query("select r.targetAuthorId, count(r) from Report r where r.targetAuthorId in :ids group by r.targetAuthorId")

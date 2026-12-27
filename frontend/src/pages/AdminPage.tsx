@@ -111,6 +111,8 @@ function Admin() {
   );
 }
 
+const Loading = () => <p className="text-sm text-ink-mute">불러오는 중…</p>;
+
 function LoadError({ message, retry }: { message: string; retry: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
@@ -240,13 +242,15 @@ function Reports({ say }: { say: (t: string) => void }) {
   const noun = (r: AdminReport) => (r.kind === 'POST' ? '글' : '댓글');
   return (
     <>
-      <h2 className="text-[19px] font-black">처리할 신고 {data ? data.open : 0}건</h2>
+      {/* 받기 전 · 실패 때는 숫자를 말하지 않는다 — 0건으로 읽히지 않게 (#1287) */}
+      <h2 className="text-[19px] font-black">처리할 신고{data ? ` ${data.open}건` : ''}</h2>
       {msg && (
         <span role="alert" className="text-sm font-bold text-danger">
           {msg}
         </span>
       )}
       {error && <LoadError message={error} retry={reload} />}
+      {!data && !error && <Loading />}
       {data && data.content.length === 0 && <p className="text-sm text-ink-sub">들어온 신고가 없어요.</p>}
       {data && data.content.length > 0 && (
         <div className={wrap}>
@@ -343,7 +347,9 @@ function Members({ say }: { say: (t: string) => void }) {
   const [page, setPage] = useState(0);
   const [input, setInput] = useState(''); // 입력 중인 검색어
   const [q, setQ] = useState(''); // 찾은 검색어
-  const { data, error, reload } = useList<AdminPage<AdminMember>>(() => adminMembers(page, q), [page, q]);
+  // 받은 자료가 어느 검색어의 답인지 함께 둔다 — 새 말의 답이 오기 전에 앞 답으로 「그 닉네임은 없다」고 하지 않게 (#1287)
+  const { data, error, reload } = useList<AdminPage<AdminMember> & { q: string }>(() => adminMembers(page, q).then((r) => ({ ...r, q })), [page, q]);
+  const none = data !== null && data.content.length === 0;
   const { working, run } = useWorking(reload);
   const [msg, setMsg] = useState('');
   useClamp(data, page, setPage);
@@ -382,14 +388,15 @@ function Members({ say }: { say: (t: string) => void }) {
           onChange={(e) => setInput(e.target.value)}
           placeholder="닉네임으로 찾기"
           aria-label="닉네임으로 찾기"
-          className="h-11 min-w-0 flex-1 rounded-xl border-[1.5px] border-ink/[0.12] bg-white px-3.5 text-[15px]"
+          className="h-11 min-w-0 flex-1 rounded-xl border-[1.5px] border-ink/[0.12] bg-white px-3.5 text-[15px] max-xs:text-base"
         />
         <button type="submit" className={act}>
           찾기
         </button>
       </form>
       {error && <LoadError message={error} retry={reload} />}
-      {data && data.content.length === 0 && <p className="text-sm text-ink-sub">{q ? `「${q}」 닉네임의 회원이 없어요.` : '회원이 없어요.'}</p>}
+      {!error && (!data || (none && data.q !== q)) && <Loading />}
+      {!error && none && data.q === q && <p className="text-sm text-ink-sub">{q ? `「${q}」 닉네임의 회원이 없어요.` : '회원이 없어요.'}</p>}
       {data && data.content.length > 0 && (
         <div className={wrap}>
           <table className={tableCls}>
@@ -447,6 +454,7 @@ function Log() {
     <>
       <h2 className="text-[19px] font-black">처리 기록</h2>
       {error && <LoadError message={error} retry={reload} />}
+      {!data && !error && <Loading />}
       {data && data.content.length === 0 && <p className="text-sm text-ink-sub">아직 처리한 기록이 없어요.</p>}
       {data && data.content.length > 0 && (
         <div className={wrap}>
@@ -590,7 +598,7 @@ function Boards({ say }: { say: (t: string) => void }) {
               setMsg('');
             }}
             placeholder="새 게시판 이름"
-            className="w-full bg-transparent text-[15px] outline-none"
+            className="w-full bg-transparent text-[15px] outline-none max-xs:text-base"
           />
         </div>
         <button
@@ -607,6 +615,7 @@ function Boards({ say }: { say: (t: string) => void }) {
         </span>
       )}
       {loadError && <LoadError message={loadError} retry={() => setTick((t) => t + 1)} />}
+      {!rows && !loadError && <Loading />}
       {rows && (
         <div className={wrap}>
           <table className={tableCls}>
