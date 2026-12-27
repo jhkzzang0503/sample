@@ -5,6 +5,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/setup';
+import { AlertsProvider } from '@/lib/alerts';
 import { AuthProvider } from '@/lib/auth';
 import { createQueryClient } from '@/lib/query';
 import AdminPage from './AdminPage';
@@ -28,7 +29,9 @@ describe('관리자 회원 검색', () => {
       <MemoryRouter>
         <QueryClientProvider client={createQueryClient()}>
           <AuthProvider>
-            <AdminPage />
+            <AlertsProvider>
+              <AdminPage />
+            </AlertsProvider>
           </AuthProvider>
         </QueryClientProvider>
       </MemoryRouter>,
