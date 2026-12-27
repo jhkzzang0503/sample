@@ -105,6 +105,7 @@ report() {   # report <종료 코드>
   if [ -n "${PR_REPORT_OUT:-}" ]; then report_rows "$1" > "$PR_REPORT_OUT"; return 0; fi
   local head="${SHA:-$(git rev-parse --verify --quiet "origin/${T:-$B}")}"
   echo
+  echo "걸린 시간: $((SECONDS / 60))분 $((SECONDS % 60))초"   # (#1291) 보고 틀 앞 한 줄 — 틀 · 마지막 줄 · 종료 코드는 그대로 (qa+prod 의 하위 실행 · --dry-run 은 내지 않음)
   echo "---- 원래 세션에 보낼 보고 (「한 일」 · 「확인한 것」 · 「못 한 것」 · 「스스로 정한 것」 · 「지우거나 합친 것」만 채워 그대로 보냄 · 지침 3.16) ----"
   echo "#$N 보고 — 대상 $TGT · $([ "$1" = 0 ] && echo 완료 || echo 멈춤)"
   echo "- HEAD: ${head:-확인 못 함} (origin/${T:-$B})"

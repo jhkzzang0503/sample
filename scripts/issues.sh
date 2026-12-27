@@ -22,7 +22,7 @@
 #        (#726) 끝에 [에픽] 구역 — 열린 에픽마다 「남은 일」 줄과 지금 단계(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) + 「에픽 없음: n건」.
 #        prod 에 들어갔는데 배포 마일스톤이 없는 열린 이슈(AI 도구 변경 아님)는 「배포 마일스톤에 넣기」를 다음 할 일로 보인다. 목록의 이슈 줄에는 본문 「에픽: #n」이 있으면 에픽 표시.
 #   bash scripts/issues.sh status --stage <번호>          그 이슈의 단계 이름 하나만 출력(시작 전 · 개발 중 · 개발 확인 · 검수 · 운영 반영 대기 · 운영 반영) — epic.sh 가 씀
-#   bash scripts/issues.sh now                             (#890) 지금 사람이 할 일만 최대 세 줄(읽기 전용 · 10초 안) — 승인 대기 qa · prod PR · 마일스톤 완료 처리 대기 · 확인 필요 이슈 · 오래 멈춘 것 중 내 몫 · 넘치면 「그 밖 n건」 · 없으면 「지금 할 일 없음」 · 조회 실패는 「확인 못 함」 한 줄(종료 0). status 의 판정 함수를 그대로 쓰고 느린 구역(릴리스 준비 · 완료 조건 미체크 · 새 댓글 · 에픽)만 건너뜀. 릴리스 대기는 보이지 않음
+#   bash scripts/issues.sh now                             (#890) 지금 사람이 할 일만 최대 세 줄(읽기 전용 · 10초 안) — 첫 줄 「카드 대기 n장」(#1291 · 세 줄에 잘려도 장수는 보임) · 승인 대기 qa · prod PR · 마일스톤 완료 처리 대기 · 확인 필요 이슈 · 오래 멈춘 것 중 내 몫 · 넘치면 「그 밖 n건」 · 없으면 「지금 할 일 없음」 · 조회 실패는 「확인 못 함」 한 줄(종료 0). status 의 판정 함수를 그대로 쓰고 느린 구역(릴리스 준비 · 완료 조건 미체크 · 새 댓글 · 에픽)만 건너뜀. 릴리스 대기는 보이지 않음
 #   bash scripts/issues.sh comments [<번호>…]              (#868) 내 진행 중 이슈(이 PC 에 작업 폴더 · 작업지시서가 있는 것)의 새 사람 댓글을 이슈별로 한 번에 — 읽기만 · 기준(issue-seen)은 옮기지 않음
 #        새 댓글 = issue-seen 기준과 마지막 「YYYY-MM-DD 댓글 확인」 댓글 중 늦은 것 뒤 · 내 댓글 · 도구 댓글 제외 · 기준 기록이 없는 이슈는 알리지 않음 · 조회 실패는 「확인 못 함」 한 줄 · 번호를 주면 그 이슈만. 상황판에도 [새 댓글] 구역
 #   bash scripts/issues.sh notice <태그> [<앞 태그>]      운영 안내문 · 검수 요청서 재료(읽기만 · #866) — 두 태그 사이 포함 이슈마다 제목 · 라벨 · 안내 대상 표시 · 완료 조건 체크 수 · 목적 · 확인 방법 · 영향 범위
@@ -283,6 +283,42 @@ fetch_done() {
 }
 
 # ---- 정리를 건너뛴 이슈 기록 (#398) — git 공용 폴더(어느 작업 폴더에서 실행해도 같은 파일) · 한 줄에 번호 하나 ----
+# 헛도는 프로그램 보이기 (#1291) — 한 시간 넘게 돌며 쓴 CPU 시간이 지난 시간의 절반 이상인 셸 도구(bash · node · java 등)를 한 줄씩 보인다. 읽기만 — 어떤 프로그램도 끄지 않는다.
+#   없으면 아무것도 내지 않음 · 목록을 읽지 못하면 「확인 못 함」 한 줄 · 언제나 0 으로 끝남 · Windows(Git Bash)가 아니면 조용히 건너뜀.
+#   잣대: 켜 둔 개발 서버 · 백신 · 앱은 평소 0.3 아래(잰 값 0.02 ~ 0.22)이고 빈 명령이 코어 하나를 내내 쓰면 1.0 이다. 평생 평균이라 방금 헛돌기 시작한 것은 늦게 보인다.
+#   명령줄은 비밀값이 섞일 수 있어(지침 1장 8 · 주소 안의 토큰 · -p값 · -u 이름:값 등) 그대로 보이지 않는다 — 프로그램 이름과 스크립트 파일 이름(경로 뺀 이름)만 보인다.
+#   스크립트 파일은 옵션(-로 시작) 뒤 첫 낱말이 파일 이름 모양(글자 · 숫자 · . _ - 와 .sh · .py · .js · .jar 등)일 때만이고, 아니면(`python -` · `bash -c …` 포함) 「(글 생략)」.
+#   BUSY_PROCS_FILE=<파일> — 목록을 그 파일에서 읽는다(시험용 · 줄 모양: 번호<TAB>지난 초<TAB>쓴 CPU 초<TAB>시작 MM-DD HH:MM<TAB>이름<TAB>명령줄)
+busy_procs() {
+  local raw out
+  if [ -n "${BUSY_PROCS_FILE:-}" ]; then raw="$(cat "$BUSY_PROCS_FILE" 2>/dev/null)" || raw=""
+  else
+    case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*) ;; *) return 0 ;; esac
+    raw="$(timeout 15 powershell.exe -NoProfile -NonInteractive -Command '$n = Get-Date; Get-CimInstance Win32_Process -Property ProcessId,Name,CreationDate,KernelModeTime,UserModeTime,CommandLine | Where-Object { $_.CreationDate } | ForEach-Object { "{0}`t{1:F0}`t{2:F0}`t{3:MM-dd HH:mm}`t{4}`t{5}" -f $_.ProcessId, ($n - $_.CreationDate).TotalSeconds, (($_.KernelModeTime + $_.UserModeTime) / 1e7), $_.CreationDate, $_.Name, (($_.CommandLine -replace "\s+", " ")) }' 2>/dev/null)" || raw=""
+  fi
+  if [ -z "$raw" ]; then echo "한 시간 넘게 CPU 를 쓰는 프로그램: 확인 못 함 (프로그램 목록을 읽지 못함)"; return 0; fi
+  out="$(printf '%s\n' "$raw" | tr -d '\r' | awk -F'\t' '
+    function script(c,   n, t, i, b) {   # 명령줄 → 스크립트 파일 이름 또는 「(글 생략)」 · 인자가 없으면 빈 값
+      if (c ~ /^"/) sub(/^"[^"]*" */, "", c); else sub(/^[^ ]+ */, "", c)
+      if (c == "") return ""
+      n = split(c, t, " ")
+      for (i = 1; i <= n; i++) {
+        if (t[i] == "") continue
+        if (t[i] ~ /^-/) { if (tolower(t[i]) ~ /^(-|-c|-e|-m|-p|--eval|--print|-command|-encodedcommand|-enc)$/) return "(글 생략)"; continue }
+        b = t[i]; gsub(/["\047]/, "", b); sub(/^.*[\/\\]/, "", b)
+        return (b ~ /^[A-Za-z0-9._-]+\.(sh|bash|py|js|mjs|cjs|ts|jar|ps1|cmd|bat)$/) ? b : "(글 생략)"
+      }
+      return "(글 생략)"
+    }
+    $1 + 0 > 4 && $2 + 0 > 3600 && $3 + 0 >= ($2 + 0) / 2 && tolower($5) ~ /^(bash|sh|node|java|javaw|python|python3|py|git|powershell|pwsh|cmd)(\.exe)?$/ {
+      s = script($6)
+      printf "  번호 %s · 시작 %s · CPU %.1f시간 · %s%s\n", $1, $4, $3 / 3600, $5, (s == "" ? "" : " " s)
+    }' 2>/dev/null)" || { echo "한 시간 넘게 CPU 를 쓰는 프로그램: 확인 못 함 (목록을 읽다 실패)"; return 0; }
+  [ -n "$out" ] || return 0
+  echo "⚠ 한 시간 넘게 CPU 를 쓰는 프로그램 $(printf '%s\n' "$out" | grep -c .)개 — 끄지 않음 · 끝난 일의 것이면 사람이 확인하고 끈다"
+  printf '%s\n' "$out"
+  return 0
+}
 pending_file() { printf '%s/cleanup-pending' "$(git rev-parse --path-format=absolute --git-common-dir)"; }
 pending_list() { local f; f="$(pending_file)"; [ ! -f "$f" ] || tr -d '\r' < "$f" | grep -xE '[0-9]+' | sort -un; }
 pending_set() {   # pending_set <번호> <1 남김 · 0 지움>
@@ -540,7 +576,8 @@ status|now)
     if [ -z "$row" ]; then echo "확인 못 함"; else stage_of "$n" "$(col "$row" 2)"; fi
     exit 0
   fi
-  : > "$TMP/w-qas"; : > "$TMP/w-prod"; : > "$TMP/w-win"; : > "$TMP/w-done"; : > "$TMP/w-close"; : > "$TMP/w-prs"
+  : > "$TMP/w-qas"; : > "$TMP/w-prod"; : > "$TMP/w-win"; : > "$TMP/w-unk"; : > "$TMP/w-done"; : > "$TMP/w-close"; : > "$TMP/w-prs"
+  BUSY_PID=""; if [ "$NOW" = 0 ]; then busy_procs > "$TMP/busy" 2>/dev/null & BUSY_PID=$!; fi   # 헛도는 프로그램(#1291) — 이슈 줄을 계산하는 동안 나란히 읽는다(약 1초 · 상황판에 더하는 시간을 줄임)
   # 운영 · 검수 릴리스 준비 (#852) — release.sh --dry-run 판정을 그대로 읽는다(판정을 두 벌로 만들지 않음 · 읽기만).
   # 이슈 줄을 계산하는 동안 백그라운드로 돌려 늘어나는 시간을 줄인다. 시간 초과(RELEASE_TIMEOUT · 기본 60초) · 실패는 「확인 못 함」.
   RELSH="${RELEASE_SH:-$HERE/release.sh}"; RELPIDS=()
@@ -673,6 +710,7 @@ status|now)
       tg="$(pr_note "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$pn" "$pb" "$ph" "$pd" "$pm" "$pk")")"
       printf '#%s %s ← %s (이슈 #%s)%s\n' "$pn" "$pb" "$ph" "$n" "${tg:+ — $tg}" >> "$TMP/w-prs"
       if { [ "$pb" = qa ] || [ "$pb" = prod ]; } && [ -z "$tg" ]; then printf '#%s (이슈 #%s) %s 선택 창\n' "$pn" "$n" "$pb" >> "$TMP/w-win"; fi
+      if { [ "$pb" = qa ] || [ "$pb" = prod ]; } && [ "$tg" = "충돌확인중" ]; then printf '#%s (이슈 #%s) %s\n' "$pn" "$n" "$pb" >> "$TMP/w-unk"; fi   # GitHub 가 충돌 여부를 아직 계산 중 — 카드 수에 따로 보임(#1291)
     done < <(awk -F'\t' -v n="$n" 'match($3, /^(issue|hotfix|conflict)\/[0-9]+-/) { s = substr($3, RSTART, RLENGTH); gsub(/[^0-9]/, "", s); if (s == n) print }' "$TMP/prs.tsv")
     # 세션 닫기 대상 (지침 3.14-9 · #559) — 작업 폴더가 남은 것 중: 일반 이슈는 prod 머지(열려 있어도) · AI 도구 변경은 이슈 닫힘(완료 처리 뒤)
     if [ "$p" = ✅ ]; then
@@ -898,24 +936,39 @@ status|now)
       echo "에픽 없음: ${noep}건"
     fi
   fi
+  if [ -n "$BUSY_PID" ]; then wait "$BUSY_PID" 2>/dev/null || true; [ ! -s "$TMP/busy" ] || { echo; cat "$TMP/busy"; }; fi
   if [ "$NOW" = 1 ]; then   # (#890) 지금 사람이 할 일 — 같은 판정이 만든 재료를 순서대로: ① 승인 대기 qa · prod PR ② 마일스톤 완료 처리 ③ 확인 필요 이슈(내 담당) ④ 오래 멈춘 것(내 몫 · 릴리스 대기는 뺌) · 나머지는 「그 밖」
     exec 1>&3
     : > "$TMP/now-mine"; : > "$TMP/now-other"
     # 열린 qa · prod PR 은 이슈가 배포 마일스톤 안에 있는지와 상관없이 본다(AI 도구 변경 · 마일스톤 없는 이슈의 PR 도) — 상황판 st_one 이 이미 올린 PR 은 건너뜀 · 초안 · 충돌 · 보류 표시 판정은 pr_note 그대로
     while IFS=$'\t' read -r pn pb ph pd pm pk pu; do
       [ "$pb" = qa ] || [ "$pb" = prod ] || continue
-      grep -q "^#$pn " "$TMP/w-win" 2>/dev/null && continue
-      [ -z "$(pr_note "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$pn" "$pb" "$ph" "$pd" "$pm" "$pk")")" ] || continue
+      grep -q "^#$pn " "$TMP/w-win" "$TMP/w-unk" 2>/dev/null && continue
+      pnote="$(pr_note "$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$pn" "$pb" "$ph" "$pd" "$pm" "$pk")")"
+      [ -z "$pnote" ] || [ "$pnote" = "충돌확인중" ] || continue
       pin="$(printf '%s' "$ph" | sed -nE 's#^(issue|hotfix|conflict)/([0-9]+)-.*#\2#p')"
       if [ -n "$pin" ]; then prow="$(awk -F'\t' -v n="$pin" '$1 == n' "$TMP/issues.tsv")"; if [ -n "$prow" ]; then can_change "$prow" || continue; fi; fi
+      if [ -n "$pnote" ]; then printf '#%s%s %s\n' "$pn" "${pin:+ (이슈 #$pin)}" "$pb" >> "$TMP/w-unk"; continue; fi
       printf '#%s%s %s 선택 창\n' "$pn" "${pin:+ (이슈 #$pin)}" "$pb" >> "$TMP/w-win"
     done < "$TMP/prs.tsv"
     [ ! -s "$TMP/w-win" ] || sed 's/^/승인 대기 — /' "$TMP/w-win" >> "$TMP/now-mine"
     [ ! -s "$TMP/w-done" ] || sed 's/^/완료 처리 대기 — /' "$TMP/w-done" >> "$TMP/now-mine"
-    awk -F'\t' -v me="$ME" '$4 ~ /^확인 필요/ { l = "확인 필요 — " $1 " " $2; if ($3 == me) print l > "'"$TMP/now-mine"'"; else print l > "'"$TMP/now-other"'" }' "$TMP/now-rows" 2>/dev/null || true
+    awk -F'\t' -v me="$ME" '$4 ~ /^확인 필요/ { l = "확인 필요 — " $1 " " $2; if ($3 == me) print l >> "'"$TMP/now-mine"'"; else print l >> "'"$TMP/now-other"'" }' "$TMP/now-rows" 2>/dev/null || true
     if [ -s "$TMP/stale.tsv" ]; then
-      awk -F'\t' -v me="$ME" '$3 !~ /릴리스 대기/ { l = "오래 멈춤 — " $3; if ($1 == me) print l > "'"$TMP/now-mine"'"; else print l > "'"$TMP/now-other"'" }' "$TMP/stale.tsv"
+      awk -F'\t' -v me="$ME" '$3 !~ /릴리스 대기/ { l = "오래 멈춤 — " $3; if ($1 == me) print l >> "'"$TMP/now-mine"'"; else print l >> "'"$TMP/now-other"'" }' "$TMP/stale.tsv"
     fi
+    # 카드 대기 수 (#1291 · 지침 3.16-4 「쌓아 두기」) — 세 줄에 잘려도 장수는 늘 보인다 · 조회 실패는 위에서 「확인 못 함」으로 끝나 0 이 나오지 않는다.
+    #   PR 하나가 카드 한 장이고, 한 이슈의 qa · prod PR 을 한 장으로 세는 것은 카드와 같게 AI 도구 변경일 때만(두 PR 이 같은 이슈 브랜치이고 prod 와의 차이가 모두 AI 도구 파일 — gh-lib 의 tool_only_files · GitHub 을 더 부르지 않음).
+    #   qa 쪽이 그 이슈의 충돌 임시 PR(conflict/<번호>-qa)이어도 이슈 브랜치가 도구 변경뿐이면 한 장. 앱 이슈 · hotfix · 다른 브랜치 · 브랜치를 읽지 못하면 두 장. GitHub 가 충돌 여부를 아직 계산 중인 PR 은 장수에 넣지 않고 「+ 충돌 확인 중 n건」으로 따로 보인다(0장으로 보이지 않게).
+    ncard="$(grep -c . "$TMP/w-win" || true)"; npr="$ncard"
+    for ci in $(sed -nE 's/^#[0-9]+ \(이슈 #([0-9]+)\) (qa|prod) .*/\1/p' "$TMP/w-win" | sort | uniq -d); do
+      ch="$(for cp in $(sed -nE "s/^#([0-9]+) \\(이슈 #$ci\\) .*/\\1/p" "$TMP/w-win"); do awk -F'\t' -v n="$cp" '$1 == n { print $3 }' "$TMP/prs.tsv"; done | sort -u | grep -vxF "conflict/$ci-qa" || true)"   # qa 를 충돌 임시 PR(conflict/<번호>-qa)로 올린 도구 이슈도 한 장 — 판정은 이슈 브랜치로
+      case "$ch" in "issue/$ci-"*) ;; *) continue ;; esac
+      [[ "$ch" != *$'\n'* ]] && git rev-parse --verify --quiet "origin/$ch" >/dev/null && tool_only_files < <(git diff --name-only "origin/prod...origin/$ch" 2>/dev/null) || continue
+      ncard=$((ncard - 1))
+    done
+    nunk="$(grep -c . "$TMP/w-unk" || true)"
+    echo "카드 대기 ${ncard}장 (승인 대기 PR ${npr}건)$([ "$nunk" = 0 ] || printf ' + 충돌 확인 중 %s건' "$nunk")"
     nm="$(grep -c . "$TMP/now-mine" || true)"; no="$(grep -c . "$TMP/now-other" || true)"
     if [ "$nm" = 0 ]; then echo "지금 할 일 없음"; extra="$no"
     else head -3 "$TMP/now-mine" | sed 's/^/· /'; extra=$(( (nm > 3 ? nm - 3 : 0) + no )); fi
@@ -1334,6 +1387,7 @@ tool-done|finish)
     if [ "$CMD" = finish ]; then echo "다음: 이슈 세션 닫기 → bash scripts/issues.sh finish $NUM --yes (정리 · 빈 폴더 삭제를 이어서)"
     else echo "다음: 이슈 세션 닫기 → bash scripts/issues.sh cleanup"; fi
   fi
+  busy_procs
   ;;
 
 notice)
@@ -1472,6 +1526,7 @@ cleanup)
     if [ "$LOCALONLY" = 1 ]; then GH_CLEANUP_LOCAL_ONLY=1 cleanup_one "$n" || cskip=$((cskip+1)); else cleanup_one "$n" || cskip=$((cskip+1)); fi
   done
   [ "$cskip" = 0 ] || echo "정리 건너뜀 ${cskip}건 — 기록에 남김. 안내대로 정리한 뒤 다시 실행"
+  busy_procs
   ;;
 
 milestone)
