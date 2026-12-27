@@ -13,7 +13,9 @@
     "test": "vitest run",
     "knip": "knip",
     "analyze": "vite build --mode analyze",
-    "e2e": "node e2e/run.mjs"
+    "e2e": "node e2e/run.mjs",
+    "app": "node e2e/app.mjs",
+    "app:check": "node --test e2e/serve.check.mjs"
   },
   "dependencies": {
     "@radix-ui/react-slot": "1.5.4",
