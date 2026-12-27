@@ -1,24 +1,24 @@
-// 앱 띄워 보기 (#1293) — `npm run app -- [이슈 번호] [--from <산출물 폴더>] [--shot[=폴더]]` · 끄기 `npm run app -- --stop <이름>`
+// 앱 띄워 보기 (#1293) — `npm run app -- [이슈 번호 | 태그] [--from <산출물 폴더>] [--shot[=폴더]]` · 끄기 `npm run app -- --stop <이름>`
 // 화면 자동 시험과 같은 길(serve.mjs)로 임시 DB · 사진 폴더 · 빈 포트에 띄우고, 자기가 띄운 것만 끈다. 모두 127.0.0.1 에서만 받는다.
 import { spawnSync } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findBrowser } from './browser.mjs';
 import { buildJar, childEnv, cleanup, freePort, guard, makeTmp, pids, startBackend, startFront, startPg, stopChild } from './serve.mjs';
+import { JAR, sumsFromFile, sumsFromRelease, verify, WEB } from './sums.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const front = path.resolve(here, '..');
 const root = path.resolve(front, '..');
 const win = process.platform === 'win32';
 const PREFIX = 'board-app-';
-const JAR = 'board-demo-backend.jar';
-const WEB = 'board-demo-frontend.tar.gz';
+const TAG = /^(QAS|PROD)-\d{8}-\d{2}$/;
 const USAGE = `쓰는 법 (frontend 폴더에서)
   npm run app                               이 폴더의 코드(커밋 전 것 포함)를 띄운다
   npm run app -- <이슈 번호>                그 이슈 작업 폴더의 코드를 띄운다
+  npm run app -- <QAS-… | PROD-… 태그>      Release 의 산출물을 받아 띄운다(본문의 sha256 과 맞을 때만)
   npm run app -- --from <산출물 폴더>       빌드해 둔 jar · tar.gz 를 띄운다(SHA256SUMS.txt 가 맞을 때만)
   … --shot[=<폴더>]                         화면 그림(폭 1280 · 390)을 저장하고 끝낸다 (기본 frontend/shots/<이름>/)
   npm run app -- --stop <이름>              그 이름으로 띄운 것을 끈다`;
@@ -47,7 +47,7 @@ function parse(argv) {
     else if (!o.target) o.target = argv[i];
     else throw new Error(`인자가 너무 많다: ${argv[i]}`);
   }
-  if (o.target && o.from) throw new Error('이슈 번호와 --from 은 함께 쓰지 않는다');
+  if (o.target && o.from) throw new Error('이슈 번호 · 태그와 --from 은 함께 쓰지 않는다');
   return o;
 }
 
@@ -138,8 +138,9 @@ function source(o) {
     const issue = /^issue\/(\d+)-/.exec(git(root, 'branch', '--show-current'));
     return { root, name: issue ? `issue${issue[1]}` : slug(path.basename(root)) };
   }
+  if (TAG.test(o.target)) return { tag: o.target, want: sumsFromRelease(gh('release', 'view', o.target, '--json', 'body', '-q', '.body')), name: slug(o.target) };
   const n = /^#?(\d+)$/.exec(o.target)?.[1];
-  if (!n) throw new Error(`알 수 없는 대상: ${o.target} — 이슈 번호를 적거나 --from 을 쓴다`);
+  if (!n) throw new Error(`알 수 없는 대상: ${o.target} — 이슈 번호 · 태그(QAS-YYYYMMDD-NN · PROD-YYYYMMDD-NN)를 적거나 --from 을 쓴다`);
   let dir = '';
   let at = '';
   for (const line of git(root, 'worktree', 'list', '--porcelain').split('\n')) {
@@ -157,18 +158,13 @@ function source(o) {
 function checkArtifacts(dir) {
   const sums = path.join(dir, 'SHA256SUMS.txt');
   for (const f of [sums, path.join(dir, JAR), path.join(dir, WEB)]) if (!fs.existsSync(f)) throw new Error(`산출물이 없다: ${f}`);
-  const want = new Map(
-    fs
-      .readFileSync(sums, 'utf8')
-      .split(/\r?\n/)
-      .map((l) => /^([0-9a-f]{64})[ *]+(.+)$/.exec(l))
-      .filter(Boolean)
-      .map((m) => [m[2], m[1]]),
-  );
-  for (const f of [JAR, WEB]) {
-    const got = crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex');
-    if (want.get(f) !== got) throw new Error(`SHA256SUMS.txt 와 다르다: ${path.join(dir, f)}`);
-  }
+  verify(dir, sumsFromFile(fs.readFileSync(sums, 'utf8')), 'SHA256SUMS.txt');
+}
+
+function gh(...args) {
+  const r = spawnSync('gh', args, { cwd: root, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(' ')} 실패: ${(r.stderr || r.error?.message || '').trim()}`);
+  return r.stdout;
 }
 
 /** 그림 폴더는 git 에 올라가지 않는 자리여야 한다 */
@@ -204,9 +200,19 @@ async function start(o) {
   const env = childEnv();
   const jar = path.join(tmp, 'app.jar'); // 복사해 띄운다 — 띄워 둔 동안 원래 jar 가 잠기지 않게
   let webDir = '';
-  if (src.from) {
-    fs.copyFileSync(path.join(src.from, JAR), jar);
-    fs.copyFileSync(path.join(src.from, WEB), path.join(tmp, WEB));
+  const prebuilt = Boolean(src.from || src.tag);
+  if (prebuilt) {
+    let from = src.from;
+    if (src.tag) {
+      from = path.join(tmp, 'release');
+      fs.mkdirSync(from);
+      say(`Release 산출물 받는 중 (${src.tag})`);
+      gh('release', 'download', src.tag, '-D', from, '-p', JAR, '-p', WEB);
+      verify(from, src.want, 'Release 본문의 sha256');
+      say('sha256 확인');
+    }
+    fs.copyFileSync(path.join(from, JAR), jar);
+    fs.copyFileSync(path.join(from, WEB), path.join(tmp, WEB));
     fs.mkdirSync(path.join(tmp, 'web'));
     const r = spawnSync('tar', ['-xzf', WEB, '-C', 'web'], { cwd: tmp, encoding: 'utf8' });
     if (r.status !== 0) throw new Error(`화면 묶음을 풀지 못함: ${r.stderr || r.error?.message}`);
@@ -229,11 +235,11 @@ async function start(o) {
 
   const api = `http://127.0.0.1:${fport}`;
   const frontend = await startFront({
-    dir: src.from ? front : path.join(src.root, 'frontend'),
+    dir: prebuilt ? front : path.join(src.root, 'frontend'),
     port: fport,
     backendUrl: `http://127.0.0.1:${bport}`,
     env,
-    args: src.from ? ['preview', '--outDir', webDir, '--port', String(fport)] : [],
+    args: prebuilt ? ['preview', '--outDir', webDir, '--port', String(fport)] : [],
   });
   // 쿠키는 포트로 나뉘지 않는다 — 실행마다 다른 이름의 주소를 써야 로그인이 섞이지 않는다
   info.url = `http://${name}.localhost:${fport}`;
@@ -255,8 +261,9 @@ async function start(o) {
 
   if (shotDir) {
     // 관리자 목록에 든 아이디는 가입이 안 된다 — 가입한 뒤 목록을 넣고 한 번 다시 띄운다
+    await new Promise((r) => setTimeout(r, 1500)); // 옛 판의 파일 DB 는 방금 쓴 것을 조금 뒤에 디스크에 쓴다 — 바로 끄면 글이 사라진다
     stopChild(backend);
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, 1000)); // 포트가 풀리게
     backend = await startBackend({ jar, port: bport, env: { ...beEnv, BOARD_ADMIN_LOGIN_IDS: accounts.admin.loginId }, cwd: tmp });
     record();
     await seedNotice(api, accounts, warn);

@@ -10,6 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sumsFromRelease, verify } from './sums.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const front = path.resolve(here, '..');
@@ -55,6 +56,17 @@ test('산출물의 해시가 다르면 아무것도 만들지 않고 멈춘다',
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /SHA256SUMS\.txt 와 다르다/);
   assert.deepEqual(left(), []);
+});
+
+test('태그 — Release 본문의 sha256 줄이 맞으면 통과 · 다르거나 줄이 없으면 멈춘다', () => {
+  const dir = artifacts('release');
+  const line = (f, sum) => `  - ${f} · 12 KB · sha256 ${sum ?? crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex')}`;
+  const body = (...lines) => ['## QAS-20000101-01', '- 산출물', ...lines, '- 반영: ______'].join('\r\n');
+  const [jar, web] = ['board-demo-backend.jar', 'board-demo-frontend.tar.gz'];
+  verify(dir, sumsFromRelease(body(line(jar), line(web))), 'Release 본문');
+  assert.throws(() => verify(dir, sumsFromRelease(body(line(jar, '0'.repeat(64)), line(web))), 'Release 본문'), /와 다르다/);
+  assert.throws(() => sumsFromRelease(body(line(jar))), /frontend\.tar\.gz 의 sha256 줄을 읽지 못했다/);
+  assert.throws(() => sumsFromRelease(body(line(jar, 'abc'), line(web))), /backend\.jar 의 sha256 줄을 읽지 못했다/);
 });
 
 test('띄우다 실패하면(DB 는 뜬 뒤) 남는 것이 없다', () => {
