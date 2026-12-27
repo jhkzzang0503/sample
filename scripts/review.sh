@@ -459,7 +459,9 @@ api_new() {
   v="$(awk -F'\t' -v one="$one" '$1=="-"{m[$2]++} $1=="+"{p[++c]=$2}
     END { for (i=1;i<=c;i++) { t=p[i]; if (one && t ~ /^@RequestMapping/) mv++; else if (one && m[t]>0) { m[t]--; mv++ } else print t }; print "=" mv+0 }' "$a")"
   API_MOVED="${v##*=}"
-  API_NEW="$(grep -v '^=' <<< "$v" | grep -oE '"[^"]*"' | tr -d '"' | paste -sd, - || true)"
+  # 남은 줄의 주소 — 따옴표 안의 글. 경로 글자가 없는 줄(@PostMapping 만)도 새 주소이므로 버리지 않고 표기 그대로 보인다(앞부분을 읽었으면 붙여서 — 예: @PostMapping /api/posts)
+  pf="${pf#@RequestMapping(\"}"; pf="${pf%\")}"; [ "$one" = 1 ] || pf=""
+  API_NEW="$(grep -v '^=' <<< "$v" | while IFS= read -r k; do [ -n "$k" ] || continue; o="$(grep -oE '"[^"]*"' <<< "$k" | tr -d '"' | paste -sd, -)" || o=""; printf '%s\n' "${o:-${k%%(*}${pf:+ $pf}}"; done | paste -sd, - || true)"
 }
 # 옮기기만 한 파일 (#1284) — moved_only <PR> <SHA> → $TMP/moved-<PR> 에 새 경로를 한 줄에 하나. 0 · 판정하지 못하면 1(부르는 곳은 「옮긴 것 아님」으로 받는다 — 경고가 그대로 뜸)
 # 부르는 곳은 **내용** 패턴에만 걸린 파일에 쓴다 — **경로** 패턴(*.sql · 마이그레이션 폴더 등)에 걸린 파일은 이름만 바뀌어도 실제 DB 변경일 수 있어(V1__init.sql → V2__init.sql) 빼지 않는다.

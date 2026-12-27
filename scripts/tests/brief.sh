@@ -837,7 +837,7 @@ t_dbpre() {
     # 새 API 주소(#1284) — prod 에 컨트롤러 하나(앞부분 /api/posts · 주소 셋). mkapi <번호> <새 파일의 @RequestMapping 줄> [더할 주소 줄] — 삭제 주소를 새 파일로 옮긴 브랜치
     git checkout -q prod && printf '@RequestMapping("/api/posts")\nclass PC {\n  @GetMapping("/{id}")\n  void get() {}\n  //\n  //\n  //\n  //\n  @PostMapping\n  void add() {}\n  //\n  //\n  //\n  //\n  @DeleteMapping("/{id}")\n  void del() {}\n}\n' > backend/src/main/java/PC.java && git add -A && git commit -qm "컨트롤러 PC" && git push -q origin prod
     mkapi() { git checkout -q -b "issue/$1-api" prod && sed -i '/@DeleteMapping/,/void del/d' backend/src/main/java/PC.java && printf '%s\nclass PD {\n  @DeleteMapping("/{id}")\n  void del() {}\n%s}\n' "$2" "${3:-}" > backend/src/main/java/PD.java && git add -A && git commit -qm "#$1 옮김" && git push -q origin "issue/$1-api"; }
-    mkapi 91 '@RequestMapping("/api/posts")' && mkapi 92 '@RequestMapping("/api/other")' && mkapi 94 '@RequestMapping("/api/posts")' $'  @GetMapping("/new")\n  void n() {}\n' && mkapi 95 '@RequestMapping(value = "/api/posts")'
+    mkapi 91 '@RequestMapping("/api/posts")' && mkapi 92 '@RequestMapping("/api/other")' && mkapi 94 '@RequestMapping("/api/posts")' $'  @GetMapping("/new")\n  void n() {}\n' && mkapi 95 '@RequestMapping(value = "/api/posts")' && mkapi 97 '@RequestMapping("/api/posts")' $'  @PostMapping\n  void add2() {}\n'
     git checkout -q -b issue/93-api prod && sed -i 's#@RequestMapping("/api/posts")#@RequestMapping("/api/p2")#' backend/src/main/java/PC.java && git commit -qam "#93 앞부분만 바꿈" && git push -q origin issue/93-api
     # 이름만 바뀌어도 실제 DB 변경인 것(#1284 재작업) — 마이그레이션 파일 번호 바꿈 · 시험 폴더의 sql → main · 시험 폴더의 엔티티 → main
     git checkout -q prod && mkdir -p backend/src/main/resources/db/migration backend/src/test/resources backend/src/test/java && printf 'create table a (id int);\n' > backend/src/main/resources/db/migration/V1__init.sql && printf 'create table t (id int);\n' > backend/src/test/resources/t.sql && printf '@Entity\nclass TE {\n  Long id;\n}\n' > backend/src/test/java/TE.java && git add -A && git commit -qm "마이그레이션 · 시험 파일" && git push -q origin prod
@@ -862,7 +862,7 @@ case "\$1 \$2" in
   "api graphql")
     case "\$*" in
       *issueOrPullRequest*) printf '@@@@ISS 82\nititle=문서\n@@\n## 목적\n문서\n선행: #7\n' ;;
-      *pullRequests*) case "\$STUB_ONLY" in 81) pr 81 issue/81-ent $sha81 backend/src/main/java/E.java ;; 82) pr 82 issue/82-doc $sha82 docs/a.md ;; 83) pr 83 issue/83-foo $sha83 docs/data.foo ;; 84) pr 84 issue/84-big $sha84 backend/src/main/java/Big.java ;; 85) pr 85 issue/85-mv $sha85 backend/src/main/java/m/M.java ;; 86) pr 86 issue/86-mvchg $sha86 backend/src/main/java/m2/M.java ;; 9[1-6]) pr \$STUB_ONLY issue/\$STUB_ONLY-api \$(git rev-parse origin/issue/\$STUB_ONLY-api) backend/src/main/java/PD.java ;; 8[7-9]) pr \$STUB_ONLY issue/\$STUB_ONLY-db \$(git rev-parse origin/issue/\$STUB_ONLY-db) "\$STUB_FILE" ;; esac ;;
+      *pullRequests*) case "\$STUB_ONLY" in 81) pr 81 issue/81-ent $sha81 backend/src/main/java/E.java ;; 82) pr 82 issue/82-doc $sha82 docs/a.md ;; 83) pr 83 issue/83-foo $sha83 docs/data.foo ;; 84) pr 84 issue/84-big $sha84 backend/src/main/java/Big.java ;; 85) pr 85 issue/85-mv $sha85 backend/src/main/java/m/M.java ;; 86) pr 86 issue/86-mvchg $sha86 backend/src/main/java/m2/M.java ;; 9[1-7]) pr \$STUB_ONLY issue/\$STUB_ONLY-api \$(git rev-parse origin/issue/\$STUB_ONLY-api) backend/src/main/java/PD.java ;; 8[7-9]) pr \$STUB_ONLY issue/\$STUB_ONLY-db \$(git rev-parse origin/issue/\$STUB_ONLY-db) "\$STUB_FILE" ;; esac ;;
     esac ;;
   "pr diff") : ;;
   *) exit 1 ;;
@@ -886,12 +886,13 @@ STUBEOF
     check "DB — (예외 #1284) 마이그레이션 파일은 내용 그대로 이름만 바꿔도(V1 → V2) DB 변경으로 뜸 — 경로로 걸린 것은 빼지 않음" 0 "⚠ DB 변경: backend/src/main/resources/db/migration/V2__init.sql" "" -- env STUB_ONLY=87 STUB_FILE=backend/src/main/resources/db/migration/V2__init.sql bash scripts/review.sh brief qa
     check "DB — (예외 #1284) 시험 폴더의 sql 을 main 으로 옮기면 뜸" 0 "⚠ DB 변경: backend/src/main/resources/t.sql" "" -- env STUB_ONLY=88 STUB_FILE=backend/src/main/resources/t.sql bash scripts/review.sh brief qa
     check "DB — (예외 #1284) 시험 폴더의 엔티티를 main 으로 옮기면(소스 뿌리가 다름) 내용이 그대로여도 뜸" 0 "⚠ DB 변경: backend/src/main/java/TE.java" "" -- env STUB_ONLY=89 STUB_FILE=backend/src/main/java/TE.java bash scripts/review.sh brief qa
-    check "API — (예외 #1284) 새 컨트롤러만 더하면(기준 쪽에 읽을 앞부분이 없음 · 경로 없는 @GetMapping 포함) 빼지 않고 뜸" 0 "⚠ 새 API 주소: /api/new,/x" "자리만 옮김" -- env STUB_ONLY=96 bash scripts/review.sh brief qa
+    check "API — (예외 #1284) 새 컨트롤러만 더하면(기준 쪽에 읽을 앞부분이 없음 · 경로 없는 @GetMapping 포함) 빼지 않고 뜸 · 경로 없는 줄도 보임" 0 "⚠ 새 API 주소: /api/new,@GetMapping,/x" "자리만 옮김" -- env STUB_ONLY=96 bash scripts/review.sh brief qa
     check "API — (경계 #1284) 주소 줄을 같은 앞부분(@RequestMapping)의 다른 파일로 옮기기만 하면 「새 API 주소」로 뜨지 않고 한 줄만 남김" 0 "ℹ 주소는 그대로 · 자리만 옮김 2건" "⚠ 새 API 주소" -- env STUB_ONLY=91 bash scripts/review.sh brief qa
     check "API — (경계 #1284) 다른 앞부분의 파일로 옮기면 빼지 않고 전부 뜸" 0 "⚠ 새 API 주소: /api/other,/{id}" "자리만 옮김" -- env STUB_ONLY=92 bash scripts/review.sh brief qa
     check "API — (경계 #1284) 앞부분만 바뀌어도 뜸" 0 "⚠ 새 API 주소: /api/p2" "자리만 옮김" -- env STUB_ONLY=93 bash scripts/review.sh brief qa
     check "API — (경계 #1284) 옮기면서 새 주소 하나를 더하면 그 하나만 뜸" 0 "⚠ 새 API 주소: /new —" "" -- env STUB_ONLY=94 bash scripts/review.sh brief qa
     grep -qF "ℹ 주소는 그대로 · 자리만 옮김 2건" <<< "$OUT" && ok "API — (경계 #1284) 옮긴 둘은 「자리만 옮김 2건」" || bad "옮긴 것 줄이 다름" "$OUT"
+    check "API — (예외 #1284) 옮기면서 경로 글자 없는 새 주소(@PostMapping)를 더하면 ⚠ 로 뜸 — 버리지 않음" 0 "⚠ 새 API 주소: @PostMapping /api/posts —" "" -- env STUB_ONLY=97 bash scripts/review.sh brief qa
     check "API — (예외 #1284) 앞부분을 못 읽는 표기(value =)면 빼지 않고 전부 뜸" 0 "⚠ 새 API 주소: /api/posts,/{id}" "자리만 옮김" -- env STUB_ONLY=95 bash scripts/review.sh brief qa
     check "선행 — (정상) 본문 「선행: #7」 인데 qa 에 #7 이 없으면 경고" 0 "⚠ 선행 #7 이 qa 에 아직 없음" "" -- env STUB_ONLY=82 bash scripts/review.sh brief qa
     git checkout -q qa && git commit -q --allow-empty -m "#7 선행 변경" && git push -q origin qa 2>/dev/null || exit 1
