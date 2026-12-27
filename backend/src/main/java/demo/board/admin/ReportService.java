@@ -20,6 +20,7 @@ public class ReportService {
 
     static final String NO_POST = "글이 없습니다";
     static final String NO_COMMENT = "댓글이 없습니다";
+    /** 화면(ReportDialog.tsx)이 이 문구의 「이미 신고」로 중복 409 를 잠금 충돌 409 와 가른다 — 바꾸면 화면도 함께 바꾼다 (#1295) */
     static final String DUPLICATE = "이미 신고했습니다";
 
     private final PostRepository posts;
