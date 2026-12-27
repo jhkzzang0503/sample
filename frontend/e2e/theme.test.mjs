@@ -1,3 +1,4 @@
+// 표시 낱말 [--test-canary-e2e:1129] — 운영 스타일에 들어가면 build.test.mjs 가 잡는다 (#1129)
 // 어두운 테마 (#1129) — 첫 화면 · 기억 · 기기 설정. 로그인 화면이면 충분하다(로그인 없이 열린다).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';

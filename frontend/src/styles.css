@@ -1,6 +1,8 @@
 @import 'tailwindcss';
-/* 시험 파일의 낱말은 운영 스타일에 넣지 않는다 (#1129) */
+/* 시험 파일 · 시험 폴더의 낱말은 운영 스타일에 넣지 않는다 (#1129) */
 @source not './**/*.test.{ts,tsx}';
+@source not './test';
+@source not '../e2e';
 
 /* 기준값 — 확정한 화면 시안(2026-12-22). 모든 화면이 이 값을 쓴다 (#1070).
    너비 경계: 1180 · 1000 · 940 · 900 · 560px — 아래 --breakpoint-* 와 쓰는 곳(lg: · md: …)이 같다. */
@@ -61,6 +63,10 @@
   --reply-bar-line: rgba(25, 31, 40, 0.08);
   --glass-bg: rgba(255, 255, 255, 0.75);
   --glass-line: rgba(255, 255, 255, 0.9);
+  /* 눌린 반응 단추의 글자색 (components/LikeButton.tsx) */
+  --reaction-like-text: #f04452;
+  --reaction-like-bar: #e5304a;
+  --reaction-helpful-text: #00a372;
 }
 
 /* 어두운 테마 (#1129) — 확정 시안(홈)의 값. 다른 화면은 이 값에서 이끌어 냈다. <html data-theme> 은 public/theme.js · lib/theme.ts 가 정한다. */
@@ -109,6 +115,9 @@
   --reply-bar-line: rgba(255, 255, 255, 0.09);
   --glass-bg: rgba(30, 33, 48, 0.62);
   --glass-line: rgba(255, 255, 255, 0.08);
+  --reaction-like-text: var(--color-like);
+  --reaction-like-bar: var(--color-like);
+  --reaction-helpful-text: var(--color-good);
 }
 /* 배경 빛의 진하기 — 시안의 0.42 → 0.32 와 같은 비율 */
 :root[data-theme='dark'] .glow {

@@ -1,6 +1,7 @@
 // 접근성 검사 (#1253) — 홈 · 글 보기 · 글쓰기 · 로그인 화면에 axe 를 돌린다. 실행은 `npm run e2e` (run.mjs 가 서버를 띄운다).
 // 걸린 것은 고치지 않고 목록으로 보여 줄 뿐 시험을 실패시키지 않는다(목록은 사람이 보고 이슈로 정한다). 검사가 돌지 못하면(브라우저 · 화면 오류) 실패한다.
-// 예외: 글자 대비는 밝은 · 어두운 테마 모두 걸리면 실패다 (#1129). 화면을 연 채 테마만 바꿔 잰다.
+// 예외: 글자 대비는 밝은 · 어두운 테마 모두 걸리면 실패다 (#1129). 화면을 연 채 테마만 바꿔 잰다. 눌린 반응 단추는 어두운 테마만 잰다(밝은 테마의 눌린 색은 시안 색).
+// axe 가 판단하지 못한 곳(incomplete)은 수만 알리고 실패시키지 않는다.
 // 나머지 화면(가입 · 게시판 · 내 정보 · 알림 · 검색 · 없는 주소)까지 보려면 환경변수 `E2E_A11Y_ALL=1` — 시간이 더 걸려 늘 돌리지는 않는다. 관리자 화면은 여기서 열 수 없다.
 // 이 파일만 돌리려면 `E2E_ONLY=접근성 npm run e2e` (Windows PowerShell 은 `$env:E2E_ONLY='접근성'; npm run e2e`).
 import { test, after } from 'node:test';
@@ -46,13 +47,18 @@ const failures = [];
 function addContrast(where, violations) {
   for (const v of violations.filter((x) => x.id === 'color-contrast')) for (const n of v.nodes) failures.push(`${where}: ${n.target.join(' ')} (${n.any[0]?.data?.contrastRatio})`);
 }
+function noteIncomplete(t, where, incomplete) {
+  const each = incomplete.map((x) => `${x.id} ${x.nodes.length}곳`);
+  if (each.length) t.diagnostic(`[axe] ${where} — 판단하지 못한 것: ${each.join(' · ')}`);
+}
 /** 열려 있는 화면을 어두운 테마로 바꿔 글자 대비만 잰다 — 고른 값이 없으면 기기 설정을 따른다 */
-async function scanDark(page, name) {
+async function scanDark(t, page, name) {
   const t0 = Date.now();
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark' && !document.documentElement.classList.contains('theme-switching'));
-  const { violations } = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
+  const { violations, incomplete } = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
   addContrast(`${name}(어두운)`, violations);
+  noteIncomplete(t, `${name}(어두운)`, incomplete);
   darkMs += Date.now() - t0;
 }
 
@@ -67,13 +73,30 @@ async function scan(ctx, t, name, path, ready) {
   await page.waitForLoadState('networkidle');
   assert.equal(new URL(page.url()).pathname, path, `${name} 화면이 검사 도중 ${page.url()} 로 옮겨졌다`);
   for (const el of [ready(page)].flat()) await expect(el).toBeVisible();
-  const { violations } = await new AxeBuilder({ page }).analyze();
+  const { violations, incomplete } = await new AxeBuilder({ page }).analyze();
   t.diagnostic(`[axe] ${name} ${path} — 걸린 것 ${violations.length}건`);
   addContrast(`${name}(밝은)`, violations);
+  noteIncomplete(t, `${name}(밝은)`, incomplete);
   for (const v of violations) {
     t.diagnostic(`[axe]   ${v.impact ?? '-'} · ${v.id} · ${v.help} · 해당 ${v.nodes.length}곳 (예: ${v.nodes[0].target.join(' ')})`);
   }
-  await scanDark(page, name);
+  await scanDark(t, page, name);
+  await page.close();
+}
+
+/** 글 보기에서 반응을 누른 상태 — 눌린 글자색은 누르기 전 검사에 잡히지 않는다 */
+async function scanPressed(ctx, t, post) {
+  const page = await ctx.newPage();
+  page.setDefaultNavigationTimeout(90_000);
+  await page.goto(`${base}${post.path}`);
+  await expect(page.getByRole('heading', { name: post.title })).toBeVisible();
+  for (const label of ['공감', '도움돼요']) {
+    const button = page.getByRole('button', { name: new RegExp(`^${label} `) }).first();
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await page.waitForLoadState('networkidle');
+    await scanDark(t, page, `글 보기 · 누른 ${label}`);
+  }
   await page.close();
 }
 
@@ -88,6 +111,7 @@ test('접근성(axe) — 홈 · 글 보기 · 글쓰기 · 로그인 (밝은 · 
     await scan(authed, t, '홈', '/', (pg) => [pg.getByRole('heading', { name: '지금 뜨는 글' }), pg.getByText(post.title)]);
     await scan(authed, t, '글 보기', post.path, (pg) => pg.getByRole('heading', { name: post.title }));
     await scan(authed, t, '글쓰기', '/write', (pg) => pg.getByLabel('제목'));
+    await scanPressed(authed, t, post);
     if (process.env.E2E_A11Y_ALL === '1') {
       const t0 = Date.now();
       await scan(anon, t, '가입', '/signup', (pg) => pg.getByRole('button', { name: '가입하기' }));

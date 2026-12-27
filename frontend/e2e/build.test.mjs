@@ -36,7 +36,7 @@ test('npm run build 의 산출물에 시험 코드 · 시험 도구가 없다', 
       if (/(^|[\\/])e2e[\\/]/.test(path.relative(out, f))) bad.push(`${path.relative(out, f)} (e2e 폴더)`);
     }
     assert.deepEqual(bad, [], `산출물에 시험 흔적이 있다: ${bad.join(' · ')}`);
-    // 시험 파일의 낱말은 스타일에 들어가지 않는다 — src/lib/theme.test.ts 의 표시 낱말로 본다 (#1129)
+    // 시험 파일 · 폴더의 낱말은 스타일에 들어가지 않는다 — src/lib/theme.test.ts · src/test/setup.ts · e2e/theme.test.mjs 의 표시 낱말로 본다 (#1129)
     const css = files.filter((f) => f.endsWith('.css')).map((f) => fs.readFileSync(f, 'utf8'));
     assert.ok(css.length > 0, '스타일 파일이 없다');
     assert.ok(!css.join('').includes('test-canary'), '시험 파일의 낱말이 운영 스타일에 들어갔다');

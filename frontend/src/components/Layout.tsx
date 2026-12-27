@@ -155,7 +155,7 @@ function Frame() {
           <div className="ml-auto flex min-w-0 items-center gap-2">
             <SearchButton />
             <ThemeToggle />
-            {/* 휴대폰의 머리는 로고 + 돋보기뿐 — 알림은 아래 메뉴 · 로그아웃은 내 정보 화면에서 (#1189) */}
+            {/* 휴대폰의 머리는 로고 + 돋보기 + 테마 단추(#1129)뿐 — 알림은 아래 메뉴 · 로그아웃은 내 정보 화면에서 (#1189) */}
             <div className="contents max-xs:hidden">
               <AlertBell />
               {member && (
