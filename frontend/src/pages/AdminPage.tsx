@@ -19,6 +19,7 @@ import {
   type AdminReportPage,
   type ReportStatus,
 } from '@/api';
+import { useAlerts } from '@/lib/alerts';
 import { useAuth } from '@/lib/auth';
 import { formatAgo, formatDate } from '@/formatDate';
 import { cn } from '@/lib/utils';
@@ -149,7 +150,7 @@ function useList<T>(load: () => Promise<T>, deps: unknown[]) {
 }
 
 /** 줄마다 처리 중인 것을 기억해 그 줄의 단추를 잠근다(빠르게 두 번 눌러도 한 번만). 처리 중인 것이 모두 끝나면 onIdle 을 한 번 부른다 — 목록을 그때 다시 받는다. */
-function useWorking(onIdle: () => void) {
+function useWorking(onIdle: () => void, onDone?: () => void) {
   const [working, setWorking] = useState<Set<number>>(new Set());
   const pending = useRef(0);
   const mounted = useRef(true);
@@ -167,6 +168,7 @@ function useWorking(onIdle: () => void) {
       await fn();
     } finally {
       pending.current -= 1;
+      if (pending.current === 0) onDone?.(); // 화면을 떠난 뒤에도 부른다 — 화면 밖(머리 · 메뉴)의 것을 다시 받을 때 (#1363)
       if (mounted.current) {
         setWorking((w) => {
           const x = new Set(w);
@@ -224,7 +226,9 @@ function Pager({ page, totalPages, go }: { page: number; totalPages: number; go:
 function Reports({ say }: { say: (t: string) => void }) {
   const [page, setPage] = useState(0);
   const { data, error, reload } = useList<AdminReportPage>(() => adminReports(page), [page]);
-  const { working, run } = useWorking(reload); // 처리가 모두 끝나면 한 번 다시 받는다 — 앞 줄이 옛 상태로 남지 않고, 그사이 다른 관리자가 처리한 것도 보인다
+  const { refresh } = useAlerts();
+  // 메뉴의 신고 수도 30초를 기다리지 않고 다시 받는다 — 답이 오기 전에 화면을 떠났어도 (#1363)
+  const { working, run } = useWorking(reload, refresh); // 처리가 모두 끝나면 한 번 다시 받는다 — 앞 줄이 옛 상태로 남지 않고, 그사이 다른 관리자가 처리한 것도 보인다
   const [msg, setMsg] = useState('');
   useClamp(data, page, setPage);
 
