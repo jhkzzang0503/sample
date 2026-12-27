@@ -1,7 +1,7 @@
 // 글 목록 시험 (#1250) — 불러오기를 옮겨도 그대로여야 하는 동작(늦게 온 응답 · 실패 안내와 다시 시도 · 없는 게시판 · 거르는 주소로 바로 들어오기)과 5분 기억(돌아오면 바로 뜨고 뒤에서 한 번 다시 받는다)
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { delay, http, HttpResponse } from 'msw';
 import { server } from '@/test/setup';
@@ -37,6 +37,7 @@ function PostStub() {
   return (
     <>
       <Link to="/boards">목록으로 돌아가기</Link>
+      <Link to="/boards?page=2">둘째 쪽으로</Link>
       <button type="button" onClick={() => forgetPostLists(client)}>
         지우기
       </button>
@@ -45,10 +46,10 @@ function PostStub() {
 }
 
 /** 실제 화면(main.tsx · App.tsx)과 같은 공통 규칙 · 같은 문(로그인한 뒤에만 뜬다)으로 띄운다 */
-function show(at: string) {
+function show(at: string, client: QueryClient = createQueryClient()) {
   return render(
     <MemoryRouter initialEntries={[at]}>
-      <QueryClientProvider client={createQueryClient()}>
+      <QueryClientProvider client={client}>
         <AuthProvider>
           <Routes>
             <Route element={<RequireAuth />}>
@@ -213,5 +214,67 @@ describe('글 목록', () => {
     expect(await screen.findByText('남는 글')).toBeTruthy();
     watch.disconnect();
     expect(stale).toBe(false);
+  });
+
+  it('빈 쪽을 기억하고 있어도 그 쪽에 글이 생긴 뒤에는 앞 쪽으로 튕기지 않는다 — 진짜로 마지막 쪽을 넘었을 때만 마지막 쪽으로 돌아간다', async () => {
+    const seen: string[] = [];
+    let grown = false;
+    const two = (q: URLSearchParams) => {
+      const second = q.get('page') === '1';
+      if (!grown) return { ...pageOf(second ? [] : [post(1, '하나뿐인 글')]), totalPages: 1 };
+      return { ...pageOf([post(second ? 12 : 2, second ? '둘째 쪽 글' : '첫 쪽 글')]), totalPages: 2 };
+    };
+    server.use(
+      http.get('*/api/auth/me', () => HttpResponse.json(ME)),
+      http.get('*/api/boards', () => HttpResponse.json(BOARDS)),
+      posts(seen, async (q) => {
+        await delay(100);
+        return HttpResponse.json(two(q));
+      }),
+    );
+    // 쪽이 하나뿐인데 2쪽 주소로 들어왔다 — 마지막 쪽(1쪽)으로 돌아간다. 이때 빈 2쪽이 기억에 남는다
+    show('/boards?page=2');
+    fireEvent.click(await screen.findByText('하나뿐인 글'));
+    // 그 사이 글이 늘어 2쪽이 생겼다
+    grown = true;
+    let empty = false;
+    const watch = new MutationObserver(() => {
+      if (screen.queryByText('아직 글이 없어요')) empty = true;
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    fireEvent.click(await screen.findByRole('link', { name: '둘째 쪽으로' }));
+    expect(await screen.findByText('둘째 쪽 글')).toBeTruthy();
+    await delay(250);
+    watch.disconnect();
+    expect(screen.getByText('둘째 쪽 글')).toBeTruthy();
+    expect(screen.queryByText('첫 쪽 글')).toBeNull();
+    expect(empty).toBe(false); // 다시 받는 동안 빈 목록이 번쩍이지 않는다
+  });
+
+  it('보고 있는 목록은 버리는 대신 한 번만 다시 받는다 — 지우기 · 저장의 응답이 목록으로 온 뒤에 도착했을 때', async () => {
+    const seen: string[] = [];
+    let titles = ['지울 글', '남는 글'];
+    server.use(
+      http.get('*/api/auth/me', () => HttpResponse.json(ME)),
+      http.get('*/api/boards', () => HttpResponse.json(BOARDS)),
+      posts(seen, () => HttpResponse.json(pageOf(titles.map((t, i) => post(i + 1, t))))),
+    );
+    const client = createQueryClient();
+    show('/boards', client);
+    expect(await screen.findByText('지울 글')).toBeTruthy();
+    expect(seen.length).toBe(1);
+    titles = ['남는 글'];
+    forgetPostLists(client);
+    await waitFor(() => expect(screen.queryByText('지울 글')).toBeNull());
+    expect(screen.getByText('남는 글')).toBeTruthy();
+    await delay(300);
+    expect(seen.length).toBe(2); // 한 번만 더 — 되풀이하지 않는다
+    // 글을 보러 갔다 와도 지운 글이 먼저 보이지 않는다(옛 목록이 기억에 남지 않았다)
+    expect(
+      client
+        .getQueryCache()
+        .findAll({ queryKey: ['posts'] })
+        .some((q) => JSON.stringify(q.state.data ?? null).includes('지울 글')),
+    ).toBe(false);
   });
 });

@@ -107,13 +107,15 @@ export function MyActivity() {
   // 「다시 시도」로 다시 받는 동안은 안내를 내린다. 받아 둔 목록이 있는데 뒤에서 다시 받다 실패하면 목록은 둔 채 안내만 더한다
   const error = query.isError && !query.isFetching ? (query.error instanceof Error ? query.error.message : '내 활동을 불러오지 못했어요') : '';
   // 마지막 쪽을 넘으면(지우거나 취소해 쪽이 줄었을 때 · 주소를 손으로 고쳤을 때) 마지막 쪽으로 돌아간다
-  const past = query.data !== undefined && !query.isPlaceholderData && query.data.rows.length === 0 && page > 0;
+  // 받아 둔 빈 쪽은 믿지 않는다 — 그 사이 줄이 늘었을 수 있으니, 다시 받기가 끝난 뒤에만 넘었다고 본다(그동안은 「불러오는 중」)
+  const beyond = query.data !== undefined && !query.isPlaceholderData && query.data.rows.length === 0 && page > 0;
+  const past = beyond && !query.isFetching;
   const lastPage = Math.max(0, (query.data?.totalPages ?? 1) - 1);
   useEffect(() => {
     if (past) go(tab, lastPage, true);
   }, [past, go, tab, lastPage]);
 
-  const shown = query.data !== undefined && !past ? query.data : null;
+  const shown = query.data !== undefined && !beyond ? query.data : null;
   const loading = shown !== null && shown.page !== page;
   const empty = TABS.find((t) => t.key === tab)?.empty;
 

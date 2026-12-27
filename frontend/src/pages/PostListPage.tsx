@@ -82,9 +82,11 @@ export default function PostListPage() {
     navigate(s ? `/boards?${s}` : '/boards');
   };
 
-  // 마지막 쪽을 넘으면(글을 지워 쪽이 줄었을 때) 마지막 쪽으로 돌아간다
+  // 마지막 쪽을 넘으면(글을 지워 쪽이 줄었을 때) 마지막 쪽으로 돌아간다.
+  // 받아 둔 빈 쪽은 믿지 않는다 — 그 사이 글이 늘어 그 쪽이 생겼을 수 있으니, 다시 받기가 끝난 뒤에만 넘었다고 본다(그동안은 「불러오는 중」)
   const got = postsQuery.isPlaceholderData ? undefined : postsQuery.data;
-  const past = got !== undefined && got.posts.length === 0 && got.totalPages > 0 && page >= got.totalPages;
+  const beyond = got !== undefined && got.posts.length === 0 && got.totalPages > 0 && page >= got.totalPages;
+  const past = beyond && !postsQuery.isFetching;
   const lastPage = (got?.totalPages ?? 1) - 1;
   useEffect(() => {
     if (past) go(lastPage, true);
@@ -119,7 +121,7 @@ export default function PostListPage() {
   };
 
   // 쪽을 넘기는 동안은 앞 쪽의 목록을 흐리게 두어 빈 화면이 번쩍이지 않게 한다 (오류가 나면 자료가 없어 보이지 않는다)
-  const shown = postsQuery.data !== undefined && !past && !missing ? postsQuery.data : null;
+  const shown = postsQuery.data !== undefined && !beyond && !missing ? postsQuery.data : null;
   const loading = shown !== null && shown.page !== page;
   const from = location.pathname + location.search;
   useScrollMemory(shown !== null && !loading); // 글을 보고 뒤로 오면 보던 자리에서 이어진다 (#1243)

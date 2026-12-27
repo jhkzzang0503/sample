@@ -26,9 +26,13 @@ export function createQueryClient(): QueryClient {
 }
 
 /**
- * 글을 쓰기 · 고치기 · 지우기 한 뒤 부른다 — 받아 둔 글 목록 · 내 활동을 버려, 돌아갔을 때 옛 목록이 새것인 듯 먼저 보이지 않게 한다.
+ * 글을 쓰기 · 고치기 · 지우기 하거나 질문의 「해결」을 바꾼 뒤 부른다 — 받아 둔 글 목록 · 내 활동이 옛 내용을 새것인 듯 먼저 보이지 않게 한다.
+ * 화면이 보고 있지 않은 것은 버리고, 보고 있는 것(응답이 오기 전에 이미 목록으로 가 있을 때)은 한 번 다시 받는다.
  * 공감 · 댓글 · 저장으로 바뀌는 숫자는 버리지 않는다: 돌아가면 받아 둔 것이 먼저 보이고 뒤에서 다시 받아 바뀐다.
  */
 export function forgetPostLists(client: QueryClient) {
-  for (const key of ['posts', 'answer-stats', 'my-activity']) client.removeQueries({ queryKey: [key], type: 'inactive' });
+  for (const key of ['posts', 'answer-stats', 'my-activity']) {
+    client.removeQueries({ queryKey: [key], type: 'inactive' });
+    void client.invalidateQueries({ queryKey: [key], type: 'active' });
+  }
 }

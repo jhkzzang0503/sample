@@ -141,6 +141,7 @@ export default function PostDetailPage() {
     setError('');
     try {
       const p = await setSolved(post.id, !post.solved);
+      forgetPostLists(queryClient); // 「답 기다림」 · 「해결」 목록에 옛 상태가 먼저 보이지 않게 (#1250)
       if (mounted.current && currentId.current === id) {
         metaSeq.current++; // 해결을 누르기 전에 보낸 새로 받기가 늦게 와도 이 값을 되돌리지 못하게
         setState({ kind: 'ok', post: p });
