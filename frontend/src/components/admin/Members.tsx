@@ -82,10 +82,12 @@ export function Members({ say }: { say: (t: string) => void }) {
               {data.content.map((m) => {
                 const role = m.me ? '나 · 관리자' : m.admin ? '관리자' : '';
                 const locked = role !== '' && !m.suspended; // 정지할 수 없는 줄
+                // 표지와 「정지」 상태가 함께면 좁은 폭에서 이름 칸이 0 이 된다 — 휴대폰에서는 상태를 둘째 줄로 (#1457)
+                const both = role !== '' && m.suspended;
                 return (
                   <tr key={m.id} className={nameRow}>
-                    <th scope="row" className={cn(td, 'text-left', nameCell, locked && 'max-xs:col-span-4')}>
-                      <span className="max-xs:flex max-xs:items-center max-xs:gap-2">
+                    <th scope="row" className={cn(td, 'text-left', nameCell, locked && 'max-xs:col-span-4', both && 'max-xs:col-span-3')}>
+                      <span className={cn('max-xs:flex max-xs:items-center max-xs:gap-1.5', both && 'max-xs:flex-wrap')}>
                         <b className="break-words max-xs:relative max-xs:min-w-0 max-xs:truncate">
                           {m.nickname}
                           {/* 휴대폰에서는 괄호 대신 옆의 표지로 보인다 — 읽어 주는 말은 그대로 (#1457) */}
@@ -101,14 +103,14 @@ export function Members({ say }: { say: (t: string) => void }) {
                         )}
                       </span>
                     </th>
-                    <td className={cn(td, countCell)}>
+                    <td className={cn(td, countCell, both && 'max-xs:col-span-1')}>
                       {/* 휴대폰은 표 머리가 안 보여 수의 이름을 붙인다. 읽어 주는 쪽은 표 머리를 읽으므로 감춘다 (#1457) */}
                       <span aria-hidden="true" className="xs:hidden">
                         받은 신고{' '}
                       </span>
                       {m.reportCount}건
                     </td>
-                    <td className={cn(td, stateCell, locked && 'max-xs:sr-only')}>
+                    <td className={cn(td, stateCell, locked && 'max-xs:sr-only', both && 'max-xs:row-start-2')}>
                       <Chip tone={m.suspended ? 'HIDE' : 'ON'}>{m.suspended ? '정지' : '이용 중'}</Chip>
                     </td>
                     <td className={cn(td, actCell, locked && 'max-xs:sr-only')}>
@@ -116,7 +118,14 @@ export function Members({ say }: { say: (t: string) => void }) {
                         <span className="text-sm text-ink-sub">{m.me ? '나는 정지할 수 없어요' : '관리자는 정지할 수 없어요'}</span>
                       ) : (
                         <button className={rowAct} disabled={working.has(m.id)} onClick={() => toggle(m)}>
-                          {m.suspended ? '정지 풀기' : '이용 정지'}
+                          {m.suspended ? (
+                            '정지 풀기'
+                          ) : (
+                            <>
+                              {/* 휴대폰은 「정지」만 보인다 — 읽어 주는 이름은 「이용 정지」 그대로 (#1457) */}
+                              <span className="max-xs:sr-only">이용 </span>정지
+                            </>
+                          )}
                         </button>
                       )}
                     </td>

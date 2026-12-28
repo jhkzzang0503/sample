@@ -12,9 +12,9 @@ export const act = 'h-11 whitespace-nowrap rounded-xl border-[1.5px] border-ink/
 // 휴대폰의 줄 안 단추 — 보이는 높이는 32px, 누르는 곳은 위아래로 넓혀 44px 이상 (#1457)
 export const rowAct = cn(act, 'max-xs:relative max-xs:h-8 max-xs:px-2.5 max-xs:after:absolute max-xs:after:inset-x-0 max-xs:after:-inset-y-2');
 // 휴대폰의 회원 · 게시판 카드 — 첫 줄 이름과 상태, 둘째 줄 수, 단추는 오른쪽 (#1457)
-export const nameRow = cn(rowCls, 'max-xs:grid max-xs:grid-cols-[minmax(0,max-content)_auto_1fr_auto] max-xs:items-center max-xs:gap-x-2 max-xs:gap-y-0.5');
+export const nameRow = cn(rowCls, 'max-xs:grid max-xs:grid-cols-[minmax(0,max-content)_auto_1fr_auto] max-xs:items-center max-xs:gap-x-1.5 max-xs:gap-y-0.5 max-xs:px-3');
 export const nameCell = 'max-xs:col-start-1 max-xs:row-start-1 max-xs:min-w-0 max-xs:p-0';
-export const countCell = 'max-xs:col-span-3 max-xs:col-start-1 max-xs:row-start-2 max-xs:p-0 max-xs:text-[13px] max-xs:text-ink-sub';
+export const countCell = 'max-xs:whitespace-nowrap max-xs:col-span-3 max-xs:col-start-1 max-xs:row-start-2 max-xs:p-0 max-xs:text-[13px] max-xs:text-ink-sub';
 export const stateCell = 'max-xs:col-start-2 max-xs:row-start-1 max-xs:p-0';
 export const actCell = 'max-xs:col-start-4 max-xs:row-span-2 max-xs:row-start-1 max-xs:p-0';
 export const wrap = 'overflow-x-auto rounded-[18px] border border-ink/[0.07] bg-surface';
