@@ -251,9 +251,15 @@ class BodyLimitRealPortTest {
         return body.toByteArray();
     }
 
-    /** 파일 한도(5MB)는 실제 서버가 본문을 풀 때 건다 — MockMvc 는 지나가지 않는 길이다 (#1286). */
+    @Autowired jakarta.servlet.MultipartConfigElement multipart;
+
+    /**
+     * 파일 한도(5MB)를 넘은 본문은 실제 서버가 본문을 풀 때 막고 그 413 은 MockMvc 가 지나가지 않는 길이다 (#1286).
+     * 설정 한도가 커져도 컨트롤러가 같은 413 을 내므로 응답만으로는 모른다 — 설정값은 직접 본다.
+     */
     @Test
     void 사진이_5MB를_1바이트_넘으면_실제_서버에서도_413과_안내_문구다() throws Exception {
+        assertThat(multipart.getMaxFileSize()).as("서버가 파일 한 장을 받는 설정 한도").isEqualTo(ImageRules.MAX_BYTES);
         가입_로그인("photo002", "큰사진이", false);
         byte[] body = 사진_본문((int) ImageRules.MAX_BYTES + 1);
         for (boolean chunked : new boolean[] {false, true}) {
