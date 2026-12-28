@@ -3,6 +3,7 @@ package demo.board.image;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import demo.board.BodyLimitFilter;
+import demo.board.RealPortTest;
 import demo.board.member.MemberRepository;
 import demo.board.post.PostRepository;
 import java.io.ByteArrayInputStream;
@@ -21,14 +22,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
 /**
  * 요청 본문의 크기 한도 (#1285) — 실제 포트로 본다(본문을 어디까지 읽는지는 실제 서버에서만 보인다).
  * 한도를 넘으면 다 읽지 않고 413, 길이를 알리지 않은 요청도 같다. 가장 긴 글과 5MB 사진은 전처럼 된다.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@RealPortTest
 class BodyLimitRealPortTest {
 
     static final String PW = "passw0rd1";

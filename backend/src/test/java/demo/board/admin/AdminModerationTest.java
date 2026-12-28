@@ -31,41 +31,21 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 관리자 화면 — 신고 처리 · 글 · 댓글 숨김 · 회원 이용 정지 · 처리 기록 (#1128).
- * 로그인 · CSRF 는 실제 경로로 한다(정지 시험은 실제 세션이 필요하다). 관리자는 설정 목록의 boss0001 하나.
+ * 로그인 · CSRF 는 실제 경로로 한다(정지 시험은 실제 세션이 필요하다). 관리자는 설정 목록의 boss0001 · boss0002(설정은 {@link AdminAppTest}).
  */
-@SpringBootTest(properties = "board.admin-login-ids=boss0001,boss0002")
-@AutoConfigureMockMvc
-@Import(AdminModerationTest.Probe.class)
+@AdminAppTest
 class AdminModerationTest {
 
     static final String PW = "passw0rd1";
-
-    /** 메서드 확인이 빠진 관리자 주소 — 공통 설정이 막는지 보려고 시험에서만 둔다. */
-    @TestConfiguration
-    static class Probe {
-        @RestController
-        static class ProbeController {
-            @GetMapping("/api/admin/probe")
-            String open() {
-                return "열림";
-            }
-        }
-    }
 
     @Autowired MockMvc mvc;
     @Autowired PostRepository posts;

@@ -16,8 +16,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
@@ -25,10 +23,9 @@ import org.springframework.test.web.servlet.MvcResult;
 
 /**
  * 관리자 게시판 관리 + 첫 관리자 지정 (#1114). 로그인 · CSRF 는 실제 경로로 한다 —
- * 목록에는 앞뒤 공백 · 빈 칸 · 대문자 섞인 항목을 일부러 둔다.
+ * 목록에는 앞뒤 공백 · 빈 칸 · 대문자 섞인 항목을 일부러 둔다(설정은 {@link AdminAppTest}).
  */
-@SpringBootTest(properties = "board.admin-login-ids= boss0001 , ,Other0001,")
-@AutoConfigureMockMvc
+@AdminAppTest
 class AdminBoardControllerTest {
 
     static final String PW = "passw0rd1";
