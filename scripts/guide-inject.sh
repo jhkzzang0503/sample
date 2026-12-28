@@ -43,8 +43,11 @@
 # 종료 코드: show 0 · 2 · 10 · 11 / msg-in · msg-out 0 · 11 / turn-human 0 / open-check 0 · 2 / send-check · ask-check 0 · 2 / check 0 · 1 / 그 밖 0 (오류도 0)
 # 종류: 안쪽
 set -u
-HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || exit 0
-ROOT="$(cd "$HERE/.." 2>/dev/null && pwd)" || exit 0
+# 명령마다 도는 길이라 바깥 프로그램을 띄우지 않고 자리를 구한다(#1465). 역슬래시로 불러도 목록을 찾아야 막을 명령이 통과하지 않는다.
+s="${0//\\//}"
+case "$s" in */*) HERE="${s%/*}" ;; *) HERE=. ;; esac
+case "$HERE" in /*|[A-Za-z]:*) ;; *) HERE="${PWD%/}/$HERE" ;; esac   # PWD 가 / 일 때 //… 가 되지 않게
+ROOT="$HERE/.."
 LIST="${GUIDE_INJECT_LIST:-$HERE/guide-inject.list}"
 MAXC=9500
 
@@ -61,24 +64,40 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+head_branch() {   # 지금 브랜치를 BR 에 담음(#1465) — HEAD 파일을 직접 읽고, 읽지 못하거나 모양이 다르면(분리된 HEAD · reftable 의 .invalid) · GIT_DIR 이 있으면 git symbolic-ref
+  local g="$ROOT/.git" l=""
+  if [ -f "$g" ]; then   # 작업 폴더는 .git 이 「gitdir: …」 한 줄짜리 파일
+    IFS= read -r l 2>/dev/null < "$g"; l="${l%$'\r'}"
+    case "$l" in 'gitdir: '*) g="${l#gitdir: }"; case "$g" in /*|[A-Za-z]:*) ;; *) g="$ROOT/$g" ;; esac ;; esac
+    l=""
+  fi
+  if [ -z "${GIT_DIR:-}" ] && [ -f "$g/HEAD" ]; then IFS= read -r l 2>/dev/null < "$g/HEAD"; l="${l%$'\r'}"; fi
+  case "$l" in
+    'ref: refs/heads/.invalid') ;;
+    'ref: refs/heads/'?*) BR="${l#ref: refs/heads/}"; return 0 ;;
+  esac
+  BR="$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null)"
+}
 role_of() {   # 이슈 · 핫픽스 브랜치면 issue(#1291) · 아니면 역할 기록이 있을 때 issue(#1385) · 그 밖은 origin
   case "$ROLE" in origin|issue) return 0 ;; esac
-  case "$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null)" in
+  head_branch
+  case "$BR" in
     issue/*|hotfix/*) ROLE=issue ;;
     *) ROLE=origin; if role_rec; then ROLE=issue ROLE_BY=rec; fi ;;
   esac
 }
 ilog() {   # ilog <검사> <막음|확인 필요> <사유> — 잡은 것 기록 (#891) · 출력 · 종료 코드를 바꾸지 않음(모두 버림 · 실패는 통과)
   [ -f "$HERE/gate-log.sh" ] || return 0
-  local b iss=""; b="$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null)"
-  case "$b" in issue/[0-9]*|conflict/[0-9]*|hotfix/[0-9]*) iss="${b#*/}"; iss="${iss%%-*}" ;; *) [ "$ROLE_BY" != rec ] || iss="$R_N" ;; esac
+  local iss=""; head_branch
+  case "$BR" in issue/[0-9]*|conflict/[0-9]*|hotfix/[0-9]*) iss="${BR#*/}"; iss="${iss%%-*}" ;; *) [ "$ROLE_BY" != rec ] || iss="$R_N" ;; esac
   bash "$HERE/gate-log.sh" add guide-inject.sh "$1" "$iss" "$2" "$3" >/dev/null 2>&1 || true
 }
 state_file() {   # 세션 ID 를 파일 이름으로 쓸 수 있게 바꿈
   local d="${GUIDE_INJECT_STATE:-${HOME:-/tmp}/.local/state/sample-guide-inject}" s
-  s="$(printf '%s' "$SESSION" | tr -c 'A-Za-z0-9_.-' '_')"
+  local LC_ALL=C   # 글자가 아니라 바이트마다 바꾼다 — 전에 만든 기록 파일 이름(tr)과 같게(#1465)
+  s="${SESSION//[!A-Za-z0-9_.-]/_}"
   [ -n "$s" ] || return 1
-  mkdir -p "$d" 2>/dev/null || return 1
+  [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 1
   printf '%s/seen-%s' "$d" "$s"
 }
 turn_file() {   # 「메시지로 시작한 턴」 기록 파일 — 세션마다 하나 (본 절 기록 seen-<세션> 과 따로 · reset 이 지우지 않음)
@@ -174,7 +193,7 @@ fragments() {   # 명령 줄(표준 입력) → 조각마다 한 줄. 따옴표 
     END { flush() }'
 }
 issue_no() {   # 이슈 · 핫픽스 브랜치의 번호 · 브랜치에 없으면 역할 기록의 번호(#1385)
-  local n; n="$(git -C "$ROOT" symbolic-ref --short -q HEAD 2>/dev/null | sed -nE 's#^(issue|hotfix)/([0-9]+).*#\2#p')"
+  local n; head_branch; n="$(sed -nE 's#^(issue|hotfix)/([0-9]+).*#\2#p' <<< "$BR")"
   [ -n "$n" ] || [ "$ROLE_BY" != rec ] || n="$R_N"
   printf '%s' "$n"
 }
