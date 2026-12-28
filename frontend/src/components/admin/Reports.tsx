@@ -87,21 +87,14 @@ export function Reports({ say }: { say: (t: string) => void }) {
                         <div className="flex flex-col gap-[3px]">{head}</div>
                       )}
                     </th>
-                    {/* 신고한 이가 더 적은 말이 있으면 한 줄을 다 쓴다 */}
-                    <td
-                      className={cn(
-                        td,
-                        'max-md:wrap-anywhere max-xs:p-0 max-xs:text-sm',
-                        r.detail ? 'max-xs:order-1 max-xs:w-full' : 'max-xs:order-3 max-xs:min-w-[4.9em] max-xs:flex-1',
-                      )}
-                    >
+                    <td className={cn(td, 'max-md:wrap-anywhere max-xs:order-2 max-xs:min-w-[4.9em] max-xs:flex-1 max-xs:p-0 max-xs:text-sm')}>
                       {r.reason}
-                      {r.detail && <span className="mt-0.5 block break-words text-[13px] text-ink-sub max-md:wrap-anywhere">{r.detail}</span>}
+                      {r.detail && <span className="mt-0.5 block break-words text-[13px] text-ink-sub max-md:wrap-anywhere max-xs:sr-only">{r.detail}</span>}
                     </td>
-                    <td className={cn(td, 'max-xs:order-2 max-xs:p-0')}>
+                    <td className={cn(td, 'max-xs:order-1 max-xs:p-0')}>
                       <Chip tone={r.status}>{STATUS_LABEL[r.status]}</Chip>
                     </td>
-                    <td className={cn(td, 'max-xs:order-4 max-xs:ml-auto max-xs:p-0')}>
+                    <td className={cn(td, 'max-xs:order-3 max-xs:ml-auto max-xs:p-0')}>
                       <div className="flex flex-wrap gap-2 max-xs:gap-1.5">
                         {r.status === 'WAIT' && (
                           <>
@@ -130,6 +123,12 @@ export function Reports({ say }: { say: (t: string) => void }) {
                         )}
                       </div>
                     </td>
+                    {/* 휴대폰에서는 자세한 이유를 단추 줄 아래 온 너비로 보인다 — 읽어 주는 말은 사유 칸에 그대로 있다 (#1457) */}
+                    {r.detail && (
+                      <td aria-hidden="true" className="order-4 w-full break-words text-[13px] text-ink-sub wrap-anywhere xs:hidden">
+                        {r.detail}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
