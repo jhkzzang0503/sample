@@ -2,7 +2,7 @@
 # 새 PC 점검 (#471) — 작업 전에 빠진 것만 출력한다. 설치 · 로그인 · 설정은 사람이 한다(아무것도 설치하지 않음).
 #
 #   bash scripts/pc-check.sh
-#   보는 것: gh(설치 · 로그인) · git 사용자 · push 막기 훅(원래 레포 폴더) · 도구 설정의 명령 직전 훅 연결 · 금지 설정(#680) · 작업 폴더 자리 · JDK 21 · Node 22 (tools/ 또는 PC 설치) · WSL(선택 · 「참고」) · 빌드 캐시(Gradle · npm)
+#   보는 것: gh(설치 · 로그인) · git 사용자 · push 막기 훅(원래 레포 폴더) · 도구 설정의 명령 직전 훅 연결 · 금지 설정(#680) · 작업 폴더 자리 · JDK 21 · Node 22 (tools/ 또는 PC 설치) · shellcheck · OSV-Scanner 없음 알림(참고) · WSL(선택 · 「참고」) · 빌드 캐시(Gradle · npm)
 #   도구 설정 파일 자리는 레포에 박지 않는다 — <작업 폴더 자리>/local.env 의 HOOK_CONFIG_FILE · DENY_CONFIG_FILE(경로) 로 받고, 키 · 파일이 없으면 「참고: 확인 못 함」(빠진 것으로 세지 않음).
 #   빠진 것이 없으면 「빠진 것 없음」 한 줄. WSL 점검 저장 파일이 없으면 wsl-run.sh 가 한 번 점검해 저장한다.
 #   권한 묶음(#728) — 묶음마다 「정한 것(씀 · 안 씀 · 미정) · 사실(있음 · 없음 · 확인 못 함) · 켜는 법」 한 장. 정한 것은 local.env 의 USE_RELEASE · USE_BOARD · USE_WIKI · USE_TOOLS(0 안 씀 · 1 씀 · 없음 미정) — 사실은 적지 않고 볼 때마다 읽는다.
@@ -10,6 +10,7 @@
 #   bash scripts/pc-check.sh --decide <RELEASE|BOARD|WIKI|TOOLS>   그 묶음의 정한 것(씀 · 안 씀 · 미정) 한 낱말만 출력(init.sh project 가 씀)
 #   「안 씀」은 빠진 것으로 세지 않고, 「씀」인데 없으면 빠진 것 · 「미정」인데 없으면 「참고」. 보드는 로그인 상태 출력에서 범위 이름 project 만 본다(토큰 줄은 출력하지 않음).
 # 종료 코드: 0 빠진 것 없음(「참고」만 있어도) · 1 빠진 것 있음 · 2 실행 오류
+# 종류: PC 차리기
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
@@ -40,7 +41,7 @@ cfg_file() {   # cfg_file <KEY> — local.env 의 값(경로)을 출력. 없으�
   done < "$le"
   return 1
 }
-cfg_has() { grep -Ei -- "$2" "$1" 2>/dev/null | grep -Eqi -- "$3"; }   # cfg_has <파일> <줄 패턴> <같은 줄의 둘째 패턴>
+cfg_has() { grep -Eqi -- "$3" <<< "$(grep -Ei -- "$2" "$1" 2>/dev/null)"; }   # cfg_has <파일> <줄 패턴> <같은 줄의 둘째 패턴>
 # 권한 묶음의 정한 것(#728 · #815) — 판정 순서: local.env 의 USE_<묶음> > init.list 의 use 줄(board · wiki 만) > 미정. 0 안 씀 · 1 씀 · 그 밖 · 없음 미정 (사람 결정만 · 사실은 적지 않음)
 list_use() {   # list_use <묶음> — init.list 의 「use :: board|wiki :: 0|1」 값. 없으면 빈 글
   case "$1" in BOARD|WIKI) ;; *) return 0 ;; esac
@@ -141,13 +142,21 @@ done < <(
   v="$(command -v node >/dev/null 2>&1 && major node --version)"; echo "Node 22 ${v:--}"
 )
 
+# 무설치 도구(shellcheck · OSV-Scanner) — 없으면 알리기만 한다(「참고」 · 빠진 것으로 세지 않음). 없으면 shellcheck 를 쓰는 시험이 건너뛰어지고 취약점 확인이 못 돈다(#1290). 받는 일은 하지 않는다
+if [ "$D_TOOLS" != "안 씀" ] && [ -f "$HERE/tools.list" ]; then
+  for tn in shellcheck osv-scanner; do
+    command -v "$tn" >/dev/null 2>&1 && continue
+    bash "$HERE/tools.sh" check "$tn" >/dev/null 2>&1 || echo "참고: $tn 없음(PATH · tools/ 모두) — bash scripts/tools.sh get $tn · 내부망은 bash scripts/tools.sh -h 의 bundle · unpack"
+  done
+fi
+
 # 빌드 캐시 — build.sh 는 받아 둔 라이브러리만 쓴다
 [ -d "${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2" ] || miss "Gradle 캐시 — 처음 한 번: OFFLINE=0 bash scripts/build.sh prod --be"
 NPMC="$(. "$HERE/use-tools.sh" "$MAIN" >/dev/null 2>&1; command -v npm >/dev/null 2>&1 && npm config get cache 2>/dev/null)"
 [ -z "$NPMC" ] || [ -d "$NPMC/_cacache" ] || miss "npm 캐시 — 처음 한 번: OFFLINE=0 bash scripts/build.sh prod --fe"
 
 # WSL — 선택(스크립트 시험을 빠르게)이라 빠진 것으로 세지 않음
-if [ "${NO_WSL:-0}" != 1 ] && . "$HERE/wsl-run.sh" && _wsl_platform && [ -z "$(_wsl_distro 2>/dev/null)" ]; then
+if [ "${_AX_GITBASH_INNER:-0}" != 1 ] && . "$HERE/wsl-run.sh" && _wsl_platform && [ -z "$(_wsl_distro 2>/dev/null)" ]; then
   echo "참고: WSL 없음(선택 · 없어도 됨) — 자세히: bash scripts/wsl-run.sh check"
 fi
 

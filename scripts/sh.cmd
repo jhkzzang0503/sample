@@ -1,4 +1,5 @@
 @echo off
+rem 종류: PC 차리기
 for /f "tokens=2 delims=:." %%a in ('chcp') do set "_SHCP=%%a"
 chcp 65001 >nul
 rem Git Bash 의 bash 로 레포 스크립트를 실행한다 (PowerShell · cmd 에서 bash 가 WSL 로 잡히는 PC 용 · 선택).
