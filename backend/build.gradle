@@ -41,7 +41,7 @@ dependencies {
 }
 
 // 실행에 쓰는 라이브러리(runtimeClasspath)의 버전을 gradle.lockfile 에 고정한다 — 취약점 확인(scripts/check-vuln.sh)이 이 파일을 읽는다.
-// 시험 · 도구 라이브러리는 잠그지 않는다. 버전을 바꾸면 잠금도 고친다: ./gradlew dependencies --configuration runtimeClasspath --write-locks
+// 시험 · 도구 라이브러리는 잠그지 않는다(개발 때만 쓰는 Swagger UI 묶음은 잠금 · 취약점 검사에 들어가지만 빌드한 jar 에는 없다). 버전을 바꾸면 잠금도 고친다: ./gradlew dependencies --configuration runtimeClasspath --write-locks
 configurations.runtimeClasspath {
     resolutionStrategy.activateDependencyLocking()
 }

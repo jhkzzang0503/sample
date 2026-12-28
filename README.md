@@ -50,7 +50,7 @@
 
 규칙
 
-1. 새 기능은 새 파일로 — 서버는 제 폴더의 새 컨트롤러(필요하면 서비스 · 저장소), 화면은 `api/<기능>.ts`. 맞는 폴더가 없으면 새 폴더를 만든다.
+1. 새 기능은 새 파일로 — 서버는 제 폴더의 새 컨트롤러(필요하면 서비스 · 저장소), 화면은 `api/<기능>.ts`. 맞는 폴더가 없으면 새 폴더를 만든다. 새 폴더 · 최상위 파일을 더하면 `ArchitectureTest` 목록도 고친다.
 2. 함께 쓰는 파일에는 꽂는 한 줄만 — `Post` · `PostResponse` · `PostRepository` · `SecurityConfig` · `App.tsx` · `Layout.tsx` · `api/post.ts` 의 `Post` 타입. 파일 끝에 붙이지 않고 같은 종류 옆 제 자리에 꽂는다.
 3. DB 변경 시험도 새 파일로 — `FileDbMigrationTest` 에 줄을 더하지 않는다(본보기 `admin/AdminMigrationTest`).
 4. 다른 폴더가 쓰는 것만 `public` — 폴더 안에서만 쓰는 것은 붙이지 않는다.
@@ -156,7 +156,7 @@ npm run app -- --stop issue1250      # 그 이름으로 띄운 것을 끈다(Ctr
 bash scripts/check-vuln.sh
 ```
 
-- 서버는 `backend/gradle.lockfile`(실행에 쓰는 라이브러리 · 시험 · 도구 라이브러리는 잠그지 않음), 화면은 `frontend/package-lock.json` 의 실제 버전을 [OSV-Scanner](https://github.com/google/osv-scanner)로 본다.
+- 서버는 `backend/gradle.lockfile`(실행에 쓰는 라이브러리 · 시험 · 도구 라이브러리는 잠그지 않음 · 개발 때만 쓰는 Swagger UI 묶음은 잠금 · 취약점 검사에 들어가지만 빌드한 jar 에는 없음), 화면은 `frontend/package-lock.json` 의 실제 버전을 [OSV-Scanner](https://github.com/google/osv-scanner)로 본다.
 - 종료 코드: **0** 취약점 없음 · **1** 취약점 있음(표를 본다) · **2** 검사하지 못함(실행 파일 없음 · 해시가 다름 · 잠금 · 화면 파일이 없거나 비었음 · 잠금이 지금 푼 목록과 다름 · 인터넷 · 검사 실패 · 검사할 것 없음). **2 는 「문제 없음」이 아니다.**
 
 ### 처음 한 번 — 실행 파일 받기
