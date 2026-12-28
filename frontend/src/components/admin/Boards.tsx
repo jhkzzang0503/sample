@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { addAdminBoard, adminBoards, ApiError, setBoardHidden, type AdminBoard } from '@/api';
 import { cn } from '@/lib/utils';
-import { act, Chip, LoadError, Loading, rowCls, tableCls, td, th, theadCls, wrap } from './shared';
+import { actCell, Chip, countCell, LoadError, Loading, nameCell, nameRow, rowAct, stateCell, tableCls, td, th, theadCls, wrap } from './shared';
 
 export function Boards({ say }: { say: (t: string) => void }) {
   const [rows, setRows] = useState<AdminBoard[] | null>(null);
@@ -143,16 +143,21 @@ export function Boards({ say }: { say: (t: string) => void }) {
             </thead>
             <tbody className="max-xs:block">
               {rows.map((r) => (
-                <tr key={r.id} className={rowCls}>
-                  <th scope="row" className={cn(td, 'text-left')}>
-                    <b>{r.name}</b>
+                <tr key={r.id} className={nameRow}>
+                  <th scope="row" className={cn(td, 'text-left', nameCell)}>
+                    <b className="max-md:wrap-anywhere max-xs:block max-xs:truncate">{r.name}</b>
                   </th>
-                  <td className={td}>{r.postCount}개</td>
-                  <td className={td}>
+                  <td className={cn(td, countCell)}>
+                    <span aria-hidden="true" className="xs:hidden">
+                      글{' '}
+                    </span>
+                    {r.postCount}개
+                  </td>
+                  <td className={cn(td, stateCell)}>
                     <Chip tone={r.hidden ? 'OFF' : 'ON'}>{r.hidden ? '숨김' : '보임'}</Chip>
                   </td>
-                  <td className={td}>
-                    <button className={act} disabled={working.has(r.id)} onClick={() => toggle(r)}>
+                  <td className={cn(td, actCell)}>
+                    <button className={rowAct} disabled={working.has(r.id)} onClick={() => toggle(r)}>
                       {r.hidden ? '되살리기' : '숨기기'}
                     </button>
                   </td>

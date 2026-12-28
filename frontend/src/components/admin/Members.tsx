@@ -3,7 +3,7 @@ import { adminMembers, setMemberSuspended, type AdminMember, type AdminPage } fr
 import { cn } from '@/lib/utils';
 import { useClamp, useList, useWorking } from './hooks';
 import { Pager } from './Pager';
-import { act, Chip, LoadError, Loading, rowCls, tableCls, td, th, theadCls, wrap } from './shared';
+import { act, actCell, Chip, countCell, LoadError, Loading, nameCell, nameRow, rowAct, stateCell, tableCls, td, th, theadCls, wrap } from './shared';
 
 export function Members({ say }: { say: (t: string) => void }) {
   const [page, setPage] = useState(0);
@@ -79,26 +79,50 @@ export function Members({ say }: { say: (t: string) => void }) {
               </tr>
             </thead>
             <tbody className="max-xs:block">
-              {data.content.map((m) => (
-                <tr key={m.id} className={rowCls}>
-                  <th scope="row" className={cn(td, 'text-left')}>
-                    <b className="break-words">{m.me ? `${m.nickname} (나 · 관리자)` : m.admin ? `${m.nickname} (관리자)` : m.nickname}</b>
-                  </th>
-                  <td className={td}>{m.reportCount}건</td>
-                  <td className={td}>
-                    <Chip tone={m.suspended ? 'HIDE' : 'ON'}>{m.suspended ? '정지' : '이용 중'}</Chip>
-                  </td>
-                  <td className={td}>
-                    {(m.me || m.admin) && !m.suspended ? (
-                      <span className="text-sm text-ink-sub">{m.me ? '나는 정지할 수 없어요' : '관리자는 정지할 수 없어요'}</span>
-                    ) : (
-                      <button className={act} disabled={working.has(m.id)} onClick={() => toggle(m)}>
-                        {m.suspended ? '정지 풀기' : '이용 정지'}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {data.content.map((m) => {
+                const role = m.me ? '나 · 관리자' : m.admin ? '관리자' : '';
+                const locked = role !== '' && !m.suspended; // 정지할 수 없는 줄
+                return (
+                  <tr key={m.id} className={nameRow}>
+                    <th scope="row" className={cn(td, 'text-left', nameCell, locked && 'max-xs:col-span-4')}>
+                      <span className="max-xs:flex max-xs:items-center max-xs:gap-2">
+                        <b className="break-words max-xs:relative max-xs:min-w-0 max-xs:truncate">
+                          {m.nickname}
+                          {/* 휴대폰에서는 괄호 대신 옆의 표지로 보인다 — 읽어 주는 말은 그대로 (#1457) */}
+                          {role && <span className="max-xs:sr-only"> ({role})</span>}
+                        </b>
+                        {role && (
+                          <span
+                            aria-hidden="true"
+                            className="shrink-0 whitespace-nowrap rounded-[9px] bg-accent-soft px-2.5 py-1 text-[13px] font-extrabold text-accent-deep xs:hidden"
+                          >
+                            {role}
+                          </span>
+                        )}
+                      </span>
+                    </th>
+                    <td className={cn(td, countCell)}>
+                      {/* 휴대폰은 표 머리가 안 보여 수의 이름을 붙인다. 읽어 주는 쪽은 표 머리를 읽으므로 감춘다 (#1457) */}
+                      <span aria-hidden="true" className="xs:hidden">
+                        받은 신고{' '}
+                      </span>
+                      {m.reportCount}건
+                    </td>
+                    <td className={cn(td, stateCell, locked && 'max-xs:sr-only')}>
+                      <Chip tone={m.suspended ? 'HIDE' : 'ON'}>{m.suspended ? '정지' : '이용 중'}</Chip>
+                    </td>
+                    <td className={cn(td, actCell, locked && 'max-xs:sr-only')}>
+                      {locked ? (
+                        <span className="text-sm text-ink-sub">{m.me ? '나는 정지할 수 없어요' : '관리자는 정지할 수 없어요'}</span>
+                      ) : (
+                        <button className={rowAct} disabled={working.has(m.id)} onClick={() => toggle(m)}>
+                          {m.suspended ? '정지 풀기' : '이용 정지'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

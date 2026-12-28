@@ -6,7 +6,7 @@ import { formatAgo } from '@/formatDate';
 import { cn } from '@/lib/utils';
 import { useClamp, useList, useWorking } from './hooks';
 import { Pager } from './Pager';
-import { act, Chip, LoadError, Loading, rowCls, tableCls, td, th, theadCls, wrap } from './shared';
+import { Chip, LoadError, Loading, rowAct, rowCls, tableCls, td, th, theadCls, wrap } from './shared';
 
 const STATUS_LABEL: Record<ReportStatus, string> = { WAIT: '기다림', HIDE: '숨김', PASS: '문제없음' };
 
@@ -66,18 +66,19 @@ export function Reports({ say }: { say: (t: string) => void }) {
               {data.content.map((r) => {
                 const head = (
                   <>
-                    <b className="break-words">{r.title}</b>
-                    <span className="text-[13px] text-ink-sub">
+                    <b className="break-words max-md:wrap-anywhere">{r.title}</b>
+                    <span className="text-[13px] text-ink-sub max-md:wrap-anywhere">
                       {noun(r)} · {r.author || '알 수 없음'} · {formatAgo(r.createdAt)}
                       {!r.available && ' · 쓴 사람이 지웠어요'}
                     </span>
-                    {r.kind === 'COMMENT' && r.context && <span className="text-[13px] text-ink-mute">「{r.context}」의 댓글</span>}
-                    {r.kind === 'POST' && r.content && <span className="line-clamp-2 break-words text-[13px] text-ink-mute">{r.content}</span>}
+                    {r.kind === 'COMMENT' && r.context && <span className="text-[13px] text-ink-mute max-md:wrap-anywhere">「{r.context}」의 댓글</span>}
+                    {r.kind === 'POST' && r.content && <span className="line-clamp-2 break-words text-[13px] text-ink-mute max-md:wrap-anywhere">{r.content}</span>}
                   </>
                 );
                 return (
-                  <tr key={r.id} className={rowCls}>
-                    <th scope="row" className={cn(td, 'text-left font-normal')}>
+                  // 휴대폰: 글 한 덩이 아래에 상태 · 사유 · 단추를 한 줄로 (좁으면 단추가 다음 줄) (#1457)
+                  <tr key={r.id} className={cn(rowCls, 'max-xs:flex max-xs:flex-wrap max-xs:items-center max-xs:gap-x-1.5 max-xs:gap-y-2.5')}>
+                    <th scope="row" className={cn(td, 'text-left font-normal max-xs:w-full max-xs:p-0')}>
                       {r.postId !== null ? (
                         <Link to={`/posts/${r.postId}`} className="flex flex-col gap-[3px]">
                           {head}
@@ -86,37 +87,44 @@ export function Reports({ say }: { say: (t: string) => void }) {
                         <div className="flex flex-col gap-[3px]">{head}</div>
                       )}
                     </th>
-                    <td className={td}>
+                    {/* 신고한 이가 더 적은 말이 있으면 한 줄을 다 쓴다 */}
+                    <td
+                      className={cn(
+                        td,
+                        'max-md:wrap-anywhere max-xs:p-0 max-xs:text-sm',
+                        r.detail ? 'max-xs:order-1 max-xs:w-full' : 'max-xs:order-3 max-xs:min-w-[4.9em] max-xs:flex-1',
+                      )}
+                    >
                       {r.reason}
-                      {r.detail && <span className="mt-0.5 block break-words text-[13px] text-ink-sub">{r.detail}</span>}
+                      {r.detail && <span className="mt-0.5 block break-words text-[13px] text-ink-sub max-md:wrap-anywhere">{r.detail}</span>}
                     </td>
-                    <td className={td}>
+                    <td className={cn(td, 'max-xs:order-2 max-xs:p-0')}>
                       <Chip tone={r.status}>{STATUS_LABEL[r.status]}</Chip>
                     </td>
-                    <td className={td}>
-                      <div className="flex flex-wrap gap-2">
+                    <td className={cn(td, 'max-xs:order-4 max-xs:ml-auto max-xs:p-0')}>
+                      <div className="flex flex-wrap gap-2 max-xs:gap-1.5">
                         {r.status === 'WAIT' && (
                           <>
                             <button
-                              className={act}
+                              className={rowAct}
                               disabled={working.has(r.id) || !r.available}
                               title={r.available ? undefined : '이미 지워져 숨길 수 없어요'}
                               onClick={() => change(r, 'HIDE', `${noun(r)}을 숨겼어요`)}
                             >
                               숨기기
                             </button>
-                            <button className={act} disabled={working.has(r.id)} onClick={() => change(r, 'PASS', '문제없음으로 처리했어요')}>
+                            <button className={rowAct} disabled={working.has(r.id)} onClick={() => change(r, 'PASS', '문제없음으로 처리했어요')}>
                               문제없음
                             </button>
                           </>
                         )}
                         {r.status === 'HIDE' && (
-                          <button className={act} disabled={working.has(r.id)} onClick={() => change(r, 'WAIT', '다시 보이게 했어요')}>
+                          <button className={rowAct} disabled={working.has(r.id)} onClick={() => change(r, 'WAIT', '다시 보이게 했어요')}>
                             숨김 풀기
                           </button>
                         )}
                         {r.status === 'PASS' && (
-                          <button className={act} disabled={working.has(r.id)} onClick={() => change(r, 'WAIT', '다시 처리할 신고로 돌렸어요')}>
+                          <button className={rowAct} disabled={working.has(r.id)} onClick={() => change(r, 'WAIT', '다시 처리할 신고로 돌렸어요')}>
                             다시 처리
                           </button>
                         )}

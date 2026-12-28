@@ -6,6 +6,14 @@ import { useClamp, useList } from './hooks';
 import { Pager } from './Pager';
 import { LoadError, Loading, rowCls, tableCls, td, th, theadCls, wrap } from './shared';
 
+const sub = 'max-xs:min-w-0 max-xs:p-0 max-xs:text-[13px] max-xs:text-ink-sub';
+const Dot = () => (
+  <span aria-hidden="true" className="xs:hidden">
+    {' '}
+    ·
+  </span>
+);
+
 export function Log() {
   const [page, setPage] = useState(0);
   const { data, error, reload } = useList<AdminPage<AdminLogItem>>(() => adminLog(page), [page]);
@@ -37,15 +45,22 @@ export function Log() {
             </thead>
             <tbody className="max-xs:block">
               {data.content.map((r) => (
-                <tr key={r.id} className={rowCls}>
-                  <td className={td} title={formatDate(r.at).full}>
+                // 휴대폰: 첫 줄 무엇을, 둘째 줄 바뀐 것 · 누가 · 언제 — 읽어 주는 순서는 표 그대로 (#1457)
+                <tr key={r.id} className={cn(rowCls, 'max-xs:flex max-xs:flex-wrap max-xs:gap-x-1 max-xs:gap-y-0.5')}>
+                  <td className={cn(td, sub, 'max-xs:order-3')} title={formatDate(r.at).full}>
                     {formatDate(r.at).short}
                   </td>
-                  <td className={td}>{r.by}</td>
-                  <th scope="row" className={cn(td, 'text-left font-bold')}>
+                  <td className={cn(td, sub, 'max-md:wrap-anywhere max-xs:order-2')}>
+                    {r.by}
+                    <Dot />
+                  </td>
+                  <th scope="row" className={cn(td, 'text-left font-bold max-md:wrap-anywhere max-xs:w-full max-xs:p-0')}>
                     {r.what}
                   </th>
-                  <td className={td}>{r.before ? `${r.before} → ${r.after ?? ''}` : (r.after ?? '')}</td>
+                  <td className={cn(td, sub, 'max-md:wrap-anywhere max-xs:order-1', !r.before && !r.after && 'max-xs:sr-only')}>
+                    {r.before ? `${r.before} → ${r.after ?? ''}` : (r.after ?? '')}
+                    {(r.before || r.after) && <Dot />}
+                  </td>
                 </tr>
               ))}
             </tbody>
