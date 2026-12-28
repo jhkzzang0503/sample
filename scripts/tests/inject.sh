@@ -401,4 +401,47 @@ t_inject4() {
   unset -f nob; unset GUIDE_INJECT_LIST
 }
 
-bundle_inject() { t_inject; t_inject2; t_inject3; t_inject4; }
+# ============================================================ inject5 — 자리 · 브랜치 구하기 (#1465)
+t_inject5() {
+  echo "[inject] 자리 · 브랜치를 바깥 프로그램 없이 — 작업 폴더 · 분리된 HEAD · 직접 읽지 못할 때 · 부르는 모양 · 기록 파일 이어 쓰기"
+  local r="$W/inject5" wt="$W/inject5-wt" st="$W/inject5-state" g
+  mkdir -p "$r/scripts" "$r/sub/scripts" "$r/docs" "$st"
+  cp "$HERE/guide-inject.sh" "$r/scripts/"; cp "$HERE/guide-inject.sh" "$r/sub/scripts/"; g="$r/scripts/guide-inject.sh"
+  printf '### 1 절\n\n절 본문\n' > "$r/docs/g.md"
+  printf 'zzblk :: block :: issue :: 대신 안내 :: docs/g.md 1\nzzshw :: docs/g.md :: 1 :: all\n' > "$r/scripts/guide-inject.list"
+  cp "$r/scripts/guide-inject.list" "$r/sub/scripts/"
+  git init -q "$r"; git -C "$r" checkout -q -b prod 2>/dev/null; git -C "$r" add -A; git -C "$r" commit -q -m 초기
+  git -C "$r" worktree add -q -b issue/5-x "$wt" 2>/dev/null
+  unset GUIDE_INJECT_LIST; export GUIDE_INJECT_STATE="$st"
+
+  check "작업 폴더(.git 이 파일)의 이슈 브랜치 — 이슈 세션으로 막힘(2)"  2 "[block]" "" -- bash "$wt/scripts/guide-inject.sh" show --session w1 --cmd zzblk
+  check "원래 폴더(prod) — 원래 세션(0)"                                0 "" "[block]" -- bash "$g" show --session w2 --cmd zzblk
+  check "GIT_DIR 이 이슈 작업 폴더를 가리키면 git 이 보는 대로(2)"      2 "[block]" "" -- env GIT_DIR="$r/.git/worktrees/${wt##*/}" bash "$g" show --session w3 --cmd zzblk
+  git -C "$wt" checkout -q --detach
+  check "분리된 HEAD — 원래 세션(0)"                                    0 "" "[block]" -- bash "$wt/scripts/guide-inject.sh" show --session w4 --cmd zzblk
+  git -C "$r" checkout -q -b issue/6-y
+  check ".git 이 없는 자리(직접 읽지 못함) — git 으로 되돌아가 막힘(2)"  2 "[block]" "" -- bash "$r/sub/scripts/guide-inject.sh" show --session w5 --cmd zzblk
+  check "부르는 모양 — / 없이"                                          2 "[block]" "" -- bash -c 'cd "$1/scripts" && bash guide-inject.sh show --session c1 --cmd zzblk' _ "$r"
+  check "부르는 모양 — 상대 경로"                                       2 "[block]" "" -- bash -c 'cd "$1" && bash scripts/guide-inject.sh show --session c2 --cmd zzblk' _ "$r"
+  check "부르는 모양 — 위로 올라간 상대 경로"                           2 "[block]" "" -- bash -c 'cd "$1/docs" && bash ../scripts/guide-inject.sh show --session c3 --cmd zzblk' _ "$r"
+  check "부르는 모양 — 절대 경로"                                       2 "[block]" "" -- bash "$g" show --session c4 --cmd zzblk
+  check "부르는 모양 — / 에서 상대 경로"                                2 "[block]" "" -- bash -c 'cd / && bash "${1#/}" show --session c6 --cmd zzblk' _ "$g"   # Git Bash 에서만 뜻이 있다 — WSL 에서는 // 가 / 와 같아 늘 통과
+  if command -v cygpath >/dev/null 2>&1; then   # 역슬래시 경로는 Windows(Git Bash)에서만 뜻이 있다
+    check "부르는 모양 — 역슬래시 경로"                                 2 "[block]" "" -- bash -c 'cd "$2" && bash "$(cygpath -w "$1")" show --session c5 --cmd zzblk' _ "$g" "$st"
+  else
+    echo "  — 건너뜀: 역슬래시 경로 사례(Windows Git Bash 가 아님)"
+  fi
+  local rt="$W/inject5-rt"
+  if git init -q --ref-format=reftable "$rt" 2>/dev/null; then   # reftable 은 HEAD 파일이 「.invalid」 — 옛 git 은 이 형식을 만들지 못함
+    mkdir -p "$rt/scripts"; cp "$r/scripts/"* "$rt/scripts/"; git -C "$rt" symbolic-ref HEAD refs/heads/issue/7-z
+    check "reftable 저장소의 이슈 브랜치 — git 으로 되돌아가 막힘(2)"     2 "[block]" "" -- bash "$rt/scripts/guide-inject.sh" show --session w6 --cmd zzblk
+  fi
+  check "(대조) 기록이 없는 세션 — 절이 뜸(10)"                          10 "[show]" "" -- bash "$g" show --session fresh1 --cmd zzshw
+  printf 'docs/g.md#1\n' > "$st/seen-local_ab-12.c_3"
+  check "전에 만든 기록 파일을 이어 씀 — 본 절은 다시 안 뜸(0)"          0 "" "[show]" -- bash "$g" show --session local_ab-12.c_3 --cmd zzshw
+  printf 'docs/g.md#1\n' > "$st/seen-______id_x_y"
+  check "영문 밖 글자 ID — 파일 이름이 전과 같음(바이트마다 _)"          0 "" "[show]" -- env LC_ALL=C.UTF-8 bash "$g" show --session "한글id/x y" --cmd zzshw
+  unset GUIDE_INJECT_STATE
+}
+
+bundle_inject() { t_inject; t_inject2; t_inject3; t_inject4; t_inject5; }
