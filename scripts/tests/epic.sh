@@ -25,7 +25,9 @@ esac
 shift; m=GET; [ "$1" = -X ] && { m="$2"; shift 2; }
 p="$1"; shift; case "$*" in *"-f body="*) [ "$m" != GET ] || m=POST ;; esac
 case "$m $p" in
-  "GET repos/test/sample/issues?state=all"*) cat "$D/all.tsv" ;;
+  "GET repos/test/sample/issues?state=all"*) [[ "$p" != *"per_page=100&page=${STUB_PAGE_FAIL:-none}" ]] || { echo "gh: 가짜 쪽 읽기 실패" >&2; exit 1; }; cat "$D/all.tsv"
+    # 본문도 함께 받는 읽기(#1288) — STUB_BODY=1 일 때만 「B<TAB>번호<TAB>본문(줄바꿈 \037)」 · 아니면 하나씩 읽는 길
+    case "$*" in *u001f*) [ "${STUB_BODY:-0}" != 1 ] || while IFS=$'\t' read -r n _; do [ ! -f "$D/body-$n.md" ] || printf 'B\t%s\t%s\n' "$n" "$(awk '{ printf "%s%s", (NR > 1 ? "\037" : ""), $0 }' "$D/body-$n.md")"; done < "$D/all.tsv" ;; esac ;;
   "GET repos/test/sample/issues?state=open"*) cat "$D/hasline.tsv" ;;
   "GET repos/test/sample") echo "${STUB_PERM:-maintain}" ;;
   "GET repos/test/sample/issues/"*"/sub_issues"*) n="${p#repos/test/sample/issues/}"; n="${n%%/*}"; [ ! -f "$D/subs-$n.txt" ] || cat "$D/subs-$n.txt" ;;
@@ -134,6 +136,12 @@ t_epic() {
   local TPL="$W/epic-tpl.md"; awk 'BEGIN { c = 0 } /^---$/ && c < 2 { c++; next } c >= 2' "$HERE/../.github/ISSUE_TEMPLATE/epic.md" > "$TPL"
 
   # ---- 읽기 ----
+  # (#1288) 본문은 목록 응답에서 받음 · 쪽 하나가 실패하면 일부로 답하지 않음
+  local one bulk
+  one="$(epic_run show 10 2>&1; epic_run list 2>&1)"; : > "$S/calls"
+  bulk="$(STUB_BODY=1 epic_run show 10 2>&1; STUB_BODY=1 epic_run list 2>&1)"
+  [ "$one" = "$bulk" ] && ! grep -qE '^api repos/test/sample/issues/[0-9]+ ' "$S/calls" && ok "show · list — (#1288) 본문을 목록 응답에서 받아도 출력이 같고 이슈 하나씩 다시 묻지 않음" || bad "출력이 다르거나 본문을 하나씩 읽음" "$(diff <(echo "$one") <(echo "$bulk"); grep '^api' "$S/calls")"
+  check "list — (#1288) 목록 쪽 하나가 실패하면 「없음」이 아니라 읽지 못함(종료 2)" 2 "이슈 목록을 읽지 못했습니다" "열린 에픽이 없습니다" -- env STUB_PAGE_FAIL=1 PATH="$S:$PATH" bash -c 'cd "$1" && GH_LIB_TEST=1 bash "$2" list' _ "$R" "$E"
   check "list — 열린 에픽과 남은 일 줄 수 · 종류"        0 "#10 [끝이 있는 기능] 남은 일 2줄 · 하위 1건" "" -- epic_run list
   check "show — 순번 · 정해야 할 것 · 하위"            0 "2. 둘째 일 | 이유 둘" "" -- epic_run show 10
   check "show — 정해야 할 것 목록"                      0 "정할 것 하나" "" -- epic_run show 10
@@ -817,4 +825,73 @@ FAKE
   ( cd "$X/work" && PATH="$S:$PATH" GH_LIB_TEST=1 START_SIB_DIR="$SD" START_SIB_IDX=0 bash scripts/start.sh --no-such-option >/dev/null 2>&1 )
   [ -e "$SD/0.end" ] && ok "형제가 인자 검사에서 일찍 죽어도 .end 가 남음(뒤 형제가 헛기다리지 않음)" || bad "일찍 죽은 형제의 .end 가 없음 — 뒤 형제가 최대 2분 기다림" "$(ls "$SD")"
 }
-bundle_epic() { t_epic; t_epic_ops; t_epic_start; t_start_new; t_epic_780; t_epic_many; t_start_same; t_start_siblings; }
+# 여러 줄 start — 앱 이슈를 모르고 나란히 열기 전에 한 번 멈춤 (#1201) — 실제 issues.sh · 실제 git · 가짜 start.sh · 가짜 gh
+t_epic_parastop() {
+  echo "[epic] #1201 — 여러 줄 start: 진행 중 앱 이슈가 있으면 이슈를 만들기 전에 멈춤 · --parallel 이면 지나가고 앱 줄에만 「나란히」 를 넘김"
+  local S="$W/e1201-stub" X="$W/e1201" SC out rc FA FT US=$'\037' DR="$W/e1201-drafts"
+  mkepic_stub "$S"
+  mkrepo e1201 || { bad "시험 레포 준비 실패"; return; }
+  SC="$X/work/scripts"
+  ( cd "$X/work" && git checkout -q -b issue/10-app prod && echo "// a" >> backend/src/main/java/A.java && git add -A && git commit -qm "#10 앱 커밋" && git push -q origin issue/10-app 2>/dev/null && git checkout -q prod \
+    && git remote set-url origin https://github.com/test/sample.git ) || { bad "시험 브랜치 준비 실패"; return; }
+  cat > "$SC/start.sh" <<STUBSH
+#!/usr/bin/env bash
+S="$S"
+[ "\$1" != prep ] || exit 0
+echo "\$2 CHECKED=\${START_PARALLEL_CHECKED:-} NOTE=\${START_PARALLEL_NOTE:-}" >> "\$S/start-env"
+echo "\$*" >> "\$S/start-log"
+case "\$2" in one-a) k=71 ;; two-b) k=72 ;; *) k=79 ;; esac
+echo "이슈 #\$k 생성: \$4 · 담당 dev1 · 에픽 #\${10}"
+STUBSH
+  chmod +x "$SC/start.sh"
+  cp "$S/body-30.md" /dev/null 2>/dev/null
+  # 에픽 30 — 「남은 일」 둘(2 · 3번 줄)을 만든다
+  cat > "$S/body-30.md" <<'B'
+종류: 끝이 있는 기능
+
+## 개요
+
+시작 에픽.
+
+## 남은 일
+
+| 할 일 | 왜 | 지금 | 이슈 |
+|---|---|---|---|
+| 이미 일 | 이유 | 개발 | #41 |
+| 일 하나 | 이유 하나 | 시작 전 | — |
+| 일 둘 | 이유 둘 | 시작 전 | — |
+
+## 끝난 일
+
+아직 없다.
+
+## 경과
+
+- 2026-12-01 만듦(#30)
+
+## 완료 조건
+
+- [ ] 하나
+B
+  printf '30\topen\t-\t-\t에픽\t시작 에픽\n71\topen\t-\t30\t기능\t일 하나\n72\topen\t-\t30\t기능\t일 둘\n' >> "$S/all.tsv"
+  for k in 71 72; do printf '에픽: #30\n\n## 목적\n\n본문.\n' > "$S/body-$k.md"; done
+  printf '10\t## 목적%sx%s## 영향 범위%sbackend/src/main/java/A.java\t앱 이슈 열\t%s\n' "$US" "$US" "$US" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$S/hasline.tsv"
+  FA="$W/e1201-app.md"; FT="$W/e1201-tool.md"
+  printf '## 목적\n\n본문.\n\n## 영향 범위\nbackend/src/main/java/B.java\n' > "$FA"; printf '## 목적\n\n본문.\n\n## 영향 범위\nAI 도구 — scripts/start.sh\n' > "$FT"
+  mr() { ( cd "$X/work" && PATH="$S:$PATH" GH_LIB_TEST=1 EPIC_DRAFT_DIR="$DR" NO_FETCH=1 bash "$SC/epic.sh" "$@" ); }
+  rm -f "$S/start-log" "$S/start-env"
+  out="$(mr start 30 2 one-a "$FA" 3 two-b "$FA" --assignee dev1 2>&1)"; rc=$?
+  [ "$rc" = 4 ] && grep -qF "#10 앱 이슈 열" <<< "$out" && [ ! -e "$S/start-log" ] && ok "start 여러 줄 — 진행 중 앱 이슈가 있으면 종료 4 · 번호 · 제목을 보이고 start.sh new 를 한 번도 부르지 않음(이슈 0건)" || bad "멈추지 않았거나 이슈를 만듦 (종료 $rc)" "$out $(cat "$S/start-log" 2>/dev/null)"
+  rm -f "$S/start-log" "$S/start-env"; rows30() { sed -i 's/^| 일 하나 | 이유 하나 | 시작 전 | #71 |$/| 일 하나 | 이유 하나 | 시작 전 | — |/; s/^| 일 둘 | 이유 둘 | 시작 전 | #72 |$/| 일 둘 | 이유 둘 | 시작 전 | — |/' "$S/body-30.md"; }
+  out="$(mr start 30 2 one-a "$FA" 3 two-b "$FA" --assignee dev1 --parallel 2>&1)"; rc=$?
+  [ "$rc" = 0 ] && [ "$(grep -c '^new ' "$S/start-log")" = 2 ] && ok "start 여러 줄 --parallel — 지나가 두 줄을 시작" || bad "--parallel 로 지나가지 못함 (종료 $rc)" "$out"
+  grep -q '^one-a CHECKED=1 NOTE=#10 · 같이 연 앱 이슈 2건$' "$S/start-env" && grep -q '^two-b CHECKED=1 NOTE=#10 · 같이 연 앱 이슈 2건$' "$S/start-env" && ok "start 여러 줄 --parallel — 같이 여는 앱 줄끼리도 「같이 연 앱 이슈 2건」 이 남고 줄마다 다시 검사하지 않음(CHECKED=1)" || bad "나란히 값이 다름" "$(cat "$S/start-env")"
+  rm -f "$S/start-log" "$S/start-env"; rows30
+  out="$(mr start 30 2 one-a "$FA" 3 two-b "$FT" --assignee dev1 --parallel 2>&1)"; rc=$?
+  grep -q '^one-a CHECKED=1 NOTE=#10$' "$S/start-env" && grep -q '^two-b CHECKED=1 NOTE=$' "$S/start-env" && ok "start 여러 줄 --parallel — AI 도구 줄에는 「나란히」 를 남기지 않음 · 앱 줄은 진행 중 #10 만" || bad "AI 도구 줄에 나란히가 있거나 앱 줄 값이 다름" "$(cat "$S/start-env")"
+  rm -f "$S/start-log" "$S/start-env"; rows30
+  out="$(mr start 30 2 one-a "$FT" 3 two-b "$FT" --assignee dev1 2>&1)"; rc=$?
+  [ "$rc" = 0 ] && [ "$(grep -c '^new ' "$S/start-log")" = 2 ] && ok "start 여러 줄 — AI 도구 변경 줄만이면 멈추지 않음" || bad "AI 도구 줄이 멈춤 (종료 $rc)" "$out"
+}
+
+bundle_epic() { t_epic; t_epic_ops; t_epic_start; t_start_new; t_epic_780; t_epic_many; t_start_same; t_start_siblings; t_epic_parastop; }
