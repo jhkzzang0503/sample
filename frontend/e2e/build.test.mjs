@@ -48,6 +48,14 @@ test('npm run build 의 산출물에 시험 코드 · 시험 도구가 없다', 
   }
 });
 
+test('화면 소스에 타입 오류가 없다 — vite build 는 타입을 보지 않는다 (#1286)', () => {
+  const r = spawnSync(process.execPath, [path.join(front, 'node_modules', 'typescript', 'bin', 'tsc'), '-b', '--force'], {
+    cwd: front,
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, `tsc -b 실패: ${r.stdout}${r.stderr}`);
+});
+
 test('화면 소스(src)가 e2e 폴더를 가져오지 않는다', () => {
   // e2e/expect.mjs 처럼 playwright 글자가 없는 파일만 섞여 들어오는 경우는 위 글자 검사로 못 잡는다
   const bad = [];

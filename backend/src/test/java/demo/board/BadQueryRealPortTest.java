@@ -20,7 +20,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -29,7 +28,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
  * 깨진 주소 값 (#1252) — 질의 값이 깨졌을 때(`%zz` · 끝에 홀로 남은 `%` · 글자가 되지 않는 바이트) 서버 오류(500)가 아니라
  * 400 으로 답하고 오류 로그를 남기지 않는다. 주소를 풀어 읽는 것은 실제 서버에서만 일어나므로 실제 포트로 본다.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@RealPortTest
 @ExtendWith(OutputCaptureExtension.class)
 class BadQueryRealPortTest {
 
