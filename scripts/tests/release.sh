@@ -112,4 +112,46 @@ EOF
   export PATH="$PATHBAK"
 }
 
-bundle_release() { t_release; t_releaseacceptreal; }
+# release.sh PROD — 묶음 PR(#1456 · pr.sh --bundle)에 든 이슈가 미리보기 뒤 구간(릴리스 기록 · 이슈 댓글)에서 이슈마다 그 PR 번호로 남는지 — 가짜 gh · 레포 밖 임시 레포
+t_releasebundlereal() {
+  echo "[release] PROD 묶음 PR 실제 구간 — 릴리스 기록 · 이슈 댓글 (가짜 gh · #1456)"
+  mkrepo rbb || { bad "시험 레포 준비 실패"; return; }
+  local R="$W/rbb/work" stub="$W/rbb/stub" c81 c83 c85 PATHBAK="$PATH" before="$FAIL"
+  mkdir -p "$stub"
+  cat > "$stub/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "issue view") echo "제목-$3" ;;
+  "pr list") case "$*" in *number,body*) printf '83\t%s\n' "$(printf '연결 이슈: #83\n<!-- 묶음 -->\n## 함께 들어가는 이슈 (1건)\n- #84 제목\n<!-- /묶음 -->\n' | base64 -w0)" ;; *) cat "$STUB_PRS" ;; esac ;;
+  "issue comment") echo "COMMENT $3 $5" >> "$STUB_LOG" ;;
+  "release create") n=""; for a in "$@"; do [ "$n" = 1 ] && cp "$a" "$STUB_LOG.notes"; n=0; [ "$a" = --notes-file ] && n=1; done; exit 0 ;;
+  "release view") f="$(printf '%s ' "$@" | grep -oE 'board-demo-[a-z.-]+\.(jar|tar\.gz)' | head -1)"; wc -c < "$STUB_OUT/$f" | tr -d ' ' ;;
+  *) exit 0 ;;
+esac
+EOF
+  chmod +x "$stub/gh"
+  (
+    cd "$R" || exit 1
+    git checkout -q prod
+    printf '#!/bin/sh\nmkdir -p build/libs; echo jar > build/libs/b.jar; exit 0\n' > backend/gradlew; chmod +x backend/gradlew; git add -A; git commit -qm "빌드 도우미"
+    echo a81 >> backend/src/main/java/A.java; git commit -qam "#81 앱 변경"; c81="$(git rev-parse HEAD)"
+    echo a84 >> backend/src/main/java/A.java; git commit -qam "#84 prod PR 없이 들어옴"
+    echo a83 >> backend/src/main/java/A.java; git commit -qam "#83 앱 변경"; c83="$(git rev-parse HEAD)"
+    git tag -a QAS-20261215-01 -m q; git push -q origin prod QAS-20261215-01 || exit 1
+    echo a81b >> backend/src/main/java/A.java; git commit -qam "#81 재작업"; c85="$(git rev-parse HEAD)"; git push -q origin prod || exit 1
+    export PATH="$stub:$PATH" STUB_PRS="$W/rbb/prs.tsv" STUB_LOG="$W/rbb/log" STUB_OUT="$R/build/prod"
+    : > "$STUB_LOG"
+    # #81 의 운영 PR 이 둘 — 81(시점 앞) · 91(시점 뒤 재작업)
+    printf '81\tissue/81-x\t%s\tMERGED\t%s\n91\tissue/81-r\t%s\tMERGED\t%s\n83\tissue/83-x\t%s\tMERGED\t%s\n' "$c81" "$c81" "$c85" "$c85" "$c83" "$c83" > "$STUB_PRS"
+    check "(정상) PROD 83 실제 — 묶음 PR #83 에 든 #84 는 --accept 없이 태그 · 빌드 · Release 기록까지 끝남" 0 "완료: PROD-20261215-01" "prod PR 이 없습니다" -- bash scripts/release.sh PROD 83 20261215
+    grep -qE -e "#84 .*\(PR #83\)" "$STUB_LOG.notes" && grep -qE -e "#83 .*\(PR #83\)" "$STUB_LOG.notes" && ok "(정상) 릴리스 기록 — 묶인 #84 와 맨 위 #83 이 이슈마다 한 줄 · 둘 다 PR #83" || bad "릴리스 기록에 묶인 이슈 줄이 없음" "$(cat "$STUB_LOG.notes" 2>/dev/null)"
+    grep -qF "COMMENT 84 prod 반영 완료 — PR #83 · 태그 PROD-20261215-01" "$STUB_LOG" && ok "(정상) 이슈 댓글 — 묶인 #84 에 「PR #83」" || bad "#84 댓글 문구가 다름" "$(cat "$STUB_LOG")"
+    [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/rbb/pass"
+  ) || { bad "release PROD 묶음 실제 구간 시험"; return; }
+  PASS="$(cat "$W/rbb/pass")"
+  export PATH="$PATHBAK"
+}
+
+bundle_release() { t_release; t_releaseacceptreal; t_releasebundlereal; }
