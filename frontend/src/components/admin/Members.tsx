@@ -82,7 +82,7 @@ export function Members({ say }: { say: (t: string) => void }) {
               {data.content.map((m) => {
                 const role = m.me ? '나 · 관리자' : m.admin ? '관리자' : '';
                 const locked = role !== '' && !m.suspended; // 정지할 수 없는 줄
-                // 표지와 「정지」 상태가 함께면 좁은 폭에서 이름 칸이 0 이 된다 — 휴대폰에서는 상태를 둘째 줄로 (#1457)
+                // 표지와 「정지」 상태가 함께면 좁은 폭에서 자리가 모자란다 — 휴대폰에서는 상태를 셋째 줄로 (#1457)
                 const both = role !== '' && m.suspended;
                 return (
                   <tr key={m.id} className={nameRow}>
@@ -103,14 +103,14 @@ export function Members({ say }: { say: (t: string) => void }) {
                         )}
                       </span>
                     </th>
-                    <td className={cn(td, countCell, both && 'max-xs:col-span-1')}>
+                    <td className={cn(td, countCell)}>
                       {/* 휴대폰은 표 머리가 안 보여 수의 이름을 붙인다. 읽어 주는 쪽은 표 머리를 읽으므로 감춘다 (#1457) */}
                       <span aria-hidden="true" className="xs:hidden">
                         받은 신고{' '}
                       </span>
                       {m.reportCount}건
                     </td>
-                    <td className={cn(td, stateCell, locked && 'max-xs:sr-only', both && 'max-xs:row-start-2')}>
+                    <td className={cn(td, stateCell, locked && 'max-xs:sr-only', both && 'max-xs:col-start-1 max-xs:row-start-3 max-xs:justify-self-start')}>
                       <Chip tone={m.suspended ? 'HIDE' : 'ON'}>{m.suspended ? '정지' : '이용 중'}</Chip>
                     </td>
                     <td className={cn(td, actCell, locked && 'max-xs:sr-only')}>
