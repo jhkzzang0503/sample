@@ -126,11 +126,9 @@ npm run app -- --stop issue1250      # 그 이름으로 띄운 것을 끈다(Ctr
 | `npm run format:check` | Prettier 모양 검사(고치지 않고 알리기만). 고치려면 `npm run format` | 약 6초 |
 | `npm test` | Vitest · Testing Library · MSW 부품 시험(`src/**/*.test.ts(x)`) — 서버는 MSW 로 흉내 낸다 | 약 10초 |
 | `E2E_ONLY=접근성 npm run e2e` | 화면 자동 시험(#1242)에 붙은 axe — 로그인 · 홈 · 글 보기 · 글쓰기. 걸린 것은 실패시키지 않고 시험 출력의 `[axe]` 줄로 보여 준다 | 전체 e2e 와 같다(약 200초 · 바쁜 때) |
-| `npm run knip` | 안 쓰는 파일 · 내보내기 목록(필요할 때만 · 지금 코드에는 목록이 있어 0 이 아니다) | 약 6초 |
-| `npm run analyze` | 빌드 크기 그림 `frontend/stats.html` (git 에 올리지 않음) | 빌드와 같다 |
 
 - 매번 도는 자리(`scripts/check-build.sh` · PR)에는 걸지 않았다 — 지금 PR 검사는 `tsc` 타입 검사만이다. 거는 일은 따로 이슈로 정한다. 화면을 고친 PR 은 위 `lint` · `format:check` 를 손으로 한 번 돌린다.
-- 규칙 · 설정은 `frontend/eslint.config.js` · `.prettierrc.json`(작은따옴표 · 한 줄 180자) · `vitest.config.ts` · `knip.jsonc`. 검사를 끄는 줄에는 이유를 `-- 이유` 로 적는다.
+- 규칙 · 설정은 `frontend/eslint.config.js` · `.prettierrc.json`(작은따옴표 · 한 줄 180자) · `vitest.config.ts`. 검사를 끄는 줄에는 이유를 `-- 이유` 로 적는다.
 - 모양만 바꾼 커밋은 `.git-blame-ignore-revs` 에 있다 — `git config blame.ignoreRevsFile .git-blame-ignore-revs` 를 한 번 해 두면 `git blame` 이 건너뛴다.
 - `jsdom` 31 은 Node 22.22.2 이상을 요구한다(그 아래 PC 는 `npm test` 가 안 돈다).
 
