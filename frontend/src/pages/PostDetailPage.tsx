@@ -308,7 +308,7 @@ export default function PostDetailPage() {
               </div>
             )}
             {/* 반응 줄 — 시안대로 가운데 · 공감 · 도움돼요 · 재밌어요 (#1121) */}
-            <div className="flex flex-wrap justify-center gap-2.5 pt-1.5" role="group" aria-label="반응">
+            <div className="flex flex-wrap justify-center gap-2.5 pt-1.5 max-xs:grid max-xs:grid-cols-3 max-xs:gap-2" role="group" aria-label="반응">
               <LikeButton kind="LIKE" />
               <LikeButton kind="HELPFUL" />
               <LikeButton kind="FUNNY" />

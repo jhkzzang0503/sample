@@ -61,15 +61,24 @@ function MenuItem({ item, path, to, className }: { item: Item; path: string; to?
   );
 }
 
-// 휴대폰(560px 미만)의 아래 메뉴 — 홈 · 게시판 · 알림 · 내 정보 (글쓰기는 떠 있는 단추 · 관리자는 내 정보 화면에서). 휴대폰 시안 (#1189)
+// 휴대폰(560px 미만)의 아래 메뉴 — 홈 · 게시판 · 알림 · 내 정보 (글쓰기는 떠 있는 단추). 휴대폰 시안 (#1189)
+// 관리자에게만 「관리자」 칸이 하나 더 있다 — 내 정보 화면의 단추도 그대로 (#1457)
 const DOCK: Item[] = [MENU[0], MENU[1], MENU[3], MENU[4]];
 
 function DockItem({ item, path }: { item: Item; path: string }) {
-  const { unread } = useAlerts();
+  const { unread, reports } = useAlerts();
+  const waiting = item.to === '/admin' ? reports : 0;
   const cls = 'relative flex min-h-11 flex-col items-center justify-center gap-1 text-[11px]';
   const inner = (
     <>
-      {item.icon}
+      {waiting > 0 ? (
+        <span className="relative">
+          {item.icon}
+          <CountBadge n={waiting} className="-right-2.5 -top-2" />
+        </span>
+      ) : (
+        item.icon
+      )}
       {item.label}
     </>
   );
@@ -86,7 +95,7 @@ function DockItem({ item, path }: { item: Item; path: string }) {
     <Link
       to={item.to}
       aria-current={active ? 'page' : undefined}
-      aria-label={isAlert && unread > 0 ? alertsName(unread) : undefined}
+      aria-label={isAlert && unread > 0 ? alertsName(unread) : waiting > 0 ? adminName(item.label, waiting) : undefined}
       className={cn(cls, active ? 'font-extrabold text-accent-text' : 'text-ink-mute')}
     >
       {inner}
@@ -213,9 +222,12 @@ function Frame() {
       )}
       <nav
         aria-label="하단 메뉴"
-        className="fixed inset-x-0 bottom-0 z-20 grid h-[var(--dock)] grid-cols-4 items-stretch border-t border-ink/5 bg-bar/85 pb-[calc(8px+env(safe-area-inset-bottom,0px))] backdrop-blur-lg xs:hidden"
+        className={cn(
+          'fixed inset-x-0 bottom-0 z-20 grid h-[var(--dock)] items-stretch border-t border-ink/5 bg-bar/85 pb-[calc(8px+env(safe-area-inset-bottom,0px))] backdrop-blur-lg xs:hidden',
+          member?.admin ? 'grid-cols-5' : 'grid-cols-4',
+        )}
       >
-        {DOCK.map((it) => (
+        {(member?.admin ? [...DOCK, ADMIN_ITEM] : DOCK).map((it) => (
           <DockItem key={it.label} item={it} path={pathname} />
         ))}
       </nav>

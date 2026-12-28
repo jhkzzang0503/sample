@@ -67,7 +67,8 @@ export function CommentItem({
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-1.5 text-sm">
-              <b className="break-words">{c.author}</b>
+              {/* 긴 닉네임이 휴대폰 화면을 옆으로 밀지 않게 줄인 폭 안에서 꺾는다 (#1457) */}
+              <b className="min-w-0 break-words">{c.author}</b>
               {c.postAuthor && <span className="rounded-md bg-[#e8f3ff] px-[7px] py-0.5 text-[11px] font-extrabold text-[#1b64da]">작성자</span>}
               {best && <span className="rounded-md bg-[linear-gradient(135deg,#ff9a3c,#ff5c8a)] px-[7px] py-0.5 text-[11px] font-extrabold text-white">베스트</span>}
               <span className="text-[13px] text-ink-mute" title={formatDate(c.createdAt).full}>

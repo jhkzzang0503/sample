@@ -1,5 +1,6 @@
 import { ReactionKind } from '@/api';
 import { useLike } from '@/components/LikeScope';
+import { cn } from '@/lib/utils';
 
 type Props = {
   kind: ReactionKind;
@@ -58,7 +59,8 @@ export function LikeButton({ kind, size = 'lg' }: Props) {
       style={on ? { borderColor: big ? k.color : undefined, backgroundColor: k.soft, color: big ? k.text : k.barText } : undefined}
       className={
         big
-          ? `inline-flex h-[52px] items-center gap-2 rounded-[18px] border-[1.5px] px-5 text-[15px] font-extrabold transition-all duration-200 ${
+          ? // 휴대폰에서는 셋이 한 줄에 같은 폭으로 — 위에 아이콘 · 수, 아래에 이름 (#1457)
+            `inline-flex h-[52px] items-center gap-2 rounded-[18px] border-[1.5px] px-5 text-[15px] font-extrabold transition-all duration-200 max-xs:grid max-xs:h-14 max-xs:min-w-0 max-xs:grid-cols-[auto_auto] max-xs:content-center max-xs:justify-center max-xs:gap-x-1 max-xs:gap-y-0 max-xs:px-0.5 max-xs:text-sm ${
               on ? '' : 'border-ink/10 bg-surface text-ink-body'
             }`
           : card
@@ -76,14 +78,18 @@ export function LikeButton({ kind, size = 'lg' }: Props) {
         strokeWidth={2}
         strokeLinecap="round"
         strokeLinejoin="round"
-        className={burst === kind ? 'burst' : ''}
+        className={cn(burst === kind && 'burst', big && 'max-xs:size-[18px]')}
       >
         <path d={k.d} />
       </svg>
-      <span aria-hidden="true">
-        {big ? `${k.label} ` : ''}
-        {count.toLocaleString('ko-KR')}
-      </span>
+      {big ? (
+        <span aria-hidden="true" className="max-xs:contents">
+          <span className={cn('max-xs:col-span-2 max-xs:row-start-2 max-xs:text-xs max-xs:font-bold max-xs:leading-4', !on && 'max-xs:text-ink-mute')}>{k.label} </span>
+          <span className="max-xs:col-start-2 max-xs:row-start-1">{count.toLocaleString('ko-KR')}</span>
+        </span>
+      ) : (
+        <span aria-hidden="true">{count.toLocaleString('ko-KR')}</span>
+      )}
     </button>
   );
 }
