@@ -46,7 +46,7 @@ set -u
 # 명령마다 도는 길이라 바깥 프로그램을 띄우지 않고 자리를 구한다(#1465). 역슬래시로 불러도 목록을 찾아야 막을 명령이 통과하지 않는다.
 s="${0//\\//}"
 case "$s" in */*) HERE="${s%/*}" ;; *) HERE=. ;; esac
-case "$HERE" in /*|[A-Za-z]:*) ;; *) HERE="$PWD/$HERE" ;; esac
+case "$HERE" in /*|[A-Za-z]:*) ;; *) HERE="${PWD%/}/$HERE" ;; esac   # PWD 가 / 일 때 //… 가 되지 않게
 ROOT="$HERE/.."
 LIST="${GUIDE_INJECT_LIST:-$HERE/guide-inject.list}"
 MAXC=9500

@@ -425,14 +425,18 @@ t_inject5() {
   check "부르는 모양 — 상대 경로"                                       2 "[block]" "" -- bash -c 'cd "$1" && bash scripts/guide-inject.sh show --session c2 --cmd zzblk' _ "$r"
   check "부르는 모양 — 위로 올라간 상대 경로"                           2 "[block]" "" -- bash -c 'cd "$1/docs" && bash ../scripts/guide-inject.sh show --session c3 --cmd zzblk' _ "$r"
   check "부르는 모양 — 절대 경로"                                       2 "[block]" "" -- bash "$g" show --session c4 --cmd zzblk
+  check "부르는 모양 — / 에서 상대 경로"                                2 "[block]" "" -- bash -c 'cd / && bash "${1#/}" show --session c6 --cmd zzblk' _ "$g"
   if command -v cygpath >/dev/null 2>&1; then   # 역슬래시 경로는 Windows(Git Bash)에서만 뜻이 있다
     check "부르는 모양 — 역슬래시 경로"                                 2 "[block]" "" -- bash -c 'cd "$2" && bash "$(cygpath -w "$1")" show --session c5 --cmd zzblk' _ "$g" "$st"
+  else
+    echo "  — 건너뜀: 역슬래시 경로 사례(Windows Git Bash 가 아님)"
   fi
   local rt="$W/inject5-rt"
   if git init -q --ref-format=reftable "$rt" 2>/dev/null; then   # reftable 은 HEAD 파일이 「.invalid」 — 옛 git 은 이 형식을 만들지 못함
     mkdir -p "$rt/scripts"; cp "$r/scripts/"* "$rt/scripts/"; git -C "$rt" symbolic-ref HEAD refs/heads/issue/7-z
     check "reftable 저장소의 이슈 브랜치 — git 으로 되돌아가 막힘(2)"     2 "[block]" "" -- bash "$rt/scripts/guide-inject.sh" show --session w6 --cmd zzblk
   fi
+  check "(대조) 기록이 없는 세션 — 절이 뜸(10)"                          10 "[show]" "" -- bash "$g" show --session fresh1 --cmd zzshw
   printf 'docs/g.md#1\n' > "$st/seen-local_ab-12.c_3"
   check "전에 만든 기록 파일을 이어 씀 — 본 절은 다시 안 뜸(0)"          0 "" "[show]" -- bash "$g" show --session local_ab-12.c_3 --cmd zzshw
   printf 'docs/g.md#1\n' > "$st/seen-______id_x_y"
