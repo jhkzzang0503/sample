@@ -9,6 +9,7 @@
 #   bash scripts/release.sh PROD [<번호>] [YYYYMMDD]   번호 없음 = prod 최신 · 번호 = 그 이슈가 prod 에 마지막으로 머지된 시점으로 운영 릴리스
 #   --accept <번호>   (PROD 만 · 여러 번 가능) 사람이 확인한 이슈만 prod PR 확인을 넘김 — 동기화에 섞여 prod PR 없이 들어간 이슈용(#853).
 #                     검수 확인은 그대로(그 이슈의 범위 안 커밋 전부가 어느 QAS- 태그에든 들어 있어야 함) · 「사람 확인으로 포함: #n」을 남김
+#                     묶음 PR(#1456 · pr.sh --bundle)에 든 이슈는 --accept 없이 그 PR 로 확인 — 머지된 prod PR 본문 「함께 들어가는 이슈」 절의 번호 · 「묶음 PR 로 포함: #n」
 #   --dry-run   GitHub · git · 빌드를 바꾸지 않음 — 기준 커밋 · 포함 · 자동 포함 · 다음 릴리스로 남음 · 태그 이름만 출력
 #   YYYYMMDD    배포일 (기본: 오늘)
 #   예) bash scripts/release.sh QAS 20261204
@@ -106,6 +107,22 @@ point_of() {
   [ -n "$best" ] || die "#$n 은 $BR 에 머지된 적이 없습니다 (머지된 PR 이 없거나 그 커밋이 origin/$BR 에 없음) — pr.sh <이슈 브랜치> $n $BR 로 올리고 브리핑 · 승인 · 머지 먼저" 1
   PT_C="$best"; PT_PR="$bestpr"
 }
+# 묶음 PR (#1456 · pr.sh --bundle) — 자기 prod PR 이 없는 이슈가 머지된 prod PR 본문의 「함께 들어가는 이슈」 절에 있으면 그 PR 로 확인한다(사람이 카드에서 그 목록을 보고 고른 것 · 검수 태그 확인은 그대로)
+# bundle_row <번호> → BROW 에 brprs 의 그 PR 줄(없으면 빈 값). 본문은 필요할 때 한 번만 읽는다
+bundle_row() {
+  local x="$1" pn r
+  BROW=""
+  if [ ! -e "$TMP/bundles.tsv" ]; then
+    gh_ pr list --base prod --state merged --limit 300 --json number,body \
+      --jq '.[] | (.number|tostring) as $n | ((.body // "") | gsub("\r"; "") | (split("<!-- 묶음 -->")[1] // "") | (split("<!-- /묶음 -->")[0] // "") | [scan("\n- #([0-9]+)") | .[0]]) | select(length > 0) | [$n, join(" ")] | @tsv' > "$TMP/bundles.tsv" \
+      || { rm -f "$TMP/bundles.tsv"; die "prod PR 본문을 읽지 못했습니다 (묶음 PR 확인)"; }
+  fi
+  for pn in $(awk -F'\t' -v x="$x" '{ n = split($2, a, " "); for (i = 1; i <= n; i++) if (a[i] == x) print $1 }' "$TMP/bundles.tsv" | sort -rn); do
+    r="$(awk -F'\t' -v p="$pn" '$1 == p && $2 ~ "^issue/" && $4 == "MERGED"' "$TMP/brprs.tsv" | head -1)"
+    [ -n "$r" ] || continue
+    if [ "$NUMMODE" != 1 ] || git merge-base --is-ancestor "$(cut -f3 <<<"$r")" "$POINT" 2>/dev/null; then BROW="$r"; return 0; fi
+  done
+}
 POINT="" POINTN=""
 for n in "${NUMS[@]}"; do
   point_of "$n"; PRNO[$n]="$PT_PR"
@@ -121,7 +138,7 @@ fi
 LIMIT="${PREV:+$PREV..}$POINT"; [ "$KIND" = QAS ] && LIMIT="origin/prod..$POINT"
 INC="$(issues "$LIMIT")"
 [ -n "$INC" ] || die "$BR 의 기준 시점까지 ${PREVWORD:+$PREVWORD 이후 }새로 들어간 이슈가 없습니다" 1
-TOOLRL="" REVL="" ACCL="" ACCNOTE=""
+TOOLRL="" REVL="" ACCL="" ACCNOTE="" BUNL=""
 if [ "$KIND" = QAS ]; then
   # 되돌려져 빠짐(#975 · 지침 3.19) — qa 에서 되돌려 prod 와 갈라진 지점(merge-base) 대비 qa 에 그 이슈 내용이 없는 이슈는 대상으로 세지 않음(일부만 되돌림 · 내용 남음 · 되돌림 취소는 그대로 대상) · 지정한 번호는 건너뛰지 않음
   # 기준을 직전 QAS 로 하면 첫 QAS(빈 기준)에서 지운 줄만 있는 이슈가 잘못 빠지고 · 되돌림 취소가 빠짐으로 표시되므로 prod 와의 merge-base 를 쓴다
@@ -156,6 +173,7 @@ if [ "$KIND" = PROD ]; then
       if [ "$NUMMODE" != 1 ] || git merge-base --is-ancestor "$(cut -f3 <<<"$r")" "$POINT" 2>/dev/null; then row="$r"; break; fi
     done <<<"$cands"
     [ -n "$row" ] || row="$(head -1 <<<"$cands")"
+    if [ -z "$row" ]; then bundle_row "$x"; row="$BROW"; [ -z "$row" ] || BUNL="$BUNL${BUNL:+ }#$x"; fi
     if case " ${ACC[*]:-} " in *" $x "*) true ;; *) false ;; esac; then
       if [ -n "$row" ]; then ACCNOTE="$ACCNOTE  --accept #$x 는 필요 없음 — prod PR 이 있어 그대로 확인합니다"$'\n'
       else
@@ -186,6 +204,7 @@ if [ "$KIND" = PROD ]; then
   done
   [ -z "$ACCNOTE" ] || printf '%s' "$ACCNOTE"
   [ -z "$ACCL" ] || echo "사람 확인으로 포함: $ACCL (prod PR 확인을 사람이 넘김 · 검수 태그 포함은 확인함)"
+  [ -z "$BUNL" ] || echo "묶음 PR 로 포함: $BUNL (자기 prod PR 없음 · 머지된 prod PR 본문의 「함께 들어가는 이슈」에 있음 · 검수 태그 포함은 확인함)"
   [ -z "$TOOLRL" ] || echo "AI 도구 변경 · 릴리스 없이 반영: $TOOLRL (범위 밖으로 보지 않음)"
   [ -z "$REVL" ] || echo "되돌려져 빠짐: $REVL (prod 에 커밋은 있으나 직전 운영 대비 내용 변경 없음 — prod PR · 검수 확인 건너뜀)"
   [ -n "$INC" ] || die "포함할 이슈가 없습니다 (AI 도구 변경만 있음 — 릴리스 없이 반영됨)" 1

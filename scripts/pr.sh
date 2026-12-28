@@ -10,6 +10,8 @@
 #   --base <기준>    혼입 검사 기준 (기본 origin/prod · 핫픽스는 분기한 PROD- 태그) — origin/prod 의 조상만 · 그 밖(이슈 브랜치 중간 커밋 · qa · dev)은 거부 (#503)
 #   --title <요약>   PR 제목 요약 (기본: 이슈 제목) → 「#<번호> <요약> → <대상>」
 #   --dry-run        GitHub 을 바꾸지 않음 — 혼입 검사 · 빌드 판정 · PR 내용만 출력 (빌드도 안 함)
+#   --bundle         (prod · 앱 이슈 브랜치만 · 사람이 묶으라고 했을 때만 — 지침 3.7-1 · #1456) 앞 이슈 위에 쌓은 이슈를 맨 위 PR 한 장으로: 선행이 prod 에 아직 없어도 멈추지 않고
+#                    본문 「함께 들어가는 이슈」 절에 품은 이슈의 번호 · 제목을 모두 적는다. 최신 QAS 포함 · 혼입 · 보안 · prod 충돌 확인은 그대로 멈춤 · 승인은 review.sh 가 그 목록을 다시 세어 같을 때만
 #   --decided <글> · --removed <글>   이슈 세션 보고의 「스스로 정한 것」 · 「지우거나 합친 것」(없으면 「없음」) — PR 본문의 「이슈 세션 보고」 절에 쓰고 승인 카드에 보임 (#559 · 지침 3.4-2)
 #   --decided-file <파일> · --removed-file <파일>   긴 글은 파일로 · 다시 실행할 때 안 주면 앞의 내용을 남김 · 「<!--」 · 닫는 키워드 + #번호는 거부
 #   (본문 확인 #381) 이슈 세션을 연 뒤 이슈 본문(댓글 제외)이 바뀌었으면 PR 을 만들지 않고 멈춤 → 다시 읽고 bash scripts/start.sh ack <번호> 후 다시. 기록이 없거나 조회 실패면 경고만 하고 진행
@@ -49,7 +51,7 @@ die()  { R_WHY="$1"; printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 glog() { [ "$DRY" = 0 ] && [ -f "$HERE/gate-log.sh" ] && bash "$HERE/gate-log.sh" add pr.sh "$1" "${N:-}" 막음 "$2" || true; }   # 잡은 것 기록 (#891) — 검사로 멈출 때 한 줄 · 실패해도 멈추지 않음
 usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; }
 
-B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0 DECIDED="" REMOVED=""
+B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0 DECIDED="" REMOVED="" BUNDLE=0
 ARGS=("$@")   # 도구 판 맞춤(#1356)이 같은 인자로 다시 실행할 때 쓴다
 report_text() {   # report_text <옵션> <글> → 글 (PR 본문에 넣으면 안 되는 것이 있으면 멈춤)
   local low="${2,,}"
@@ -63,6 +65,7 @@ while [ $# -gt 0 ]; do
     -h|--help) usage; exit 0 ;;
     --merge) MERGE=1; shift ;;
     --dry-run) DRY=1; shift ;;
+    --bundle) BUNDLE=1; shift ;;
     --temp) [ $# -ge 2 ] || die "--temp 뒤에 임시 브랜치를 적으세요"; T="${2#origin/}"; shift 2 ;;
     --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
     --title) [ $# -ge 2 ] || die "--title 뒤에 요약을 적으세요"; TITLE="$2"; shift 2 ;;
@@ -80,6 +83,11 @@ done
 [[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자만: $N"
 case "$TGT" in dev|qa|prod|qa+prod) ;; *) die "대상은 dev · qa · prod · qa+prod: $TGT" ;; esac
 [ -z "$T" ] || [ "$TGT" != prod ] || die "--temp 는 dev · qa 대상에만 씁니다"
+if [ "$BUNDLE" = 1 ]; then   # 묶음(#1456) — prod · 이슈 브랜치 · 기준 prod 일 때만
+  [ "$TGT" = prod ] || die "--bundle 은 prod 대상에만 씁니다 (qa · dev · qa+prod 는 묶지 않음 — 지침 3.7-1)"
+  case "$B" in issue/*) ;; *) die "--bundle 은 이슈 브랜치(issue/…)에만 씁니다 — $B" ;; esac
+  [ -z "$BASE" ] || die "--bundle 에는 --base 를 쓰지 않습니다"
+fi
 if [ "$MERGE" = 1 ] && [ "$TGT" != dev ]; then
   die "$TGT 머지는 릴리스 담당이 합니다 — PR 만 올리고(--merge 빼고) 「PR 브리핑해」 → review.sh approve --merge (지침 3.10)"
 fi
@@ -317,7 +325,7 @@ SHA="$(git rev-parse "origin/$SRC")" || die "origin/$SRC 를 찾을 수 없습�
 
 # ---- 1-1. 이어 쌓기 (#1141) — 혼입 검사가 「이어 쌓기 허용」을 보였으면 선행 이슈 커밋이 대상 브랜치에 먼저 있어야 한다 (dev 는 머지할 때 · qa · prod 는 PR 을 올릴 때) ----
 # 선행이 대상에 없거나 읽지 못하면 멈춘다 — dev 머지(--merge) · prod PR 은 PR 을 만들지 않고, qa PR 은 예외로 미리 올린다(#1205 · 본문에 「승인 때 확인」 · 승인 · 머지는 review.sh 가 앞 장이 qa 에 든 뒤에만). 읽지 못하면 qa 도 멈춘다. 이어 쌓지 않은 이슈는 이 단계가 아무것도 하지 않는다.
-STACKED=""; STACKTIPS=""; STACKWAIT=""
+STACKED=""; STACKTIPS=""; STACKWAIT=""; BUNDLEWITH=""
 case "$MIXLINE" in *"이어 쌓기 허용"*) STACKED=1 ;; esac
 if [ -n "$STACKED" ]; then
   R_STAGE="이어 쌓기 선행 확인"
@@ -330,6 +338,12 @@ if [ -n "$STACKED" ]; then
            # 앞 이슈 위에 쌓은 이슈의 qa PR 은 앞 장이 qa 에 들기 전에도 미리 올린다(#1205) — 승인 · 머지는 review.sh 가 앞 장이 든 뒤에만 한다
            STACKWAIT="$(printf '%s' "$pend" | tr '\n' ' ')"; STACKWAIT="${STACKWAIT% }"
            echo "이어 쌓기: 선행 #${STACKWAIT// / #}의 커밋이 origin/qa 에 아직 없음 — qa PR 은 미리 올림(승인 · 머지는 앞 장이 qa 에 든 뒤 · 충돌 확인 · 빌드 확인은 승인 때 · 지침 3.2-3)"
+         elif [ "$BUNDLE" = 1 ]; then
+           # 묶음(#1456) — 사람이 지정했을 때만: 선행이 prod 에 없어도 멈추지 않고 이 한 장에 함께 넣는다. 아래 최신 QAS 포함 · prod 모의 머지는 그대로 멈춘다(브랜치 끝이 최신 QAS 안이면 품은 커밋도 모두 안)
+           if prod_judge is_tool_only "$B" origin/prod; then R_WHY="AI 도구 변경은 묶지 않음"; echo "묶음: AI 도구 변경은 묶지 않습니다 (최신 QAS 확인이 없는 이슈 — 지침 3.4-7 · 3.7-1)" >&2; exit 1; fi
+           BUNDLEWITH="$(printf '%s\n' "$pend" | grep -E '^[0-9]+$' | sort -un | tr '\n' ' ')"; BUNDLEWITH="${BUNDLEWITH% }"
+           [ -n "$BUNDLEWITH" ] || { R_WHY="묶음 목록을 읽지 못함"; echo "묶음: 품은 이슈 번호를 읽지 못해 통과시키지 않음" >&2; exit 1; }
+           echo "묶음: 이 한 장에 앞 이슈 $(wc -w <<< "$BUNDLEWITH" | tr -d ' ')건이 함께 들어감 — #${BUNDLEWITH// / #} (선행이 origin/prod 에 아직 없음 · 사람이 묶으라고 지정했을 때만 · 지침 3.7-1)"
          else
          R_WHY="선행 이슈가 $TGT 에 아직 없음"; glog 이어쌓기 "$TGT PR · 선행 #$(printf '%s' "$pend" | tr '\n' ' ')미반영"
          echo "이어 쌓기: 선행 #$(printf '%s' "$pend" | tr '\n' ' ')의 커밋이 origin/$TGT 에 아직 없음 — 그 이슈를 $TGT 에 먼저 반영한 뒤 다시 ($TGT PR 올리기 · 머지 전 · 지침 3.2)" >&2; exit 1
@@ -339,6 +353,7 @@ if [ -n "$STACKED" ]; then
   else echo "이어 쌓기: dev PR 은 올리지만 머지(--merge)는 선행 이슈가 dev 에 있어야 함"; fi
   STACKTIPS="$( . "$(prod_script gh-lib.sh)" >/dev/null 2>&1 || exit 2; type stack_tips >/dev/null 2>&1 || exit 2; stack_tips "origin/$B" "$N" "${BASE:-origin/prod}" | tr '\n' ' ' )" || die "이어 쌓기 선행을 다시 읽지 못했습니다"
 fi
+[ "$BUNDLE" = 0 ] || [ -n "$BUNDLEWITH" ] || echo "묶음: 함께 넣을 앞 이슈가 없음(쌓지 않았거나 선행이 이미 prod 에 있음) — 보통의 prod PR 로 진행"
 
 # ---- 1-2. 보안 검사 (이슈 브랜치의 추가된 줄만 · 임시 브랜치는 dev · qa 내용이 섞여 이슈 브랜치로 본다) ----
 R_STAGE="보안 검사"
@@ -507,6 +522,20 @@ GUIDELINES=""; { [ "$TGT" = prod ] || [ -n "${GUIDE_CHECK_LINES:-}" ]; } && case
 TESTCHG=""; { [ "$TGT" = prod ] || [ -n "${GUIDE_CHECK_LINES:-}" ]; } && case "$B" in issue/*) test_change_lines "$B" ;; esac
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
 DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${TESTLINES:+$'\n'$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')}${DEVVERLINE:+$'\n'- $DEVVERLINE}${GUIDELINES:+$'\n'$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')}${TESTCHG:+$'\n'- $TESTCHG}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
+# 「함께 들어가는 이슈」 절 (#1456 · --bundle) — 시작 · 끝 표시 사이의 「- #번호 제목」 줄이 이 PR 이 품은 이슈다. review.sh(카드 · 승인 재확인) · release.sh PROD 가 이 줄의 번호를 읽는다
+BB='<!-- 묶음 -->' BE='<!-- /묶음 -->'
+BUNDLESEC=""
+if [ -n "$BUNDLEWITH" ]; then
+  R_STAGE="묶음 목록"
+  bl=""; bn=0
+  for x in $BUNDLEWITH; do
+    tt="$(gh issue view "$x" --json title --jq .title 2>/dev/null | head -1)"; tt="${tt//#/}"; tt="${tt//<!--/}"; tt="${tt%$'\r'}"
+    [ -n "$tt" ] || die "묶음: #$x 의 제목을 읽지 못했습니다 (GitHub 연결 확인) — 목록을 다 적지 못해 PR 을 만들지 않음"
+    bl="$bl- #$x $tt"$'\n'; bn=$((bn+1))
+  done
+  BUNDLESEC="$BB"$'\n'"## 함께 들어가는 이슈 (${bn}건)"$'\n'"이 PR 한 장에 아래 앞 이슈가 함께 들어간다 — 사람이 묶으라고 지정함(pr.sh --bundle). 승인 직전에 다시 세어 이 목록과 다르면 머지하지 않는다."$'\n'"$bl$BE"
+  DESC="$DESC"$'\n\n'"$BUNDLESEC"
+fi
 REPSEC="$(rep_section "$(rep_quote "$DECIDED")" "$(rep_quote "$REMOVED")")"
 [ -z "$REPSEC" ] || DESC="$DESC"$'\n\n'"$REPSEC"
 
@@ -591,6 +620,28 @@ report_refresh() {   # 「이슈 세션 보고」 절 — 옵션으로 준 칸�
   echo "PR #$PRN 본문의 「이슈 세션 보고」 절을 바꿔 씀"
 }
 
+bundle_refresh() {   # 「함께 들어가는 이슈」 절 (#1456) — --bundle 일 때만 이번 목록으로 바꿔 쓴다(품을 것이 없어졌으면 절을 뺌) · 그 밖의 본문은 그대로
+  [ "$BUNDLE" = 1 ] || return 0
+  gh_ pr view "$PRN" --json body --jq '.body // ""' > "$TMP/old.md" || return 1
+  printf '%s' "$BUNDLESEC" > "$TMP/bsec.md"
+  awk -v b="$BB" -v e="$BE" -v rb="$RB" '
+    function put(x) { print x; last = x }
+    function sec(   i) { for (i = 1; i <= k; i++) put(S[i]) }
+    FILENAME == ARGV[1] { S[++k] = $0; next }
+    { l = $0; sub(/\r$/, "", l) }
+    l == b { s = 1; next }
+    l == e { s = 0; skip = 1; next }
+    s { next }
+    skip && l == "" { next }
+    { skip = 0 }
+    l == rb && k && !done { sec(); put(""); done = 1 }
+    { put($0) }
+    END { if (k && !done) { if (last != "") put(""); sec() } }' "$TMP/bsec.md" "$TMP/old.md" > "$TMP/body.md" || return 1
+  if cmp -s "$TMP/old.md" "$TMP/body.md"; then return 0; fi
+  gh_ pr edit "$PRN" --body-file "$TMP/body.md" >/dev/null || return 1
+  echo "PR #$PRN 본문의 「함께 들어가는 이슈」 절을 이번 목록으로 바꿔 씀"
+}
+
 # 같은 소스 → 대상의 열린 PR 이 있으면 그것을 쓴다
 PRN="$(gh_ pr list --head "$SRC" --base "$TGT" --state open --json number --jq '.[0].number // empty')"
 if [ -n "$PRN" ]; then
@@ -605,6 +656,7 @@ if [ -n "$PRN" ]; then
   [ -z "$TESTCHG" ] || LINES_NOW="$LINES_NOW"$'\n'"- $TESTCHG"
   body_refresh "$LINES_NOW" || die "PR #$PRN 본문의 검사 · 시험 줄을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
   report_refresh || die "PR #$PRN 본문의 「이슈 세션 보고」 절을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
+  bundle_refresh || die "PR #$PRN 본문의 「함께 들어가는 이슈」 절을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
 else
   printf '%s\n' "$DESC" > "$TMP/body.md"
   DRAFT=(); [ "$TGT" = qa ] && [ -z "$STACKWAIT" ] && DRAFT=(--draft)   # qa 는 머지 결과 빌드가 통과할 때까지 초안 — 앞 장을 기다리는 쌓은 이슈는 초안으로 두지 않음(#1205)

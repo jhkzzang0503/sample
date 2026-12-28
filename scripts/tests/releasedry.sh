@@ -57,6 +57,49 @@ EOF
   PASS="$(cat "$W/rt/pass")"
 }
 
+# release.sh PROD — 묶음 PR(#1456 · pr.sh --bundle)로 들어간 이슈는 자기 prod PR 이 없어도 그 PR 로 확인 · 검수 태그 확인은 그대로 — 실제 git · 가짜 gh
+t_releasebundle() {
+  echo "[release] PROD — 묶음 PR 로 들어간 이슈 (#1456)"
+  mkrepo rbn || { bad "시험 레포 준비 실패"; return; }
+  local R="$W/rbn/work" stub="$W/rbn/stub" s83 s85 PATHBAK="$PATH"
+  mkdir -p "$stub"
+  cat > "$stub/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "api repos/"*) echo maintain ;;
+  "pr list") case "$*" in *number,body*) cat "$STUB_BUNDLES" ;; *) cat "$STUB_PRS" ;; esac ;;
+  "issue view") echo "제목-$3" ;;
+  *) exit 0 ;;
+esac
+EOF
+  chmod +x "$stub/gh"
+  (
+    cd "$R" || exit 1
+    git checkout -q prod
+    echo a81 >> backend/src/main/java/A.java; git commit -qam "#81 묶여 들어옴(자기 prod PR 없음)"
+    echo a83 >> backend/src/main/java/A.java; git commit -qam "#83 맨 위 이슈"; s83="$(git rev-parse HEAD)"
+    git tag -a QAS-20261215-01 -m q; git push -q origin prod QAS-20261215-01 || exit 1
+    echo a84 >> backend/src/main/java/A.java; git commit -qam "#84 검수 없이 묶임"
+    echo a85 >> backend/src/main/java/A.java; git commit -qam "#85 앱 변경"; s85="$(git rev-parse HEAD)"; git push -q origin prod || exit 1
+    export PATH="$stub:$PATH" STUB_PRS="$W/rbn/prs.tsv" STUB_BUNDLES="$W/rbn/bundles.tsv"
+    printf '83\tissue/83-x\t%s\tMERGED\t%s\n' "$s83" "$s83" > "$STUB_PRS"
+    printf '83\t81\n' > "$STUB_BUNDLES"
+    check "(정상) PROD 83 — 묶음 PR #83 본문에 있는 #81 은 --accept 없이 통과" 0 "묶음 PR 로 포함: #81" "prod PR 이 없습니다" -- bash scripts/release.sh PROD 83 20261215 --dry-run
+    grep -qF "포함: #81 #83" <<< "$OUT" && ok "(정상) 포함 목록에 묶인 #81 과 맨 위 #83 이 이슈마다 나옴" || bad "포함 목록에 묶인 이슈가 이슈마다 나오지 않음" "$OUT"
+    printf '83\t82\n' > "$STUB_BUNDLES"
+    check "(경계) 묶음 절에 없는 번호(#81)는 지금처럼 멈춤" 1 "#81 prod PR 이 없습니다" "묶음 PR 로 포함" -- bash scripts/release.sh PROD 83 20261215 --dry-run
+    printf '99\t81\n' > "$STUB_BUNDLES"
+    check "(예외) 묶음 절이 있어도 그 PR 이 prod 에 머지된 것이 아니면 멈춤" 1 "#81 prod PR 이 없습니다" "묶음 PR 로 포함" -- bash scripts/release.sh PROD 83 20261215 --dry-run
+    : > "$STUB_BUNDLES"
+    check "(경계) 묶음 PR 이 하나도 없으면 고치기 전과 같음 — --accept 안내" 1 "--accept 81" "묶음 PR 로 포함" -- bash scripts/release.sh PROD 83 20261215 --dry-run
+    printf '83\tissue/83-x\t%s\tMERGED\t%s\n85\tissue/85-x\t%s\tMERGED\t%s\n' "$s83" "$s83" "$s85" "$s85" > "$STUB_PRS"
+    printf '83\t81\n85\t84\n' > "$STUB_BUNDLES"
+    check "(예외) 묶음 PR 이 어느 QAS- 태그에도 없으면 묶였어도 멈춤(검수 확인 그대로)" 1 "어느 QAS- 태그에도 들어 있지 않았습니다" "" -- bash scripts/release.sh PROD 85 20261215 --dry-run
+  ) || { bad "release PROD 묶음 시험"; return; }
+  export PATH="$PATHBAK"
+}
+
 # release.sh PROD --accept — 사람이 확인한 이슈만 prod PR 확인을 넘김 · 검수 태그 포함 확인은 그대로 (#853) — 실제 git · 가짜 gh
 t_releaseaccept() {
   echo "[release] PROD --accept — prod PR 확인만 넘김 (#853)"
@@ -154,4 +197,4 @@ t_releaseqasrev() {
   export PATH="$PATHBAK"
 }
 
-bundle_releasedry() { before=$FAIL; t_releasetool; t_releaseaccept; t_releaseqasrev; }
+bundle_releasedry() { before=$FAIL; t_releasetool; t_releaseaccept; t_releasebundle; t_releaseqasrev; }
