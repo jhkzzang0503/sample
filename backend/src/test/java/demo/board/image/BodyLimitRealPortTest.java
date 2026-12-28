@@ -239,18 +239,37 @@ class BodyLimitRealPortTest {
         }
     }
 
+    private static final String BOUNDARY = "----board1285";
+
+    /** 크기가 size 바이트인 PNG 한 장을 담은 multipart 본문. */
+    private static byte[] 사진_본문(int size) throws Exception {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        body.write(("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.png\"\r\n"
+                + "Content-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(TestImages.pngOfSize(size));
+        body.write(("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        return body.toByteArray();
+    }
+
+    /** 파일 한도(5MB)는 실제 서버가 본문을 풀 때 건다 — MockMvc 는 지나가지 않는 길이다 (#1286). */
+    @Test
+    void 사진이_5MB를_1바이트_넘으면_실제_서버에서도_413과_안내_문구다() throws Exception {
+        가입_로그인("photo002", "큰사진이", false);
+        byte[] body = 사진_본문((int) ImageRules.MAX_BYTES + 1);
+        for (boolean chunked : new boolean[] {false, true}) {
+            Res r = send("POST", "/api/uploads", "multipart/form-data; boundary=" + BOUNDARY, body, chunked);
+            assertThat(r.status()).as("나눠 보내기 %s · %s", chunked, r.body()).isEqualTo(413);
+            assertThat(r.body()).contains(ImageRules.TOO_BIG);
+        }
+        assertThat(images.count()).isZero();
+    }
+
     @Test
     void 사진_5MB는_전처럼_올라간다() throws Exception {
         가입_로그인("photo001", "사진이", false);
-        byte[] png = TestImages.pngOfSize((int) ImageRules.MAX_BYTES);
-        String boundary = "----board1285";
-        ByteArrayOutputStream body = new ByteArrayOutputStream();
-        body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.png\"\r\n"
-                + "Content-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-        body.write(png);
-        body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        byte[] body = 사진_본문((int) ImageRules.MAX_BYTES);
         for (boolean chunked : new boolean[] {false, true}) {
-            Res r = send("POST", "/api/uploads", "multipart/form-data; boundary=" + boundary, body.toByteArray(), chunked);
+            Res r = send("POST", "/api/uploads", "multipart/form-data; boundary=" + BOUNDARY, body, chunked);
             assertThat(r.status()).as("나눠 보내기 %s · %s", chunked, r.body()).isEqualTo(201);
         }
         assertThat(images.count()).isEqualTo(2);

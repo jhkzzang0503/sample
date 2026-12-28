@@ -174,11 +174,16 @@ class NotificationControllerTest {
 
     @Test
     void 개수는_100_에서_멈추고_목록은_최근_100건이다() throws Exception {
+        java.util.List<Long> ids = new java.util.ArrayList<>(); // 넣은 차례
         for (int i = 0; i < 105; i++) {
-            alerts.save(new Notification(글쓴이.getId(), 이웃.getId(), Notification.COMMENT, 글.getId(), null, "TEST:" + i));
+            ids.add(alerts.save(new Notification(글쓴이.getId(), 이웃.getId(), Notification.COMMENT, 글.getId(), null, "TEST:" + i)).getId());
         }
         assertThat(개수(글쓴이로)).isEqualTo(100);
-        글쓴이로.perform(get("/api/alerts")).andExpect(jsonPath("$.items.length()").value(100)).andExpect(jsonPath("$.unread").value(100));
+        String list = 글쓴이로.perform(get("/api/alerts")).andExpect(jsonPath("$.items.length()").value(100)).andExpect(jsonPath("$.unread").value(100))
+                .andReturn().getResponse().getContentAsString();
+        // 어떤 100건인지 — 가장 나중 것부터 100건(먼저 넣은 5건이 빠진다)
+        java.util.List<Long> shown = com.jayway.jsonpath.JsonPath.<java.util.List<Number>>read(list, "$.items[*].id").stream().map(Number::longValue).toList();
+        assertThat(shown).containsExactlyElementsOf(ids.subList(5, 105).reversed());
     }
 
     @Test
