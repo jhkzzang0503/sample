@@ -341,7 +341,11 @@ if [ -n "$STACKED" ]; then
          elif [ "$BUNDLE" = 1 ]; then
            # 묶음(#1456) — 사람이 지정했을 때만: 선행이 prod 에 없어도 멈추지 않고 이 한 장에 함께 넣는다. 아래 최신 QAS 포함 · prod 모의 머지는 그대로 멈춘다(브랜치 끝이 최신 QAS 안이면 품은 커밋도 모두 안)
            if prod_judge is_tool_only "$B" origin/prod; then R_WHY="AI 도구 변경은 묶지 않음"; echo "묶음: AI 도구 변경은 묶지 않습니다 (최신 QAS 확인이 없는 이슈 — 지침 3.4-7 · 3.7-1)" >&2; exit 1; fi
-           BUNDLEWITH="$(printf '%s\n' "$pend" | grep -E '^[0-9]+$' | sort -un | tr '\n' ' ')"; BUNDLEWITH="${BUNDLEWITH% }"
+           # 품은 이슈는 커밋으로 센다(gh-lib.sh bundle_now) — 승인 재확인 · 카드가 같은 함수로 다시 센다. 본문 「선행:」 글로 세지 않아 자기 커밋이 없는 이슈는 들어가지 않는다
+           # shellcheck disable=SC1091
+           . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
+           BUNDLEWITH="$(bundle_now "origin/$B" "$N")" || { R_WHY="묶음 목록을 읽지 못함"; echo "묶음: 이슈 브랜치의 커밋을 읽지 못해 통과시키지 않음" >&2; exit 1; }
+           BUNDLEWITH="$(tr '\n' ' ' <<< "$BUNDLEWITH")"; BUNDLEWITH="${BUNDLEWITH% }"
            [ -n "$BUNDLEWITH" ] || { R_WHY="묶음 목록을 읽지 못함"; echo "묶음: 품은 이슈 번호를 읽지 못해 통과시키지 않음" >&2; exit 1; }
            echo "묶음: 이 한 장에 앞 이슈 $(wc -w <<< "$BUNDLEWITH" | tr -d ' ')건이 함께 들어감 — #${BUNDLEWITH// / #} (선행이 origin/prod 에 아직 없음 · 사람이 묶으라고 지정했을 때만 · 지침 3.7-1)"
          else

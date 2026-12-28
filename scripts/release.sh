@@ -104,23 +104,60 @@ point_of() {
     git merge-base --is-ancestor "$mc" "origin/$BR" 2>/dev/null || continue
     if [ -z "$best" ] || git merge-base --is-ancestor "$best" "$mc"; then best="$mc"; bestpr="$prn"; fi
   done <<<"$merged"
+  if [ -z "$best" ] && [ "$BR" = prod ] && [ -z "$hits" ]; then   # 묶음 PR 에 든 이슈 번호를 준 경우(#1456) — 번호로 시점을 잡지 않고 맨 위 번호를 안내만 한다
+    bundle_load; local bp bh
+    for bp in $(bundle_prs "$n"); do
+      bh="$(awk -F'\t' -v p="$bp" '$1 == p && $4 == "MERGED" { print $2 }' "$TMP/brprs.tsv" | head -1)"
+      [[ "$bh" =~ ^issue/([0-9]+)- ]] || continue
+      die "#$n 은 자기 prod PR 이 없고 묶음 PR #$bp(맨 위 이슈 #${BASH_REMATCH[1]})에 들어갔습니다 — 맨 위 번호로: bash scripts/release.sh PROD ${BASH_REMATCH[1]}" 1
+    done
+  fi
   [ -n "$best" ] || die "#$n 은 $BR 에 머지된 적이 없습니다 (머지된 PR 이 없거나 그 커밋이 origin/$BR 에 없음) — pr.sh <이슈 브랜치> $n $BR 로 올리고 브리핑 · 승인 · 머지 먼저" 1
   PT_C="$best"; PT_PR="$bestpr"
 }
-# 묶음 PR (#1456 · pr.sh --bundle) — 자기 prod PR 이 없는 이슈가 머지된 prod PR 본문의 「함께 들어가는 이슈」 절에 있으면 그 PR 로 확인한다(사람이 카드에서 그 목록을 보고 고른 것 · 검수 태그 확인은 그대로)
-# bundle_row <번호> → BROW 에 brprs 의 그 PR 줄(없으면 빈 값). 본문은 필요할 때 한 번만 읽는다
+# 묶음 PR (#1456 · pr.sh --bundle) — 머지된 prod PR 본문의 「함께 들어가는 이슈」 절에 있는 이슈는 그 PR 로 확인한다(사람이 카드에서 그 목록을 보고 고른 것).
+# 본문의 번호만 믿지 않는다(본문은 머지 뒤에도 고칠 수 있다) — 기준 범위 안 그 이슈의 커밋이 모두 그 PR 이 머지한 HEAD 의 조상일 때만 인정하고, 읽지 못하면 멈춘다. 검수 태그 확인은 그대로
+# bundle_load — $TMP/bundles.tsv 「PR 번호<TAB>번호들」(깨진 절은 「BAD」 · 묶음으로 보지 않음) · 본문은 필요할 때 한 번만 읽는다(절 읽기는 gh-lib.sh bundle_parse)
+bundle_load() {
+  [ ! -e "$TMP/bundles.tsv" ] || return 0
+  local pn b64 nums rc
+  gh_ pr list --base prod --state merged --limit 300 --json number,body \
+    --jq '.[] | select((.body // "") | (contains("<!-- 묶음 -->") or contains("<!-- /묶음 -->"))) | [(.number|tostring), (.body | @base64)] | @tsv' > "$TMP/bundles.raw" \
+    || die "prod PR 본문을 읽지 못했습니다 (묶음 PR 확인) — 통과시키지 않음" 1
+  : > "$TMP/bundles.tsv"
+  while IFS=$'\t' read -r pn b64; do
+    [[ "$pn" =~ ^[0-9]+$ ]] || continue
+    nums="$(bundle_parse "$(printf '%s' "$b64" | base64 -d 2>/dev/null)")"; rc=$?
+    case "$rc" in
+      0) printf '%s\t%s\n' "$pn" "$(tr '\n' ' ' <<< "$nums")" >> "$TMP/bundles.tsv" ;;
+      3) ;;
+      *) printf '%s\tBAD\n' "$pn" >> "$TMP/bundles.tsv"; echo "주의: prod PR #$pn 본문의 「함께 들어가는 이슈」 절이 깨져 있어(표시가 하나씩이 아님 · 번호 없음) 묶음으로 보지 않음" >&2 ;;
+    esac
+  done < "$TMP/bundles.raw"
+}
+bundle_prs() { awk -F'\t' -v x="$1" '$2 != "BAD" { n = split($2, a, " "); for (i = 1; i <= n; i++) if (a[i] == x) print $1 }' "$TMP/bundles.tsv" | sort -rn; }   # bundle_prs <번호> → 그 번호를 적은 묶음 PR (큰 것부터)
+# cs_in <커밋들> <끝> [strict] — 커밋이 하나 이상이고 모두 <끝> 의 조상이면 0 · 아니면 1 · strict 면 읽지 못할 때 멈춤(아니면 1)
+cs_in() {
+  local c rc; [ -n "$1" ] || return 1
+  for c in $1; do
+    git merge-base --is-ancestor "$c" "$2" 2>/dev/null; rc=$?
+    [ "$rc" = 0 ] && continue
+    [ "$rc" = 1 ] || [ -z "${3:-}" ] || die "커밋 관계를 읽지 못했습니다 (${c:0:8} · ${2:0:8}) — 묶음 PR 확인을 통과시키지 않음" 1
+    return 1
+  done
+}
+# bundle_row <번호> <기준 범위 안 그 이슈의 커밋들> → BROW 에 brprs 의 그 PR 줄(없으면 빈 값)
 bundle_row() {
-  local x="$1" pn r
-  BROW=""
-  if [ ! -e "$TMP/bundles.tsv" ]; then
-    gh_ pr list --base prod --state merged --limit 300 --json number,body \
-      --jq '.[] | (.number|tostring) as $n | ((.body // "") | gsub("\r"; "") | (split("<!-- 묶음 -->")[1] // "") | (split("<!-- /묶음 -->")[0] // "") | [scan("\n- #([0-9]+)") | .[0]]) | select(length > 0) | [$n, join(" ")] | @tsv' > "$TMP/bundles.tsv" \
-      || { rm -f "$TMP/bundles.tsv"; die "prod PR 본문을 읽지 못했습니다 (묶음 PR 확인)"; }
-  fi
-  for pn in $(awk -F'\t' -v x="$x" '{ n = split($2, a, " "); for (i = 1; i <= n; i++) if (a[i] == x) print $1 }' "$TMP/bundles.tsv" | sort -rn); do
+  local x="$1" cs="$2" pn r h
+  BROW=""; [ -n "$cs" ] || return 0
+  bundle_load
+  for pn in $(bundle_prs "$x"); do
     r="$(awk -F'\t' -v p="$pn" '$1 == p && $2 ~ "^issue/" && $4 == "MERGED"' "$TMP/brprs.tsv" | head -1)"
     [ -n "$r" ] || continue
-    if [ "$NUMMODE" != 1 ] || git merge-base --is-ancestor "$(cut -f3 <<<"$r")" "$POINT" 2>/dev/null; then BROW="$r"; return 0; fi
+    h="$(cut -f3 <<<"$r")"
+    [ "$NUMMODE" != 1 ] || cs_in "$h" "$POINT" strict || continue
+    cs_in "$cs" "$h" strict || continue
+    BROW="$r"; return 0
   done
 }
 POINT="" POINTN=""
@@ -173,7 +210,11 @@ if [ "$KIND" = PROD ]; then
       if [ "$NUMMODE" != 1 ] || git merge-base --is-ancestor "$(cut -f3 <<<"$r")" "$POINT" 2>/dev/null; then row="$r"; break; fi
     done <<<"$cands"
     [ -n "$row" ] || row="$(head -1 <<<"$cands")"
-    if [ -z "$row" ]; then bundle_row "$x"; row="$BROW"; [ -z "$row" ] || BUNL="$BUNL${BUNL:+ }#$x"; fi
+    # 묶음 PR (#1456) — 자기 PR 이 없거나, 있어도 그 PR 이 이 범위의 이 이슈 커밋을 다 담지 않으면(옛 PR 뒤에 묶여 들어온 커밋) 그 커밋을 담은 묶음 PR 을 찾는다. 없으면 위에서 고른 대로(옛 방식)
+    xcs="$(git log --no-merges --format='%H %s' "$LIMIT" | awk -v n="#$x" '{ if ($2==n) print $1 }')"
+    if [ -z "$row" ] || ! cs_in "$xcs" "$(cut -f3 <<<"$row")"; then
+      bundle_row "$x" "$xcs"; [ -z "$BROW" ] || { row="$BROW"; BUNL="$BUNL${BUNL:+ }#$x"; }
+    fi
     if case " ${ACC[*]:-} " in *" $x "*) true ;; *) false ;; esac; then
       if [ -n "$row" ]; then ACCNOTE="$ACCNOTE  --accept #$x 는 필요 없음 — prod PR 이 있어 그대로 확인합니다"$'\n'
       else
@@ -204,7 +245,7 @@ if [ "$KIND" = PROD ]; then
   done
   [ -z "$ACCNOTE" ] || printf '%s' "$ACCNOTE"
   [ -z "$ACCL" ] || echo "사람 확인으로 포함: $ACCL (prod PR 확인을 사람이 넘김 · 검수 태그 포함은 확인함)"
-  [ -z "$BUNL" ] || echo "묶음 PR 로 포함: $BUNL (자기 prod PR 없음 · 머지된 prod PR 본문의 「함께 들어가는 이슈」에 있음 · 검수 태그 포함은 확인함)"
+  [ -z "$BUNL" ] || echo "묶음 PR 로 포함: $BUNL (머지된 prod PR 본문의 「함께 들어가는 이슈」에 있고 이 범위의 그 이슈 커밋이 모두 그 PR 에 들어 있음 · 검수 태그 포함은 확인함)"
   [ -z "$TOOLRL" ] || echo "AI 도구 변경 · 릴리스 없이 반영: $TOOLRL (범위 밖으로 보지 않음)"
   [ -z "$REVL" ] || echo "되돌려져 빠짐: $REVL (prod 에 커밋은 있으나 직전 운영 대비 내용 변경 없음 — prod PR · 검수 확인 건너뜀)"
   [ -n "$INC" ] || die "포함할 이슈가 없습니다 (AI 도구 변경만 있음 — 릴리스 없이 반영됨)" 1

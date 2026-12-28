@@ -160,11 +160,6 @@ JQ_REP='def rtext: (.body // "") | gsub("\r"; "");
 def nr: rtext | split("<!-- 이슈 세션 보고 -->") | if length > 1 then .[0] + ((.[1:] | join("") | split("<!-- /이슈 세션 보고 -->"))[1:] | join("")) else (.[0] // "") end;
 def part(h): rtext | (split("<!-- 이슈 세션 보고 -->")[1] // "") | (split("<!-- /이슈 세션 보고 -->")[0] // "") | (split("\n### " + h + "\n")[1] // "") | (split("\n### ")[0] // "") | [split("\n")[] | select(startswith(">")) | ltrimstr(">") | ltrimstr(" ") | select(length > 0)] | join(" · ");
 '
-# 묶음 PR (#1456 · pr.sh --bundle) — PR 본문 「함께 들어가는 이슈」 절(<!-- 묶음 --> … <!-- /묶음 -->)의 「- #번호 제목」 줄이 그 PR 이 품은 앞 이슈다
-# bundle_nums <본문> → 그 번호(작은 것부터 · 한 줄에 하나) · 절이 없으면 아무것도 내지 않음
-bundle_nums() {
-  awk '{ sub(/\r$/, "") } $0 == "<!-- 묶음 -->" { s = 1; next } $0 == "<!-- /묶음 -->" { s = 0; next } s && match($0, /^- #[0-9]+/) { print substr($0, 4, RLENGTH - 3) }' <<< "$1" | sort -un
-}
 # shellcheck disable=SC1091
 . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
 # 로그인 · 권한 · 계정 확인은 아래 cache_owner_ok 정의 뒤에서 한다 (#1093)
@@ -355,7 +350,7 @@ gate_after_merge() {
   return 0
 }
 recheck() {
-  local n="$1" base="$2" hr="$3" sha="$4" cached=0 ckey res line iss="" ib="" bsha m mbase=origin/prod refs lastq rc out tmpa=() bbody bl pl
+  local n="$1" base="$2" hr="$3" sha="$4" cached=0 ckey res line iss="" ib="" bsha m mbase=origin/prod refs lastq rc out tmpa=() bbody bdoc bnow bst
   RECHECK_WHY=""; BUNDLE_WITH=""
   if [[ "$hr" =~ ^(issue|hotfix)/([0-9]+)- ]]; then iss="${BASH_REMATCH[2]}"; ib="$hr"
   elif [ "$base" = qa ] && [[ "$hr" =~ ^conflict/([0-9]+)-qa$ ]]; then iss="${BASH_REMATCH[1]}"
@@ -402,22 +397,27 @@ recheck() {
   # 이어 쌓기 (#1141) — 다른 이슈 커밋이 든 브랜치(앞 이슈 위에 쌓은 것)는 선행 이슈 커밋이 대상(qa · prod)에 먼저 있어야 승인한다. 승인 직전에 다시 보므로
   # 같은 명령으로 여러 장을 승인할 때 앞 장이 방금 머지된 것이 반영된다(PR 마다 fetch). 이어 쌓지 않은 이슈는 본문을 읽지 않는다. 판정은 origin/prod 판 gh-lib.sh(없으면 통과시키지 않음).
   # --dry-run 은 앞 장이 아직 머지 전이라 알리기만 한다
+  # 묶음 PR (#1456 · pr.sh --bundle) — prod PR 에서만 본문의 「함께 들어가는 이슈」 절을 읽는다(qa PR 본문에 같은 절이 있어도 보지 않음). 절이 있으면 쌓였든 아니든
+  # 번호 집합이 지금 커밋으로 다시 센 것(bundle_now)과 똑같을 때만 통과 — 사람이 카드에서 본 목록 = 들어가는 것. 깨진 절(둘 이상 · 끝 표시 없음 · 번호 없음) · 다른 목록 · 읽지 못함은 거부
+  if [ "$base" = prod ]; then
+    bbody="$(gh_ pr view "$n" --json body --jq '.body // ""' 2>/dev/null)" || { RECHECK_WHY="PR 본문을 읽지 못해 묶음인지 알 수 없음"; return 1; }
+    bdoc="$(bundle_parse "$bbody")"; bst=$?
+    case "$bst" in
+      3) ;;
+      0) bnow="$(bundle_now "$sha" "$iss")" || { RECHECK_WHY="묶음 — 승인할 커밋의 이슈 목록을 읽지 못함"; return 1; }
+         bdoc="$(tr '\n' ' ' <<< "$bdoc")"; bdoc="${bdoc% }"; bnow="$(tr '\n' ' ' <<< "$bnow")"; bnow="${bnow% }"
+         [ "$bdoc" = "$bnow" ] || { RECHECK_WHY="묶음 — PR 본문의 함께 들어가는 이슈(#${bdoc// / #})가 지금 품은 이슈($([ -n "$bnow" ] && printf '#%s' "${bnow// / #}" || printf 없음))와 다름 · pr.sh … prod --bundle 을 다시 실행해 본문을 맞춘 뒤 카드를 다시"; return 1; }
+         BUNDLE_WITH="$bnow"; echo "#$iss 묶음: 함께 들어가는 앞 이슈 $(wc -w <<< "$bnow" | tr -d ' ')건 — 본문 목록과 같음 (#${bnow// / #})" ;;
+      *) RECHECK_WHY="묶음 — PR 본문의 「함께 들어가는 이슈」 절이 깨짐(시작 · 끝 표시가 하나씩이 아님 · 번호 없음 · 같은 번호 두 번) · pr.sh … prod --bundle 을 다시 실행해 본문을 맞춘 뒤 카드를 다시"; return 1 ;;
+    esac
+  fi
   local sfr=0; stack_foreign "origin/$ib" "$mbase" "$iss" || sfr=$?
   [ "$sfr" != 2 ] || { RECHECK_WHY="이어 쌓기 확인 못 함 — 커밋 목록을 읽지 못함(git 실패)"; return 1; }
   if [ "$sfr" = 0 ]; then
     pend="$(stack_call stack_pending "$ib" "$iss" "$base" 2>"$TMP/stack.err")"; rc=$?
     case "$rc" in
       0|4) ;;
-      1) # 묶음 PR (#1456) — 본문에 「함께 들어가는 이슈」 절이 있는 prod PR 만: 그 번호가 지금 다시 센 선행과 똑같을 때만 통과(사람이 카드에서 본 목록 = 들어가는 것). 다르면 거부 · 절이 없으면 아래 그대로 거부
-         bl=""; pl="$(printf '%s\n' "$pend" | grep -E '^[0-9]+$' | sort -un | tr '\n' ' ')"
-         if [ "$base" = prod ]; then
-           bbody="$(gh_ pr view "$n" --json body --jq '.body // ""' 2>/dev/null)" || { RECHECK_WHY="PR 본문을 읽지 못해 묶음인지 알 수 없음"; return 1; }
-           bl="$(bundle_nums "$bbody" | tr '\n' ' ')"
-         fi
-         if [ -n "${bl// /}" ]; then
-           bl="${bl% }"; pl="${pl% }"
-           [ "$bl" = "$pl" ] || { RECHECK_WHY="묶음 — PR 본문의 함께 들어가는 이슈(#${bl// / #})가 지금 품은 이슈(#${pl// / #})와 다름 · pr.sh … prod --bundle 을 다시 실행해 본문을 맞춘 뒤 카드를 다시"; return 1; }
-           BUNDLE_WITH="$pl"; echo "#$iss 묶음: 함께 들어가는 앞 이슈 $(wc -w <<< "$pl" | tr -d ' ')건 — 본문 목록과 같음 (#${BUNDLE_WITH// / #})"
+      1) if [ -n "$BUNDLE_WITH" ]; then :   # 묶음 PR — 위에서 본문 목록과 지금 품은 이슈가 같음을 확인함 · 선행이 prod 에 없어도 이 한 장에 함께 들어간다
          elif [ "$DRY" = 1 ]; then echo "#$iss 이어 쌓기: 선행 #$(printf '%s' "$pend" | tr '\n' ' ')가 $base 에 아직 없음 — 사전 확인이라 알리기만 함(실제 승인에서는 앞 장이 머지된 뒤 다시 확인)"
          else RECHECK_WHY="이어 쌓기 — 선행 #$(printf '%s' "$pend" | tr '\n' ' ')의 커밋이 $base 에 아직 없음(그 이슈를 먼저 승인 · 머지)"; return 1; fi ;;
       *) RECHECK_WHY="이어 쌓기 선행 확인 못 함 — 판정 도구(origin/prod 판)가 없거나 선행을 읽지 못함: $(head -1 "$TMP/stack.err" 2>/dev/null)"; return 1 ;;
@@ -762,7 +762,7 @@ if [ "$CMD" = brief ]; then
       "core=\(nr | [scan("핵심 규칙: [^\n]*")] | first // "")",
       "tests=\(nr | [scan("스크립트 시험: [^\n]*")] | join(" ¦ "))",
       "devv=\(nr | [scan("dev 판 시험[(]dev [^\n]*|dev 판 시험 확인 못 함 [(][^\n]*")] | first // "")",
-      "bundle=\(rtext | (split("<!-- 묶음 -->")[1] // "") | (split("<!-- /묶음 -->")[0] // "") | [scan("\n- #([0-9]+)") | .[0]] | join(" "))",
+"braw=\(rtext | if (contains("<!-- 묶음 -->") or contains("<!-- /묶음 -->")) then @base64 else "" end)",
       "decided=\(part("스스로 정한 것"))",
       "removed=\(part("지우거나 합친 것"))",
       "hold=\([.comments.nodes[]?, .reviews.nodes[]? | .body | select(startswith("릴리스 담당 보류")) | gsub("\n"; " ")] | last // "")",
@@ -1041,7 +1041,7 @@ if [ "$CMD" = brief ]; then
     for n in $nums; do
       cnt_all=$((cnt_all+1))
       [ -s "$TMP/pr-$n.kv" ] || { echo "PR #$n: 읽지 못함" >&2; continue; }
-      title="" author="" date="" head="" sha="" mg="" draft="" add="" del="" url="" demo="" mix="" sec="" build="" core="" tests="" devv="" hold="" commits="" files="" decided="" removed="" bundle=""
+      title="" author="" date="" head="" sha="" mg="" draft="" add="" del="" url="" demo="" mix="" sec="" build="" core="" tests="" devv="" hold="" commits="" files="" decided="" removed="" bundle="" braw=""
       while IFS= read -r l; do
         case "$l" in
           title=*) title="${title:-${l#title=}}" ;; author=*) author="${author:-${l#author=}}" ;; date=*) date="${date:-${l#date=}}" ;;
@@ -1049,10 +1049,16 @@ if [ "$CMD" = brief ]; then
           draft=*) draft="${draft:-${l#draft=}}" ;; add=*) add="${add:-${l#add=}}" ;; del=*) del="${del:-${l#del=}}" ;;
           url=*) url="${url:-${l#url=}}" ;; demo=*) demo="${demo:-${l#demo=}}" ;; mix=*) mix="${mix:-${l#mix=}}" ;;
           sec=*) sec="${sec:-${l#sec=}}" ;; build=*) build="${build:-${l#build=}}" ;; core=*) core="${core:-${l#core=}}" ;; tests=*) tests="${tests:-${l#tests=}}" ;; devv=*) devv="${devv:-${l#devv=}}" ;; hold=*) hold="${hold:-${l#hold=}}" ;;
-          bundle=*) bundle="${bundle:-${l#bundle=}}" ;; decided=*) decided="${decided:-${l#decided=}}" ;; removed=*) removed="${removed:-${l#removed=}}" ;;
+          braw=*) braw="${braw:-${l#braw=}}" ;; decided=*) decided="${decided:-${l#decided=}}" ;; removed=*) removed="${removed:-${l#removed=}}" ;;
           commits=*) commits="${commits:-${l#commits=}}" ;; file=*) files="$files${files:+$'\n'}${l#file=}" ;;
         esac
       done < "$TMP/pr-$n.kv"
+      # GitHub 의 파일 목록은 앞 100개까지다(#1456 · 묶음 PR 은 수백 개) — 100개가 찼으면 git 으로 전체 목록을 다시 읽어 요약 · 판정에 쓰고, 못 읽으면 아래에서 🟡 로 알린다
+      filecut=0
+      if [ "$(grep -c . <<< "$files")" -ge 100 ]; then
+        fetch_pr_commit "$n" "$sha"
+        if fmb="$(git merge-base "origin/$t" "$sha" 2>/dev/null)" && fall="$(git diff --name-only "$fmb" "$sha" 2>/dev/null)" && [ -n "$fall" ]; then files="$fall"; else filecut=1; fi
+      fi
       nfile=0 f_doc=0 f_fe=0 f_be=0 f_test=0 f_cfg=0 f_lib=0 f_yml=0 f_scr=0
       while IFS= read -r f; do
         [ -n "$f" ] || continue; nfile=$((nfile+1))
@@ -1185,13 +1191,30 @@ if [ "$CMD" = brief ]; then
       elif [ -n "$iss" ] && [ -e "$TMP/iss-$iss.txt" ] && [ ! -e "$TMP/isc-$iss.txt" ] && [ -n "$(issue_seen_line "$iss" 1)" ]; then
         add_chk "❔ 새 댓글 확인 못 함 — 댓글 조회 실패 (gh issue view $iss --comments)"; warn=1   # 조회 실패를 「새 댓글 없음」으로 읽지 않음(#1245)
       fi
+      [ "$filecut" = 0 ] || { add_chk "🟡 바뀐 파일이 100개를 넘는데 전체 목록을 읽지 못해 앞 100개만 봄 — 요약 · 판정에서 빠진 파일이 있을 수 있음 (PR 의 Files changed 확인)"; warn=1; }
+      # 묶음 PR (#1456 · pr.sh --bundle) — prod PR 본문에 「함께 들어가는 이슈」 절이 있으면 쌓였든 아니든 지금 커밋으로 다시 센 목록(bundle_now)과 견준다(승인 재확인과 같은 함수).
+      # 같으면 고를 수 있고 목록을 보인다 · 다르거나 절이 깨졌으면(둘 이상 · 끝 표시 없음 · 번호 없음) ❌ · 커밋을 못 읽으면 ❔. qa 카드는 이 절을 읽지 않는다
+      bst=3; bundle=""
+      if [ "$t" = prod ] && [ -n "$braw" ]; then
+        bdoc="$(bundle_parse "$(printf '%s' "$braw" | base64 -d 2>/dev/null)")"; bst=$?
+        if [ "$bst" = 0 ]; then
+          fetch_pr_commit "$n" "$sha"
+          if bnow="$(bundle_now "$sha" "$iss")"; then
+            bdoc="$(tr '\n' ' ' <<< "$bdoc")"; bdoc="${bdoc% }"; bnow="$(tr '\n' ' ' <<< "$bnow")"; bnow="${bnow% }"
+            if [ "$bdoc" = "$bnow" ]; then
+              bundle="$bnow"
+              add_chk "ℹ 묶음 — 이 한 장에 앞 이슈 $(wc -w <<< "$bnow" | tr -d ' ')건이 함께 들어감: #${bnow// / #}"; add_chk "ℹ 이 카드를 고르면 위 이슈가 모두 prod 에 들어감(운영 범위) — 제목은 PR 본문 「함께 들어가는 이슈」"
+            else add_chk "❌ 묶음 목록이 다름 — 본문 #${bdoc// / #} · 지금 $([ -n "$bnow" ] && printf '#%s' "${bnow// / #}" || printf 없음) (pr.sh … prod --bundle 을 다시 실행)"; bad=1; fi
+          else add_chk "❔ 묶음 확인 못 함 — 커밋을 읽지 못함 (승인 막힘)"; warn=1; fi
+        else add_chk "❌ 묶음 절이 깨짐 — 시작 · 끝 표시가 하나씩이 아니거나 번호가 없음 (pr.sh … prod --bundle 을 다시 실행 · 승인 막힘)"; bad=1; fi
+      fi
       # 선행 이슈 (#637) — 이슈 본문 「선행: #n」 이 이 대상(origin/<대상>)에 아직 없으면 알림 (막지 않음)
       if [ -n "$iss" ] && [ -e "$TMP/iss-$iss.txt" ]; then
         pre="$(sed -n '/^@@$/,$p' "$TMP/iss-$iss.txt" | pre_numbers | grep -vx "$iss" | paste -sd' ' -)"
         for m in $pre; do
           if ! git rev-parse --verify --quiet "origin/$t" >/dev/null; then add_chk "❔ 선행 #$m 반영 확인 못 함 (origin/$t 없음)"; warn=1
           elif [ -z "$(git log --no-merges -1 --format=%h -E --grep="^#$m( |\$)" "origin/$t" 2>/dev/null)" ]; then
-            case " ${WAITPRE[$n]:-} $([ "$t" != prod ] || printf '%s' "$bundle") " in *" $m "*) ;; *) add_chk "⚠ 선행 #$m 이 $t 에 아직 없음 — 먼저 반영돼야 하는지 확인"; warn=1 ;; esac   # 쌓아서 기다리는 카드는 아래 ℹ 줄이 대신함(#1205)
+            case " ${WAITPRE[$n]:-} $bundle " in *" $m "*) ;; *) add_chk "⚠ 선행 #$m 이 $t 에 아직 없음 — 먼저 반영돼야 하는지 확인"; warn=1 ;; esac   # 쌓아서 기다리는 카드는 아래 ℹ 줄이 대신함(#1205)
           fi
         done
         # 이어 쌓은 이슈(#1141) — 선행 이슈 커밋이 대상에 없으면 승인 · 머지가 막힌다(approve 재확인과 같은 판정 · origin/prod 판 gh-lib.sh)
@@ -1212,11 +1235,7 @@ if [ "$CMD" = brief ]; then
                    elif [ -n "${PRALL[$wi]:-}" ]; then add_chk "ℹ 앞 장 #$wi 은 이번 카드에 없음(열린 qa PR #${PRALL[$wi]}) — 카드를 고른 범위에 넣지 않았음"   # 번호를 주어 거른 것 — 이 이유만으로 🟡 이 되지 않음
                    else add_chk "⚠ 앞 장 #$wi 은 qa 에 없고 열린 qa PR 도 없음 — 그 장을 먼저 올려야 이 장이 머지됨"; warn=1; fi
                  done
-               elif [ "$t" = prod ] && [ -n "${bundle// /}" ]; then   # 묶음 PR (#1456 · pr.sh --bundle) — 본문 목록이 지금 품은 이슈와 같으면 고를 수 있다 · 승인 직전에 다시 센다
-                 bnow="$(printf '%s\n' "$sp" | grep -E '^[0-9]+$' | sort -un | tr '\n' ' ')"; bdoc="$(tr ' ' '\n' <<< "$bundle" | grep -E '^[0-9]+$' | sort -un | tr '\n' ' ')"; bnow="${bnow% }"; bdoc="${bdoc% }"
-                 if [ "$bnow" = "$bdoc" ]; then
-                   add_chk "ℹ 묶음 — 이 한 장에 앞 이슈 $(wc -w <<< "$bnow" | tr -d ' ')건이 함께 들어감: #${bnow// / #}"; add_chk "ℹ 이 카드를 고르면 위 이슈가 모두 prod 에 들어감(운영 범위) — 제목은 PR 본문 「함께 들어가는 이슈」"
-                 else add_chk "❌ 묶음 목록이 다름 — 본문 #${bdoc// / #} · 지금 #${bnow// / #} (pr.sh … prod --bundle 을 다시 실행)"; bad=1; fi
+               elif [ "$bst" != 3 ]; then :   # 묶음 PR — 위에서 목록을 견줘 ℹ 또는 ❌ 를 이미 적음
                else add_chk "❌ 이어 쌓음 — 선행 #$(printf '%s' "$sp" | tr '\n' ' ')의 커밋이 $t 에 아직 없음 (승인 · 머지 막힘 — 그 이슈를 먼저)"; bad=1; fi ;;
             *) add_chk "❔ 이어 쌓기 선행 확인 못 함 (승인 막힘)"; warn=1 ;;
           esac

@@ -61,14 +61,17 @@ EOF
 t_releasebundle() {
   echo "[release] PROD — 묶음 PR 로 들어간 이슈 (#1456)"
   mkrepo rbn || { bad "시험 레포 준비 실패"; return; }
-  local R="$W/rbn/work" stub="$W/rbn/stub" s83 s85 PATHBAK="$PATH"
-  mkdir -p "$stub"
+  local R="$W/rbn/work" stub="$W/rbn/stub" s83 s85 s86a s86b PATHBAK="$PATH"
+  mkdir -p "$stub" "$W/rbn/bd"
+  # 가짜 gh — 묶음 PR 본문은 $STUB_BD/<PR 번호> 파일의 실제 글(jq 가 내는 모양 「번호<TAB>base64」로) · 절은 진짜 코드(gh-lib.sh bundle_parse)가 읽는다
   cat > "$stub/gh" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
   "auth status") exit 0 ;;
   "api repos/"*) echo maintain ;;
-  "pr list") case "$*" in *number,body*) cat "$STUB_BUNDLES" ;; *) cat "$STUB_PRS" ;; esac ;;
+  "pr list") case "$*" in
+      *number,body*) [ -z "${STUB_BFAIL:-}" ] || exit 1; for f in "$STUB_BD"/*; do [ -f "$f" ] || continue; printf '%s\t%s\n' "${f##*/}" "$(base64 -w0 < "$f")"; done ;;
+      *) cat "$STUB_PRS" ;; esac ;;
   "issue view") echo "제목-$3" ;;
   *) exit 0 ;;
 esac
@@ -78,23 +81,39 @@ EOF
     cd "$R" || exit 1
     git checkout -q prod
     echo a81 >> backend/src/main/java/A.java; git commit -qam "#81 묶여 들어옴(자기 prod PR 없음)"
+    echo a86 >> backend/src/main/java/A.java; git commit -qam "#86 처음"; s86a="$(git rev-parse HEAD)"
+    echo a86b >> backend/src/main/java/A.java; git commit -qam "#86 뒤에 더함(자기 PR 뒤 · 묶여 들어옴)"; s86b="$(git rev-parse HEAD)"
     echo a83 >> backend/src/main/java/A.java; git commit -qam "#83 맨 위 이슈"; s83="$(git rev-parse HEAD)"
     git tag -a QAS-20261215-01 -m q; git push -q origin prod QAS-20261215-01 || exit 1
     echo a84 >> backend/src/main/java/A.java; git commit -qam "#84 검수 없이 묶임"
     echo a85 >> backend/src/main/java/A.java; git commit -qam "#85 앱 변경"; s85="$(git rev-parse HEAD)"; git push -q origin prod || exit 1
-    export PATH="$stub:$PATH" STUB_PRS="$W/rbn/prs.tsv" STUB_BUNDLES="$W/rbn/bundles.tsv"
-    printf '83\tissue/83-x\t%s\tMERGED\t%s\n' "$s83" "$s83" > "$STUB_PRS"
-    printf '83\t81\n' > "$STUB_BUNDLES"
-    check "(정상) PROD 83 — 묶음 PR #83 본문에 있는 #81 은 --accept 없이 통과" 0 "묶음 PR 로 포함: #81" "prod PR 이 없습니다" -- bash scripts/release.sh PROD 83 20261215 --dry-run
-    grep -qF "포함: #81 #83" <<< "$OUT" && ok "(정상) 포함 목록에 묶인 #81 과 맨 위 #83 이 이슈마다 나옴" || bad "포함 목록에 묶인 이슈가 이슈마다 나오지 않음" "$OUT"
-    printf '83\t82\n' > "$STUB_BUNDLES"
+    export PATH="$stub:$PATH" STUB_PRS="$W/rbn/prs.tsv" STUB_BD="$W/rbn/bd"
+    sec() { printf '연결 이슈: #83\n\n<!-- 묶음 -->\n## 함께 들어가는 이슈 (%s건)\n설명 #999\n' "$#"; for x in "$@"; do printf -- '- #%s 제목 %s\n' "$x" "$x"; done; printf '<!-- /묶음 -->\n'; }
+    prs() { printf '83\tissue/83-x\t%s\tMERGED\t%s\n' "$s83" "$s83"; [ -z "${1:-}" ] || printf '76\tissue/86-x\t%s\tMERGED\t%s\n' "$1" "$1"; }
+    prs "$s86b" > "$STUB_PRS"; sec 81 > "$STUB_BD/83"
+    check "(정상) PROD 83 — 묶음 PR #83 본문에 있고 커밋이 그 PR 에 든 #81 은 --accept 없이 통과" 0 "묶음 PR 로 포함: #81 (" "prod PR 이 없습니다" -- bash scripts/release.sh PROD 83 20261215 --dry-run
+    grep -qF "포함: #81 #83 #86" <<< "$OUT" && ok "(정상) 포함 목록에 묶인 #81 과 맨 위 #83 이 이슈마다 나옴" || bad "포함 목록에 묶인 이슈가 이슈마다 나오지 않음" "$OUT"
+    sec 81 86 > "$STUB_BD/83"
+    check "(경계) 자기 PR(#76)이 그 이슈 커밋을 다 담았으면 묶음 본문에 있어도 자기 PR 로 — 묶음으로 세지 않음" 0 "묶음 PR 로 포함: #81 (" "묶음 PR 로 포함: #81 #86" -- bash scripts/release.sh PROD 83 20261215 --dry-run
+    prs "$s86a" > "$STUB_PRS"
+    check "(정상) 자기 PR 이 있어도 그 뒤 커밋이 묶음 PR 로 들어왔으면 그 커밋을 담은 묶음 PR 로 확인" 0 "묶음 PR 로 포함: #81 #86 (" "" -- bash scripts/release.sh PROD 83 20261215 --dry-run
+    prs "$s86b" > "$STUB_PRS"; sec 82 > "$STUB_BD/83"
     check "(경계) 묶음 절에 없는 번호(#81)는 지금처럼 멈춤" 1 "#81 prod PR 이 없습니다" "묶음 PR 로 포함" -- bash scripts/release.sh PROD 83 20261215 --dry-run
-    printf '99\t81\n' > "$STUB_BUNDLES"
+    rm -f "$STUB_BD/83"; sec 81 > "$STUB_BD/99"
     check "(예외) 묶음 절이 있어도 그 PR 이 prod 에 머지된 것이 아니면 멈춤" 1 "#81 prod PR 이 없습니다" "묶음 PR 로 포함" -- bash scripts/release.sh PROD 83 20261215 --dry-run
-    : > "$STUB_BUNDLES"
+    rm -f "$STUB_BD/99"
     check "(경계) 묶음 PR 이 하나도 없으면 고치기 전과 같음 — --accept 안내" 1 "--accept 81" "묶음 PR 로 포함" -- bash scripts/release.sh PROD 83 20261215 --dry-run
-    printf '83\tissue/83-x\t%s\tMERGED\t%s\n85\tissue/85-x\t%s\tMERGED\t%s\n' "$s83" "$s83" "$s85" "$s85" > "$STUB_PRS"
-    printf '83\t81\n85\t84\n' > "$STUB_BUNDLES"
+    { sec 81; sec 81; } > "$STUB_BD/83"
+    check "(예외) 묶음 절이 둘인 본문은 묶음으로 보지 않음 — 멈춤" 1 "#81 prod PR 이 없습니다" "묶음 PR 로 포함" -- bash scripts/release.sh PROD 83 20261215 --dry-run
+    sec 81 | grep -v '^<!-- /묶음' > "$STUB_BD/83"
+    check "(예외) 끝 표시가 없는 본문은 묶음으로 보지 않음 — 멈춤" 1 "#81 prod PR 이 없습니다" "묶음 PR 로 포함" -- bash scripts/release.sh PROD 83 20261215 --dry-run
+    sec 81 > "$STUB_BD/83"
+    check "(예외) 묶음 PR 본문을 읽지 못하면 멈춤" 1 "prod PR 본문을 읽지 못했습니다" "묶음 PR 로 포함" -- env STUB_BFAIL=1 bash scripts/release.sh PROD 83 20261215 --dry-run
+    check "(예외) 묶인 이슈 번호로 시점을 주면 맨 위 번호를 안내하고 멈춤(pr.sh 로 올리라고 하지 않음)" 1 "묶음 PR #83(맨 위 이슈 #83)에 들어갔습니다 — 맨 위 번호로: bash scripts/release.sh PROD 83" "pr.sh" -- bash scripts/release.sh PROD 81 20261215 --dry-run
+    # 본문의 번호만으로 통과시키지 않는다 — PR #83 본문이 #84 를 적었어도 #84 의 커밋은 그 PR 이 머지한 HEAD 에 없다(머지 뒤 본문을 고친 경우 · 검수 태그에도 없는 커밋)
+    { prs "$s86b"; printf '85\tissue/85-x\t%s\tMERGED\t%s\n' "$s85" "$s85"; } > "$STUB_PRS"; sec 81 84 > "$STUB_BD/83"
+    check "(예외) 본문에 번호가 있어도 그 이슈 커밋이 그 PR 에 없으면 인정하지 않음 — 전처럼 멈춤" 1 "#84 prod PR 이 없습니다" "묶음 PR 로 포함: #81 #84" -- bash scripts/release.sh PROD 85 20261215 --dry-run
+    sec 81 > "$STUB_BD/83"; sec 84 | sed 's/#83/#85/' > "$STUB_BD/85"
     check "(예외) 묶음 PR 이 어느 QAS- 태그에도 없으면 묶였어도 멈춤(검수 확인 그대로)" 1 "어느 QAS- 태그에도 들어 있지 않았습니다" "" -- bash scripts/release.sh PROD 85 20261215 --dry-run
   ) || { bad "release PROD 묶음 시험"; return; }
   export PATH="$PATHBAK"

@@ -753,29 +753,38 @@ t_stackbundle() {
   mkrepo sb || { bad "묶음 시험 레포 준비 실패"; return; }
   local d="$W/sb" work="$W/sb/work" stub="$W/sb/stub" BD="$W/sb/bodies" SD="$W/sb/state"
   mkdir -p "$stub" "$BD" "$SD"
+  # 가짜 gh — PR 본문은 $STUB_SD/body_<PR> 파일 그대로(카드에는 jq 가 내는 base64 글로 · 승인 · pr.sh 에는 글 그대로) · 묶음 절은 진짜 코드가 읽는다
   cat > "$stub/gh" <<'STUBEOF'
 #!/usr/bin/env bash
-brof() { case "$1" in 53) echo issue/33-c ;; esac; }
+brof() { case "$1" in 53) echo issue/33-c ;; 51) echo issue/31-a ;; 54) echo issue/90-long ;; esac; }
 case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
   "api repos/"*"/pulls/"*"/reviews") exit 0 ;;
   "api graphql")
+    pr="${STUB_PRN:-53}"; br="$(brof "$pr")"; is="${br#issue/}"; is="${is%%-*}"
     case "$*" in
-      *issueOrPullRequest*) printf '@@@@ISS 33\nititle=이슈 33\n@@\n선행: #32\n' ;;
+      *issueOrPullRequest*) printf '@@@@ISS %s\nititle=이슈 %s\n@@\n' "$is" "$is"; cat "$FAKE_BODY_DIR/$is" 2>/dev/null ;;
       *pullRequests*)
-        printf '@@@@PR prod 53\ntitle=#33 제목\nauthor=dev\ndate=12/16\nhead=issue/33-c\nsha=%s\nmg=%s\ndraft=false\nadd=3\ndel=0\nurl=https://github.com/test/sample/pull/53\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=\nbundle=%s\ndecided=없음\nremoved=없음\nhold=\ncommits=변경 33\nfile=backend/src/main/java/B33.java\n' "$(git rev-parse origin/issue/33-c)" "${STUB_MG:-MERGEABLE}" "${STUB_BUNDLE:-}" ;;
+        braw=""; f="$STUB_SD/body_$pr"; if [ -f "$f" ] && grep -q '묶음 -->' "$f"; then braw="$(base64 -w0 < "$f")"; fi
+        printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=3\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: qa 머지 결과 · 통과\nbraw=%s\ndecided=없음\nremoved=없음\nhold=\ncommits=변경\n' "${STUB_T:-prod}" "$pr" "$is" "$br" "$(git rev-parse "origin/$br")" "$pr" "$braw"
+        if [ "$pr" = 54 ]; then for k in $(seq 1 100); do printf 'file=docs/l/x%s.md\n' "$k"; done; else printf 'file=backend/src/main/java/B%s.java\n' "$is"; fi ;;
     esac ;;
   "api repos/"*) echo maintain ;;
   "issue view") f="$FAKE_BODY_DIR/$3"; [ -f "$f" ] && cat "$f" || exit 1 ;;
+  "pr list") case "$*" in *--head*) [ -z "${STUB_PR:-}" ] || echo "$STUB_PR" ;; esac ;;
+  "pr create") echo "CREATE $*" >> "$STUB_LOG"; exit 1 ;;
+  "pr edit") n="$3"; while [ $# -gt 0 ]; do [ "$1" != --body-file ] || cp "$2" "$STUB_SD/body_$n"; shift; done; echo "EDIT $n" >> "$STUB_LOG" ;;
   "pr view")
     br="$(brof "$3")"; [ -n "$br" ] || exit 1
     case "$*" in
       *mergeCommit*) cat "$STUB_SD/mc_$3" 2>/dev/null ;;
       *"--json body"*) cat "$STUB_SD/body_$3" 2>/dev/null ;;
       *mergeable,headRefOid*) printf 'MERGEABLE\t%s\n' "$(git rev-parse "origin/$br")" ;;
+      *mergeable*) echo MERGEABLE ;;
+      *"--json url"*) echo "https://github.com/test/sample/pull/$3" ;;
       *"--json state,headRefOid"*) printf 'OPEN\t%s\n' "$(git rev-parse "origin/$br")" ;;
-      *author*) printf 'OPEN\tprod\tauthor\t%s\t%s\tfalse\t제목\n' "$br" "$(git rev-parse "origin/$br")" ;;
+      *author*) printf "${STUB_STATE:-OPEN}"; printf '\tprod\tauthor\t%s\t%s\tfalse\t제목\n' "$br" "$(git rev-parse "origin/$br")" ;;
       *) printf 'OPEN\tprod\t%s\t%s\tfalse\n' "$br" "$(git rev-parse "origin/$br")" ;;
     esac ;;
   "pr merge")
@@ -794,15 +803,23 @@ STUBEOF
     export PATH="$stub:$PATH" STUB_LOG="$d/log" STUB_SD="$SD" FAKE_BODY_DIR="$BD"; : > "$STUB_LOG"
     J=backend/src/main/java
     printf '목적\n' > "$BD/31"; printf '둘째\n선행: #31\n' > "$BD/32"; printf '셋째\n선행: #32\n' > "$BD/33"; printf '선행: #31\n' > "$BD/35"; printf '선행: #31\n' > "$BD/36"; printf '목적\n' > "$BD/38"; printf '선행: #38\n' > "$BD/39"
-    branch "$work" issue/31-a prod "$J/B31.java" "#31 a" && branch "$work" issue/32-b origin/issue/31-a "$J/B32.java" "#32 b" && branch "$work" issue/33-c origin/issue/32-b "$J/B33.java" "#33 c" \
+    # #34 는 #33 의 본문 「선행:」 에만 있고 자기 커밋이 없는 이슈(빈 브랜치) — 품은 이슈로 세지 않아야 한다(커밋 기준)
+    printf '빈 이슈\n선행: #32\n' > "$BD/34"; printf '셋째\n선행: #32, #34\n' > "$BD/33"
+    branch "$work" issue/31-a prod "$J/B31.java" "#31 a" && branch "$work" issue/32-b origin/issue/31-a "$J/B32.java" "#32 b" \
+      && git checkout -q -b issue/34-empty origin/issue/32-b && git push -q origin issue/34-empty 2>/dev/null \
+      && branch "$work" issue/33-c origin/issue/32-b "$J/B33.java" "#33 c" \
       && branch "$work" issue/35-e origin/issue/31-a "$J/E.java" "#35 e" && branch "$work" issue/38-g prod docs/g38.md "#38 g" && branch "$work" issue/39-h origin/issue/38-g docs/h39.md "#39 h" || exit 1
+    # 긴 묶음 — 앞 이슈 40건(#41 … #80 · 이슈마다 파일 3개 = 120개) 위의 #90 (카드 목록이 잘리지 않는지 · 파일 100개 넘김)
+    git checkout -q -b issue/90-long prod && mkdir -p docs/l && for k in $(seq 41 80); do echo "$k" > "docs/l/$k-1.md"; echo "$k" > "docs/l/$k-2.md"; echo "$k" > "docs/l/$k-3.md"; git add -A; git commit -qm "#$k 앞 이슈"; done \
+      && echo 90 > docs/l/90.md && git add -A && git commit -qm "#90 맨 위" && git push -q origin issue/90-long 2>/dev/null || exit 1
+    printf '긴 묶음\n' > "$BD/90"
     git checkout -q qa && git merge -q --no-ff -m q33 origin/issue/33-c && git merge -q --no-ff -m q35 origin/issue/35-e && git push -q origin qa 2>/dev/null && git tag -a QAS-20261201-01 -m q && git push -q origin QAS-20261201-01 2>/dev/null || exit 1
     branch "$work" issue/36-f origin/issue/31-a "$J/F.java" "#36 f" || exit 1
-    git checkout -q prod
+    git checkout -q prod && git push -q origin prod:dev 2>/dev/null || exit 1   # 동기화(qa · dev)가 돌 수 있게 dev 도 둔다
     # ---- 올리기 (pr.sh --bundle)
-    check "(정상) --bundle — 선행이 prod 에 없어도 PR 본문까지 나옴 · 품은 이슈 수" 0 "## 함께 들어가는 이슈 (2건)" "아직 없음 — 그 이슈를" -- bash scripts/pr.sh issue/33-c 33 prod --bundle --dry-run
+    check "(정상) --bundle — 선행이 prod 에 없어도 PR 본문까지 나옴 · 품은 이슈 수(자기 커밋이 없는 #34 는 세지 않음)" 0 "## 함께 들어가는 이슈 (2건)" "- #34" -- bash scripts/pr.sh issue/33-c 33 prod --bundle --dry-run
     grep -qF -- "- #31 목적" <<< "$OUT" && grep -qF -- "- #32 둘째" <<< "$OUT" && ok "(정상) 본문에 품은 이슈가 빠짐없이 — 번호 · 제목 (#31 · #32)" || bad "본문 묶음 절에 품은 이슈가 다 없음" "$(printf '%s' "$OUT" | tail -12)"
-    check "(경계) 옵션이 없으면 쌓은 이슈의 prod PR 은 지금처럼 멈춤" 1 "선행 #31 32" "함께 들어가는 이슈" -- bash scripts/pr.sh issue/33-c 33 prod --dry-run
+    check "(경계) 옵션이 없으면 쌓은 이슈의 prod PR 은 지금처럼 멈춤" 1 "의 커밋이 origin/prod 에 아직 없음 — 그 이슈를 prod 에 먼저" "함께 들어가는 이슈" -- bash scripts/pr.sh issue/33-c 33 prod --dry-run
     check "(예외) 품은 것이 최신 QAS 에 없으면 PR 을 만들지 않음" 1 "최신 검수 QAS-20261201-01 에 들어 있지 않습니다" "[--dry-run] PR:" -- bash scripts/pr.sh issue/36-f 36 prod --bundle --dry-run
     check "(예외) 쌓은 AI 도구 변경은 묶지 않음" 1 "AI 도구 변경은 묶지 않습니다" "[--dry-run] PR:" -- bash scripts/pr.sh issue/39-h 39 prod --bundle --dry-run
     check "(예외) --bundle 은 prod 에만 — qa 는 거부" 2 "--bundle 은 prod 대상에만" "" -- bash scripts/pr.sh issue/33-c 33 qa --bundle --dry-run
@@ -810,27 +827,60 @@ STUBEOF
     # prod 와 충돌 — prod 에 같은 파일이 다른 내용으로 먼저 들어감
     echo "// prod 쪽" > "$J/E.java" && git add -A && git commit -qm "prod 쪽 E" && git push -q origin prod 2>/dev/null || exit 1
     check "(예외) prod 와 충돌하면 --bundle 이어도 PR 을 만들지 않음" 1 "origin/prod 와 충돌" "[--dry-run] PR:" -- bash scripts/pr.sh issue/35-e 35 prod --bundle --dry-run
-    # ---- 카드 (review.sh brief prod)
+    # ---- 카드 (review.sh brief prod) — 본문은 실제 글(시작 · 끝 표시 · 「- #번호 제목」 줄)을 진짜 코드가 읽는다
     git config url."$d/origin.git".insteadOf https://github.com/test/sample.git; git remote set-url origin https://github.com/test/sample.git || exit 1
-    check "(정상) 카드 — 묶음 PR 은 함께 들어가는 이슈 수와 목록이 보이고 🔴 가 아님" 0 "ℹ 묶음 — 이 한 장에 앞 이슈 2건이 함께 들어감: #31 #32" "🔴 보류" -- env STUB_BUNDLE="31 32" bash scripts/review.sh brief prod
-    check "(예외) 카드 — 본문 목록이 지금 품은 이슈와 다르면 ❌" 0 "❌ 묶음 목록이 다름 — 본문 #31 · 지금 #31 #32" "" -- env STUB_BUNDLE="31" bash scripts/review.sh brief prod
-    check "(경계) 카드 — 묶음 절이 없는 쌓은 prod PR 은 지금처럼 ❌ 이어 쌓음" 0 "❌ 이어 쌓음 — 선행 #31 32" "ℹ 묶음" -- bash scripts/review.sh brief prod
+    sec() { printf '<!-- 묶음 -->\n## 함께 들어가는 이슈 (%s건)\n설명 줄 #999 는 번호로 세지 않음\n' "$#"; for x in "$@"; do printf -- '- #%s 제목 %s #777\n' "$x" "$x"; done; printf '<!-- /묶음 -->\n'; }
+    body() { printf '연결 이슈: #33\n\n## 검사 결과\n- 혼입 검사: 통과\n- #888 절 밖의 줄\n\n'; cat; printf '\n<!-- 이슈 세션 보고 -->\n## 이슈 세션 보고\n> 없음\n<!-- /이슈 세션 보고 -->\n'; }
+    sec 31 32 | body > "$SD/body_53"
+    check "(정상) 카드 — 묶음 PR 은 함께 들어가는 이슈 수와 목록이 보이고 🔴 보류가 아님" 0 "ℹ 묶음 — 이 한 장에 앞 이슈 2건이 함께 들어감: #31 #32" "🔴 보류" -- bash scripts/review.sh brief prod
+    sec 31 | body > "$SD/body_53"
+    check "(예외) 카드 — 본문 목록이 지금 품은 이슈와 다르면 ❌" 0 "❌ 묶음 목록이 다름 — 본문 #31 · 지금 #31 #32" "ℹ 묶음" -- bash scripts/review.sh brief prod
+    { sec 31 32; sec 31 32; } | body > "$SD/body_53"
+    check "(예외) 카드 — 묶음 절이 둘이면 ❌ 깨짐" 0 "❌ 묶음 절이 깨짐" "ℹ 묶음" -- bash scripts/review.sh brief prod
+    sec 31 32 | grep -v '^<!-- /묶음' | body > "$SD/body_53"
+    check "(예외) 카드 — 끝 표시가 없으면 ❌ 깨짐" 0 "❌ 묶음 절이 깨짐" "ℹ 묶음" -- bash scripts/review.sh brief prod
+    printf '' | body > "$SD/body_53"
+    check "(경계) 카드 — 묶음 절이 없는 쌓은 prod PR 은 지금처럼 ❌ 이어 쌓음" 0 "❌ 이어 쌓음 — 선행" "묶음" -- bash scripts/review.sh brief prod
+    sec 99 | body > "$SD/body_51"
+    check "(예외) 카드 — 쌓지 않은 prod PR 에 묶음 절이 있어도 목록을 견줘 ❌" 0 "❌ 묶음 목록이 다름 — 본문 #99 · 지금 없음" "ℹ 묶음" -- env STUB_PRN=51 bash scripts/review.sh brief prod
+    sec 31 32 | body > "$SD/body_53"
+    check "(경계) 카드 — qa PR 본문의 묶음 절은 읽지 않음" 0 "" "묶음" -- env STUB_T=qa bash scripts/review.sh brief qa
+    # 긴 묶음 — 40건 번호가 선택 창에 모두 보이고 · 파일은 GitHub 의 앞 100개가 아니라 전체(121개)로 센다
+    # shellcheck disable=SC2046
+    sec $(seq 41 80) | body > "$SD/body_54"
+    check "(정상) 긴 묶음 — 선택 창에 40건 표시 · 파일 수는 전체(121개)" 0 "앞 이슈 40건이 함께 들어감" "파일 100개" -- env STUB_PRN=54 bash scripts/review.sh brief prod --dialog questions
+    miss=""; for k in $(seq 41 80); do grep -qF "#$k" <<< "$OUT" || miss="$miss $k"; done
+    [ -z "$miss" ] && grep -qF "파일 121개" <<< "$OUT" && ok "(정상) 긴 묶음 — 번호 40개가 하나도 잘리지 않음 · 「파일 121개」" || bad "긴 묶음 카드에서 빠진 번호:${miss:- 없음} · 파일 수" "$(grep -o '파일 [0-9]*개' <<< "$OUT" | head -2)"
     # ---- 승인 (review.sh approve prod)
-    s33="$(git rev-parse origin/issue/33-c)"
-    sec() { printf '연결 이슈: #33\n\n## 검사 결과\n- 혼입 검사: 통과\n\n<!-- 묶음 -->\n## 함께 들어가는 이슈\n'; for x in "$@"; do printf -- '- #%s 제목 %s\n' "$x" "$x"; done; printf '<!-- /묶음 -->\n'; }
-    : > "$SD/body_53"
+    s33="$(git rev-parse origin/issue/33-c)"; s31="$(git rev-parse origin/issue/31-a)"
+    printf '' | body > "$SD/body_53"
     check "(경계) 승인 — 묶음 절이 없는 쌓은 prod PR 은 지금처럼 거부" 1 "이어 쌓기 — 선행" "머지 완료" -- bash scripts/review.sh approve prod pr:53 --head "$s33" --merge
-    sec 31 > "$SD/body_53"
+    sec 31 | body > "$SD/body_53"
     check "(예외) 승인 — PR 을 올린 뒤 품은 이슈가 달라졌으면(본문 #31 · 지금 #31 #32) 멈춤" 1 "묶음 — PR 본문의 함께 들어가는 이슈(#31)가 지금 품은 이슈(#31 #32)와 다름" "머지 완료" -- bash scripts/review.sh approve prod pr:53 --head "$s33" --merge
-    sec 31 32 34 > "$SD/body_53"
+    sec 31 32 34 | body > "$SD/body_53"
     check "(예외) 승인 — 본문 목록이 더 많아도(#34) 멈춤" 1 "와 다름" "머지 완료" -- bash scripts/review.sh approve prod pr:53 --head "$s33" --merge
-    [ ! -s "$STUB_LOG" ] && ok "(예외) 거부된 승인 셋 — 머지 · 댓글 호출 없음" || bad "거부됐는데 머지 · 댓글이 나감" "$(cat "$STUB_LOG")"
-    sec 31 32 > "$SD/body_53"
-    check "(정상) 승인 — 본문 목록이 지금과 같으면 한 번에 머지" 0 "머지 완료" "" -- bash scripts/review.sh approve prod pr:53 --head "$s33" --merge
+    { sec 31 32; sec 31 32; } | body > "$SD/body_53"
+    check "(예외) 승인 — 묶음 절이 둘이면 거부" 1 "절이 깨짐" "머지 완료" -- bash scripts/review.sh approve prod pr:53 --head "$s33" --merge
+    sec 31 32 | grep -v '^<!-- /묶음' | body > "$SD/body_53"
+    check "(예외) 승인 — 끝 표시가 없으면 거부" 1 "절이 깨짐" "머지 완료" -- bash scripts/review.sh approve prod pr:53 --head "$s33" --merge
+    check "(예외) 승인 — 쌓지 않은 prod PR 에 묶음 절이 있으면(본문 #99 · 지금 없음) 거부" 1 "와 다름" "머지 완료" -- bash scripts/review.sh approve prod pr:51 --head "$s31" --merge
+    [ ! -s "$STUB_LOG" ] && ok "(예외) 거부된 승인 여섯 — 머지 · 댓글 호출 없음" || bad "거부됐는데 머지 · 댓글이 나감" "$(cat "$STUB_LOG")"
+    # 다시 실행해 본문 맞추기 — 열린 PR(본문 목록이 옛것 #31)에 pr.sh --bundle 을 다시 돌리면 묶음 절만 지금 목록으로 바뀌고 나머지 본문은 그대로
+    sec 31 | body > "$SD/body_53"
+    check "(정상) 다시 실행 — 열린 PR 본문의 묶음 절을 이번 목록으로 바꿔 씀" 0 "「함께 들어가는 이슈」 절을 이번 목록으로 바꿔 씀" "PR #53 생성" -- env STUB_PR=53 PR_JUDGE_TRIES=1 PR_JUDGE_SLEEP=0 bash scripts/pr.sh issue/33-c 33 prod --bundle
+    [ "$(grep -c '^<!-- 묶음 -->$' "$SD/body_53")" = 1 ] && grep -qxF -- "- #32 둘째" "$SD/body_53" && grep -qxF -- "- #888 절 밖의 줄" "$SD/body_53" && [ "$(grep -c '^## 이슈 세션 보고' "$SD/body_53")" = 1 ] \
+      && [ "$(grep -n '^<!-- /묶음 -->$' "$SD/body_53" | cut -d: -f1)" -lt "$(grep -n '^<!-- 이슈 세션 보고 -->$' "$SD/body_53" | cut -d: -f1)" ] \
+      && ok "(정상) 다시 실행 — 절 하나 · #32 가 더해짐 · 절 밖 줄과 보고 절은 그대로 · 보고 절 앞" || bad "다시 실행한 본문이 다름" "$(cat "$SD/body_53")"
+    : > "$STUB_LOG"
+    check "(정상) 승인 — 다시 맞춘 본문 목록이 지금과 같으면 한 번에 머지" 0 "머지 완료" "" -- bash scripts/review.sh approve prod pr:53 --head "$s33" --merge
     [ "$(grep -c '^MERGE ' "$STUB_LOG")" = 1 ] && git fetch -q origin && git merge-base --is-ancestor origin/issue/31-a origin/prod && git merge-base --is-ancestor origin/issue/32-b origin/prod \
       && ok "(정상) 머지 한 번으로 품은 #31 · #32 커밋이 prod 에 들어감" || bad "묶음 머지 결과가 다름" "$(cat "$STUB_LOG")"
-    grep -qx 'COMMENT 31' "$STUB_LOG" && grep -qx 'COMMENT 32' "$STUB_LOG" && grep -qx 'COMMENT 33' "$STUB_LOG" && ok "(정상) 품은 이슈마다 머지 댓글 한 줄 (#31 · #32) + 맨 위 #33" || bad "품은 이슈 댓글이 다 없음" "$(cat "$STUB_LOG")"
-    [ "$(grep -c 'qa · dev 동기화\|동기화 PR\|동기화:' <<< "$OUT")" -le 2 ] && ok "(정상) 한 장 승인이라 동기화는 그 장 뒤 한 번만 시도" || bad "동기화가 여러 번" "$(grep -n '동기화' <<< "$OUT")"
+    [ "$(grep -cx 'COMMENT 31' "$STUB_LOG")" = 1 ] && [ "$(grep -cx 'COMMENT 32' "$STUB_LOG")" = 1 ] && [ "$(grep -cx 'COMMENT 33' "$STUB_LOG")" = 1 ] && ! grep -qx 'COMMENT 34' "$STUB_LOG" \
+      && [ "$(grep -n '^MERGE ' "$STUB_LOG" | cut -d: -f1)" -lt "$(grep -n -m1 '^COMMENT ' "$STUB_LOG" | cut -d: -f1)" ] \
+      && ok "(정상) 머지가 끝난 뒤 품은 이슈마다 댓글 한 줄씩(#31 · #32) + 맨 위 #33 · 빈 #34 에는 없음" || bad "품은 이슈 댓글이 다름" "$(cat "$STUB_LOG")"
+    [ "$(grep -c '동기화 qa' <<< "$OUT")" = 1 ] && [ "$(grep -c '동기화 dev\|^CREATE .*--base dev' <<< "$OUT"$'\n'"$(cat "$STUB_LOG")")" = 1 ] && ok "(정상) 동기화는 정확히 한 번 — qa 한 번 · dev 한 번" || bad "동기화 횟수가 qa 1 · dev 1 이 아님" "$(grep -n '동기화' <<< "$OUT"; grep -n CREATE "$STUB_LOG")"
+    check "(예외) 같은 승인을 다시 돌리면 이미 머지된 PR 이라 거부 — 댓글이 두 번 달리지 않음" 1 "" "머지 완료" -- env STUB_STATE=MERGED bash scripts/review.sh approve prod pr:53 --head "$s33" --merge
+    [ "$(grep -c '^COMMENT ' "$STUB_LOG")" = 3 ] && [ "$(grep -c '^MERGE ' "$STUB_LOG")" = 1 ] && ok "(예외) 다시 돌린 뒤에도 댓글 3줄 · 머지 1번 그대로" || bad "다시 돌린 승인이 댓글 · 머지를 더함" "$(cat "$STUB_LOG")"
     echo "$PASS $FAIL" > "$d/pass"
   ) || { bad "묶음 시험"; return; }
   read -r PASS FAIL < "$d/pass"

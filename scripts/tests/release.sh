@@ -124,7 +124,7 @@ case "$1 $2" in
   "auth status") exit 0 ;;
   "api repos/"*) echo maintain ;;
   "issue view") echo "제목-$3" ;;
-  "pr list") case "$*" in *number,body*) printf '83\t84\n' ;; *) cat "$STUB_PRS" ;; esac ;;
+  "pr list") case "$*" in *number,body*) printf '83\t%s\n' "$(printf '연결 이슈: #83\n<!-- 묶음 -->\n## 함께 들어가는 이슈 (1건)\n- #84 제목\n<!-- /묶음 -->\n' | base64 -w0)" ;; *) cat "$STUB_PRS" ;; esac ;;
   "issue comment") echo "COMMENT $3 $5" >> "$STUB_LOG" ;;
   "release create") n=""; for a in "$@"; do [ "$n" = 1 ] && cp "$a" "$STUB_LOG.notes"; n=0; [ "$a" = --notes-file ] && n=1; done; exit 0 ;;
   "release view") f="$(printf '%s ' "$@" | grep -oE 'board-demo-[a-z.-]+\.(jar|tar\.gz)' | head -1)"; wc -c < "$STUB_OUT/$f" | tr -d ' ' ;;

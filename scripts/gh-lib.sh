@@ -1119,6 +1119,26 @@ stack_allow_run() {   # stack_allow 의 본체(저장 없이 구함)
   STACK_INFO=""; for p in $STACK_PRE; do STACK_INFO="$STACK_INFO#$p(커밋 ${STACK_CNT[$p]:-0}) "; done; STACK_INFO="${STACK_INFO% }"
   return 0
 }
+# ---- 묶음 PR (#1456 · pr.sh --bundle) — 본문의 묶음 절과 지금 품은 이슈를 읽는 곳은 여기 하나다: pr.sh(올리기) · review.sh(카드 · 승인 재확인) · release.sh(릴리스 확인)
+# bundle_parse <PR 본문> — 「함께 들어가는 이슈」 절(<!-- 묶음 --> … <!-- /묶음 -->) 안 「- #번호 제목」 줄의 번호를 작은 것부터 한 줄에 하나
+#   0 절이 하나이고 번호가 하나 이상 · 3 절 없음(아무것도 내지 않음) · 1 깨짐 — 시작 · 끝 표시가 하나씩이 아님 · 끝이 먼저 · 번호 없음 · 같은 번호 두 번(통과시키지 않는다)
+bundle_parse() {
+  local out rc
+  out="$(awk '{ sub(/\r$/, "") }
+    $0 == "<!-- 묶음 -->" { b++; if (e) bad = 1; s = 1; next }
+    $0 == "<!-- /묶음 -->" { e++; if (!s) bad = 1; s = 0; next }
+    s && match($0, /^- #[0-9]+( |$)/) { n = substr($0, 4, RLENGTH - 3) + 0; if (seen[n]++) bad = 1; print n; k++ }
+    END { if (b == 0 && e == 0) exit 3; if (b != 1 || e != 1 || bad || k == 0) exit 1 }' <<< "$1")"; rc=$?
+  [ "$rc" = 0 ] || return "$rc"
+  sort -n <<< "$out"
+}
+# bundle_now <커밋> <이 이슈 번호> — 그 커밋에는 있고 origin/prod 에는 없는 다른 이슈의 커밋(머지 빼고 · 제목 「#번호 …」)의 번호를 작은 것부터 한 줄에 하나
+#   커밋 기준이다 — 이슈 본문의 「선행:」 글로 세지 않으므로 자기 커밋이 없는 이슈는 나오지 않는다. 읽지 못하면 2
+bundle_now() {
+  local s
+  s="$(git log --no-merges --format=%s "$1" ^origin/prod 2>/dev/null)" || return 2
+  awk -v me="$2" 'match($0, /^#[0-9]+( |$)/) { n = substr($0, 2, RLENGTH - 1) + 0; if (n != me + 0) print n }' <<< "$s" | sort -nu
+}
 stack_tips() {   # stack_tips <ref> <번호> [기준=origin/prod] — 허용한 선행 끝 커밋을 한 줄에 하나(하위 셸에서도 쓰도록). 0 · 1 실패 · 3 쌓지 않음
   local rc
   stack_allow "$2" "${3:-origin/prod}" "$1"; rc=$?
