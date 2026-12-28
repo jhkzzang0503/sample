@@ -70,6 +70,7 @@ bundles_for() {
     build.sh) echo "judge check brief" ;;
     check-build.sh) echo "judge check" ;;
     check-mix.sh) echo "check thread stack" ;;
+    check-vuln.sh) echo "vuln" ;;
     check-security.sh) echo "check thread" ;;
     conflict-merge.sh) echo "conflict stack" ;;
     gate-log.sh) echo "gatelog" ;;
@@ -91,6 +92,7 @@ bundles_for() {
     pc-check.sh) echo "pccheck init" ;;
     init.sh|init.list) echo "init" ;;
     guide-check.sh) echo "guide" ;;
+    pg-local.sh) echo "pglocal" ;;
     test-scripts.sh|tests/common.sh) echo "$ALL" ;;
     tests/*.sh) local t="${1#tests/}"; echo "${t%.sh}" ;;   # 묶음 파일 → 그 묶음
     search/*) echo "search" ;;
