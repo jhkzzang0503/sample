@@ -103,7 +103,7 @@ describe('처리할 신고 수', () => {
     serve(n);
     app('/x');
     const links = await screen.findAllByRole('link', { name: `관리자, 처리할 신고 ${shown}` });
-    expect(links).toHaveLength(2); // 위 한 줄 메뉴 · 왼쪽 메뉴
+    expect(links).toHaveLength(3); // 위 한 줄 메뉴 · 왼쪽 메뉴 · 휴대폰 아래 메뉴(#1457)
     expect(links[0].textContent).toBe(`${shown}관리자`);
   });
 
@@ -115,10 +115,10 @@ describe('처리할 신고 수', () => {
     expect(named('관리자')[0].textContent).toBe('관리자');
     state.reports = 2;
     await again(state);
-    expect(named('관리자, 처리할 신고 2')).toHaveLength(2);
+    expect(named('관리자, 처리할 신고 2')).toHaveLength(3);
     state.fail = true;
     await again(state);
-    expect(named('관리자, 처리할 신고 2')).toHaveLength(2);
+    expect(named('관리자, 처리할 신고 2')).toHaveLength(3);
   });
 
   it('관리자가 아니면 메뉴에도 내 정보에도 숫자가 없다', async () => {
@@ -155,7 +155,7 @@ describe('처리할 신고 수', () => {
     await screen.findAllByRole('link', { name: '관리자, 처리할 신고 5' });
     held[0](9);
     await tick();
-    expect(named('관리자, 처리할 신고 5')).toHaveLength(2);
+    expect(named('관리자, 처리할 신고 5')).toHaveLength(3);
     expect(state.asked).toBeGreaterThan(0);
   });
 

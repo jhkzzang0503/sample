@@ -1,9 +1,0 @@
-{
-  "$schema": "https://unpkg.com/knip@6/schema.json",
-  // 진입점: 화면(main.tsx) · 화면 자동 시험(e2e/run.mjs 가 *.test.mjs 를 돌린다) · 띄워 보기(npm run app · app:check)
-  "entry": ["src/main.tsx", "e2e/*.test.mjs", "e2e/*.check.mjs"],
-  "project": ["src/**/*.{ts,tsx}", "e2e/**/*.mjs"],
-  // tailwindcss: styles.css 의 @import 로 쓰여 knip 이 못 본다 · tasklist: 띄워 보기가 남은 프로그램 이름을 물을 때 부른다(Windows) · user-event: 시험이 늘면 쓸 짝 도구(testing-library 세트)
-  "ignoreDependencies": ["tailwindcss", "@testing-library/user-event"],
-  "ignoreBinaries": ["tasklist", "ping"],
-}

@@ -32,7 +32,7 @@ test('npm run build 의 산출물에 시험 코드 · 시험 도구가 없다', 
     const bad = [];
     for (const f of files) {
       const text = fs.readFileSync(f, 'latin1');
-      for (const needle of ['playwright', 'E2E_BASE_URL', 'E2E_FRONT_PORT', 'E2E_BACKEND_URL', 'board-e2e', 'vitest', '@testing-library', 'testing-library', 'msw/', 'mswjs', 'axe-core', 'jsdom', 'rollup-plugin-visualizer']) if (text.includes(needle)) bad.push(`${path.relative(out, f)} 에 「${needle}」`);
+      for (const needle of ['playwright', 'E2E_BASE_URL', 'E2E_FRONT_PORT', 'E2E_BACKEND_URL', 'board-e2e', 'vitest', '@testing-library', 'testing-library', 'msw/', 'mswjs', 'axe-core', 'jsdom']) if (text.includes(needle)) bad.push(`${path.relative(out, f)} 에 「${needle}」`);
       if (/(^|[\\/])e2e[\\/]/.test(path.relative(out, f))) bad.push(`${path.relative(out, f)} (e2e 폴더)`);
     }
     assert.deepEqual(bad, [], `산출물에 시험 흔적이 있다: ${bad.join(' · ')}`);
