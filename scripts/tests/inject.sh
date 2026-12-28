@@ -425,7 +425,7 @@ t_inject5() {
   check "부르는 모양 — 상대 경로"                                       2 "[block]" "" -- bash -c 'cd "$1" && bash scripts/guide-inject.sh show --session c2 --cmd zzblk' _ "$r"
   check "부르는 모양 — 위로 올라간 상대 경로"                           2 "[block]" "" -- bash -c 'cd "$1/docs" && bash ../scripts/guide-inject.sh show --session c3 --cmd zzblk' _ "$r"
   check "부르는 모양 — 절대 경로"                                       2 "[block]" "" -- bash "$g" show --session c4 --cmd zzblk
-  check "부르는 모양 — / 에서 상대 경로"                                2 "[block]" "" -- bash -c 'cd / && bash "${1#/}" show --session c6 --cmd zzblk' _ "$g"
+  check "부르는 모양 — / 에서 상대 경로"                                2 "[block]" "" -- bash -c 'cd / && bash "${1#/}" show --session c6 --cmd zzblk' _ "$g"   # Git Bash 에서만 뜻이 있다 — WSL 에서는 // 가 / 와 같아 늘 통과
   if command -v cygpath >/dev/null 2>&1; then   # 역슬래시 경로는 Windows(Git Bash)에서만 뜻이 있다
     check "부르는 모양 — 역슬래시 경로"                                 2 "[block]" "" -- bash -c 'cd "$2" && bash "$(cygpath -w "$1")" show --session c5 --cmd zzblk' _ "$g" "$st"
   else
