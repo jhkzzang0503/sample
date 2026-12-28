@@ -1134,10 +1134,13 @@ bundle_parse() {
 }
 # bundle_now <커밋> <이 이슈 번호> — 그 커밋에는 있고 origin/prod 에는 없는 다른 이슈의 커밋(머지 빼고 · 제목 「#번호 …」)의 번호를 작은 것부터 한 줄에 하나
 #   커밋 기준이다 — 이슈 본문의 「선행:」 글로 세지 않으므로 자기 커밋이 없는 이슈는 나오지 않는다. 읽지 못하면 2
+#   제목이 줄 맨 앞 「#번호 」로 시작하지 않는 커밋(「#31: …」 · 「재작업 #30 …」)이 하나라도 있으면 세지 않고 2 — 어느 이슈인지 모르는 커밋을 말없이 빼면 사람이 못 본 이슈가 묶음에 들어간다. 그 커밋을 stderr 로 낸다
 bundle_now() {
-  local s
-  s="$(git log --no-merges --format=%s "$1" ^origin/prod 2>/dev/null)" || return 2
-  awk -v me="$2" 'match($0, /^#[0-9]+( |$)/) { n = substr($0, 2, RLENGTH - 1) + 0; if (n != me + 0) print n }' <<< "$s" | sort -nu
+  local s badc
+  s="$(git log --no-merges --format='%h %s' "$1" ^origin/prod 2>/dev/null)" || return 2
+  badc="$(awk 'NF && $2 !~ /^#[0-9]+$/' <<< "$s")"
+  [ -z "$badc" ] || { printf '번호를 읽지 못한 커밋(제목이 「#번호 」로 시작하지 않음): %s\n' "$(paste -sd';' <<< "$badc")" >&2; return 2; }
+  awk -v me="$2" 'NF { n = substr($2, 2) + 0; if (n != me + 0) print n }' <<< "$s" | sort -nu
 }
 stack_tips() {   # stack_tips <ref> <번호> [기준=origin/prod] — 허용한 선행 끝 커밋을 한 줄에 하나(하위 셸에서도 쓰도록). 0 · 1 실패 · 3 쌓지 않음
   local rc

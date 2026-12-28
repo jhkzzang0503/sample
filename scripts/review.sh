@@ -404,7 +404,7 @@ recheck() {
     bdoc="$(bundle_parse "$bbody")"; bst=$?
     case "$bst" in
       3) ;;
-      0) bnow="$(bundle_now "$sha" "$iss")" || { RECHECK_WHY="묶음 — 승인할 커밋의 이슈 목록을 읽지 못함"; return 1; }
+      0) bnow="$(bundle_now "$sha" "$iss" 2>&1)" || { RECHECK_WHY="묶음 — 품은 이슈를 커밋으로 세지 못함${bnow:+ · $bnow}"; return 1; }
          bdoc="$(tr '\n' ' ' <<< "$bdoc")"; bdoc="${bdoc% }"; bnow="$(tr '\n' ' ' <<< "$bnow")"; bnow="${bnow% }"
          [ "$bdoc" = "$bnow" ] || { RECHECK_WHY="묶음 — PR 본문의 함께 들어가는 이슈(#${bdoc// / #})가 지금 품은 이슈($([ -n "$bnow" ] && printf '#%s' "${bnow// / #}" || printf 없음))와 다름 · pr.sh … prod --bundle 을 다시 실행해 본문을 맞춘 뒤 카드를 다시"; return 1; }
          BUNDLE_WITH="$bnow"; echo "#$iss 묶음: 함께 들어가는 앞 이슈 $(wc -w <<< "$bnow" | tr -d ' ')건 — 본문 목록과 같음 (#${bnow// / #})" ;;
@@ -798,7 +798,7 @@ if [ "$CMD" = brief ]; then
     [ "$be" = 0 ] || BEPR+=("$n")
   done
   # 새 API 확인용 diff — 동시에
-  for n in "${BEPR[@]+"${BEPR[@]}"}"; do [ -e "$TMP/diff-$n" ] || gh_ pr diff "$n" > "$TMP/diff-$n" 2>/dev/null & done
+  for n in "${BEPR[@]+"${BEPR[@]}"}"; do [ -e "$TMP/diff-$n" ] || grep -qx "$n" "$TMP/nums-prod" 2>/dev/null || gh_ pr diff "$n" > "$TMP/diff-$n" 2>/dev/null & done   # prod 카드는 아래에서 git 으로 만든다(#1456)
   # 연결 이슈 — 한 번에 (실패하면 그 이슈만 하나씩)
   if [ "${#ISSN[@]}" -gt 0 ]; then
     iq='query($o:String!,$r:String!){repository(owner:$o,name:$r){'
@@ -1055,7 +1055,7 @@ if [ "$CMD" = brief ]; then
       done < "$TMP/pr-$n.kv"
       # GitHub 의 파일 목록은 앞 100개까지다(#1456 · 묶음 PR 은 수백 개) — 100개가 찼으면 git 으로 전체 목록을 다시 읽어 요약 · 판정에 쓰고, 못 읽으면 아래에서 🟡 로 알린다
       filecut=0
-      if [ "$(grep -c . <<< "$files")" -ge 100 ]; then
+      if [ "$t" = prod ] && [ "$(grep -c . <<< "$files")" -ge 100 ]; then   # prod 카드에서만 — qa 카드의 파일은 이슈 변경 기준(own_summary) 그대로
         fetch_pr_commit "$n" "$sha"
         if fmb="$(git merge-base "origin/$t" "$sha" 2>/dev/null)" && fall="$(git diff --name-only "$fmb" "$sha" 2>/dev/null)" && [ -n "$fall" ]; then files="$fall"; else filecut=1; fi
       fi
@@ -1199,13 +1199,13 @@ if [ "$CMD" = brief ]; then
         bdoc="$(bundle_parse "$(printf '%s' "$braw" | base64 -d 2>/dev/null)")"; bst=$?
         if [ "$bst" = 0 ]; then
           fetch_pr_commit "$n" "$sha"
-          if bnow="$(bundle_now "$sha" "$iss")"; then
+          if bnow="$(bundle_now "$sha" "$iss" 2>&1)"; then
             bdoc="$(tr '\n' ' ' <<< "$bdoc")"; bdoc="${bdoc% }"; bnow="$(tr '\n' ' ' <<< "$bnow")"; bnow="${bnow% }"
             if [ "$bdoc" = "$bnow" ]; then
               bundle="$bnow"
               add_chk "ℹ 묶음 — 이 한 장에 앞 이슈 $(wc -w <<< "$bnow" | tr -d ' ')건이 함께 들어감: #${bnow// / #}"; add_chk "ℹ 이 카드를 고르면 위 이슈가 모두 prod 에 들어감(운영 범위) — 제목은 PR 본문 「함께 들어가는 이슈」"
             else add_chk "❌ 묶음 목록이 다름 — 본문 #${bdoc// / #} · 지금 $([ -n "$bnow" ] && printf '#%s' "${bnow// / #}" || printf 없음) (pr.sh … prod --bundle 을 다시 실행)"; bad=1; fi
-          else add_chk "❔ 묶음 확인 못 함 — 커밋을 읽지 못함 (승인 막힘)"; warn=1; fi
+          else add_chk "❌ 묶음 — 품은 이슈를 커밋으로 세지 못함${bnow:+ · $bnow} (승인 막힘)"; bad=1; fi
         else add_chk "❌ 묶음 절이 깨짐 — 시작 · 끝 표시가 하나씩이 아니거나 번호가 없음 (pr.sh … prod --bundle 을 다시 실행 · 승인 막힘)"; bad=1; fi
       fi
       # 선행 이슈 (#637) — 이슈 본문 「선행: #n」 이 이 대상(origin/<대상>)에 아직 없으면 알림 (막지 않음)
@@ -1256,9 +1256,17 @@ if [ "$CMD" = brief ]; then
         else ck="${ck/✅ 보안/⚠ 보안}"; add_chk "⚠ 보안 「확인」 가운데 앞 이슈에서 본 것 ${sec_prior}건 — 앞 이슈가 $t 에 아직 없거나 확인 못 함 · 앞 장과 함께 확인"; warn=1; fi
       fi
       if [ "$f_be" = 1 ]; then
-        api_new "$n" "$sha"; ep="$API_NEW"
-        [ -z "$ep" ] || { add_chk "⚠ 새 API 주소: $ep — 외부 공개해도 되는지"; warn=1; }
-        [ "$API_MOVED" = 0 ] || add_chk "ℹ 주소는 그대로 · 자리만 옮김 ${API_MOVED}건"
+        apiok=1
+        if [ "$t" = prod ]; then   # prod 카드도 qa 처럼 git 으로 만든다(#1456) — gh pr diff 는 큰 PR 에서 실패하고, 실패를 「새 주소 없음」으로 읽으면 안 된다
+          fetch_pr_commit "$n" "$sha"
+          git -c core.quotePath=false diff "origin/prod...$sha" > "$TMP/diff-$n" 2>/dev/null || { apiok=0; rm -f "$TMP/diff-$n"; }
+        fi
+        if [ "$apiok" = 0 ]; then add_chk "❔ 새 API 주소 확인 못 함 — 바뀐 내용(diff)을 만들지 못함"; warn=1
+        else
+          api_new "$n" "$sha"; ep="$API_NEW"
+          [ -z "$ep" ] || { add_chk "⚠ 새 API 주소: $ep — 외부 공개해도 되는지"; warn=1; }
+          [ "$API_MOVED" = 0 ] || add_chk "ℹ 주소는 그대로 · 자리만 옮김 ${API_MOVED}건"
+        fi
       fi
       if [ "$t" = prod ] && [ -n "$LASTQ" ] && [ "${head#issue/}" != "$head" ]; then
         git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null

@@ -209,12 +209,13 @@ if [ "$KIND" = PROD ]; then
       [ -n "$r" ] || continue
       if [ "$NUMMODE" != 1 ] || git merge-base --is-ancestor "$(cut -f3 <<<"$r")" "$POINT" 2>/dev/null; then row="$r"; break; fi
     done <<<"$cands"
-    [ -n "$row" ] || row="$(head -1 <<<"$cands")"
-    # 묶음 PR (#1456) — 자기 PR 이 없거나, 있어도 그 PR 이 이 범위의 이 이슈 커밋을 다 담지 않으면(옛 PR 뒤에 묶여 들어온 커밋) 그 커밋을 담은 묶음 PR 을 찾는다. 없으면 위에서 고른 대로(옛 방식)
+    # 묶음 PR (#1456) — 차례: ① 시점 안의 자기 PR(이 범위의 이 이슈 커밋을 다 담은 것) → ② 그 커밋을 담은 묶음 PR → ③ 둘 다 없을 때만 옛 방식(시점 안 자기 PR · 없으면 번호가 가장 큰 자기 PR).
+    # 시점 뒤의 재작업 PR 은 ① 이 아니다 — 그것으로 먼저 고르면 그 HEAD 가 앞 커밋을 다 품어 묶음 PR 을 가린다
     xcs="$(git log --no-merges --format='%H %s' "$LIMIT" | awk -v n="#$x" '{ if ($2==n) print $1 }')"
     if [ -z "$row" ] || ! cs_in "$xcs" "$(cut -f3 <<<"$row")"; then
       bundle_row "$x" "$xcs"; [ -z "$BROW" ] || { row="$BROW"; BUNL="$BUNL${BUNL:+ }#$x"; }
     fi
+    [ -n "$row" ] || row="$(head -1 <<<"$cands")"
     if case " ${ACC[*]:-} " in *" $x "*) true ;; *) false ;; esac; then
       if [ -n "$row" ]; then ACCNOTE="$ACCNOTE  --accept #$x 는 필요 없음 — prod PR 이 있어 그대로 확인합니다"$'\n'
       else

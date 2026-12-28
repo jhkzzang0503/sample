@@ -97,6 +97,9 @@ EOF
     check "(경계) 자기 PR(#76)이 그 이슈 커밋을 다 담았으면 묶음 본문에 있어도 자기 PR 로 — 묶음으로 세지 않음" 0 "묶음 PR 로 포함: #81 (" "묶음 PR 로 포함: #81 #86" -- bash scripts/release.sh PROD 83 20261215 --dry-run
     prs "$s86a" > "$STUB_PRS"
     check "(정상) 자기 PR 이 있어도 그 뒤 커밋이 묶음 PR 로 들어왔으면 그 커밋을 담은 묶음 PR 로 확인" 0 "묶음 PR 로 포함: #81 #86 (" "" -- bash scripts/release.sh PROD 83 20261215 --dry-run
+    # 기준 시점(#83) 뒤의 재작업 PR(#91 · HEAD 는 시점 뒤)이 있어도 시점 안의 묶음 PR 이 먼저다 — 재작업 PR 의 HEAD 가 앞 커밋을 다 품어 묶음을 가리면 안 된다
+    { prs "$s86b"; printf '91\tissue/81-r\t%s\tMERGED\t%s\n' "$s85" "$s85"; } > "$STUB_PRS"; sec 81 > "$STUB_BD/83"
+    check "(예외) 시점 뒤 재작업 PR 이 있어도 시점 안의 묶음 PR 로 확인" 0 "묶음 PR 로 포함: #81 (" "" -- bash scripts/release.sh PROD 83 20261215 --dry-run
     prs "$s86b" > "$STUB_PRS"; sec 82 > "$STUB_BD/83"
     check "(경계) 묶음 절에 없는 번호(#81)는 지금처럼 멈춤" 1 "#81 prod PR 이 없습니다" "묶음 PR 로 포함" -- bash scripts/release.sh PROD 83 20261215 --dry-run
     rm -f "$STUB_BD/83"; sec 81 > "$STUB_BD/99"

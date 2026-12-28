@@ -756,7 +756,7 @@ t_stackbundle() {
   # 가짜 gh — PR 본문은 $STUB_SD/body_<PR> 파일 그대로(카드에는 jq 가 내는 base64 글로 · 승인 · pr.sh 에는 글 그대로) · 묶음 절은 진짜 코드가 읽는다
   cat > "$stub/gh" <<'STUBEOF'
 #!/usr/bin/env bash
-brof() { case "$1" in 53) echo issue/33-c ;; 51) echo issue/31-a ;; 54) echo issue/90-long ;; esac; }
+brof() { case "$1" in 53) echo issue/33-c ;; 51) echo issue/31-a ;; 54) echo issue/90-long ;; 55) echo issue/37-api ;; 56) echo issue/63-z ;; esac; }
 case "$1 $2" in
   "auth status") exit 0 ;;
   "api user") echo reviewer ;;
@@ -768,7 +768,7 @@ case "$1 $2" in
       *pullRequests*)
         braw=""; f="$STUB_SD/body_$pr"; if [ -f "$f" ] && grep -q '묶음 -->' "$f"; then braw="$(base64 -w0 < "$f")"; fi
         printf '@@@@PR %s %s\ntitle=#%s 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=3\ndel=0\nurl=https://github.com/test/sample/pull/%s\ndemo=false\nmix=혼입 검사: 통과\nsec=보안 검사: 통과 · 실패 0건 · 확인 0건\nbuild=빌드 확인: qa 머지 결과 · 통과\nbraw=%s\ndecided=없음\nremoved=없음\nhold=\ncommits=변경\n' "${STUB_T:-prod}" "$pr" "$is" "$br" "$(git rev-parse "origin/$br")" "$pr" "$braw"
-        if [ "$pr" = 54 ]; then for k in $(seq 1 100); do printf 'file=docs/l/x%s.md\n' "$k"; done; else printf 'file=backend/src/main/java/B%s.java\n' "$is"; fi ;;
+        if [ "$pr" = 54 ]; then for k in $(seq 1 100); do printf 'file=docs/l/x%s.md\n' "$k"; done; elif [ "$pr" = 55 ]; then printf 'file=backend/src/main/java/Api37.java\n'; else printf 'file=backend/src/main/java/B%s.java\n' "$is"; fi ;;
     esac ;;
   "api repos/"*) echo maintain ;;
   "issue view") f="$FAKE_BODY_DIR/$3"; [ -f "$f" ] && cat "$f" || exit 1 ;;
@@ -793,7 +793,7 @@ case "$1 $2" in
     c="$(git -C "$P" commit-tree "$(git -C "$P" merge-tree --write-tree origin/prod "$sha")" -p origin/prod -p "$sha" -m "#$n sim")" && git -C "$P" push -q origin "$c:refs/heads/prod" 2>/dev/null || exit 1
     echo "$c" > "$STUB_SD/mc_$n"; echo "MERGE $n" >> "$STUB_LOG" ;;
   "issue comment") echo "COMMENT $3" >> "$STUB_LOG"; exit 0 ;;
-  "pr diff") : ;;
+  "pr diff") exit 1 ;;   # 큰 PR 에서처럼 실패 — 카드는 이것에 기대지 않아야 한다
   *) exit 1 ;;
 esac
 STUBEOF
@@ -813,6 +813,11 @@ STUBEOF
     git checkout -q -b issue/90-long prod && mkdir -p docs/l && for k in $(seq 41 80); do echo "$k" > "docs/l/$k-1.md"; echo "$k" > "docs/l/$k-2.md"; echo "$k" > "docs/l/$k-3.md"; git add -A; git commit -qm "#$k 앞 이슈"; done \
       && echo 90 > docs/l/90.md && git add -A && git commit -qm "#90 맨 위" && git push -q origin issue/90-long 2>/dev/null || exit 1
     printf '긴 묶음\n' > "$BD/90"
+    # 새 API 주소를 더한 이슈(#37) · 제목이 「#번호 」로 시작하지 않는 커밋이 낀 쌓은 이슈(#61 ← #62 ← #63)
+    git checkout -q -b issue/37-api prod && printf 'class Api37 {\n  @GetMapping("/api/x37")\n  void x() {}\n}\n' > "$J/Api37.java" && git add -A && git commit -qm "#37 api" && git push -q origin issue/37-api 2>/dev/null || exit 1
+    git checkout -q -b issue/61-x prod && echo x > "$J/B61.java" && git add -A && git commit -qm "#61: 콜론 제목" && git push -q origin issue/61-x 2>/dev/null \
+      && branch "$work" issue/62-y origin/issue/61-x "$J/B62.java" "#62 y" && branch "$work" issue/63-z origin/issue/62-y "$J/B63.java" "#63 z" || exit 1
+    printf '목적\n' > "$BD/37"; printf '목적\n' > "$BD/61"; printf '선행: #61\n' > "$BD/62"; printf '선행: #62\n' > "$BD/63"
     git checkout -q qa && git merge -q --no-ff -m q33 origin/issue/33-c && git merge -q --no-ff -m q35 origin/issue/35-e && git push -q origin qa 2>/dev/null && git tag -a QAS-20261201-01 -m q && git push -q origin QAS-20261201-01 2>/dev/null || exit 1
     branch "$work" issue/36-f origin/issue/31-a "$J/F.java" "#36 f" || exit 1
     git checkout -q prod && git push -q origin prod:dev 2>/dev/null || exit 1   # 동기화(qa · dev)가 돌 수 있게 dev 도 둔다
@@ -851,6 +856,16 @@ STUBEOF
     check "(정상) 긴 묶음 — 선택 창에 40건 표시 · 파일 수는 전체(121개)" 0 "앞 이슈 40건이 함께 들어감" "파일 100개" -- env STUB_PRN=54 bash scripts/review.sh brief prod --dialog questions
     miss=""; for k in $(seq 41 80); do grep -qF "#$k" <<< "$OUT" || miss="$miss $k"; done
     [ -z "$miss" ] && grep -qF "파일 121개" <<< "$OUT" && ok "(정상) 긴 묶음 — 번호 40개가 하나도 잘리지 않음 · 「파일 121개」" || bad "긴 묶음 카드에서 빠진 번호:${miss:- 없음} · 파일 수" "$(grep -o '파일 [0-9]*개' <<< "$OUT" | head -2)"
+    # 2회차 지적 — 새 API 주소는 gh pr diff 가 실패해도 git 으로 · 번호를 읽지 못한 커밋이 끼면 멈춤 · qa 카드의 파일 수는 전과 같게
+    printf '' | body > "$SD/body_55"
+    check "(정상) prod 카드 — gh pr diff 가 실패해도 새 API 주소가 보임" 0 "새 API 주소: /api/x37" "" -- env STUB_PRN=55 bash scripts/review.sh brief prod
+    sec 62 | body > "$SD/body_56"
+    check "(예외) 카드 — 제목이 「#61: …」 인 커밋이 끼면 본문 목록(#62)과 같아 보여도 ❌ · 그 커밋을 보임" 0 "❌ 묶음 — 품은 이슈를 커밋으로 세지 못함" "ℹ 묶음" -- env STUB_PRN=56 bash scripts/review.sh brief prod
+    grep -qF "#61: 콜론 제목" <<< "$OUT" && ok "(예외) 카드에 번호를 읽지 못한 커밋 제목이 나옴" || bad "카드에 그 커밋이 안 나옴" "$(grep -n '묶음' <<< "$OUT")"
+    check "(예외) 품은 이슈 세기(올리기 · 카드 · 승인이 함께 쓰는 함수) — 번호를 읽지 못한 커밋이 있으면 실패하고 그 커밋을 냄" 2 "#61: 콜론 제목" "" -- bash -c '. scripts/gh-lib.sh; bundle_now origin/issue/63-z 63'
+    # qa 에 긴 묶음의 앞쪽 절반이 이미 들어가 있어도 qa 카드의 파일 수는 이슈 변경 기준(121) 그대로 — prod 카드용 「100개 넘으면 다시 세기」가 qa 를 건드리지 않는다
+    git checkout -q qa && git merge -q --no-ff -m q90 origin/issue/90-long~21 && git push -q origin qa 2>/dev/null && git checkout -q prod || exit 1
+    check "(경계) qa 카드 — 파일이 100개여도 prod 식으로 다시 세지 않음(이슈 변경 기준 121개 그대로)" 0 "파일 121개" "" -- env STUB_T=qa STUB_PRN=54 bash scripts/review.sh brief qa
     # ---- 승인 (review.sh approve prod)
     s33="$(git rev-parse origin/issue/33-c)"; s31="$(git rev-parse origin/issue/31-a)"
     printf '' | body > "$SD/body_53"
