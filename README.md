@@ -50,7 +50,7 @@
 
 규칙
 
-1. 새 기능은 새 파일로 — 서버는 제 폴더의 새 컨트롤러(필요하면 서비스 · 저장소), 화면은 `api/<기능>.ts`. 맞는 폴더가 없으면 새 폴더를 만든다.
+1. 새 기능은 새 파일로 — 서버는 제 폴더의 새 컨트롤러(필요하면 서비스 · 저장소), 화면은 `api/<기능>.ts`. 맞는 폴더가 없으면 새 폴더를 만든다. 새 폴더 · 최상위 파일을 더하면 `ArchitectureTest` 목록도 고친다.
 2. 함께 쓰는 파일에는 꽂는 한 줄만 — `Post` · `PostResponse` · `PostRepository` · `SecurityConfig` · `App.tsx` · `Layout.tsx` · `api/post.ts` 의 `Post` 타입. 파일 끝에 붙이지 않고 같은 종류 옆 제 자리에 꽂는다.
 3. DB 변경 시험도 새 파일로 — `FileDbMigrationTest` 에 줄을 더하지 않는다(본보기 `admin/AdminMigrationTest`).
 4. 다른 폴더가 쓰는 것만 `public` — 폴더 안에서만 쓰는 것은 붙이지 않는다.
@@ -85,6 +85,20 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 화면마다 주소가 있다(`/`(홈) · `/boards`(게시판 목록 · `?board=<번호>`) · `/posts/<번호>` · `/posts/<번호>/edit`(글 고치기) · `/write` · `/profile` · `/alerts` · `/login` · `/signup`). 화면 파일을 내보내는 웹 서버(`npm run dev` 포함)는 없는 경로 요청을 `index.html` 로 돌려줘야 글 주소를 바로 열거나 새로 고칠 수 있다.
 
 처음 관리자 만들기: ① 화면에서 관리자가 쓸 아이디로 먼저 가입한다 → ② 그 아이디를 환경변수 `BOARD_ADMIN_LOGIN_IDS`(쉼표로 여럿)에 넣고 서버를 다시 띄운다 → ③ 다시 로그인하면 관리자다. 목록에 넣은 아이디는 그 뒤로 가입할 수 없으므로(쓰는 아이디와 같은 답) 차례를 바꿔 목록에 먼저 넣으면 그 아이디로는 가입하지 못한다 — 목록에서 빼고 다시 띄운 뒤 ① 부터 한다.
+
+### 서버 개발 도구 (#1258)
+
+`backend` 폴더에서 친다. **이 판을 처음 받은 PC 는 한 번 인터넷에서 내려받아야 한다**(`bash scripts/build.sh` 는 `OFFLINE=0` 으로) — 안 받으면 `--offline` 인 빌드 확인 · 빌드가 멈춘다.
+
+| 도구 | 하는 일 | 도는 때 · 명령 |
+|---|---|---|
+| ArchUnit | 폴더 규칙(컨트롤러 · 엔티티 · 저장소는 기능 폴더 · 최상위에는 정한 파일만) | `./gradlew test` (`ArchitectureTest`) |
+| JaCoCo | 시험이 닿지 않은 곳(보고서만) | `./gradlew jacocoTestReport` → `build/reports/jacoco/test/html/index.html` |
+| SpotBugs | 버그 모양 찾기(찾아도 실패하지 않음) | `./gradlew spotbugs` → `build/reports/spotbugs/` |
+| Swagger UI | 서버 주소 눌러 보기 — 개발 설정에서만 · 빌드한 jar 에는 없음 | `./gradlew bootRun --args='--spring.profiles.active=dev'` → http://localhost:8080/swagger-ui.html |
+
+- 더 걸리는 시간(2026-12-29 · 이 PC): `compileJava` 는 앞뒤 같다(13.5초 → 13.6초 · 두 번씩). 서버 시험은 약 5초 더 걸린다(개발 설정 문맥 하나 약 3초 + 새 시험 약 2초). 보고서까지 낸 전체 시험 1회는 약 3분 10초.
+- 로그인이 필요한 주소를 눌러 보려면: `GET /api/auth/me` 를 먼저 눌러 XSRF-TOKEN 쿠키를 받고 → `POST /api/auth/signup`(처음만) → `POST /api/auth/login`.
 
 ### 화면 자동 시험 (#1242)
 
@@ -142,7 +156,7 @@ npm run app -- --stop issue1250      # 그 이름으로 띄운 것을 끈다(Ctr
 bash scripts/check-vuln.sh
 ```
 
-- 서버는 `backend/gradle.lockfile`(실행에 쓰는 라이브러리 · 시험 · 도구 라이브러리는 잠그지 않음), 화면은 `frontend/package-lock.json` 의 실제 버전을 [OSV-Scanner](https://github.com/google/osv-scanner)로 본다.
+- 서버는 `backend/gradle.lockfile`(실행에 쓰는 라이브러리 · 시험 · 도구 라이브러리는 잠그지 않음 · 개발 때만 쓰는 Swagger UI 묶음은 잠금 · 취약점 검사에 들어가지만 빌드한 jar 에는 없음), 화면은 `frontend/package-lock.json` 의 실제 버전을 [OSV-Scanner](https://github.com/google/osv-scanner)로 본다.
 - 종료 코드: **0** 취약점 없음 · **1** 취약점 있음(표를 본다) · **2** 검사하지 못함(실행 파일 없음 · 해시가 다름 · 잠금 · 화면 파일이 없거나 비었음 · 잠금이 지금 푼 목록과 다름 · 인터넷 · 검사 실패 · 검사할 것 없음). **2 는 「문제 없음」이 아니다.**
 
 ### 처음 한 번 — 실행 파일 받기
