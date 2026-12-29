@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import demo.board.SpiedRepositoriesTest;
 import demo.board.TestAuth;
 import demo.board.comment.Comment;
 import demo.board.comment.CommentRepository;
@@ -21,8 +22,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.context.WebApplicationContext;
@@ -32,7 +31,7 @@ import org.springframework.web.context.WebApplicationContext;
  * 이때 걸린 트랜잭션을 다시 쓰지 않고 트랜잭션 밖에서 새로 물어 409 로 답해야 한다(500 이 아니다).
  * 글 · 댓글 행을 잠그고 넣기 때문에 실제로는 겹쳐도 이 갈래까지 오기 어려워서, 미리 보는 확인이 한 번 「없음」으로 답하게 해 만든다.
  */
-@SpringBootTest
+@SpiedRepositoriesTest
 class ReportConflictBranchTest {
 
     @Autowired WebApplicationContext context;
@@ -40,7 +39,7 @@ class ReportConflictBranchTest {
     @Autowired MemberRepository members;
     @Autowired BoardRepository boards;
     @Autowired CommentRepository comments;
-    @MockitoSpyBean ReportRepository reports;
+    @Autowired ReportRepository reports;
 
     Member 나;
     Member 남;
