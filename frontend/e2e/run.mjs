@@ -54,9 +54,13 @@ async function main() {
   // 비밀번호는 실행마다 새로 만들어 시험 프로그램의 환경으로만 넘긴다
   const admin = { loginId: `e2e_adm_${rid()}`, nick: `관리${rid()}`, pw: `Pw${crypto.randomBytes(9).toString('base64url')}9` };
   await (await apiSession(backendUrl, admin)).dispose();
-  const gone = ended(first) ? null : once(first, 'exit'); // 포트가 풀린 뒤에 다시 띄운다
+  const gone = ended(first) ? null : once(first, 'exit', { signal: AbortSignal.timeout(30_000) }); // 포트가 풀린 뒤에 다시 띄운다
   stopChild(first);
-  await gone;
+  try {
+    await gone;
+  } catch {
+    throw new Error(`첫 백엔드(프로그램 번호 ${first.pid})가 30초 안에 꺼지지 않아 다시 띄우지 못했다`);
+  }
   await startBackend({ jar, port: bport, env: { ...beEnv, BOARD_ADMIN_LOGIN_IDS: admin.loginId } });
   mark('시험용 관리자를 넣고 백엔드 다시 뜸');
 

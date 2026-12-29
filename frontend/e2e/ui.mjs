@@ -14,6 +14,17 @@ export async function dump(page, e) {
   throw e;
 }
 
+/** 비밀번호 칸 채우기 — 실패하면 오류 글(message · stack · log 의 fill("…"))에 값이 남지 않게 가린다 */
+async function fillSecret(field, value) {
+  try {
+    await field.fill(value);
+  } catch (e) {
+    for (const k of ['message', 'stack']) if (e[k]) e[k] = e[k].replaceAll(value, '***');
+    if (e.log) e.log = e.log.map((l) => l.replaceAll(value, '***'));
+    throw e;
+  }
+}
+
 export async function newWindow(browser, width = 1280, height = 900) {
   const ctx = await browser.newContext({ viewport: { width, height }, locale: 'ko-KR' });
   const page = await ctx.newPage();
@@ -29,15 +40,15 @@ export async function signup(base, page, u) {
   await page.goto(`${base}/signup`);
   await page.getByLabel('아이디').fill(u.loginId);
   await page.getByLabel('닉네임').fill(u.nick);
-  await page.getByLabel('비밀번호', { exact: true }).fill(u.pw);
-  await page.getByLabel('비밀번호 한 번 더').fill(u.pw);
+  await fillSecret(page.getByLabel('비밀번호', { exact: true }), u.pw);
+  await fillSecret(page.getByLabel('비밀번호 한 번 더'), u.pw);
   await page.getByRole('button', { name: '가입하기' }).click();
   await expect(page.getByRole('heading', { name: /환영해요/ })).toBeVisible();
 }
 
 export async function login(page, u) {
   await page.getByLabel('아이디').fill(u.loginId);
-  await page.getByLabel('비밀번호', { exact: true }).fill(u.pw);
+  await fillSecret(page.getByLabel('비밀번호', { exact: true }), u.pw);
   await page.getByRole('button', { name: '로그인', exact: true }).click();
 }
 
