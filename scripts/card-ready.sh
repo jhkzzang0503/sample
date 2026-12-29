@@ -3,7 +3,8 @@
 # 승인 · 머지 · 질문 창 띄우기는 하지 않는다. 레포의 브랜치 · 원격 · 작업 폴더를 바꾸지 않는다(fetch 만).
 #
 #   bash scripts/card-ready.sh <이슈 번호> [--build] [--shot] [--add <시험.mjs>] [--rerun]
-#   bash scripts/card-ready.sh <이슈 번호> --check    카드를 만든 뒤 PR HEAD · qa · dev · prod 가 달라졌는지
+#   bash scripts/card-ready.sh <이슈 번호> --check    카드를 만든 뒤 이 이슈의 PR HEAD · 그 대상 브랜치 · 쌓은 앞 이슈의 PR 이 달라졌는지
+#                                                    (dev 가 움직인 것은 한 줄로 알리기만 — 종료 코드는 그대로)
 #
 # 하는 일: ① dev 판(origin/dev)을 레포 밖에 꺼내 화면 자동 시험(npm run e2e) — AI 도구 변경이면 안 함
 #          ② 대기 중인 qa PR 을 dev 에 들어간 차례로 합쳐 보고 부딪힘 · dev 와 다른 앱 파일을 보임   ③ 카드(review.sh brief <번호> --dialog questions)
@@ -59,11 +60,28 @@ list_prs() {
     [ -z "$r" ] || printf '%s\n' "$r" | tr -d '\r' | sed "s/^/$t	/"
   done
 }
-# 카드가 기대는 것 — 이 이슈의 PR · 대기 중인 qa PR 의 HEAD 와 세 브랜치
-basis() {   # basis <PR 목록 파일>
-  local b s
-  for b in qa dev prod; do s="$(git rev-parse --verify --quiet "origin/$b")" || return 1; echo "$b $s"; done
-  awk -F'\t' -v n="$NUM" '$1 == "qa" || $3 ~ "^(issue|hotfix|conflict)/" n "-" { print "PR #" $2 " → " $1 " " $4 }' "$1" | sort
+# 카드가 기대는 것(#1491) — 이 이슈의 PR HEAD · 그 대상 브랜치 · 그 PR 에 쌓인 앞 이슈의 열린 PR. dev 는 화면 시험 · 합쳐 보기의 기준이라 적어 두되 판정에는 넣지 않는다.
+# 다른 이슈의 PR · 대상이 아닌 브랜치가 움직인 것은 카드에 닿지 않는다. 앞 이슈는 PR 커밋 제목(#번호)으로 센다(GitHub 호출을 늘리지 않는다)
+basis() {   # basis <PR 목록 파일> — 읽지 못하면 1
+  local t n br sha key subj line s d nums=" $NUM " tgts=" " out="" rows=()
+  d="$(git rev-parse --verify --quiet origin/dev)" || return 1
+  echo "dev $d"
+  mapfile -t rows < "$1" || return 1
+  for line in ${rows[@]+"${rows[@]}"}; do
+    IFS=$'\t' read -r t n br sha <<< "$line"
+    [[ "$br" =~ ^(issue|hotfix|conflict)/$NUM- ]] || continue
+    git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "refs/pull/$n/head" 2>/dev/null
+    key="$sha"; case "$br" in conflict/*) key="$sha^1" ;; esac   # 임시 브랜치는 대상을 머지한 것 — 이슈 쪽 부모로
+    subj="$(git log --no-merges --format=%s "$key" ^origin/prod 2>/dev/null)" || return 1
+    while IFS= read -r s; do [[ "$s" =~ ^#([0-9]+)([^0-9]|$) ]] && nums="$nums${BASH_REMATCH[1]} "; done <<< "$subj"
+    [[ "$tgts" == *" $t "* ]] || tgts="$tgts$t "
+  done
+  for t in $tgts; do s="$(git rev-parse --verify --quiet "origin/$t")" || return 1; echo "$t $s"; done
+  for line in ${rows[@]+"${rows[@]}"}; do
+    IFS=$'\t' read -r t n br sha <<< "$line"
+    [[ "$br" =~ ^(issue|hotfix|conflict)/([0-9]+)- ]] && [[ "$nums" == *" ${BASH_REMATCH[2]} "* ]] && out="${out}PR #$n → $t $sha"$'\n'
+  done
+  [ -z "$out" ] || printf '%s' "$out" | sort
 }
 
 if [ "$CHECK" = 1 ]; then
@@ -72,7 +90,9 @@ if [ "$CHECK" = 1 ]; then
   git fetch --quiet --prune origin || die "git fetch 실패 — 달라졌는지 확인하지 못함"
   TMPF="$(mktemp)" || exit 2; trap 'rm -f "$TMPF" "$TMPF.now"' EXIT
   list_prs > "$TMPF" && basis "$TMPF" > "$TMPF.now" || die "지금 상태를 읽지 못함 — 달라졌는지 확인하지 못함"
-  if d="$(diff <(grep -v '^덧붙인' "$OUT/basis.txt") "$TMPF.now")"; then echo "#$NUM 카드 그대로 — PR HEAD · qa · dev · prod 가 만든 때와 같음"; exit 0; fi
+  was="$(awk '$1 == "dev" { print $2 }' "$OUT/basis.txt")" now="$(awk '$1 == "dev" { print $2 }' "$TMPF.now")"
+  [ "$was" = "$now" ] || echo "참고: dev 가 화면 시험 때의 dev 와 다름 — 그때 ${was:0:8} · 지금 ${now:0:8} (카드 판정에는 넣지 않음)"
+  if d="$(diff <(grep -vE '^(덧붙인|dev )' "$OUT/basis.txt") <(grep -v '^dev ' "$TMPF.now"))"; then echo "#$NUM 카드 그대로 — 이 이슈의 PR HEAD · 대상 브랜치 · 앞 이슈 PR 이 만든 때와 같음"; exit 0; fi
   echo "#$NUM 카드 만든 뒤 달라짐 — 다시 만드세요 (< 만든 때 · > 지금)"
   printf '%s\n' "$d" | grep '^[<>]'
   exit 1

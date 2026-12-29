@@ -1384,6 +1384,15 @@ STUBEOF
     check "카드 — 기대값을 고치면 🟡 · 고친 줄 수" 0 "고침 1줄 — 고침: 「사례 둘」" "" -- bash scripts/review.sh brief qa
     pr_kv3 issue/92-add "$s2" > "$STUB_PRS"
     pr_kv3 issue/93-doc "$s3" > "$STUB_PRS"
+    # 충돌 임시 PR (#1491) — 대상(qa)에 든 남의 시험 변경은 세지 않고, 이 이슈가 지운 것은 센다. qa 가 더 나가도 합친 때의 qa 기준
+    git checkout -q -B qa prod && sed -i 's/사례 넷/사례 네 번째/' scripts/tests/zz.sh && git commit -qam "#95 남의 시험 고침" && git push -q -f origin qa 2>/dev/null \
+      && git checkout -q -b conflict/93-qa origin/issue/93-doc && git merge -q --no-ff -m "#93 qa 받음" origin/qa && git push -q origin conflict/93-qa 2>/dev/null \
+      && git checkout -q -b conflict/90-qa origin/issue/90-del && git merge -q --no-ff -m "#90 qa 받음" origin/qa && git push -q origin conflict/90-qa 2>/dev/null \
+      && git checkout -q qa && sed -i '/사례 셋/d' scripts/tests/zz.sh && git commit -qam "#96 qa 가 더 나감" && git push -q origin qa 2>/dev/null && git checkout -q prod && git fetch -q origin || exit 1
+    pr_kv3 conflict/93-qa "$(git rev-parse origin/conflict/93-qa)" > "$STUB_PRS"
+    check "카드 — (정상 #1491) 충돌 임시 PR 은 남의 시험 변경을 세지 않음(qa 가 더 나가도)" 0 "" "기존 시험" -- bash scripts/review.sh brief qa
+    pr_kv3 conflict/90-qa "$(git rev-parse origin/conflict/90-qa)" > "$STUB_PRS"
+    check "카드 — (예외 #1491) 충돌 임시 PR 도 이 이슈가 지운 사례는 🟡" 0 "기존 시험: 지움 1 · 고침 0줄 — 지움: 「사례 하나」" "" -- bash scripts/review.sh brief qa
     # pr.sh — 본문에 쓸 줄이 안내로 나오고 막지 않는다
     # 카드는 scripts/tests 를 안 건드린 PR 에서 test-change.sh 를 부르지 않는다
     [ "$FAIL" = "$before" ] && echo "$PASS" > "$W/tcg/pass"
