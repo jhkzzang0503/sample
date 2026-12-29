@@ -2,13 +2,14 @@
 // 걸린 것은 고치지 않고 목록으로 보여 줄 뿐 시험을 실패시키지 않는다(목록은 사람이 보고 이슈로 정한다). 검사가 돌지 못하면(브라우저 · 화면 오류) 실패한다.
 // 예외: 글자 대비는 밝은 · 어두운 테마 모두 걸리면 실패다 (#1129). 화면을 연 채 테마만 바꿔 잰다. 반응 단추를 누른 상태도 두 테마에서 잰다.
 // axe 가 판단하지 못한 곳(incomplete)은 수만 알리고 실패시키지 않는다.
-// 나머지 화면(가입 · 게시판 · 내 정보 · 알림 · 검색 · 없는 주소)까지 보려면 환경변수 `E2E_A11Y_ALL=1` — 시간이 더 걸려 늘 돌리지는 않는다. 관리자 화면은 여기서 열 수 없다.
+// 나머지 화면(가입 · 게시판 · 내 정보 · 알림 · 검색 · 없는 주소)과 관리자 화면의 네 칸(#1492)까지 보려면 환경변수 `E2E_A11Y_ALL=1` — 시간이 더 걸려 늘 돌리지는 않는다.
 // 이 파일만 돌리려면 `E2E_ONLY=접근성 npm run e2e` (Windows PowerShell 은 `$env:E2E_ONLY='접근성'; npm run e2e`).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import AxeBuilder from '@axe-core/playwright';
 import { expect } from './expect.mjs';
+import { adminUser, apiSession, login, mkUser, writePost } from './ui.mjs';
 
 const base = process.env.E2E_BASE_URL;
 if (!base) throw new Error('E2E_BASE_URL 이 없다 — `npm run e2e` 로 실행한다');
@@ -72,12 +73,13 @@ async function scanLight(t, page, name) {
 }
 
 /** ready — 그 화면이 맞게 떴을 때만 있는 요소(하나 또는 여러 개 · 홈은 제목만으로는 자료를 못 받아도 보이니 만든 글의 제목도)(주소만으로는 로그인으로 튕기거나 「글이 없습니다」가 떠도 모른다) */
-async function scan(ctx, t, name, path, ready) {
+async function scan(ctx, t, name, path, ready, open) {
   const page = await ctx.newPage();
   page.setDefaultNavigationTimeout(90_000);
   await page.goto(`${base}${path}`);
   // 로그인으로 튕겨 다른 화면을 검사하는 일이 없게 — 주소가 그대로여야 한다
   assert.equal(new URL(page.url()).pathname, path, `${name} 화면이 열리지 않고 ${page.url()} 로 옮겨졌다`);
+  if (open) await open(page); // 주소가 같은 화면 안의 칸(관리자 화면)을 고른다
   for (const el of [ready(page)].flat()) await expect(el).toBeVisible();
   await page.waitForLoadState('networkidle');
   assert.equal(new URL(page.url()).pathname, path, `${name} 화면이 검사 도중 ${page.url()} 로 옮겨졌다`);
@@ -139,5 +141,60 @@ test('접근성(axe) — 홈 · 글 보기 · 글쓰기 · 로그인 (밝은 · 
   } finally {
     await anon.close();
     await authed.close();
+  }
+});
+
+/** 관리자 화면의 칸이 비지 않게 — 신고 셋(기다림 · 숨김 · 문제없음) · 정지한 회원 하나. 처리 기록은 그 처리로 생긴다 */
+async function prepareAdmin() {
+  const [author, reporter, stopped] = [mkUser(), mkUser(), mkUser()];
+  const sessions = [];
+  const as = async (u, opts) => {
+    const s = await apiSession(base, u, opts);
+    sessions.push(s);
+    return s;
+  };
+  try {
+    const writer = await as(author);
+    const reporting = await as(reporter);
+    await as(stopped);
+    const titles = ['기다림', '숨김', '문제없음'].map((k) => `관리 ${k} ${rid()}`);
+    for (const title of titles) {
+      const post = await writePost(writer, title);
+      await reporting.send('POST', `/api/posts/${post.id}/report`, { reason: 'AD', detail: '접근성 시험 신고' });
+    }
+    const admin = await as(adminUser(), { join: false });
+    const reports = (await admin.send('GET', '/api/admin/reports?size=50')).content;
+    for (const [title, status] of [[titles[1], 'HIDE'], [titles[2], 'PASS']]) {
+      await admin.send('PUT', `/api/admin/reports/${reports.find((r) => r.title === title).id}/status`, { status });
+    }
+    const member = (await admin.send('GET', `/api/admin/members?q=${encodeURIComponent(stopped.nick)}`)).content[0];
+    await admin.send('PUT', `/api/admin/members/${member.id}/suspended`, { suspended: true });
+    return { titles, nick: stopped.nick };
+  } finally {
+    for (const s of sessions) await s.dispose();
+  }
+}
+
+test('접근성(axe) — 관리자 화면 (E2E_A11Y_ALL · 밝은 · 어두운 테마)', { skip: process.env.E2E_A11Y_ALL !== '1' }, async (t) => {
+  const t0 = Date.now();
+  const from = failures.length;
+  browser ??= await chromium.launch({ executablePath: process.env.E2E_BROWSER_PATH, headless: true });
+  const data = await prepareAdmin();
+  const ctx = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1280, height: 900 }, locale: 'ko-KR' });
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${base}/login`);
+    await login(page, adminUser());
+    await page.waitForURL(`${base}/`);
+    await page.close();
+    const tab = (name) => (pg) => pg.getByRole('button', { name, exact: true }).click();
+    await scan(ctx, t, '관리자 · 신고', '/admin', (pg) => data.titles.map((title) => pg.getByText(title).first()));
+    await scan(ctx, t, '관리자 · 회원', '/admin', (pg) => [pg.getByRole('row', { name: new RegExp(data.nick) }), pg.getByText('정지', { exact: true })], tab('회원'));
+    await scan(ctx, t, '관리자 · 게시판', '/admin', (pg) => [pg.getByRole('heading', { name: '게시판', exact: true }), pg.getByRole('row').nth(1)], tab('게시판'));
+    await scan(ctx, t, '관리자 · 처리 기록', '/admin', (pg) => pg.getByText(`${data.nick} 회원`), tab('처리 기록'));
+    t.diagnostic(`[axe] 관리자 화면에 든 시간 ${Date.now() - t0}ms`);
+    assert.deepEqual(failures.slice(from), [], '관리자 화면의 글자 대비가 모자란다');
+  } finally {
+    await ctx.close();
   }
 });

@@ -5,13 +5,11 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, request } from 'playwright-core';
 import { expect } from './expect.mjs';
+import { dump, login, logout as leave, mkUser, newWindow, rid, signup as join } from './ui.mjs';
 
 const base = process.env.E2E_BASE_URL;
 if (!base) throw new Error('E2E_BASE_URL 이 없다 — `npm run e2e` 로 실행한다');
 
-const rid = () => Math.random().toString(36).slice(2, 8);
-// 시험용 계정 — 매번 새로 가입하는 임시 DB 안에서만 쓰는 값
-const mkUser = () => ({ loginId: `e2e_${rid()}`, nick: `이이${rid()}`.slice(0, 12), pw: `Pw${rid()}${rid()}9` });
 const A = mkUser(); // before 에서 API 로 만든 계정 — 글 하나를 가졌다
 const title = `자동시험 글 ${rid()}`;
 const body = `자동시험 본문 ${rid()}`;
@@ -48,46 +46,14 @@ after(async () => {
   await browser?.close();
 });
 
-/** 실패하면 그때 화면의 주소 · 안내 글을 함께 보여 준다 */
-async function dump(page, e) {
-  const text = await page.locator('body').innerText().then((s) => s.replace(/\s+/g, ' ').slice(0, 500), () => '(읽지 못함)');
-  e.message += `\n  [화면] ${page.url()} — ${text}`;
-  throw e;
-}
-
 async function newPage(width = 1280, height = 900) {
   await setup();
-  const ctx = await browser.newContext({ viewport: { width, height }, locale: 'ko-KR' });
-  const page = await ctx.newPage();
-  page.setDefaultTimeout(20_000);
-  page.setDefaultNavigationTimeout(90_000); // 처음 열 때 개발 서버가 느리다
-  page.on('pageerror', (e) => {
-    throw e;
-  });
-  return { ctx, page };
+  return newWindow(browser, width, height);
 }
 
-async function signup(page, u) {
-  await page.goto(`${base}/signup`);
-  await page.getByLabel('아이디').fill(u.loginId);
-  await page.getByLabel('닉네임').fill(u.nick);
-  await page.getByLabel('비밀번호', { exact: true }).fill(u.pw);
-  await page.getByLabel('비밀번호 한 번 더').fill(u.pw);
-  await page.getByRole('button', { name: '가입하기' }).click();
-  await expect(page.getByRole('heading', { name: /환영해요/ })).toBeVisible();
-}
-
-async function login(page, u) {
-  await page.getByLabel('아이디').fill(u.loginId);
-  await page.getByLabel('비밀번호', { exact: true }).fill(u.pw);
-  await page.getByRole('button', { name: '로그인', exact: true }).click();
-}
-
-async function logout(page) {
-  await page.goto(`${base}/profile`);
-  await page.getByRole('button', { name: '로그아웃' }).filter({ visible: true }).first().click();
-  await page.waitForURL(/\/login$/);
-}
+// 준비 코드는 ui.mjs — 카드 준비가 덧붙이는 시험이 부르는 이름은 그대로 둔다
+const signup = (page, u) => join(base, page, u);
+const logout = (page) => leave(base, page);
 
 test('핵심 길 — 가입 → 로그인 → 글쓰기 → 상세 → 댓글 · 답글 → 공감 · 저장 → 검색 → 내 활동 → 로그아웃', async () => {
   const U = mkUser(); // 이 시험만의 계정
