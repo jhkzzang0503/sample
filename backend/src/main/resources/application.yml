@@ -30,6 +30,13 @@ spring:
       max-file-size: 5MB
       max-request-size: 6MB
 
+# API 문서 주소(Swagger UI)는 기본(운영)에서 닫는다 (#1258) — 개발에서 켜는 것은 application-dev.yml
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
 board:
   # 올린 사진을 두는 폴더 (#1118) — 웹으로 바로 열리지 않는 곳. 기본은 ./data/board-images. 바꾸려면 BOARD_UPLOAD_PATH
   upload-dir: ${BOARD_UPLOAD_PATH:./data/board-images}

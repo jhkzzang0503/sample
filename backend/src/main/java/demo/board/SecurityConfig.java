@@ -12,6 +12,8 @@ import java.io.IOException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
@@ -31,6 +33,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /**
  * 인증은 이 공통 필터 체인 한 곳에서 한다 (SEC-004 · 005 · 006 · 009 · 013 · 014 · #1071).
  * 로그인 없이 여는 경로는 가입(POST /api/auth/signup)과 로그인(POST /api/auth/login)뿐이다.
+ * 예외는 개발 설정(dev)의 API 문서 주소 하나다(apiDocsChain · #1258) — 기본 설정에는 없다.
  * 요청 위조(CSRF)는 쿠키(XSRF-TOKEN) + 헤더(X-XSRF-TOKEN) 방식으로 막는다 — 화면 코드는 api/http.ts 한 곳에서 헤더를 붙인다.
  */
 @Configuration
@@ -65,6 +68,17 @@ public class SecurityConfig {
                                         ? AdminBoardController.ADMIN_ONLY
                                         : "요청을 확인할 수 없습니다. 새로 고친 뒤 다시 시도하세요")))
                 .headers(Customizer.withDefaults());
+        return http.build();
+    }
+
+    /** 개발 설정(dev)에서만 — API 문서 화면을 로그인 없이 연다. 그 밖의 주소는 위 체인 그대로다. */
+    @Bean
+    @Profile("dev")
+    @Order(1)
+    SecurityFilterChain apiDocsChain(HttpSecurity http) throws Exception {
+        http
+                .securityMatcher("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml")
+                .authorizeHttpRequests(a -> a.anyRequest().permitAll());
         return http.build();
     }
 
