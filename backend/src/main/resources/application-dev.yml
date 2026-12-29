@@ -1,0 +1,9 @@
+# 개발 설정 (#1258) — ./gradlew bootRun --args='--spring.profiles.active=dev' 일 때만 읽는다
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+    # 눌러 보기에서 POST · PUT · DELETE 를 보낼 때 XSRF-TOKEN 쿠키 값을 머리글로 붙인다
+    csrf:
+      enabled: true

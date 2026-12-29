@@ -3,6 +3,7 @@ package demo.board.image;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import demo.board.BodyLimitFilter;
+import demo.board.RealPortTest;
 import demo.board.member.MemberRepository;
 import demo.board.post.PostRepository;
 import java.io.ByteArrayInputStream;
@@ -21,14 +22,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 
 /**
  * 요청 본문의 크기 한도 (#1285) — 실제 포트로 본다(본문을 어디까지 읽는지는 실제 서버에서만 보인다).
  * 한도를 넘으면 다 읽지 않고 413, 길이를 알리지 않은 요청도 같다. 가장 긴 글과 5MB 사진은 전처럼 된다.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@RealPortTest
 class BodyLimitRealPortTest {
 
     static final String PW = "passw0rd1";
@@ -239,18 +239,43 @@ class BodyLimitRealPortTest {
         }
     }
 
+    private static final String BOUNDARY = "----board1285";
+
+    /** 크기가 size 바이트인 PNG 한 장을 담은 multipart 본문. */
+    private static byte[] 사진_본문(int size) throws Exception {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        body.write(("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.png\"\r\n"
+                + "Content-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(TestImages.pngOfSize(size));
+        body.write(("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        return body.toByteArray();
+    }
+
+    @Autowired jakarta.servlet.MultipartConfigElement multipart;
+
+    /**
+     * 파일 한도(5MB)를 넘은 본문은 실제 서버가 본문을 풀 때 막고 그 413 은 MockMvc 가 지나가지 않는 길이다 (#1286).
+     * 설정 한도가 커져도 컨트롤러가 같은 413 을 내므로 응답만으로는 모른다 — 설정값은 직접 본다.
+     */
+    @Test
+    void 사진이_5MB를_1바이트_넘으면_실제_서버에서도_413과_안내_문구다() throws Exception {
+        assertThat(multipart.getMaxFileSize()).as("서버가 파일 한 장을 받는 설정 한도").isEqualTo(ImageRules.MAX_BYTES);
+        가입_로그인("photo002", "큰사진이", false);
+        byte[] body = 사진_본문((int) ImageRules.MAX_BYTES + 1);
+        for (boolean chunked : new boolean[] {false, true}) {
+            Res r = send("POST", "/api/uploads", "multipart/form-data; boundary=" + BOUNDARY, body, chunked);
+            assertThat(r.status()).as("나눠 보내기 %s · %s", chunked, r.body()).isEqualTo(413);
+            assertThat(r.body()).contains(ImageRules.TOO_BIG);
+        }
+        assertThat(images.count()).isZero();
+    }
+
     @Test
     void 사진_5MB는_전처럼_올라간다() throws Exception {
         가입_로그인("photo001", "사진이", false);
-        byte[] png = TestImages.pngOfSize((int) ImageRules.MAX_BYTES);
-        String boundary = "----board1285";
-        ByteArrayOutputStream body = new ByteArrayOutputStream();
-        body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.png\"\r\n"
-                + "Content-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-        body.write(png);
-        body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+        byte[] body = 사진_본문((int) ImageRules.MAX_BYTES);
         for (boolean chunked : new boolean[] {false, true}) {
-            Res r = send("POST", "/api/uploads", "multipart/form-data; boundary=" + boundary, body.toByteArray(), chunked);
+            Res r = send("POST", "/api/uploads", "multipart/form-data; boundary=" + BOUNDARY, body, chunked);
             assertThat(r.status()).as("나눠 보내기 %s · %s", chunked, r.body()).isEqualTo(201);
         }
         assertThat(images.count()).isEqualTo(2);

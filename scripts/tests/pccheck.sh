@@ -76,6 +76,15 @@ t_pccheck() {
   [ "$(tail -1 <<< "$OUT")" = "정할 것: RELEASE BOARD WIKI TOOLS" ] && ok "(정상) 끝 줄 = 정할 것 넷" || bad "(정상) 끝 줄 이상" "$OUT"
   printf 'USE_RELEASE=1\nUSE_BOARD=0\nUSE_WIKI=0\nUSE_TOOLS=0\n' > "$LE"
   check "(정상) 모두 정해졌으면 「정할 것」 줄이 없음" 0 "빠진 것 없음" "정할 것" -- run
+  # 무설치 도구(shellcheck · OSV-Scanner) 없음 알림 (#1290) — 참고만 · 빠진 것으로 세지 않음 · 받지 않음
+  if command -v shellcheck >/dev/null 2>&1 || command -v osv-scanner >/dev/null 2>&1; then skip 3
+  else
+    cp "$HERE/tools.list" "$HERE/tools.sh" "$R/scripts/"; : > "$LE"
+    check "(정상) shellcheck · osv-scanner 가 없으면 「참고」 로 알리고 받는 명령을 보임 · 종료 코드는 그대로 0" 0 "참고: shellcheck 없음" "없음:" -- run
+    grep -qF "bash scripts/tools.sh get osv-scanner" <<< "$OUT" && [ ! -e "$R/tools/shellcheck" ] && ok "(정상) osv-scanner 도 알리고 저절로 받지 않음" || bad "(정상) osv-scanner 알림 · 받지 않음 이상" "$OUT"
+    printf 'USE_TOOLS=0\n' > "$LE"
+    check "(정상) 도구 연결 「안 씀」이면 알리지 않음" 0 "빠진 것 없음" "shellcheck 없음" -- run
+  fi
 }
 
 bundle_pccheck() { t_pccheck; }
