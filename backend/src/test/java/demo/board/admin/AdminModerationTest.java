@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import demo.board.ApiExceptionHandler;
 import demo.board.comment.Comment;
 import demo.board.comment.CommentRepository;
 import demo.board.member.Member;
@@ -31,41 +32,21 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 관리자 화면 — 신고 처리 · 글 · 댓글 숨김 · 회원 이용 정지 · 처리 기록 (#1128).
- * 로그인 · CSRF 는 실제 경로로 한다(정지 시험은 실제 세션이 필요하다). 관리자는 설정 목록의 boss0001 하나.
+ * 로그인 · CSRF 는 실제 경로로 한다(정지 시험은 실제 세션이 필요하다). 관리자는 설정 목록의 boss0001 · boss0002(설정은 {@link AdminAppTest}).
  */
-@SpringBootTest(properties = "board.admin-login-ids=boss0001,boss0002")
-@AutoConfigureMockMvc
-@Import(AdminModerationTest.Probe.class)
+@AdminAppTest
 class AdminModerationTest {
 
     static final String PW = "passw0rd1";
-
-    /** 메서드 확인이 빠진 관리자 주소 — 공통 설정이 막는지 보려고 시험에서만 둔다. */
-    @TestConfiguration
-    static class Probe {
-        @RestController
-        static class ProbeController {
-            @GetMapping("/api/admin/probe")
-            String open() {
-                return "열림";
-            }
-        }
-    }
 
     @Autowired MockMvc mvc;
     @Autowired PostRepository posts;
@@ -395,16 +376,22 @@ class AdminModerationTest {
         }
     }
 
+    /** 마지막 「겹쳐」의 응답 본문 — 교착으로 밀린 처리도 409 라 코드만으로는 정상 409(이미 지워짐)와 갈리지 않는다. */
+    private final List<String> 겹친_답 = new java.util.concurrent.CopyOnWriteArrayList<>();
+
     /** 요청 여러 개를 한꺼번에 출발시켜 응답 코드를 차례대로 돌려준다. */
     private int[] 겹쳐(List<java.util.function.Supplier<MockHttpServletRequestBuilder>> reqs) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(reqs.size());
+        겹친_답.clear();
         try {
             CountDownLatch go = new CountDownLatch(1);
             List<Future<Integer>> fs = new ArrayList<>();
             for (var r : reqs) {
                 fs.add(pool.submit(() -> {
                     go.await();
-                    return mvc.perform(r.get()).andReturn().getResponse().getStatus();
+                    var res = mvc.perform(r.get()).andReturn().getResponse();
+                    겹친_답.add(res.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+                    return res.getStatus();
                 }));
             }
             go.countDown();
@@ -452,6 +439,7 @@ class AdminModerationTest {
                     () -> 쓰기(delete("/api/posts/" + 글.getId()), 쓴이, "")));
             assertThat(got[0]).as("숨김 %d", i).isIn(200, 409);
             assertThat(got[1]).as("삭제 %d", i).isIn(204, 404, 409);
+            assertThat(겹친_답).as("교착 · 잠금 충돌 없음 %d", i).noneMatch(b -> b.contains(ApiExceptionHandler.COLLIDED));
         }
     }
 
@@ -468,6 +456,7 @@ class AdminModerationTest {
                     () -> 쓰기(delete("/api/posts/" + 글.getId()), 쓴이, "")));
             assertThat(got[0]).as("댓글 숨김 %d", i).isIn(200, 409);
             assertThat(got[1]).as("글 삭제 %d", i).isIn(204, 404, 409);
+            assertThat(겹친_답).as("교착 · 잠금 충돌 없음 %d", i).noneMatch(b -> b.contains(ApiExceptionHandler.COLLIDED));
         }
     }
 
@@ -589,6 +578,27 @@ class AdminModerationTest {
             posts.deleteAll();
             boards.deleteById(숨김판.getId());
         }
+    }
+
+    @Test
+    void 댓글을_숨기면_그_댓글의_알림만_목록과_개수에서_빠지고_풀면_돌아온다() throws Exception {
+        Login admin = 가입하고_로그인("boss0001", "관리인");
+        Login 쓴이 = 가입하고_로그인("writer01", "글쓴이");
+        가입("rep00001", "신고자");
+        가입("neighbor", "이웃");
+        Post 글 = posts.save(new Post(자유, "알림 글", "본문", 회원("writer01")));
+        Comment c = comments.saveAndFlush(new Comment(글.getId(), null, 회원("neighbor"), "숨길 댓글"));
+        alerts.save(new Notification(회원("writer01").getId(), 회원("neighbor").getId(), "COMMENT", 글.getId(), c.getId(), "C:" + c.getId()));
+        alerts.save(new Notification(회원("writer01").getId(), 회원("neighbor").getId(), Notification.LIKE, 글.getId(), null, "LIKE:" + 글.getId() + ":x"));
+        Report r = 댓글신고(c, 글, 회원("rep00001"));
+        assertThat(JsonPath.<Integer>read(본문(쓴이, "/api/alerts/count"), "$.unread")).isEqualTo(2);
+        상태(admin, r.getId(), "HIDE", 200);
+        assertThat(JsonPath.<Integer>read(본문(쓴이, "/api/alerts/count"), "$.unread")).isEqualTo(1);
+        assertThat(JsonPath.<List<String>>read(본문(쓴이, "/api/alerts"), "$.items[*].kind")).containsExactly("LIKE");
+        상태(admin, r.getId(), "WAIT", 200);
+        assertThat(JsonPath.<Integer>read(본문(쓴이, "/api/alerts/count"), "$.unread")).isEqualTo(2);
+        assertThat(JsonPath.<List<String>>read(본문(쓴이, "/api/alerts"), "$.items[*].kind"))
+                .containsExactly("LIKE", "COMMENT");
     }
 
     @Test

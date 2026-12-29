@@ -6,6 +6,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import demo.board.SpiedRepositoriesTest;
 import demo.board.TestAuth;
 import demo.board.member.Member;
 import demo.board.member.MemberPrincipal;
@@ -13,8 +14,6 @@ import demo.board.member.MemberRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.context.WebApplicationContext;
@@ -23,13 +22,13 @@ import org.springframework.web.context.WebApplicationContext;
  * 글을 고치는 사이 다른 탭에서 지운 경우 (#1115).
  * 요청을 보내기 전에 지우면 읽는 단계의 404 로 끝나 고치기의 404 분기를 지나지 않아서, 저장소를 감싸(spy) edit 의 결과를 정해 쓴다.
  */
-@SpringBootTest
+@SpiedRepositoriesTest
 class PostEditRaceTest {
 
     @Autowired
     WebApplicationContext context;
 
-    @MockitoSpyBean
+    @Autowired
     PostRepository posts;
 
     @Autowired

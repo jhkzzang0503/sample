@@ -312,6 +312,26 @@ class CommentControllerTest {
         내.perform(get("/api/posts/answer-stats")).andExpect(status().isBadRequest());
     }
 
+    /** 첫 답까지 걸린 분을 정해 질문 글을 만든다. */
+    private void 답_달린_글(long minutes) throws Exception {
+        Post p = 글(질문);
+        long c = 쓰기(남, p, "답", null);
+        jdbc.update("update post_comment set created_at = (select created_at from post where id = ?) + make_interval(mins => ?) where id = ?",
+                p.getId(), (int) minutes, c);
+    }
+
+    /** 가운데 값이지 평균이 아니다 — 한쪽으로 치우친 값으로 본다(짝수 개면 가운데 둘의 평균). */
+    @Test
+    void 첫_답까지_걸린_시간은_평균이_아니라_가운데_값이다() throws Exception {
+        String q = String.valueOf(질문);
+        답_달린_글(2);
+        답_달린_글(30);
+        답_달린_글(1);
+        내.perform(get("/api/posts/answer-stats").param("board", q)).andExpect(jsonPath("$.firstAnswerMinutes").value(2)); // 평균 11
+        답_달린_글(4);
+        내.perform(get("/api/posts/answer-stats").param("board", q)).andExpect(jsonPath("$.firstAnswerMinutes").value(3)); // (2+4)/2 · 평균 9
+    }
+
     /** 글을 지우는 순간 댓글을 달아도 없는 글에 댓글 행이 남지 않는다 — 글을 쓰기 잠금으로 읽고 넣기 때문이다. */
     @Test
     void 글을_지우는_순간_댓글을_달아도_없는_글의_댓글이_남지_않는다() throws Exception {
