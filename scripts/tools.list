@@ -7,6 +7,7 @@
 #   종류 data  = 취약점 자료(날마다 바뀜 · 고정 해시 없음). get --vuln-db 로만 받고 묶음에는 bundle --vuln-db 로만 넣는다
 #     둘 자리는 OSV-Scanner 2.7.1 이 읽는 모양 vulndb/osv-scalibr/<생태계>/all.zip — osv-scanner/ 가 아니다(실제로 돌려 확인 · 버전을 올리면 다시 확인)
 #   라이선스 · 출처 글을 파일로 함께 두지 못하는 것은 이 칸에 적는다. 해시는 공식 릴리스가 알려 주는 값과 맞춘다.
+# 종류: 설정
 osv-scanner | file | v2.7.1 | https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_windows_amd64.exe | 59462656 | 7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800 | osv-scanner/osv-scanner_windows_amd64.exe | Apache-2.0 | -
 shellcheck | zip | v0.12.0 | https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.zip | 2061605 | 42c9b96f4fe8a066c2895af28eb6ddfc95cc90ec17d0b7ddb8ced40237418507 | shellcheck/win/shellcheck.exe | GPL-3.0 (zip 안의 LICENSE.txt) | shellcheck.exe=64def1657ae4412b682656e6a8ff3853f8cf74141d861f78ba102c71a86e044c
 pgsql | local | 17.12 | - | - | - | pgsql | PostgreSQL License (https://www.postgresql.org/about/licence/ · 묶음에 글 파일 없음) | bin/pg_ctl.exe

@@ -10,6 +10,7 @@
 #   bash scripts/tools.sh unpack <묶음 파일> [--overwrite]       묶음을 tools/ 에 푼다(인터넷 불필요) — 풀기 전에 안의 경로 · 해시를 확인하고, 이미 있는 도구가 다르면 알리고 멈춘다(--overwrite 로 덮음). 푼 뒤 해시까지 확인한다
 #   bash scripts/tools.sh path <이름>                              그 도구의 tools/ 안 파일 경로를 출력(스크립트용)
 # tools/ 는 git 에 올리지 않는다. 관리자 권한 · PATH · PC 설정은 건드리지 않는다.
+# 종류: PC 차리기
 set -u
 HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" || exit 2
 # shellcheck disable=SC1091
