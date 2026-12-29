@@ -120,6 +120,7 @@ class AuthRealPortTest {
                 .doesNotContain("SECRET-INTERNAL-DETAIL").doesNotContain("IllegalState").doesNotContain("jdbc");
         String id = r.body().replaceAll(".*\"correlationId\":\"([^\"]+)\".*", "$1");
         assertThat(output.getAll()).contains(id).contains("SECRET-INTERNAL-DETAIL"); // 원인은 로그에
+        assertThat(output.getAll().lines()).anyMatch(l -> l.contains(" ERROR ") && l.contains(id)); // 오류 로그로 (#1478)
     }
 
     @Test
