@@ -2,6 +2,7 @@ package demo.board.member;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import demo.board.RealPortTest;
 import demo.board.post.PostRepository;
 import java.net.CookieManager;
 import java.net.HttpCookie;
@@ -14,18 +15,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Import;
 
 /**
  * 실제 포트로 띄워 보는 시험 (#1071). MockMvc 는 서버의 오류 전달(/error)과 쿠키 · 세션 헤더를 거치지 않아
  * 응답 코드 · 쿠키 시험이 실제와 다를 수 있다 — 그런 것은 여기서 본다.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Import(demo.boomtest.BoomController.class)
+@RealPortTest
 @ExtendWith(OutputCaptureExtension.class)
 class AuthRealPortTest {
 
