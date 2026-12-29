@@ -4,12 +4,15 @@
 //
 // 환경변수(모두 선택): E2E_BROWSER_PATH(브라우저 실행 파일) · E2E_BACKEND_JAR(이미 빌드한 jar — 없으면 gradlew bootJar) · E2E_KEEP=1(임시 폴더 유지) · E2E_ONLY=<시험 이름 일부>
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findBrowser } from './browser.mjs';
-import { buildJar, childEnv, cleanup, freePort, guard, makeTmp, startBackend, startFront, startPg } from './serve.mjs';
+import { buildJar, childEnv, cleanup, ended, freePort, guard, makeTmp, startBackend, startFront, startPg, stopChild } from './serve.mjs';
+import { apiSession, rid } from './ui.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const front = path.resolve(here, '..');
@@ -43,8 +46,19 @@ async function main() {
   const backendUrl = `http://127.0.0.1:${bport}`;
   const baseUrl = `http://127.0.0.1:${fport}`;
 
-  await startBackend({ jar, port: bport, env: { ...env, BOARD_DB_URL: pg.url, BOARD_DB_USER: pg.user, BOARD_UPLOAD_PATH: path.join(tmp, 'img'), BOARD_ADMIN_LOGIN_IDS: '' } });
+  const beEnv = { ...env, BOARD_DB_URL: pg.url, BOARD_DB_USER: pg.user, BOARD_UPLOAD_PATH: path.join(tmp, 'img'), BOARD_ADMIN_LOGIN_IDS: '' };
+  const first = await startBackend({ jar, port: bport, env: beEnv });
   mark(`백엔드 뜸 (${bport})`);
+
+  // 시험용 관리자 (#1492) — 관리자 목록에 든 아이디는 가입이 안 된다. 가입한 뒤 목록을 넣고 한 번 다시 띄운다(app.mjs 와 같은 길).
+  // 비밀번호는 실행마다 새로 만들어 시험 프로그램의 환경으로만 넘긴다
+  const admin = { loginId: `e2e_adm_${rid()}`, nick: `관리${rid()}`, pw: `Pw${crypto.randomBytes(9).toString('base64url')}9` };
+  await (await apiSession(backendUrl, admin)).dispose();
+  const gone = ended(first) ? null : once(first, 'exit'); // 포트가 풀린 뒤에 다시 띄운다
+  stopChild(first);
+  await gone;
+  await startBackend({ jar, port: bport, env: { ...beEnv, BOARD_ADMIN_LOGIN_IDS: admin.loginId } });
+  mark('시험용 관리자를 넣고 백엔드 다시 뜸');
 
   // 3. 화면 서버
   await startFront({ dir: front, port: fport, backendUrl, env });
@@ -59,7 +73,7 @@ async function main() {
     stdio: ['ignore', 'pipe', 'inherit'],
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...env, E2E_BASE_URL: baseUrl, E2E_BROWSER_PATH: browser },
+    env: { ...env, E2E_BASE_URL: baseUrl, E2E_BROWSER_PATH: browser, E2E_ADMIN_ID: admin.loginId, E2E_ADMIN_PW: admin.pw },
   });
   process.stdout.write(t.stdout || '');
   mark(`시험 끝 (종료 코드 ${t.status})`);
