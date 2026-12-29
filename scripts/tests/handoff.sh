@@ -197,6 +197,7 @@ FAKE
     mo="$(bash scripts/start.sh next 5 dev --note-file "$nf" --msg-only 2>/dev/null)"
     local PF5="${HF5%/*}/prompt-5.txt"
     [ "$(grep -xFf <(grep . "$nf") "$PF5" | wc -l)" = "$(grep -c . "$nf")" ] && ok "(정상 #1491) 400자 초과 --note-file — 지시 파일에 전문이 줄 그대로" || bad "(#1491) 지시 파일에 전문 없음" "$(cat "$PF5")"
+    [ "$(grep -A1 -xF "$(tail -1 "$nf")" "$PF5" | tail -1)" = "--- 전문 끝 · 아래는 이 단계의 고정 지시 ---" ] && ok "(#1491) 지시 파일 — 전문 바로 뒤에 구분 한 줄" || bad "(#1491) 전문 끝 구분 없음" "$(cat "$PF5")"
     grep -qxF "> ## 둘째 문단 제목" "$HF5" && grep -qxF ">   결정 20 — 시험 결과를 본 뒤 qa PR 을 올린다" "$HF5" && ok "(#1491) 작업지시서 4장에는 줄마다 「> 」" || bad "(#1491) 4장에 전문 없음" "$(cat "$HF5")"
     bash scripts/start.sh next 5 dev >/dev/null 2>&1
     ! grep -qF "둘째 문단" "$HF5" && ! grep -qF "둘째 문단" "$PF5" && [ "$(grep -c '^## 5\. ' "$HF5")" = 1 ] && ok "(#1491) 「## 」 줄이 든 전문 뒤의 next 도 4장이 통째로 바뀜" || bad "(#1491) 앞 전문이 남음" "$(cat "$HF5")"

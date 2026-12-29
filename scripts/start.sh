@@ -609,7 +609,7 @@ $CLOSE3" ;;
     CTAG="$(if type kst_date >/dev/null 2>&1; then kst_date +%F; else date +%F; fi)"; [ "$BY" != human ] || CTAG="$CTAG · 사람 확인"
     CONFIRM="원래 세션 확인($CTAG): $NOTE"
     # 긴 결정(#1491) — 이슈 세션이 읽는 지시 파일에는 전문을 줄 그대로. 작업지시서는 줄마다 「> 」(전문의 「## 」 줄이 다음 4장 교체를 깨지 않게 · 세션을 다시 열 때도 전달)
-    S4PF="$CONFIRM"$'\n'"${LONGNOTE:+$LONGNOTE$'\n'}$S4"
+    S4PF="$CONFIRM"$'\n'"${LONGNOTE:+$LONGNOTE$'\n'--- 전문 끝 · 아래는 이 단계의 고정 지시 ---$'\n'}$S4"
     S4="$CONFIRM"$'\n'"${LONGNOTE:+$(sed 's/^/> /' <<< "$LONGNOTE")$'\n'}$S4"
   else S4PF="$S4"
   fi

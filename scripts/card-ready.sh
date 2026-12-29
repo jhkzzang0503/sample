@@ -4,7 +4,7 @@
 #
 #   bash scripts/card-ready.sh <이슈 번호> [--build] [--shot] [--add <시험.mjs>] [--rerun]
 #   bash scripts/card-ready.sh <이슈 번호> --check    카드를 만든 뒤 이 이슈의 PR HEAD · 그 대상 브랜치 · 쌓은 앞 이슈의 PR 이 달라졌는지
-#                                                    (dev 가 움직인 것은 한 줄로 알리기만 — 종료 코드는 그대로)
+#                                                    (dev · 대상이 아닌 prod 가 움직인 것은 한 줄로 알리기만 — 종료 코드는 그대로)
 #
 # 하는 일: ① dev 판(origin/dev)을 레포 밖에 꺼내 화면 자동 시험(npm run e2e) — AI 도구 변경이면 안 함
 #          ② 대기 중인 qa PR 을 dev 에 들어간 차례로 합쳐 보고 부딪힘 · dev 와 다른 앱 파일을 보임   ③ 카드(review.sh brief <번호> --dialog questions)
@@ -77,6 +77,8 @@ basis() {   # basis <PR 목록 파일> — 읽지 못하면 1
     [[ "$tgts" == *" $t "* ]] || tgts="$tgts$t "
   done
   for t in $tgts; do s="$(git rev-parse --verify --quiet "origin/$t")" || return 1; echo "$t $s"; done
+  # qa 카드의 「prod 충돌 예상」은 prod 에 기댄다 — prod 가 대상이 아니면 알림용으로만 적는다
+  [[ "$tgts" == *" prod "* ]] || { s="$(git rev-parse --verify --quiet origin/prod)" || return 1; echo "prod-note $s"; }
   for line in ${rows[@]+"${rows[@]}"}; do
     IFS=$'\t' read -r t n br sha <<< "$line"
     [[ "$br" =~ ^(issue|hotfix|conflict)/([0-9]+)- ]] && [[ "$nums" == *" ${BASH_REMATCH[2]} "* ]] && out="${out}PR #$n → $t $sha"$'\n'
@@ -92,7 +94,9 @@ if [ "$CHECK" = 1 ]; then
   list_prs > "$TMPF" && basis "$TMPF" > "$TMPF.now" || die "지금 상태를 읽지 못함 — 달라졌는지 확인하지 못함"
   was="$(awk '$1 == "dev" { print $2 }' "$OUT/basis.txt")" now="$(awk '$1 == "dev" { print $2 }' "$TMPF.now")"
   [ "$was" = "$now" ] || echo "참고: dev 가 화면 시험 때의 dev 와 다름 — 그때 ${was:0:8} · 지금 ${now:0:8} (카드 판정에는 넣지 않음)"
-  if d="$(diff <(grep -vE '^(덧붙인|dev )' "$OUT/basis.txt") <(grep -v '^dev ' "$TMPF.now"))"; then echo "#$NUM 카드 그대로 — 이 이슈의 PR HEAD · 대상 브랜치 · 앞 이슈 PR 이 만든 때와 같음"; exit 0; fi
+  was="$(awk '$1 == "prod-note" { print $2 }' "$OUT/basis.txt")" now="$(awk '$1 == "prod-note" { print $2 }' "$TMPF.now")"
+  [ -z "$was" ] || [ -z "$now" ] || [ "$was" = "$now" ] || echo "참고: prod 가 카드 만든 때와 다름 — 그때 ${was:0:8} · 지금 ${now:0:8} (qa 카드의 「prod 충돌 예상」은 다시 보지 않음)"
+  if d="$(diff <(grep -vE '^(덧붙인|dev |prod-note )' "$OUT/basis.txt") <(grep -vE '^(dev|prod-note) ' "$TMPF.now"))"; then echo "#$NUM 카드 그대로 — 이 이슈의 PR HEAD · 대상 브랜치 · 앞 이슈 PR 이 만든 때와 같음"; exit 0; fi
   echo "#$NUM 카드 만든 뒤 달라짐 — 다시 만드세요 (< 만든 때 · > 지금)"
   printf '%s\n' "$d" | grep '^[<>]'
   exit 1
@@ -313,7 +317,7 @@ else CARD_MSG="review.sh 종료 $CARD_RC — $(grep -m1 'ERROR' "$W/card.log" ||
 # 결과를 넣기 전에 읽어 둘 것
 IFS=$'\t' read -r MERGE_ST MERGE_MSG < "$W/merged.st" 2>/dev/null || { MERGE_ST="안 됨"; MERGE_MSG="합쳐 보기가 끝나지 않음"; }
 MERGED="$(cat "$W/merged.txt" 2>/dev/null)"
-MADE="$(awk '{ if ($1 == "PR") printf "PR %s %s %.8s · ", $2, $4, $5; else if ($1 ~ /^(qa|dev|prod)$/) printf "%s %.8s · ", $1, $2; else printf "%s · ", $0 }' "$W/basis.txt" | sed 's/ · $//')"
+MADE="$(awk '{ if ($1 == "PR") printf "PR %s %s %.8s · ", $2, $4, $5; else if ($1 ~ /^(qa|dev|prod|prod-note)$/) printf "%s %.8s · ", $1, $2; else printf "%s · ", $0 }' "$W/basis.txt" | sed 's/ · $//')"
 PREVIEW=""
 if [ "$CARD_ST" = 됨 ] && command -v node >/dev/null 2>&1; then
   PREVIEW="$(node -e 'for (const l of require("fs").readFileSync(0, "utf8").split("\n")) if (l.startsWith("{")) for (const q of JSON.parse(l).questions) console.log(q.header + "\n" + q.options[0].preview + "\n")' < "$W/card.json")" || PREVIEW=""
