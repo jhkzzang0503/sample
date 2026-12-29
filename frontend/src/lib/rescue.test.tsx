@@ -97,9 +97,11 @@ async function cutOff(api: ReturnType<typeof serve>, press = () => click('저장
   press();
   await screen.findByText('로그인 화면');
 }
-async function loginAgain(who: '김' | '이', link = '내 정보로') {
+/** beforeOpen — 로그인한 뒤 화면을 열기 전에 볼 것(화면이 열리면 맡긴 것을 스스로 지운다) */
+async function loginAgain(who: '김' | '이', link = '내 정보로', beforeOpen = () => {}) {
   click(`${who} 로그인`);
   await screen.findByText(`지금: ${who === '김' ? 'kim' : 'lee'}`);
+  beforeOpen();
   fireEvent.click(screen.getByRole('link', { name: link }));
 }
 
@@ -272,11 +274,12 @@ describe('글 상세에서 로그인이 끊겼을 때 맡긴 것', () => {
     writeSome();
     click('나가기');
     await screen.findByText('지금: 없음');
-    await loginAgain('김', '글로');
+    await loginAgain('김', '글로', () => {
+      for (const key of keys) expect(peekNote('kim', key)).toBeNull();
+    });
     await screen.findByText('먼저 달린 댓글');
     expect(field('댓글 쓰기').value).toBe('');
     expect(screen.queryByLabelText('답글 쓰기')).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
-    for (const key of keys) expect(peekNote('kim', key)).toBeNull();
   });
 });
