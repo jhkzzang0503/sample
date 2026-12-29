@@ -175,9 +175,9 @@ STUB
   grep -qF "나란히: #10" "$BIN/comments.log" 2>/dev/null && ok "(정상) new 의 「작업 시작」 댓글에 「나란히: #10」" || bad "new 의 댓글에 「나란히: #10」 없음" "$(cat "$BIN/comments.log" 2>&1)"
   rm -f "$BIN/comments.log"; cp "$L/r1" "$BIN/list"; unset OVERLAP_ISSUES   # 여러 건은 부모가 열린 이슈 목록을 직접 받는다 — 가짜 gh 가 목록을 줌
   check "(예외) start.sh 여러 건 --parallel 실제 — 앱 이슈(#26)와 AI 도구 이슈(#27)" 0 "#26 성공" "[멈춤]" -- bash scripts/start.sh 26 a 27 b --from abc12345 --parallel
-  grep -E '^issue comment 26 ' "$BIN/comments.log" 2>/dev/null | grep -qF "나란히: #10" && ok "(정상) 앱 이슈 #26 의 댓글에 「나란히: #10 …」(앞서 시작한 #24 · #25 도 진행 중이라 같이 나옴)" || bad "#26 댓글에 나란히 없음" "$(cat "$BIN/comments.log" 2>&1)"
-  grep -E '^issue comment 27 ' "$BIN/comments.log" 2>/dev/null | grep -qF "나란히" && bad "AI 도구 이슈 #27 의 댓글에 나란히가 있음" "$(grep -E '^issue comment 27 ' "$BIN/comments.log")" || ok "(예외) AI 도구 이슈 #27 의 댓글에는 「나란히」 없음"
-  grep -E '^issue comment 26 ' "$BIN/comments.log" 2>/dev/null | grep -qE "나란히:.*#(26|27)" && bad "#26 댓글에 자기 번호가 들어감" "$(grep -E '^issue comment 26 ' "$BIN/comments.log")" || ok "(정상) 「나란히:」 에 자기 번호는 들어가지 않음"
+  grep -qF "나란히: #10" <<< "$(grep -E '^issue comment 26 ' "$BIN/comments.log" 2>/dev/null)" && ok "(정상) 앱 이슈 #26 의 댓글에 「나란히: #10 …」(앞서 시작한 #24 · #25 도 진행 중이라 같이 나옴)" || bad "#26 댓글에 나란히 없음" "$(cat "$BIN/comments.log" 2>&1)"
+  grep -qF "나란히" <<< "$(grep -E '^issue comment 27 ' "$BIN/comments.log" 2>/dev/null)" && bad "AI 도구 이슈 #27 의 댓글에 나란히가 있음" "$(grep -E '^issue comment 27 ' "$BIN/comments.log")" || ok "(예외) AI 도구 이슈 #27 의 댓글에는 「나란히」 없음"
+  grep -qE "나란히:.*#(26|27)" <<< "$(grep -E '^issue comment 26 ' "$BIN/comments.log" 2>/dev/null)" && bad "#26 댓글에 자기 번호가 들어감" "$(grep -E '^issue comment 26 ' "$BIN/comments.log")" || ok "(정상) 「나란히:」 에 자기 번호는 들어가지 않음"
   rm -f "$BIN/list"
   PATH="$OLDPATH"; cd "$HERE" || true
 }

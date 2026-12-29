@@ -9,7 +9,7 @@ import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.time.Duration;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -73,6 +73,20 @@ public class PostController {
 
     public static final int MAX_SIZE = 50;
 
+    /** 쪽 · 크기 검사 (#1244) — 시작 위치(page × size)가 int 를 넘으면 DB 질의가 500 으로 깨져 400 으로 막는다. 글 목록 · 검색 · 내 활동이 함께 쓴다. */
+    public static PageRequest paging(int page, int size) {
+        if (page < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 는 0 이상이어야 합니다");
+        }
+        if (size < 1 || size > MAX_SIZE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 는 1~" + MAX_SIZE + " 이어야 합니다");
+        }
+        if ((long) page * size > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 가 너무 큽니다");
+        }
+        return PageRequest.of(page, size);
+    }
+
     /**
      * 목록 한 페이지 (#134). 최신 글부터, page 는 0부터, size 는 1~50.
      * page · size 없이 부르면 첫 10개. 마지막 페이지를 넘는 page 는 빈 목록.
@@ -83,13 +97,7 @@ public class PostController {
                          @RequestParam(defaultValue = "10") int size,
                          @RequestParam(required = false) Long board,
                          @RequestParam(required = false) String status) {
-        if (page < 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page 는 0 이상이어야 합니다");
-        }
-        if (size < 1 || size > MAX_SIZE) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size 는 1~" + MAX_SIZE + " 이어야 합니다");
-        }
-        PageRequest pr = PageRequest.of(page, size);
+        PageRequest pr = paging(page, size);
         if (status != null) {
             // 질문 게시판의 거르기 (#1117) — waiting 은 해결 안 된 글 전부, solved 는 해결한 글
             if (!"waiting".equals(status) && !"solved".equals(status)) {
@@ -126,7 +134,7 @@ public class PostController {
         long total = posts.countByBoard_Id(id);
         long solved = posts.countByBoard_IdAndSolvedTrue(id);
         List<Long> minutes = comments.firstAnswers(id).stream()
-                .map(r -> Math.max(0, Duration.between((LocalDateTime) r[0], (LocalDateTime) r[1]).toMinutes()))
+                .map(r -> Math.max(0, Duration.between((Instant) r[0], (Instant) r[1]).toMinutes()))
                 .sorted().toList();
         Long median = minutes.isEmpty() ? null : (minutes.get((minutes.size() - 1) / 2) + minutes.get(minutes.size() / 2)) / 2;
         return new AnswerStats(total, solved, total == 0 ? 0 : (int) Math.round(solved * 100.0 / total), median);

@@ -1,6 +1,6 @@
 package demo.board.admin;
 
-import demo.board.comment.Comment;
+import demo.board.TextRules;
 import demo.board.comment.CommentRepository;
 import demo.board.member.Member;
 import demo.board.member.MemberPrincipal;
@@ -11,21 +11,19 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -40,18 +38,17 @@ import org.springframework.web.server.ResponseStatusException;
  * 이 컨트롤러도 메서드마다 한 번 더 확인한다(SEC-007 · 008). 신고자는 어떤 응답에도 싣지 않는다.
  * 신고 · 회원 · 기록은 쪽으로 나눠 끝까지 볼 수 있다(page 0부터 · size 1~50 · 기본 20). 신고는 기다리는 것이 먼저(오래된 것부터)이고
  * 처리한 것은 최신순, 회원은 닉네임으로 찾을 수 있다. 목록에 쓰는 정보는 한 쪽에 한 번씩 묶어서 묻는다(줄마다 묻지 않는다).
- * 두 관리자의 처리가 잠금에서 겹쳐 지면 500 이 아니라 409 로 다시 해 보라고 답한다.
+ * 두 관리자의 처리가 잠금에서 겹쳐 지면 500 이 아니라 409 로 다시 해 보라고 답한다(공통 처리기 ApiExceptionHandler · #1295).
  */
 @RestController
 @RequestMapping("/api/admin")
 public class AdminModerationController {
 
     static final int DEFAULT_SIZE = 20;
-    static final String COLLIDED = "다른 처리와 겹쳤어요. 다시 시도해 주세요";
 
     /** 신고 한 줄. 사본은 신고할 때의 것이고, available 은 글(댓글)이 아직 있는가 · postId 는 지금 볼 수 있는 글로 가는 주소(없으면 null). */
     public record ReportItem(Long id, String kind, String title, String content, String context, String author, String reason,
-                             String detail, LocalDateTime createdAt, String status, boolean available, Long postId) {
+                             String detail, Instant createdAt, String status, boolean available, Long postId) {
     }
 
     /** 신고 한 쪽 — open 은 처리를 기다리는 신고 전체 수. page 는 0부터(글 목록과 같은 모양). */
@@ -79,7 +76,7 @@ public class AdminModerationController {
     public record SuspendRequest(@NotNull(message = "정지 여부를 정해 주세요") Boolean suspended) {
     }
 
-    public record LogItem(Long id, LocalDateTime at, String by, String what, String before, String after) {
+    public record LogItem(Long id, Instant at, String by, String what, String before, String after) {
     }
 
     private static final Map<String, String> REASONS = Map.of(
@@ -124,12 +121,6 @@ public class AdminModerationController {
         return PageRequest.of(page, size);
     }
 
-    /** 잠금을 못 얻거나 교착으로 밀린 처리 — 서버 오류가 아니라 「다시 해 보세요」다. 처리는 통째로 되돌아가 있다. */
-    @ExceptionHandler(PessimisticLockingFailureException.class)
-    public ResponseEntity<Map<String, String>> collided() {
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", COLLIDED));
-    }
-
     @GetMapping("/reports")
     public ReportPage reports(@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "" + DEFAULT_SIZE) int size,
                               Authentication auth) {
@@ -150,6 +141,9 @@ public class AdminModerationController {
                               @RequestParam(defaultValue = "") String q,
                               @AuthenticationPrincipal MemberPrincipal me, Authentication auth) {
         requireAdmin(auth);
+        if (TextRules.hasNul(q)) { // DB 가 받지 못하는 글자 — 질의 전에 막는다 (#1295)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, TextRules.NUL_MESSAGE);
+        }
         return memberPage(paging(page, size), q, me.id());
     }
 
@@ -181,10 +175,11 @@ public class AdminModerationController {
                 commentIds.add(r.getCommentId());
             }
         }
-        Map<Long, Comment> alive = new HashMap<>();
+        // 쓴 사람은 읽지 않는다 — 엔티티로 읽으면 쓴 사람 수만큼 질의가 더 나간다 (#1285)
+        Map<Long, CommentState> alive = new HashMap<>();
         if (!commentIds.isEmpty()) {
-            for (Comment c : comments.findAllById(commentIds)) {
-                alive.put(c.getId(), c);
+            for (Object[] row : comments.statesOf(commentIds)) {
+                alive.put((Long) row[0], new CommentState((Long) row[1], (Boolean) row[2], (Boolean) row[3]));
             }
         }
         Set<Long> postIds = new HashSet<>();
@@ -192,9 +187,9 @@ public class AdminModerationController {
             if (r.getPostId() != null) {
                 postIds.add(r.getPostId());
             }
-            Comment c = alive.get(r.getCommentId());
+            CommentState c = alive.get(r.getCommentId());
             if (c != null) {
-                postIds.add(c.getPostId());
+                postIds.add(c.postId());
             }
         }
         Set<Long> visible = postIds.isEmpty() ? Set.of() : new HashSet<>(posts.visibleIds(postIds));
@@ -206,8 +201,12 @@ public class AdminModerationController {
                 p.getNumber(), p.getSize());
     }
 
+    /** 신고 목록이 댓글에서 쓰는 값 — 글 번호 · 쓴 사람이 지움 · 관리자가 숨김. */
+    private record CommentState(Long postId, boolean deleted, boolean hidden) {
+    }
+
     /** visible — 지금 누구나 볼 수 있는 글 번호. 글 · 댓글이 실제로 보이는지로 링크를 정한다(신고 상태가 아니라). */
-    private static ReportItem item(Report r, Comment c, Set<Long> visible) {
+    private static ReportItem item(Report r, CommentState c, Set<Long> visible) {
         boolean post = "POST".equals(r.getTargetKind());
         String content = r.getTargetContent() != null ? r.getTargetContent() : "";
         String title;
@@ -218,12 +217,12 @@ public class AdminModerationController {
             title = content.isBlank() ? NO_COPY : snippet(content);
             context = r.getTargetTitle();
         }
-        boolean available = post ? r.getPostId() != null : c != null && !c.isDeleted();
+        boolean available = post ? r.getPostId() != null : c != null && !c.deleted();
         Long link = null;
         if (post && r.getPostId() != null && visible.contains(r.getPostId())) {
             link = r.getPostId();
-        } else if (!post && c != null && !c.isGone() && visible.contains(c.getPostId())) {
-            link = c.getPostId();
+        } else if (!post && c != null && !c.deleted() && !c.hidden() && visible.contains(c.postId())) {
+            link = c.postId();
         }
         return new ReportItem(r.getId(), r.getTargetKind(), title, content, context, r.getTargetAuthor() != null ? r.getTargetAuthor() : "",
                 REASONS.getOrDefault(r.getReason(), r.getReason()), r.getDetail(), r.getCreatedAt(), r.getStatus(), available, link);
@@ -236,7 +235,7 @@ public class AdminModerationController {
 
     /** 닉네임 검색어 → like 패턴. 검색어 안의 % _ ! 는 글자 그대로 찾는다. */
     private static String pattern(String q) {
-        String w = q.strip().toLowerCase();
+        String w = q.strip().toLowerCase(Locale.ROOT);
         return "%" + w.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
     }
 

@@ -1,5 +1,7 @@
 # 시험 공통 — 임시 폴더 · check 함수 · 시험용 레포 (test-scripts.sh 가 source 한다 · HERE = scripts/ · FULL 은 실행기가 정함)
 # shellcheck shell=bash
+# 실행기 없이 직접 읽으면 WSL 대신 Git Bash 로 돌고 장부에도 안 남는다 — 멈춘다 (#1364)
+[ "${_AX_FROM_RUNNER:-}" = 1 ] || { echo "멈춤: 시험 공용 파일을 직접 읽었습니다(WSL 대신 Git Bash 로 돌고 장부에 안 남음) — bash scripts/test-scripts.sh <묶음>" >&2; exit 2; }
 W="$(mktemp -d)" || exit 2
 trap 'rm -rf "$W"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -12,12 +14,16 @@ unset STACK_MEMO_DIR
 # 잡은 것 기록 (#891) — 시험이 이 PC 의 실제 기록 파일에 쓰지 않게 임시 폴더로
 export GATE_LOG_FILE="$W/gate-log.tsv"
 export TEST_LEDGER_FILE="$W/test-ledger.tsv"   # 시험 장부 (#1012) — 시험이 이 PC 의 실제 장부에 쓰지 않게
+# 헛도는 프로그램 보이기(#1291) — 시험이 이 PC 의 실제 프로그램 목록을 읽지 않게(느려지고 결과가 PC 마다 달라짐) 쉬는 개발 서버 한 줄짜리 목록을 쓴다
+export BUSY_PROCS_FILE="$W/busy-none.tsv"; printf '1000\t7200\t10\t01-01 00:00\tjava.exe\tjava -jar dev-server.jar\n' > "$BUSY_PROCS_FILE" 2>/dev/null || true
 PASS=0 FAIL=0
+# 결과 줄의 수는 파일로 센다 — 하위 셸에서 센 PASS · FAIL 은 사라진다(#1364). 셸마다 다른 파일이라 나란히 써도 줄이 섞이지 않음 · W 를 다시 정해도 남게 절대 경로를 따로 둠
+CNTD="$W/count"; CNTOK="$W/count.ok"; mkdir -p "$CNTD" && : > "$CNTOK" || exit 2   # 한 번이라도 못 쓰면 CNTOK 를 지움 → 실행기가 실패로 끝냄
 SKIPF="$W/skip"   # 기본에서 뺀 사례 하나당 한 줄 (하위 셸 · thread 의 W 재지정에도 안전하게 절대 경로를 따로 둠)
 F() { [ "$FULL" = 1 ]; }
 skip() { local i; for ((i=0;i<${1:-1};i++)); do echo x >> "$SKIPF"; done; }
-ok()  { PASS=$((PASS+1)); echo "  ✅ $1"; }
-bad() { FAIL=$((FAIL+1)); echo "  ❌ $1"; [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/       /' | head -12; }
+ok()  { PASS=$((PASS+1)); echo x >> "$CNTD/pass.$BASHPID" || rm -f "$CNTOK"; echo "  ✅ $1"; }
+bad() { FAIL=$((FAIL+1)); echo x >> "$CNTD/fail.$BASHPID" || rm -f "$CNTOK"; echo "  ❌ $1"; [ -z "${2:-}" ] || printf '%s\n' "$2" | sed 's/^/       /' | head -12; }
 # check <이름> <기대 종료 코드> <출력에 있어야 할 글자(없으면 "")> <출력에 없어야 할 글자(없으면 "")> -- 명령…  (명령 출력은 $OUT)
 check() {
   local name="$1" want="$2" has="$3" not="$4"; shift 5
@@ -28,6 +34,7 @@ check() {
   if [ -n "$not" ] && grep -qF -- "$not" <<< "$OUT"; then bad "$name — 출력에 「$not」 있음" "$OUT"; return; fi
   ok "$name"
 }
+counted() { cat "$CNTD/$1".* 2>/dev/null | wc -l | tr -d ' '; }   # counted <pass|fail> — 모든 셸에서 센 수
 fcheck() { if F; then check "$@"; else skip 1; fi; }   # 기본에서 뺀 사례 — --full 에서만 실행 (#266)
 
 # ---- 시험용 레포: origin(bare) + 작업 레포 · 스크립트 사본 · 가짜 backend · frontend ----

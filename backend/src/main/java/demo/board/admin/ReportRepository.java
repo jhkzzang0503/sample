@@ -1,7 +1,7 @@
 package demo.board.admin;
 
 import jakarta.persistence.LockModeType;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -41,24 +41,28 @@ public interface ReportRepository extends JpaRepository<Report, Long> {
     /** 처리 기다리는 신고 수. */
     long countByStatus(String status);
 
+    /** 메뉴에 붙일 처리 기다리는 신고 수 (#1363) — 30초마다 도는 확인이라 max 건까지만 센다. */
+    @Query(value = "select count(*) from (select 1 from report where status = 'WAIT' limit :max) t", nativeQuery = true)
+    long countWaiting(@Param("max") int max);
+
     /** 처리 상태 바꾸기 (#1128) — 바뀐 행 수를 돌려준다. 처리자 · 시각은 기다림으로 되돌릴 때 비운다. */
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update Report r set r.status = :to, r.handledBy = :by, r.handledAt = :at where r.id = :id")
-    int mark(@Param("id") Long id, @Param("to") String to, @Param("by") Long by, @Param("at") LocalDateTime at);
+    int mark(@Param("id") Long id, @Param("to") String to, @Param("by") Long by, @Param("at") Instant at);
 
     /** 같은 글에 대한 신고 중 from 상태인 것을 모두 to 로 — 글을 숨기면 같은 글의 기다리는 신고도 함께 처리된다. */
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update Report r set r.status = :to, r.handledBy = :by, r.handledAt = :at where r.postId = :postId and r.status = :from")
     int markPost(@Param("postId") Long postId, @Param("from") String from, @Param("to") String to,
-                 @Param("by") Long by, @Param("at") LocalDateTime at);
+                 @Param("by") Long by, @Param("at") Instant at);
 
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update Report r set r.status = :to, r.handledBy = :by, r.handledAt = :at where r.commentId = :commentId and r.status = :from")
     int markComment(@Param("commentId") Long commentId, @Param("from") String from, @Param("to") String to,
-                    @Param("by") Long by, @Param("at") LocalDateTime at);
+                    @Param("by") Long by, @Param("at") Instant at);
 
     /** 회원마다 받은 신고 수 — [회원 번호, 개수]. 신고받은 적 없는 회원은 나오지 않는다. */
     @Query("select r.targetAuthorId, count(r) from Report r where r.targetAuthorId in :ids group by r.targetAuthorId")

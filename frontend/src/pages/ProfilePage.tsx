@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom';
 import { CircleAlert, Loader2, Lock } from 'lucide-react';
 import { ApiError, currentAuthGen, discardUpload, updateProfile, uploadImage } from '@/api';
 import { useAuth } from '@/lib/auth';
+import { adminName, useAlerts } from '@/lib/alerts';
 import { addRescue, dropNote, peekNote, saveNote } from '@/lib/draft';
 import { BIO_MAX, countChars } from '@/lib/text';
 import { PHOTO_ACCEPT, checkPhotoFile } from '@/lib/photo';
 import { cn } from '@/lib/utils';
 import { Avatar } from '@/components/Avatar';
+import { CountBadge } from '@/components/AlertBell';
 import { Field } from '@/components/Field';
 import { MyActivity } from '@/components/MyActivity';
 import { Button } from '@/components/ui/button';
@@ -15,19 +17,33 @@ import { Card } from '@/components/ui/card';
 
 // 서버(ProfileRequest · ProfileRules)와 같은 규칙 — 서버가 다시 검증하니 여기는 빨리 알려 주기 위한 것.
 // 넘치는 글은 말없이 자르지 않고 문구로 알린다.
-const checkNick = (n: string) =>
-  !n ? '닉네임을 적어 주세요' : /^[가-힣A-Za-z0-9_]{2,12}$/.test(n) ? '' : '닉네임은 한글 · 영문 · 숫자 · _ 로 2~12자여야 합니다';
+const checkNick = (n: string) => (!n ? '닉네임을 적어 주세요' : /^[가-힣A-Za-z0-9_]{2,12}$/.test(n) ? '' : '닉네임은 한글 · 영문 · 숫자 · _ 로 2~12자여야 합니다');
 const checkBio = (b: string) =>
   /[\p{Cc}\u2028\u2029]/u.test(b) ? '소개에는 줄바꿈이나 제어 문자를 쓸 수 없습니다' : countChars(b.trim()) > BIO_MAX ? `소개는 ${BIO_MAX}자 이하로 적어 주세요` : '';
 
 // 시안의 카드 — 반투명 흰 바탕 · 흐림 · 둥근 24px. 시안의 내 아이콘 색(고정 그라데이션).
-const CARD =
-  '!rounded-3xl border-white/95 bg-white/80 p-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-8 xs:py-[30px]';
+const CARD = '!rounded-3xl border-edge/95 bg-surface/80 p-5 backdrop-blur-[18px] backdrop-saturate-[1.4] xs:px-8 xs:py-[30px]';
 const PROFILE_NOTE = 'profile';
 const MY_AVATAR = 'bg-[linear-gradient(135deg,#ffd9a0,#ffb4c6)] text-[#7a3d00]';
 
 /** 저장 전에 고른 사진 (#1118) — 「저장」을 눌러야 계정에 반영된다. new: 올려 둔 새 사진(id 는 올리기가 끝나면 생김) · remove: 기본 아이콘으로. */
 type Pending = { kind: 'new'; url: string; id?: number } | { kind: 'remove' } | null;
+
+/** 관리자 화면으로 가는 단추 + 처리할 신고 수 (#1363) */
+function AdminEntry() {
+  const { reports } = useAlerts();
+  return (
+    <Link
+      to="/admin"
+      aria-label={reports > 0 ? adminName('관리자 화면', reports) : undefined}
+      className="relative inline-flex h-11 basis-full items-center justify-center gap-2 rounded-[14px] bg-ink/5 text-[15px] font-bold hover:bg-ink/10 xs:hidden"
+    >
+      <Lock size={16} aria-hidden="true" />
+      관리자 화면
+      <CountBadge n={reports} className="right-3 top-[13px]" />
+    </Link>
+  );
+}
 
 /** 내 정보 (#1112) — 보기 상태와 고치기 상태. 프로필 사진 전에는 기본 아이콘(닉네임 첫 글자)이 보인다. 아래에 내 활동(#1125). */
 export default function ProfilePage() {
@@ -74,6 +90,7 @@ export default function ProfilePage() {
       mounted.current = false;
       window.clearTimeout(timer.current);
       pickCtrl.current?.abort();
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- pickSeq 는 화면 요소가 아니라 차례 번호다 — 떠날 때의 최신 값을 올려야 하므로 effect 안에서 복사하면 안 된다
       pickSeq.current++;
       const p = pendRef.current;
       // 저장하지 않고 떠났다 — 올려 둔 임시 사진은 버린다. 저장 요청이 나가 있으면 결과를 본 뒤에 정한다(submit)
@@ -190,8 +207,7 @@ export default function ProfilePage() {
     saving.current = true;
     const gen = currentAuthGen();
     try {
-      const photo =
-        pend?.kind === 'new' && pend.id !== undefined ? { photoId: pend.id } : pend?.kind === 'remove' ? { removePhoto: true } : {};
+      const photo = pend?.kind === 'new' && pend.id !== undefined ? { photoId: pend.id } : pend?.kind === 'remove' ? { removePhoto: true } : {};
       const m = await updateProfile({ nickname: nick.trim(), bio: bio.trim(), ...photo });
       saving.current = false; // 올려 둔 사진은 이제 내 사진 — 떠나도 버리지 않는다
       setProfile(m, gen);
@@ -211,7 +227,8 @@ export default function ProfilePage() {
         return;
       }
       const message = (err as Error).message;
-      if (err instanceof ApiError && err.status === 409 && message.includes('닉네임')) setNickServer('이미 쓰고 있는 닉네임이에요'); // 시안 문구
+      if (err instanceof ApiError && err.status === 409 && message.includes('닉네임'))
+        setNickServer('이미 쓰고 있는 닉네임이에요'); // 시안 문구
       else if (err instanceof ApiError && message.includes('닉네임')) setNickServer(message);
       else setGeneral(message);
     } finally {
@@ -223,33 +240,23 @@ export default function ProfilePage() {
     <div className="flex flex-col gap-5">
       {saved && (
         <div role="status" className="pop pointer-events-none fixed inset-x-0 bottom-[calc(2.25rem+var(--dock))] z-50 flex justify-center px-4">
-          <span className="rounded-[14px] bg-[rgba(25,31,40,0.92)] px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">
-            저장했어요. 내 글에도 바로 보여요
-          </span>
+          <span className="rounded-[14px] bg-toast/92 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,.25)]">저장했어요. 내 글에도 바로 보여요</span>
         </div>
       )}
       <Card className={CARD}>
         {!editing ? (
           <div className="flex flex-wrap items-center gap-5">
-            <Avatar name={member.nickname} photo={member.photo} className={cn(MY_AVATAR, 'size-[92px] text-4xl shadow-[0_0_0_4px_#fff,0_0_0_6px_#ffd9c2]')} />
+            <Avatar name={member.nickname} photo={member.photo} className={cn(MY_AVATAR, 'size-[92px] text-4xl shadow-[0_0_0_4px_var(--color-surface),0_0_0_6px_#ffd9c2]')} />
             <div className="min-w-0 flex-1 basis-60">
               <h1 className="break-words text-[28px] font-black tracking-tight [overflow-wrap:anywhere]">{member.nickname}</h1>
-              <p className={cn('mt-1.5 text-base [overflow-wrap:anywhere]', member.bio ? 'text-ink-sub' : 'text-ink-mute')}>
-                {member.bio || '아직 소개가 없어요'}
-              </p>
+              <p className={cn('mt-1.5 text-base [overflow-wrap:anywhere]', member.bio ? 'text-ink-sub' : 'text-ink-mute')}>{member.bio || '아직 소개가 없어요'}</p>
               <p className="mt-1 text-[13px] text-ink-mute">@{member.loginId}</p>
             </div>
             <div className="flex gap-2">
               <Button variant="outline" className="h-[46px] rounded-[14px] border-[1.5px] px-[18px]" onClick={start}>
                 내 정보 고치기
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-[46px] rounded-[14px] bg-ink/5 px-4 hover:bg-ink/10"
-                disabled={outBusy}
-                onClick={out}
-              >
+              <Button type="button" variant="ghost" className="h-[46px] rounded-[14px] bg-ink/5 px-4 hover:bg-ink/10" disabled={outBusy} onClick={out}>
                 로그아웃
               </Button>
             </div>
@@ -258,21 +265,13 @@ export default function ProfilePage() {
                 {outError}
               </p>
             )}
-            {/* 휴대폰은 아래 메뉴에 관리자가 없다 — 여기서 들어간다 (#1189). 560px 부터는 옆 메뉴에 있다. */}
-            {member.admin && (
-              <Link
-                to="/admin"
-                className="inline-flex h-11 basis-full items-center justify-center gap-2 rounded-[14px] bg-ink/5 text-[15px] font-bold hover:bg-ink/10 xs:hidden"
-              >
-                <Lock size={16} aria-hidden="true" />
-                관리자 화면
-              </Link>
-            )}
+            {/* 휴대폰의 「내 정보」에서 들어가는 단추 (#1189) — 아래 메뉴의 「관리자」 칸과 함께 둔다 (#1457). 560px 부터는 위 · 옆 메뉴에 있다. */}
+            {member.admin && <AdminEntry />}
           </div>
         ) : (
           <form onSubmit={submit} noValidate className="flex flex-wrap gap-7">
             {kept && keptShown && (
-              <p role="status" className="basis-full text-sm font-semibold text-amber-800">
+              <p role="status" className="basis-full text-sm font-semibold text-warn">
                 로그인이 끝나기 전에 고치던 내용을 되살렸습니다{kept.photoLost ? ' · 사진은 다시 골라 주세요' : ''}
               </p>
             )}
@@ -283,13 +282,7 @@ export default function ProfilePage() {
                 className={cn(MY_AVATAR, 'size-[104px] text-[40px]', photoBusy && 'opacity-60')}
               />
               <input ref={fileInput} type="file" accept={PHOTO_ACCEPT} hidden onChange={pickPhoto} />
-              <Button
-                type="button"
-                variant="outline"
-                className="h-11 rounded-xl border-[1.5px] px-3.5 text-sm"
-                disabled={busy}
-                onClick={() => fileInput.current?.click()}
-              >
+              <Button type="button" variant="outline" className="h-11 rounded-xl border-[1.5px] px-3.5 text-sm" disabled={busy} onClick={() => fileInput.current?.click()}>
                 {photoBusy && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
                 {pend?.kind === 'new' || (member.photo && pend?.kind !== 'remove') ? '사진 바꾸기' : '사진 올리기'}
               </Button>
@@ -299,7 +292,7 @@ export default function ProfilePage() {
                 </Button>
               )}
               {photoMsg && (
-                <span role="alert" className="max-w-[160px] text-center text-[13px] font-semibold text-[#b4232f]">
+                <span role="alert" className="max-w-[160px] text-center text-[13px] font-semibold text-bad">
                   {photoMsg}
                 </span>
               )}
@@ -334,11 +327,11 @@ export default function ProfilePage() {
                   placeholder="나를 한 줄로 소개해 보세요"
                   onChange={(e) => setBio(e.target.value)}
                   className={cn(
-                    'h-[52px] w-full rounded-2xl border-[1.5px] border-line bg-white px-4 text-base placeholder:text-ink-mute focus-visible:border-accent',
+                    'h-[52px] w-full rounded-2xl border-[1.5px] border-line bg-surface px-4 text-base placeholder:text-ink-mute focus-visible:border-accent',
                     bioMsg && 'border-[#f04452]',
                   )}
                 />
-                <span id="me-bio-msg" aria-live="polite" className="min-h-[18px] text-[13px] text-[#b4232f]">
+                <span id="me-bio-msg" aria-live="polite" className="min-h-[18px] text-[13px] text-bad">
                   {bioMsg}
                 </span>
               </div>

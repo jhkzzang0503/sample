@@ -24,12 +24,23 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
     @Query("select c from Comment c where c.id = :id")
     Optional<Comment> lockById(@Param("id") Long id);
 
+    /** 댓글이 달린 글의 번호만 읽는다 (#1295) — 글을 댓글보다 먼저 잠그려고 잠그기 전에 묻는다. 엔티티로 읽지 않는다. 없는 댓글이면 빈 값. */
+    @Query("select c.postId from Comment c where c.id = :id")
+    Optional<Long> postIdOf(@Param("id") Long id);
+
     /**
      * 지금 숨겨져 있는가 (#1128) — 댓글을 잠근 뒤 **별도 질의**로 묻는다. 잠금을 기다리는 사이 숨김이 커밋됐어도 엔티티의 숨김 식(@Formula)은
      * 기다리기 전 시점으로 읽혀 옛 값일 수 있어서, 신고 · 공감처럼 숨긴 댓글에 붙으면 안 되는 쓰기는 이 값으로 다시 확인한다.
      */
     @Query(value = "select count(*) from comment_hidden where comment_id = :id", nativeQuery = true)
     long hiddenCount(@Param("id") Long id);
+
+    /**
+     * 관리자 신고 목록용 (#1285) — [번호, 글 번호, 지움, 숨김]. 엔티티로 읽으면 쓴 사람(member)을 댓글마다 따로 읽으므로 쓰는 값만 한 번에 읽는다.
+     * 없는 댓글은 나오지 않는다.
+     */
+    @Query("select c.id, c.postId, c.deleted, c.hidden from Comment c where c.id in :ids")
+    List<Object[]> statesOf(@Param("ids") java.util.Collection<Long> ids);
 
     default boolean hiddenNow(Long id) {
         return hiddenCount(id) > 0;
@@ -59,12 +70,12 @@ public interface CommentRepository extends JpaRepository<Comment, Long> {
 
     /** since 이후에 달린, 지우지 않은 댓글 수(대댓글 포함) — 숨긴 게시판의 글에 단 것은 세지 않는다 (#1122 · 홈 인사 카드). */
     @Query("select count(c) from Comment c, Post p where c.postId = p.id and p.board.hidden = false and c.deleted = false and c.hidden = false and c.createdAt >= :since")
-    long countVisibleSince(@Param("since") java.time.LocalDateTime since);
+    long countVisibleSince(@Param("since") java.time.Instant since);
 
     /** 한 회원이 since 이후에 쓴, 지우지 않은 댓글 수 — 숨긴 게시판은 세지 않는다 (#1122 · 이번 주 내 활동). */
     @Query("select count(c) from Comment c, Post p where c.postId = p.id and p.board.hidden = false and c.deleted = false and c.hidden = false "
             + "and c.member.id = :memberId and c.createdAt >= :since")
-    long countByMemberSince(@Param("memberId") Long memberId, @Param("since") java.time.LocalDateTime since);
+    long countByMemberSince(@Param("memberId") Long memberId, @Param("since") java.time.Instant since);
 
     /** 글의 해결률 · 첫 답 시각 계산용 — 지우지 않은 최상위 댓글 중 글쓴이가 아닌 사람의 것, 글마다 가장 이른 시각. */
     @Query("select p.createdAt, min(c.createdAt) from Comment c, Post p where c.postId = p.id and p.board.id = :boardId "

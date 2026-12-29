@@ -7,6 +7,7 @@
 # 종료 코드: 0 (출력 있든 없든) · 2 인자 · git 오류
 set -uo pipefail
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 2; }
+# 종류: 검사
 REF="" BASE="origin/prod"
 while [ $# -gt 0 ]; do
   case "$1" in

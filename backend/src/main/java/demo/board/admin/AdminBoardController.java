@@ -106,7 +106,9 @@ public class AdminBoardController {
     public AdminBoardView setHidden(@PathVariable Long id, @Valid @RequestBody HiddenRequest req,
                                     @AuthenticationPrincipal MemberPrincipal me, Authentication auth) {
         requireAdmin(auth);
-        Board b = boards.findById(id)
+        long postCount = posts.countByBoard_Id(id); // 잠그기 전에 센다 — 잠금은 바꾸고 기록하는 동안만 쥔다
+        // 행을 잠그고 읽는다 — 겹친 다른 관리자의 변경이 끝난 뒤의 값을 보고 정하므로 응답과 실제가 같고 기록이 겹치지 않는다 (#1285)
+        Board b = boards.lockById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, PostController.NO_BOARD));
         boolean was = b.isHidden();
         b.setHidden(req.hidden());
@@ -114,7 +116,7 @@ public class AdminBoardController {
             log.record(me.id(), req.hidden() ? "HIDE_BOARD" : "SHOW_BOARD", "BOARD", id, b.getName() + " 게시판",
                     was ? "숨김" : "보임", req.hidden() ? "숨김" : "보임");
         }
-        return view(boards.save(b), posts.countByBoard_Id(id));
+        return view(boards.save(b), postCount);
     }
 
     private static AdminBoardView view(Board b, long postCount) {

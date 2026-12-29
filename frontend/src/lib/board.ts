@@ -20,6 +20,6 @@ export const QUESTION_BOARD = '질문';
 /** 질문 글의 상태 — 해결 > 답 기다림(답변 0) > 답변. 시안 질문 게시판의 색. */
 export function questionStatus(p: { solved: boolean; answerCount: number }) {
   if (p.solved) return { label: '해결', bg: '#e5fbf1', fg: '#0b7a54' };
-  if (p.answerCount === 0) return { label: '답 기다림', bg: 'rgba(240,68,82,0.08)', fg: '#c92a3a' };
-  return { label: '답변', bg: 'rgba(25,31,40,0.05)', fg: '#4e5968' };
+  if (p.answerCount === 0) return { label: '답 기다림', bg: 'rgba(240,68,82,0.08)', fg: 'var(--chip-waiting-fg)' };
+  return { label: '답변', bg: 'var(--chip-answered-bg)', fg: 'var(--color-ink-sub)' };
 }

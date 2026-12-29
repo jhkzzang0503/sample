@@ -1,10 +1,11 @@
 package demo.board.admin;
 
+import demo.board.Times;
 import demo.board.comment.CommentRepository;
 import demo.board.member.Member;
 import demo.board.member.MemberRepository;
 import demo.board.post.PostRepository;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -71,7 +72,7 @@ public class AdminModerationService {
         if (!allowed) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, REPORT_BUSY);
         }
-        LocalDateTime now = LocalDateTime.now();
+        Instant now = Times.now();
         String label = (post ? "글 #" : "댓글 #") + (targetId != null ? targetId : "(지워짐)")
                 + (r.getTargetAuthor() != null ? " (" + r.getTargetAuthor() + ")" : "");
         if (HIDE.equals(to)) {
@@ -124,7 +125,8 @@ public class AdminModerationService {
         if (post) {
             return posts.lockHiddenOf(targetId).map(h -> new Target(true, h, false)).orElse(new Target(false, false, false));
         }
-        return comments.lockById(targetId).map(c -> new Target(true, c.isHidden(), c.isDeleted()))
+        // 숨김 여부는 잠근 뒤 따로 묻는다 — 엔티티의 숨김 식은 잠금을 기다리기 전 값일 수 있다(그 사이 다른 관리자가 풀거나 숨겼을 때 · #1285)
+        return comments.lockById(targetId).map(c -> new Target(true, comments.hiddenNow(targetId), c.isDeleted()))
                 .orElse(new Target(false, false, false));
     }
 

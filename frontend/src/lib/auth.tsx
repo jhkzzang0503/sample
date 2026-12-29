@@ -1,15 +1,7 @@
+import { useQueryClient, type Query } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import {
-  ApiError,
-  bumpAuthGen,
-  currentAuthGen,
-  login as apiLogin,
-  logout as apiLogout,
-  me,
-  setUnauthorizedHandler,
-  type Member,
-} from '@/api';
-import { dropDraftExcept, dropNotesExcept, runRescues } from '@/lib/draft';
+import { ApiError, bumpAuthGen, currentAuthGen, login as apiLogin, logout as apiLogout, me, setUnauthorizedHandler, type Member } from '@/api';
+import { dropDraftExcept, dropNotesExcept, forgetDrafts, runRescues } from '@/lib/draft';
 
 type Auth = {
   /** 로그인한 회원 — 없으면 null. ready 가 false 인 동안은 아직 모른다. */
@@ -19,9 +11,11 @@ type Auth = {
   loadError: string;
   /** 로그인해 있다가 세션이 끝나 로그인 화면으로 온 경우 true — 안내 한 줄을 보인다. */
   sessionEnded: boolean;
+  /** 스스로 로그아웃한 것인가 — 로그인 화면에 보던 주소를 싣지 않는다 (#1287). 세션이 끝난 것은 false */
+  signedOut: boolean;
   retry: () => void;
   login: (loginId: string, password: string) => Promise<void>;
-  /** 성공했거나 이미 끝난 세션(401)일 때만 상태를 비운다. 그 밖의 실패는 던지고 로그인 상태를 둔다. */
+  /** 성공했거나, 이미 끝난 세션(401)이거나, 답을 기다리는 사이 화면이 이미 로그인 화면이 됐을 때 상태를 비운다. 그 밖의 실패는 던지고 로그인 상태를 둔다. */
   logout: () => Promise<void>;
   /** 내 정보를 고친 뒤 머리의 닉네임 등을 새 값으로 (#1112). 그 사이 로그아웃 · 다른 로그인이 있었으면 건드리지 않는다. */
   setProfile: (m: Member, gen: number) => void;
@@ -36,7 +30,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [sessionEnded, setSessionEnded] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
   const [tick, setTick] = useState(0);
+  // 회원이 바뀌는 세 자리(로그인 · 로그아웃 · 세션 끝)에서 받아 둔 서버 자료를 지운다 (#1250) — 앞 회원의 자료가 뒤 회원에게도, 메모리에도 남지 않게.
+  // 화면이 보고 있지 않은 것은 바로 지운다. 보고 있는 것은 그 화면이 내려갈 때 지운다:
+  // 보고 있는 것을 바로 지우면(clear) 받는 중이던 요청의 결과가 버려져 그 화면이 「불러오는 중」에 멈춘다.
+  const queryClient = useQueryClient();
+  const leaving = useRef(new WeakSet<Query>());
+  const dropCached = useCallback(() => {
+    queryClient.removeQueries({ type: 'inactive' });
+    for (const q of queryClient.getQueryCache().findAll({ type: 'active' })) leaving.current.add(q);
+  }, [queryClient]);
+  useEffect(() => {
+    const cache = queryClient.getQueryCache();
+    return cache.subscribe((e) => {
+      if (e.type === 'observerRemoved' && e.query.getObserversCount() === 0 && leaving.current.has(e.query)) cache.remove(e.query);
+    });
+  }, [queryClient]);
 
   const setMember = useCallback((m: Member | null) => {
     memberRef.current = m;
@@ -53,12 +63,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSessionEnded(true);
       }
       setMember(null);
+      dropCached();
     });
     return () => {
       alive = false;
       setUnauthorizedHandler(() => {});
     };
-  }, [setMember]);
+  }, [setMember, dropCached]);
 
   useEffect(() => {
     let alive = true;
@@ -86,29 +97,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (loginId: string, password: string) => {
       const m = await apiLogin(loginId, password);
       bumpAuthGen();
+      dropCached();
       dropDraftExcept(m.loginId);
       dropNotesExcept(m.loginId);
       setSessionEnded(false);
+      setSignedOut(false);
       setReady(true); // 첫 /me 가 아직 오지 않았어도 로그인했으니 「불러오는 중」을 끝낸다
       setLoadError('');
       setMember(m);
     },
-    [setMember],
+    [setMember, dropCached],
   );
 
   const logout = useCallback(async () => {
     const gen = currentAuthGen();
+    // 답을 받기 전에 켠다 — 이미 끝난 세션이면 401 처리가 먼저 화면을 내리는데, 그때도 보던 주소를 싣지 않게
+    setSignedOut(true);
     try {
       await apiLogout();
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 401)) throw e; // 이미 끝난 세션이면 로그아웃된 것과 같다
+      // 이미 끝난 세션이면 로그아웃된 것과 같다. 답을 기다리는 사이 다른 요청의 401 로 화면이 이미 내려갔을 때도 같다 (#1354)
+      if (!(e instanceof ApiError && e.status === 401) && memberRef.current) {
+        setSignedOut(false);
+        throw e;
+      }
     }
     // 응답을 기다리는 사이 새로 로그인했으면(번호가 바뀌었으면) 새 로그인 상태를 건드리지 않는다
     if (gen !== currentAuthGen()) return;
     bumpAuthGen();
+    dropCached();
+    forgetDrafts(); // 스스로 나간 것 — 맡긴 글을 남기지 않는다 (#1287)
     setSessionEnded(false);
     setMember(null);
-  }, [setMember]);
+  }, [setMember, dropCached]);
 
   const setProfile = useCallback(
     (m: Member, gen: number) => {
@@ -118,8 +139,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ member, ready, loadError, sessionEnded, retry, login, logout, setProfile }),
-    [member, ready, loadError, sessionEnded, retry, login, logout, setProfile],
+    () => ({ member, ready, loadError, sessionEnded, signedOut, retry, login, logout, setProfile }),
+    [member, ready, loadError, sessionEnded, signedOut, retry, login, logout, setProfile],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

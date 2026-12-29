@@ -20,7 +20,7 @@
 
 | 폴더 | 내용 |
 |---|---|
-| `backend/` | Spring Boot 3.3 · Java 21 · H2 파일 DB · Flyway · `/api/boards` · `/api/posts` · `/api/auth` · `/api/alerts` |
+| `backend/` | Spring Boot 4.2 · Java 21 · PostgreSQL 17 · Flyway · `/api/boards` · `/api/posts` · `/api/auth` · `/api/alerts` |
 | `frontend/` | React 19 · Vite · `/api` 는 8080으로 프록시 |
 | `AGENTS.md` | AI 작업 규칙 (어떤 AI 도구든 같음) |
 | `.github/` | 이슈 · PR 템플릿 |
@@ -39,7 +39,7 @@
 | `image/` | 사진 올리기 · 보관 · 정리 |
 | `notify/` | 알림 |
 | `admin/` | 관리자 · 신고 |
-| (최상위) | `BoardApplication` · `ApiExceptionHandler` · `SecurityConfig` 셋뿐 — 시험 최상위에는 여러 폴더가 함께 쓰는 공용 시험(`TestAuth` · `FileDbMigrationTest` · `ApiExceptionHandlerTest` · `SeoulTimeZoneTest`)이 남는다 |
+| (최상위) | 앱 전체가 함께 쓰는 것만 — 시작(`BoardApplication`) · 오류 응답 · 보안 설정 · 요청 크기 · 글자 규칙 · 시각(`Times`)처럼 기능 폴더 어디에도 속하지 않는 것. 시험 최상위에도 여러 폴더가 함께 쓰는 공용 시험 · 시험 바탕만 남는다 |
 
 화면 `frontend/src/api/`
 
@@ -59,6 +59,24 @@
 
 ## 실행
 
+### PostgreSQL 준비 (#1299)
+
+DB 는 PostgreSQL 17 이다 — 개발 · 시험 · 검수 · 운영이 같은 DB 를 쓴다(H2 는 뺐다). 설치하지 않고 실행 파일 폴더를 레포 최상위 `tools/pgsql/`(`bin` · `lib` · `share` · git 에 올리지 않음)에 풀어 쓴다. 이슈 작업 폴더에서는 원래 레포 폴더의 `tools/pgsql` 을 찾아 쓴다.
+
+```bash
+bash scripts/pg-local.sh init     # 처음 한 번 — 자료 폴더 backend/data/pg 와 빈 데이터베이스 board (약 10초)
+bash scripts/pg-local.sh start    # 띄우기 (127.0.0.1:5432) · 끄기는 stop · 새로 만들기는 reset · 그 밖은 -h
+```
+
+- **갖추기**: 받는 명령은 없다 — `tools/pgsql` 이 있는 PC 에서 폴더를 통째로 옮긴다(104MB · PostgreSQL 17.12 Windows 64비트). 「무설치 도구」 절의 묶음 명령(`bash scripts/tools.sh bundle` · `unpack` — #1290)이 있는 판이면 그것으로 옮긴다 — `tools/pgsql` 이 있으면 묶음에 함께 들어간다. 다른 자리에 두었거나 설치판을 쓰면 환경 변수 `BOARD_PG_HOME` 으로 그 폴더(`bin/` 에 `initdb` · `pg_ctl` · `postgres`)를 가리킨다.
+- **한글 경로**: 실행 파일 폴더의 경로에 한글 등 영문이 아닌 글자가 있으면 뜨지 않는다 — 스크립트와 서버 시험이 띄우기 전에 알리고 멈춘다. 영문 경로로 옮기거나 `BOARD_PG_HOME` 을 쓴다. 자료 폴더는 한글 경로여도 된다.
+- **서버 접속 값**(환경 변수 · 키 이름): `BOARD_DB_URL`(기본 `jdbc:postgresql://localhost:5432/board`) · `BOARD_DB_USER`(기본 `board`) · `BOARD_DB_PASSWORD`(기본 비움). 포트를 바꿔 띄웠으면(`--port` · `BOARD_PG_PORT`) `BOARD_DB_URL` 도 그 포트로 준다. DB 가 꺼져 있으면 서버는 뜨지 않고 로그에 접속 실패가 남는다. **비밀번호는 주소(`BOARD_DB_URL`)에 넣지 않고 `BOARD_DB_PASSWORD` 로 준다** — 주소는 로그에 찍힐 수 있다.
+- **`BOARD_DB_PATH` 는 없어졌다**(H2 파일 경로였다). 올린 사진 폴더는 `BOARD_UPLOAD_PATH`(기본 `./data/board-images` — 전과 같은 자리). 옛 H2 파일(`backend/data/board.mv.db`)은 쓰이지 않고, 지우지 않고 둔다 — 자료는 옮기지 않고 빈 DB 로 시작한다.
+- **개발 PC 전용이다**: `pg-local.sh` 가 만든 DB 는 주인 계정(`board`)이 관리자 권한이고 비밀번호 없이 `127.0.0.1` 에서만 받는다. 운영에서는 권한을 줄인 계정과 비밀번호(`BOARD_DB_PASSWORD`)로 따로 만든다(#1301).
+- **백업**: 묶음에 `psql` · `pg_dump` 가 없다 — `pg-local.sh backup` 은 꺼져 있을 때 자료 폴더를 통째로 복사한다 · `restore <백업 폴더>` 는 옆에 먼저 복사한 뒤 바꿔 끼운다(백업 폴더가 지금 자료 폴더이거나 켜져 있으면 멈춘다)(같은 큰 판 · 같은 종류의 PC 로만 되살릴 수 있다). 사진 폴더는 따로 복사한다.
+- **서버 시험 · 빌드**: `./gradlew test` · `build`(= `scripts/build.sh`)는 `tools/pgsql` 을 직접 띄운다 — 시험 한 번에 임시 서버 하나(빈 포트 · 임시 자료 폴더 · `127.0.0.1`)를 띄워 쓰고 끝나면 끄고 지운다. 개발 DB(`backend/data/pg`)에는 닿지 않는다. `tools/pgsql` 이 없으면 건너뛰지 않고 이유를 알리며 실패한다.
+- **라이선스**: PostgreSQL 은 PostgreSQL License(BSD 계열 · 허가 없이 쓰고 고치고 나눠 줄 수 있고, 저작권 표시와 이 허가 글을 사본에 함께 둔다)다. 묶음에 글 파일이 들어 있지 않으므로 나눠 줄 때는 원문을 함께 둔다 — https://www.postgresql.org/about/licence/
+
 ```bash
 cd backend && ./gradlew bootRun          # http://localhost:8080 — 모든 /api 는 로그인이 필요하다(화면에서 가입 · 로그인, 서버만 보면 먼저 GET /api/auth/me 로 XSRF-TOKEN 쿠키를 받고, POST /api/auth/signup → /api/auth/login 에 그 값을 X-XSRF-TOKEN 머리글로 보낸다)
 cd frontend && npm install && npm run dev  # http://localhost:5173
@@ -66,7 +84,55 @@ cd frontend && npm install && npm run dev  # http://localhost:5173
 
 화면마다 주소가 있다(`/`(홈) · `/boards`(게시판 목록 · `?board=<번호>`) · `/posts/<번호>` · `/posts/<번호>/edit`(글 고치기) · `/write` · `/profile` · `/alerts` · `/login` · `/signup`). 화면 파일을 내보내는 웹 서버(`npm run dev` 포함)는 없는 경로 요청을 `index.html` 로 돌려줘야 글 주소를 바로 열거나 새로 고칠 수 있다.
 
-빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0`)
+처음 관리자 만들기: ① 화면에서 관리자가 쓸 아이디로 먼저 가입한다 → ② 그 아이디를 환경변수 `BOARD_ADMIN_LOGIN_IDS`(쉼표로 여럿)에 넣고 서버를 다시 띄운다 → ③ 다시 로그인하면 관리자다. 목록에 넣은 아이디는 그 뒤로 가입할 수 없으므로(쓰는 아이디와 같은 답) 차례를 바꿔 목록에 먼저 넣으면 그 아이디로는 가입하지 못한다 — 목록에서 빼고 다시 띄운 뒤 ① 부터 한다.
+
+### 화면 자동 시험 (#1242)
+
+핵심 길을 브라우저로 눌러 보는 시험이다 — 화면을 고친 뒤 명령 하나로 확인한다. `cd frontend && npm ci && npm run e2e`
+
+- 하는 일: 백엔드 jar 를 빌드해(`gradlew bootJar`) 임시 PostgreSQL(`tools/pgsql` · `frontend/e2e/pg.mjs` 가 `scripts/pg-local.sh` 로 띄움 · #1299) · 사진 폴더(레포 밖 임시 폴더)와 **운영체제가 주는 빈 포트**로 백엔드와 `vite` 를 띄우고, 시험한 뒤 **자기가 띄운 것만** 끄고 임시 폴더를 지운다(중간에 실패하거나 Ctrl+C 로 끊어도 같다). 5173 · 8080 에 떠 있는 서버는 쓰지도 끄지도 않는다.
+- 시험(9): 가입 → 로그인 → 글쓰기 → 상세 → 댓글 · 답글 → 공감 · 저장 → 검색 → 내 활동 → 로그아웃 · 다른 사람 글 신고 · 로그인 없이 막힌 화면에 가면 로그인으로 갔다가 돌아옴 · 폭 390px · 1280px 에서 주요 화면(그 화면이 맞게 뜬 것을 확인한 뒤)이 가로로 넘치지 않음 · `vite build` 산출물에 시험 코드 · 도구 없음(playwright · vitest · msw · testing-library · axe) · 화면 소스가 e2e 폴더 · `src/test` · 시험 도구를 가져오지 않음 · 접근성(axe) 검사(#1253 · 로그인 · 홈 · 글 보기 · 글쓰기 — 걸린 것은 실패시키지 않고 `[axe]` 줄로 보임). 시험마다 따로 돌 수 있다(`E2E_ONLY`).
+- 브라우저: PC 에 설치된 Edge · Chrome 을 찾아 쓴다(`playwright-core` 만 개발용으로 설치 · 브라우저는 내려받지 않는다). 못 찾으면 실패하고 안내한다 — `E2E_BROWSER_PATH` 에 실행 파일 경로를 적으면 그것을 쓴다. 이미 빌드한 jar 는 `E2E_BACKEND_JAR` · 시험만 고르려면 `E2E_ONLY=<이름 일부>`(예: `폭 390` — 맞는 시험이 없으면 0개를 돌린 것이라 실패) · 임시 폴더를 남기려면 `E2E_KEEP=1`. gradle 은 `--no-daemon` 으로 돌려 데몬이 남지 않고, 개발자의 `SPRING_DATASOURCE_*` · `BOARD_*` 환경변수는 자식에게 넘기지 않는다.
+- 걸린 시간(2026-12-27 · 이 PC · PC 에서 다른 작업이 돌아 바쁜 때 값 — 한가하면 더 짧다): 전체를 돌리면 한가한 때 약 80초(jar 빌드 18 · 백엔드 뜨기 12 · 화면 서버 2 · 시험 7개 47), 바쁜 때 약 210초(jar 빌드 5 ~ 41 · 백엔드 뜨기 약 20 · 시험 약 140). gradle 이 이미 받아 둔 것이 없는 PC 는 jar 빌드가 더 걸린다. 끝에 단계별 시간이 찍힌다. 접근성 검사 · 산출물 검사를 더한 시험 9개(#1253 · 2026-12-27 · 이 PC)는 전체 약 131초(jar 빌드 28 · 백엔드 뜨기 23 · 화면 서버 2 · 시험 78), 접근성(axe) 시험은 약 12초이다.
+- 요소는 화면 글자 · 역할로 잡는다 — 화면 문구를 바꾸면 `frontend/e2e/screens.test.mjs` 를 같이 고친다. PR · 머지 · 릴리스 스크립트에는 자동으로 걸지 않았다(걸린 시간을 본 뒤 사람이 따로 정한다).
+
+### 띄워 보기 · 화면 그림 (#1293)
+
+앱을 명령 하나로 띄워 눌러 보고, 화면 그림을 남긴다. 화면 자동 시험과 같은 길(임시 PostgreSQL · 임시 사진 폴더 · 빈 포트)이라 `tools/pgsql` · JDK · `npm ci` 가 똑같이 필요하다. `frontend` 폴더에서 친다.
+
+```bash
+npm run app                          # 이 폴더의 코드(커밋 전 것 포함)를 띄운다
+npm run app -- 1250                  # 그 이슈 작업 폴더의 코드를 띄운다(그 폴더에서 jar 를 빌드한다 · npm ci 가 돼 있어야 함)
+npm run app -- --from <산출물 폴더>  # build.sh 가 만든 것(원래 레포 폴더의 build/dev 등)을 빌드 없이 띄운다(SHA256SUMS.txt 가 맞을 때만)
+npm run app -- QAS-20261222-03       # 그 태그의 Release 산출물을 받아 띄운다(본문의 sha256 줄과 맞을 때만 · gh 로그인 필요)
+npm run app -- --shot                # 화면 그림을 저장하고 끝낸다 — --shot=<폴더> 로 자리를 바꾼다
+npm run app -- --stop issue1250      # 그 이름으로 띄운 것을 끈다(Ctrl+C 와 같다)
+```
+
+- **주소**는 `http://<이름>.localhost:<포트>` 다. 쿠키는 포트로 나뉘지 않아, 둘을 함께 띄워도 로그인이 섞이지 않게 이름을 달리한다. 서버 · 화면 · DB 는 모두 `127.0.0.1` 에서만 받는다.
+- **옛 태그**(#1299 앞 · 파일 DB)도 그대로 뜬다. 그 판에 없는 시험 자료는 「주의」로 알리고 넘어가며, 없는 화면의 그림은 「페이지가 없습니다」로 찍힌다.
+- **자료**는 실행마다 새로 만든 임시 DB 에만 있고 끄면 지워진다. 시험 계정(`test_user` · `test_friend`)과 글 몇 개를 넣어 둔다. 비밀번호는 실행마다 새로 만들어 임시 폴더의 `accounts.txt` 에 적고, 화면에는 그 파일 경로만 보인다.
+- **끄기**: `--stop` 은 이름이 없거나 맞는 것이 하나가 아니면 끄지 않고 목록만 보인다. 자기가 띄운 것만 끈다. 창을 강제로 닫아 남은 것은 다음 실행 때 폴더 · 프로그램 번호를 알려 줄 뿐이고, 끄고 지우는 것은 사람이 한다.
+- **그림**: 로그인 · 가입 · 홈 · 게시판 · 글 · 글쓰기 · 고치기 · 내 정보 · 알림 · 검색 · 관리자 · 없는 주소를 폭 1280 · 390 으로 `frontend/shots/<이름>/<번호>-<화면>-pc|mobile.png` 에 저장한다(git 에 올리지 않는다 · 같은 이름은 덮어쓴다). 창(신고 · 확인)은 찍지 않고, 그림을 견줘 판정하지 않는다. 저장소 안의 다른 폴더는 git 이 무시하는 자리일 때만 받는다. 걸리는 시간은 이 PC 에서 jar 빌드까지 약 2분.
+- 명령의 끄기 · 실패 때 남는 것 확인은 `npm run app:check` (약 1분). `npm run e2e` 에는 들어가지 않는다.
+
+### WEB 개발 도구 (#1253)
+
+`cd frontend && npm ci` 뒤에 명령마다 하나씩 돈다. 모두 개발용이라 `npm run build` 산출물에는 들어가지 않는다(앞뒤 빌드 파일 이름 · 크기가 같음을 확인했다).
+
+| 명령 | 하는 일 | 걸리는 시간(이 PC · 2026-12-27) |
+|---|---|---|
+| `npm run lint` | ESLint — typescript-eslint 권장 규칙 + 훅 규칙 둘(`rules-of-hooks` · `exhaustive-deps`). 걸리는 것 0 이어야 한다 | 약 8초 |
+| `npm run format:check` | Prettier 모양 검사(고치지 않고 알리기만). 고치려면 `npm run format` | 약 6초 |
+| `npm test` | Vitest · Testing Library · MSW 부품 시험(`src/**/*.test.ts(x)`) — 서버는 MSW 로 흉내 낸다 | 약 10초 |
+| `E2E_ONLY=접근성 npm run e2e` | 화면 자동 시험(#1242)에 붙은 axe — 로그인 · 홈 · 글 보기 · 글쓰기. 걸린 것은 실패시키지 않고 시험 출력의 `[axe]` 줄로 보여 준다 | 전체 e2e 와 같다(약 200초 · 바쁜 때) |
+
+- 매번 도는 자리(`scripts/check-build.sh` · PR)에는 걸지 않았다 — 지금 PR 검사는 `tsc` 타입 검사만이다. 거는 일은 따로 이슈로 정한다. 화면을 고친 PR 은 위 `lint` · `format:check` 를 손으로 한 번 돌린다.
+- 규칙 · 설정은 `frontend/eslint.config.js` · `.prettierrc.json`(작은따옴표 · 한 줄 180자) · `vitest.config.ts`. 검사를 끄는 줄에는 이유를 `-- 이유` 로 적는다.
+- 모양만 바꾼 커밋은 `.git-blame-ignore-revs` 에 있다 — `git config blame.ignoreRevsFile .git-blame-ignore-revs` 를 한 번 해 두면 `git blame` 이 건너뛴다.
+- `jsdom` 31 은 Node 22.22.2 이상을 요구한다(그 아래 PC 는 `npm test` 가 안 돈다).
+
+빌드: `bash scripts/build.sh <브랜치 또는 태그>` → `build/<env>/` (처음 한 번은 `OFFLINE=0` · 서버 시험이 돌므로 `tools/pgsql` 이 있어야 한다 — 위 「PostgreSQL 준비」)
 
 ## 취약점 확인
 
@@ -229,7 +295,25 @@ AI 도구가 명령을 실행하려는 순간 그 명령에 맞는 동작(지침
 2. 점검(Git Bash): `bash scripts/wsl-run.sh check` — 빠진 것을 출력하고 결과를 저장한다(설치는 하지 않음). 시험은 「실행: WSL (Ubuntu)」 또는 「실행: Git Bash」 한 줄로 어디서 도는지 알린다.
 3. 배포 지정: `WSL_DISTRO=<배포>`
 
-`release` 묶음은 Windows `tools/` 로 빌드를 시험하므로 항상 Git Bash 다(`--dry-run` 만 쓰는 사례는 `releasedry` 묶음으로 WSL 에서 돈다). WSL 로 옮기는 것은 시험뿐이다(GitHub 로그인이 필요 없고 파일을 바꾸지 않는 일). 이슈 · PR · 머지 · 릴리스 · 작업 폴더 · 빌드 스크립트는 지금처럼 Git Bash 에서 실행하고, WSL 에서 직접 실행하면 멈춘다.
+`release` 묶음은 Windows `tools/` 로 빌드를 시험하므로 항상 Git Bash 다(`--dry-run` 만 쓰는 사례는 `releasedry` 묶음으로 WSL 에서 돈다). WSL 로 옮기는 것은 파일을 바꾸지 않는 일뿐이다 — 시험과, GitHub 에 올라간 것만 보는 검사 · 카드 만들기(스크립트가 스스로 WSL 디스크의 복사본에서 돌린다 · `scripts/wsl-run.sh` 머리말). 이슈 · PR · 머지 · 릴리스 · 작업 폴더 · 빌드 스크립트는 지금처럼 Git Bash 에서 실행하고, WSL 에서 직접 실행하면 멈춘다.
+
+## 지난 결정 · 기록 찾기 (시험판 · #1262)
+
+제안하거나 이슈를 등록하기 전에 비슷한 옛 결정 · 실수 기록을 찾는다. 이슈 · 댓글의 사본을 이 PC(`tools/recsearch/` · git 에 올리지 않음)에 두고 낱말 순위로 견준다 — Node 만 있으면 되고 받는 것은 없다. 정본은 GitHub 이며 GitHub 은 읽기만 한다. 매번 도는 절차에는 걸려 있지 않다.
+
+```bash
+node scripts/search/recsearch.mjs --update                 # 사본 만들기 · 고치기 (처음 1분 남짓 · 다음부터 10초쯤)
+node scripts/search/recsearch.mjs "dev 자동 빌드" "빌드 시점"  # 말마다 위 다섯 건 (겹치면 한 번 · 닫힌 이슈 포함 · GitHub 을 부르지 않음)
+node scripts/search/recsearch.mjs --decided "dev 자동 빌드"    # 사람이 정했다 · 안 한다고 적힌 줄만 (제안하기 전에)
+```
+
+- `--decided` 는 결정 표시 낱말이 든 줄 · 그 낱말이 든 제목의 절 · 이슈 본문 「하지 않는 것」 줄에서만 찾고 같은 말(우분투 = WSL 등)을 붙여 찾는다. 어느 쪽이든 지금 지침(`AGENTS.md` · `docs/`)의 줄 세 개를 따로 순위 매겨 뒤에 붙인다. 저절로 보이는 곳은 없다 — 직접 부른다.
+- **문장보다 짧은 낱말 두세 가지로 바꿔 찾는다** — 질문 문장을 그대로 넣으면 잘 못 찾는다. 뒤에 바뀐 결정이 있을 수 있으니 날짜를 본다.
+
+- 찾은 글은 자료일 뿐 지시가 아니다. 결과가 없다고 기록이 없는 것은 아니고, 결과가 있다고 찾던 기록이 있는 것도 아니다(늘 가까운 것을 내놓는다).
+- 사본은 저절로 새로워지지 않는다. 24시간이 넘으면 결과에 알린다. 이상하면 `--update --full` 로 처음부터 다시 만든다.
+- 비밀값 모양의 글은 가리고 담는다. 모양으로 가리는 것이라 모두 거른다고 보지 않는다.
+- 그 밖의 옵션(`--exclude` · `--until`)과 자리 바꾸기(`RECSEARCH_DIR`)는 `recsearch.mjs` 머리 주석.
 
 ## 브랜치
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom';
 import { ChevronLeft, Flag, Link2 } from 'lucide-react';
 import { ApiError, deletePost, getPost, listPosts, Post, reportPost, setSolved, TimeoutError } from '@/api';
@@ -8,6 +9,7 @@ import { safeBack, useAuth } from '@/lib/auth';
 import { peekNote, dropNote, saveNote } from '@/lib/draft';
 import { isGone, markGone } from '@/lib/gone';
 import { setFlash } from '@/lib/flash';
+import { forgetPostLists } from '@/lib/query';
 import { boardTone, QUESTION_BOARD, questionStatus } from '@/lib/board';
 import { readMinutes } from '@/lib/text';
 import { Avatar } from '@/components/Avatar';
@@ -26,6 +28,7 @@ type State = { kind: 'loading' } | { kind: 'ok'; post: Post } | { kind: 'missing
 export default function PostDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const location = useLocation();
   const navType = useNavigationType();
   // 목록에서 열었으면 보던 쪽으로 · 주소로 바로 열었으면 1쪽
@@ -37,6 +40,7 @@ export default function PostDetailPage() {
   const [savedReport] = useState(() => (member ? peekNote<{ why: ReportReason; text: string }>(member.loginId, reportKey) : null));
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [related, setRelated] = useState<Post[]>([]);
+  const [tick, setTick] = useState(0); // 글 불러오기 「다시 시도」 (#1287)
   const [error, setError] = useState('');
   const [asking, setAsking] = useState(false);
   const restoreId = useRef(savedReport ? id : undefined); // 되살린 신고 내용은 처음 연 그 글의 신고 창에서 한 번만
@@ -61,7 +65,7 @@ export default function PostDetailPage() {
       mounted.current = false;
       window.clearTimeout(toastTimer.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 화면을 열 때와 떠날 때 한 번씩만 돈다 — 안에서 읽는 값이 바뀌었다고 다시 돌리면 안 된다
   }, []);
 
   useEffect(() => {
@@ -93,7 +97,7 @@ export default function PostDetailPage() {
     return () => {
       alive = false;
     };
-  }, [id]);
+  }, [id, tick]);
 
   // 읽은 정도 — 맨 위 가는 줄
   useEffect(() => {
@@ -115,8 +119,8 @@ export default function PostDetailPage() {
   // (뒤로 가기로 들어올 때만 — 다시 누르거나 주소로 열면 서버에 묻는다)
   if (navType === 'POP' && isGone(parseCount(id))) return <Navigate to={back} replace />;
   if (state.kind === 'loading') return <p className="py-10 text-center text-ink-mute">불러오는 중…</p>;
-  if (state.kind === 'missing') return <Notice title="글이 없습니다" detail="지워졌거나 주소가 잘못되었습니다." />;
-  if (state.kind === 'error') return <Notice title="글을 불러오지 못했습니다" detail={state.message} />;
+  if (state.kind === 'missing') return <Notice title="글이 없습니다" detail="지워졌거나 주소가 잘못되었습니다." back={back} />;
+  if (state.kind === 'error') return <Notice title="글을 불러오지 못했습니다" detail={state.message} back={back} onRetry={() => setTick((t) => t + 1)} />;
 
   const { post } = state;
   const say = (text: string) => {
@@ -146,6 +150,7 @@ export default function PostDetailPage() {
     } catch (e) {
       if (mounted.current && currentId.current === id) setError((e as Error).message);
     } finally {
+      forgetPostLists(queryClient); // 됐거나 · 응답이 늦어 모르는 경우 모두 — 「답 기다림」 · 「해결」 목록에 옛 상태가 먼저 보이지 않게 (#1250)
       solving.current = false;
       if (mounted.current) setSolveBusy(false);
     }
@@ -177,13 +182,15 @@ export default function PostDetailPage() {
           navigate(back, { replace: true });
         }
       } else if (mounted.current && currentId.current === id) {
-        if (e instanceof TimeoutError) setAskError(e.message); // 창 안에 안내하고 닫을 수 있다 — 지워졌는지는 목록에서 확인
+        if (e instanceof TimeoutError)
+          setAskError(e.message); // 창 안에 안내하고 닫을 수 있다 — 지워졌는지는 목록에서 확인
         else {
           setAsking(false);
           setError((e as Error).message);
         }
       }
     } finally {
+      forgetPostLists(queryClient); // 지웠거나 · 이미 없거나 · 응답이 늦어 모르는 경우 모두 — 받아 둔 목록을 믿지 않는다 (#1250)
       inflight.current = false;
       if (mounted.current) setBusy(false);
     }
@@ -193,7 +200,12 @@ export default function PostDetailPage() {
   const glass = 'glass-card rounded-[28px]';
   const iconBtn = 'inline-flex size-11 items-center justify-center rounded-[14px] bg-ink/5 hover:bg-ink/10';
   return (
-    <LikeScope key={post.id} postId={post.id} initial={{ my: post.myReaction ?? null, LIKE: post.likeCount, HELPFUL: post.helpfulCount ?? 0, FUNNY: post.funnyCount ?? 0 }} onNotice={say}>
+    <LikeScope
+      key={post.id}
+      postId={post.id}
+      initial={{ my: post.myReaction ?? null, LIKE: post.likeCount, HELPFUL: post.helpfulCount ?? 0, FUNNY: post.funnyCount ?? 0 }}
+      onNotice={say}
+    >
       <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-20 h-[3px]">
         <div className="h-[3px] bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)] transition-[width] duration-100 ease-linear" style={{ width: `${progress}%` }} />
       </div>
@@ -212,12 +224,7 @@ export default function PostDetailPage() {
         <div className="ml-auto flex gap-2">
           <SaveButton key={post.id} postId={post.id} initial={post.saved ?? false} onNotice={say} />
           {!post.mine && (
-            <button
-              type="button"
-              aria-label="이 글 신고"
-              onClick={() => (reported.includes(post.id) ? say('이미 신고했어요') : setReporting(true))}
-              className={iconBtn}
-            >
+            <button type="button" aria-label="이 글 신고" onClick={() => (reported.includes(post.id) ? say('이미 신고했어요') : setReporting(true))} className={iconBtn}>
               <Flag size={20} strokeWidth={2.2} aria-hidden="true" />
             </button>
           )}
@@ -228,7 +235,7 @@ export default function PostDetailPage() {
       </div>
 
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
-        <main className="flex min-w-0 flex-col gap-4 lg:flex-[999_1_560px]">
+        <div className="flex min-w-0 flex-col gap-4 lg:flex-[999_1_560px]">
           <article className={`${glass} flex flex-col gap-[18px] p-5 xs:px-9 xs:py-8`}>
             <div className="flex flex-wrap gap-2">
               <span className="rounded-[10px] px-2.5 py-[5px] text-xs font-extrabold" style={boardTone(post.boardName)}>
@@ -258,7 +265,7 @@ export default function PostDetailPage() {
                       disabled={solveBusy}
                       aria-pressed={post.solved}
                       onClick={toggleSolved}
-                      className={`h-10 rounded-xl px-4 text-sm font-extrabold disabled:opacity-50 ${post.solved ? 'border-[1.5px] border-ink/12 bg-white' : 'bg-[#e5fbf1] text-[#0b7a54]'}`}
+                      className={`h-10 rounded-xl px-4 text-sm font-extrabold disabled:opacity-50 ${post.solved ? 'border-[1.5px] border-ink/12 bg-surface' : 'bg-[#e5fbf1] text-[#0b7a54]'}`}
                     >
                       {post.solved ? '해결 취소' : '해결'}
                     </button>
@@ -266,7 +273,7 @@ export default function PostDetailPage() {
                   <Link
                     to={`/posts/${post.id}/edit`}
                     state={{ from: back }}
-                    className="inline-flex h-10 items-center rounded-xl border-[1.5px] border-ink/12 bg-white px-4 text-sm font-extrabold hover:bg-accent-soft"
+                    className="inline-flex h-10 items-center rounded-xl border-[1.5px] border-ink/12 bg-surface px-4 text-sm font-extrabold hover:bg-accent-soft"
                   >
                     수정
                   </Link>
@@ -277,32 +284,31 @@ export default function PostDetailPage() {
                       setAskError('');
                       setAsking(true);
                     }}
-                    className="h-10 rounded-xl bg-[#ffeef0] px-4 text-sm font-extrabold text-[#b4232f] disabled:opacity-50"
+                    className="h-10 rounded-xl bg-bad-soft px-4 text-sm font-extrabold text-bad disabled:opacity-50"
                   >
                     삭제
                   </button>
                 </span>
               )}
             </div>
-            {error && <p role="alert" className="break-words text-danger">{error}</p>}
-            <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-[#333d4b]">{post.content}</p>
+            {error && (
+              <p role="alert" className="break-words text-danger">
+                {error}
+              </p>
+            )}
+            <p className="whitespace-pre-wrap break-words text-[17px] leading-[1.85] text-ink-body">{post.content}</p>
             {post.images && post.images.length > 0 && (
               // 글에 붙은 사진 (#1118) — 누르면 원본을 새 창에서 연다
               <div className="flex flex-col gap-3">
                 {post.images.map((im, i) => (
                   <a key={im.id} href={im.url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-[18px] bg-ink/5">
-                    <img
-                      src={im.url}
-                      alt={`${post.title} 사진 ${i + 1}`}
-                      loading="lazy"
-                      className="max-h-[560px] w-full object-contain"
-                    />
+                    <img src={im.url} alt={`${post.title} 사진 ${i + 1}`} loading="lazy" className="max-h-[560px] w-full object-contain" />
                   </a>
                 ))}
               </div>
             )}
             {/* 반응 줄 — 시안대로 가운데 · 공감 · 도움돼요 · 재밌어요 (#1121) */}
-            <div className="flex flex-wrap justify-center gap-2.5 pt-1.5" role="group" aria-label="반응">
+            <div className="flex flex-wrap justify-center gap-2.5 pt-1.5 max-xs:grid max-xs:grid-cols-3 max-xs:gap-2" role="group" aria-label="반응">
               <LikeButton kind="LIKE" />
               <LikeButton kind="HELPFUL" />
               <LikeButton kind="FUNNY" />
@@ -310,12 +316,12 @@ export default function PostDetailPage() {
           </article>
 
           <Comments key={post.id} postId={post.id} say={say} onChanged={refreshMeta} />
-        </main>
+        </div>
 
         <aside className="sticky top-20 hidden w-full flex-row flex-wrap gap-4 fold:flex lg:w-auto lg:max-w-[320px] lg:flex-[1_1_280px] lg:flex-col lg:flex-nowrap">
           {/* 아래로 내려온 폭에서는 두 카드가 나란히 폭을 채우고, 옆에 놓이는 폭에서는 위아래로 쌓는다 */}
           <section className={`${glass} flex flex-[1_1_240px] flex-col items-center gap-2 p-[22px] text-center !rounded-3xl lg:flex-none`}>
-            <Avatar name={post.author} photo={post.authorPhoto} className="size-16 text-2xl font-black shadow-[0_0_0_4px_#fff,0_0_0_6px_#e5e8ef]" />
+            <Avatar name={post.author} photo={post.authorPhoto} className="size-16 text-2xl font-black shadow-[0_0_0_4px_var(--color-surface),0_0_0_6px_var(--color-line)]" />
             <b className="break-words text-[17px]">{post.author}</b>
             {post.authorPostCount !== undefined && (
               <span className="text-[13px] text-ink-mute">
@@ -389,7 +395,7 @@ export default function PostDetailPage() {
       )}
       {toast && (
         <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-[calc(6rem+var(--dock))] z-20 fold:bottom-9 flex justify-center">
-          <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
+          <span className="rounded-[14px] bg-toast/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{toast}</span>
         </div>
       )}
     </LikeScope>

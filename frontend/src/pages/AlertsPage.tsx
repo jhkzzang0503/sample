@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell } from 'lucide-react';
 import { ApiError, listAlerts, readAlert, readAllAlerts, type Alert } from '@/api';
-import { formatAgo, formatDate, formatLong, seoulDay } from '@/formatDate';
+import { formatAgo, formatDate, formatLong, isSeoulToday } from '@/formatDate';
 import { countLabel, useAlerts } from '@/lib/alerts';
 import { Avatar } from '@/components/Avatar';
 import { Button } from '@/components/ui/button';
@@ -26,10 +26,6 @@ function alertTime(iso: string): string {
   if (ago === '방금' || ago.endsWith('전')) return ago;
   if (formatDate(iso).short.startsWith('어제')) return '어제';
   return formatLong(iso).replace(/ \d{1,2}:\d{2}$/, '');
-}
-
-function isToday(iso: string, now = new Date()): boolean {
-  return iso.slice(0, 10) === seoulDay(now);
 }
 
 type Filter = '전체' | '안 읽음';
@@ -84,27 +80,24 @@ export default function AlertsPage() {
 
   const shown = (items ?? []).filter((a) => filter === '전체' || !a.read);
   const groups = [
-    { name: '오늘', items: shown.filter((a) => isToday(a.createdAt)) },
-    { name: '이전', items: shown.filter((a) => !isToday(a.createdAt)) },
+    { name: '오늘', items: shown.filter((a) => isSeoulToday(a.createdAt)) },
+    { name: '이전', items: shown.filter((a) => !isSeoulToday(a.createdAt)) },
   ].filter((g) => g.items.length > 0);
   const hasUnread = unread > 0;
   useScrollMemory(items !== null); // 글을 보고 뒤로 오면 보던 자리에서 이어진다 (#1243)
 
-  const open = async (a: Alert) => {
+  const open = (a: Alert) => {
     if (busy) return;
     if (!a.read) {
-      setBusy(true);
       setItems((cur) => cur && cur.map((x) => (x.id === a.id ? { ...x, read: true } : x)));
       if (unread < 100) setUnread(unread - 1); // 100 은 「100 이상」이라 줄이지 않고 서버 개수를 다시 받는다
-      try {
-        await readAlert(a.id);
-      } catch {
-        // 못 읽음으로 바꿔도 글로는 간다 — 개수는 서버 값으로 다시 맞춰진다
-      }
-      seq.current++; // 읽음이 끝난 뒤에 번호를 올려, 그 사이 떠난 옛 목록이 읽음 표시를 되돌리지 못하게
-      refresh();
-      if (!alive.current) return;
-      setBusy(false);
+      // 읽음 요청은 기다리지 않고 바로 글로 간다 (#1287). 실패해도 안내를 띄우지 않고, 개수는 서버 값으로 다시 맞춘다
+      void readAlert(a.id)
+        .catch(() => undefined)
+        .finally(() => {
+          seq.current++; // 읽음이 끝난 뒤에 번호를 올려, 그 사이 떠난 옛 목록이 읽음 표시를 되돌리지 못하게
+          refresh();
+        });
     }
     nav(`/posts/${a.postId}`, { state: { from: '/alerts' } }); // 글의 「목록」이 알림으로 돌아온다 (#1243)
   };
@@ -131,10 +124,7 @@ export default function AlertsPage() {
     <div className="mx-auto flex max-w-[760px] flex-col gap-[18px]">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="m-0 text-[28px] font-black tracking-tight">알림</h1>
-        <span
-          role="status"
-          className={cn('rounded-xl px-3 py-[5px] text-sm font-extrabold', hasUnread ? 'bg-[#ffeef0] text-[#b4232f]' : 'bg-ink/[0.06] text-ink-sub')}
-        >
+        <span role="status" className={cn('rounded-xl px-3 py-[5px] text-sm font-extrabold', hasUnread ? 'bg-[#ffeef0] text-[#b4232f]' : 'bg-ink/[0.06] text-ink-sub')}>
           {hasUnread ? `안 읽음 ${countLabel(unread)}` : '모두 읽음'}
         </span>
         <Button variant="outline" className="ml-auto h-11 rounded-[14px] px-4 text-sm" onClick={readAll} disabled={!hasUnread || busy}>
@@ -149,10 +139,7 @@ export default function AlertsPage() {
             type="button"
             aria-pressed={filter === f}
             onClick={() => setFilter(f)}
-            className={cn(
-              'h-11 rounded-[11px] border-0 px-4 text-sm',
-              filter === f ? 'bg-white font-extrabold text-ink shadow-sm' : 'bg-transparent font-medium text-ink-sub',
-            )}
+            className={cn('h-11 rounded-[11px] border-0 px-4 text-sm', filter === f ? 'bg-raised font-extrabold text-ink shadow-sm' : 'bg-transparent font-medium text-ink-sub')}
           >
             {f}
           </button>
@@ -193,7 +180,7 @@ export default function AlertsPage() {
                   <span
                     aria-hidden="true"
                     className={cn(
-                      'absolute -bottom-[5px] -right-[7px] box-border inline-flex size-[22px] items-center justify-center rounded-full border-2 border-white',
+                      'absolute -bottom-[5px] -right-[7px] box-border inline-flex size-[22px] items-center justify-center rounded-full border-2 border-surface',
                       like ? 'bg-[#f04452]' : 'bg-[#3182f6]',
                     )}
                   >
@@ -208,13 +195,11 @@ export default function AlertsPage() {
                     {WHAT[a.kind] ?? '님이 알림을 남겼어요'}
                   </span>
                   <span className="truncate text-sm text-ink-sub">{quoted ? `「${a.quote}」` : a.quote}</span>
-                  <span className="text-[13px] text-[#5a6472]" title={formatDate(a.createdAt).full}>
+                  <span className="text-[13px] text-ink-soft" title={formatDate(a.createdAt).full}>
                     {alertTime(a.createdAt)}
                   </span>
                 </span>
-                <span className={cn('shrink-0 text-xs font-extrabold', a.read ? 'text-[#5a6472]' : 'text-[#4338ca]')}>
-                  {a.read ? '읽음' : '새 알림'}
-                </span>
+                <span className={cn('shrink-0 text-xs font-extrabold', a.read ? 'text-ink-soft' : 'text-accent-deep')}>{a.read ? '읽음' : '새 알림'}</span>
               </button>
             );
           })}

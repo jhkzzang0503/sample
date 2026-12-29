@@ -51,6 +51,7 @@ for b in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/issu
   c="$(comm -12 <(printf '%s\n' "${files[@]}" | sort -u) <(git diff --name-only "origin/prod...$b" | sort -u))"
   [ -n "$c" ] && echo "#$on ($b · 작업 중) — 겹치는 파일 $(printf '%s\n' "$c" | grep -c .)개: $(printf '%s\n' "$c" | tr '\n' ' ')"
 done
+[ -z "${FAKE_TRI:-}" ] || echo "같은 파일을 적은 열린 이슈 셋 이상: docs/x.md — #7 #8 #16 (안내 · 막지 않음 · 지침 3.1-3)"
 exit 0
 FAKE
     export PATH="$stub:$PATH" WORKTREE_DIR="$W/handoff/wt"
@@ -58,7 +59,8 @@ FAKE
     # first — 지시 파일 내용까지 $OUT 으로 (파일이 정본 · #382)
     first() { bash scripts/start.sh "$@" || return $?; cat "$F5"; }
     nextf() { bash scripts/start.sh next "$@" || return $?; cat "$W/handoff/wt/prompt-$1.txt"; }
-    check "시작 — 첫 지시 파일 저장 · 짧은 지시 출력" 0 "이 파일을 읽고 그대로 따를 것: " "## 인계 블록" -- bash scripts/start.sh 5 validate --from abc12345
+    check "시작 — 첫 지시 파일 저장 · 짧은 지시 출력" 0 "이 파일을 읽고 그대로 따를 것: " "## 인계 블록" -- env FAKE_TRI=1 bash scripts/start.sh 5 validate --from abc12345
+    grep -qF "알림: 같은 파일을 적은 열린 이슈 셋 이상: docs/x.md — #7 #8 #16" <<< "$OUT" && ok "(정상 #1284) 겹침 검사가 「같은 파일을 적은 열린 이슈 셋 이상」을 내면 시작 화면에도 한 줄 · 멈추지 않음(종료 0)" || bad "(#1284) 셋 이상 알림이 화면에 없음" "$OUT"
     [ "$(grep -c . "$stub/views.log" 2>/dev/null)" = 1 ] && ok "(정상 #431) 시작 한 건에 이슈 조회(gh issue view) 1번" || bad "(#431) 이슈 조회가 1번이 아님" "$(cat "$stub/views.log" 2>&1)"
     OUT="$(cat "$F5" 2>&1)"
     grep -qF "## 인계 블록 (자동 생성" <<< "$OUT" && ok "첫 지시 파일에 인계 블록 (#208)" || bad "첫 지시 파일에 인계 블록 없음" "$OUT"
@@ -143,6 +145,16 @@ FAKE
     for k in "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "쓰는 도구 · 앱의 안내와 달라도 질문 · 확인 요청 · 결과 보고는 세션 간 메시지로 원래 세션에 보낸다(자동 전달이 있어도)"; do
       grep -qF -- "$k" <<< "$OUT" && ok "next dev 메시지에 「$k」" || bad "next dev 메시지에 「$k」 없음" "$OUT"
     done
+    # (#1356) scripts/ 를 고치지 않은 이슈의 지시는 pr.sh · conflict-merge.sh 를 원래 레포 폴더의 것으로 적는다 — 고친 이슈는 작업 폴더의 것 그대로
+    local M1356; M1356="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" && pwd)"; M1356="$(cygpath -m "$M1356" 2>/dev/null || printf '%s' "$M1356")"
+    grep -qF "\`bash \"$M1356/scripts\"/pr.sh issue/5-validate 5 dev --merge\`" <<< "$OUT" && grep -qF "\`bash \"$M1356/scripts\"/pr.sh issue/5-validate 5 qa\`" <<< "$OUT" && grep -qF "\`bash \"$M1356/scripts\"/conflict-merge.sh\`" <<< "$OUT" && grep -qF "작업 폴더의 scripts/ 는 갈라진 때의 옛 판일 수 있다" <<< "$OUT" \
+      && ok "(경계 #1356) next dev — scripts/ 를 고치지 않은 이슈는 원래 레포 폴더의 pr.sh · conflict-merge.sh 로 적음" || bad "(#1356) next dev 의 명령이 원래 레포 폴더 경로가 아님" "$OUT"
+    git branch -q issue/55-tool origin/issue/5-validate && git checkout -q issue/55-tool && echo '# x' > scripts/zz1356.sh && git add scripts/zz1356.sh && git commit -qm "#5 tool" && git push -q origin issue/55-tool 2>/dev/null; git checkout -q prod
+    sed -i 's#^- 브랜치: issue/5-validate #- 브랜치: issue/55-tool #' "$HF5"
+    OUT="$(nextf 5 dev 2>&1)"
+    grep -qF "\`bash scripts/pr.sh issue/55-tool 5 dev --merge\`" <<< "$OUT" && ! grep -qF "$M1356/scripts\"/pr.sh" <<< "$OUT" && ok "(예외 #1356) next dev — scripts/ 를 고친 이슈는 작업 폴더의 것(bash scripts/pr.sh) 그대로" || bad "(#1356) scripts/ 를 고친 이슈의 명령 경로 이상" "$OUT"
+    sed -i 's#^- 브랜치: issue/55-tool #- 브랜치: issue/5-validate #' "$HF5"; git push -q origin --delete issue/55-tool 2>/dev/null; git branch -q -D issue/55-tool; git fetch -q --prune origin 2>/dev/null
+    OUT="$(nextf 5 dev 2>&1)"
     grep -qF "물은 것에 걸린 부분은 답을 받을 때까지 고치지 않는다" <<< "$OUT" && ! grep -qF "중간 보고 없음" <<< "$OUT" && grep -qF "질문은 작업 중에도 원래 세션에 보낸다" <<< "$OUT" && ok "(#558) next dev 메시지 — 작업 중 질문 · 「중간 보고 없음」 없음" || bad "(#558) next dev 의 작업 중 질문 문장" "$OUT"
     grep -qF "작업 중에도 원래 세션에 자기 의견을 붙여 묻는다. 물은 것에 걸린 부분은 답을 받을 때까지 고치지 않는다" "$F5" && grep -qF "「지우거나 합친 것(전 · 후 문장)」" "$F5" && ok "(#558) 첫 지시 — 작업 중 질문 · 보고 두 칸" || bad "(#558) 첫 지시의 문장 없음" "$(cat "$F5")"
     OUT="$(bash scripts/start.sh next 5 dev 2>&1)"
@@ -185,6 +197,7 @@ FAKE
     check "next — --note 와 --note-file 은 같이 못 씀" 2 "같이 쓰지 않습니다" "" -- bash scripts/start.sh next 5 dev --note a --note-file "$nf"
     check "next --note — 400자 초과 안내에 --note-file 언급" 2 "--note-file" "" -- bash scripts/start.sh next 5 dev --note "$(printf '%0500d' 0)"
     bash scripts/start.sh next 5 close >/dev/null 2>&1   # 아래 #292 시험은 close 문구가 들어 있는 상태에서 시작
+    grep -qF -- "- 첫 보고 전에 볼 것(앱 이슈" "$F5" && ok "(정상 #1291) 앱 파일을 적은 이슈의 첫 지시에 「첫 보고 전에 볼 것」 한 줄" || bad "(#1291) 앱 이슈 첫 지시에 볼 것 줄 없음" "$(head -8 "$F5" 2>&1)"
     # 예외 — 모르는 단계 · 작업지시서 없음 · 제목 못 찾음은 바꾸지 않고 멈춤
     check "next — (예외 #292) 모르는 단계는 거절" 2 "모르는 단계: zzz" "" -- bash scripts/start.sh next 5 zzz
     check "next — (예외 #292) 작업지시서가 없으면 멈춤" 2 "작업지시서가 없습니다" "" -- bash scripts/start.sh next 99 dev
@@ -197,6 +210,18 @@ FAKE
     sed 's#issue/5-validate#issue/56-tools#g' "$HF5" > "$W/handoff/wt/handoff-56.md"
     check "next dev — (정상 #327) AI 도구 변경이면 qa+prod 로 올리기 · --tests 안 씀 (#334)" 0 "pr.sh issue/56-tools 56 qa+prod" "--tests" -- nextf 56 dev
     check "next dev — (회귀 #327) 일반 이슈는 qa 만(qa+prod · tool-done 문구 없음)" 0 "pr.sh issue/5-validate 5 qa\` 로 qa PR 을 올리기만" "qa+prod" -- nextf 5 dev
+    # 마치는 순서 (#1291 · 지침 3.14-9) — AI 도구 변경도 「이슈 세션 닫기 → issues.sh finish」 · 일반 이슈 문구에는 finish 없음
+    check "next close — (정상 #1291) AI 도구 변경은 세션을 닫은 뒤 issues.sh finish" 0 "이 세션을 닫은 뒤 \`issues.sh finish 56\`" "tool-done" -- nextf 56 close
+    check "next close — (회귀 #1291) 일반 이슈는 세션 닫기만(finish 없음)" 0 "완료 조건을 체크하고 이 세션을 닫는다" "issues.sh finish" -- nextf 5 close
+    # 앱 이슈 첫 지시 한 줄 (#1291) — 본문 「영향 범위」에 AI 도구 파일만 적혔으면 없음 · 경로를 안 적었으면 넣음
+    cp "$stub/body.md" "$stub/body.keep"
+    printf '## 목적\n도구를 고친다.\n\n## 영향 범위\n도구 — `scripts/start.sh` · `docs/guide/a.md`. 앱 변경 없음\n' > "$stub/body.md"
+    OUT="$(bash scripts/start.sh open 56 --new 2>&1; cat "$W/handoff/wt/first-56.txt" 2>&1)"
+    grep -qF "## 인계 블록" <<< "$OUT" && ! grep -qF "첫 보고 전에 볼 것" <<< "$OUT" && ok "(정상 #1291) AI 도구 파일만 적은 이슈의 첫 지시에는 볼 것 줄 없음" || bad "(#1291) 도구 이슈 첫 지시에 볼 것 줄이 있거나 첫 지시가 없음" "$OUT"
+    printf '## 목적\n무엇인가 고친다.\n\n## 영향 범위\n아직 모름\n' > "$stub/body.md"
+    OUT="$(bash scripts/start.sh open 56 --new 2>&1; cat "$W/handoff/wt/first-56.txt" 2>&1)"
+    grep -qF -- "- 첫 보고 전에 볼 것(앱 이슈" <<< "$OUT" && ok "(경계 #1291) 영향 범위에 경로가 없으면 볼 것 줄을 넣음(앱 이슈에서 빠지지 않게)" || bad "(#1291) 경로 없는 이슈 첫 지시에 볼 것 줄 없음" "$OUT"
+    mv "$stub/body.keep" "$stub/body.md"
     # open --new — 작업 폴더 · 작업지시서가 이미 있어도 진행 단계 · 기준 커밋을 채움 (#382 회귀)
     check "open --new — (회귀 #382) 진행 단계 「작업 중」 · 실제 기준 커밋" 0 "진행 단계 작업 중 (브랜치 있음) · 브랜치 issue/5-validate (origin/prod @ $(git merge-base issue/5-validate origin/prod | cut -c1-9))" "" -- first open 5 --new
     # 이미 시작한 이슈 (#254) — 종료 1 그대로 · open --new 안내
@@ -212,6 +237,7 @@ FAKE
     check "--on 없이 시작하면 지금처럼 origin/prod" 0 "← origin/prod @" "이어 쌓기" -- bash scripts/start.sh 16 nopre --dry-run --from abc12345
     check "--on — new 에는 쓰지 않음" 2 "번호로 시작할 때만" "" -- bash scripts/start.sh new x --on 7 --title t --body-file "$stub/body.md" --assignee none --epic none
     check "--on — 실제 시작: 선행 브랜치 위 · 이슈 번호 커밋은 아직 없음" 0 "이어 쌓기: 선행 #7" "" -- bash scripts/start.sh 15 stackon --on 7 --from abc12345
+    ! grep -qF "알림: 같은 파일을 적은" <<< "$OUT" && ok "(경계 #1284) 겹침 검사에 그 줄이 없으면 시작 화면 알림도 없음" || bad "(#1284) 없는데 알림이 뜸" "$OUT"
     [ "$(git -C "$W/handoff/wt/15" rev-parse HEAD)" = "$(git rev-parse origin/issue/7-other)" ] && ok "--on — 새 브랜치가 선행 브랜치 끝에서 시작" || bad "--on — 시작점이 선행 브랜치 끝이 아님"
     check "--on — 선행이 둘이면 나머지는 「#17 선행 #28 받음」 머지" 0 "이어 쌓기: 선행 #7 #28" "" -- bash scripts/start.sh 17 stacktwo --on 7,28 --from abc12345
     [ "$(git -C "$W/handoff/wt/17" log -1 --format=%s)" = "#17 선행 #28 받음" ] && ok "--on — 둘째 선행을 머지로 받음" || bad "--on — 머지 커밋이 없음" "$(git -C "$W/handoff/wt/17" log -2 --format=%s)"

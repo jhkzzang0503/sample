@@ -10,6 +10,7 @@
 #   bash scripts/pc-check.sh --decide <RELEASE|BOARD|WIKI|TOOLS>   그 묶음의 정한 것(씀 · 안 씀 · 미정) 한 낱말만 출력(init.sh project 가 씀)
 #   「안 씀」은 빠진 것으로 세지 않고, 「씀」인데 없으면 빠진 것 · 「미정」인데 없으면 「참고」. 보드는 로그인 상태 출력에서 범위 이름 project 만 본다(토큰 줄은 출력하지 않음).
 # 종료 코드: 0 빠진 것 없음(「참고」만 있어도) · 1 빠진 것 있음 · 2 실행 오류
+# 종류: PC 차리기
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
@@ -155,7 +156,7 @@ NPMC="$(. "$HERE/use-tools.sh" "$MAIN" >/dev/null 2>&1; command -v npm >/dev/nul
 [ -z "$NPMC" ] || [ -d "$NPMC/_cacache" ] || miss "npm 캐시 — 처음 한 번: OFFLINE=0 bash scripts/build.sh prod --fe"
 
 # WSL — 선택(스크립트 시험을 빠르게)이라 빠진 것으로 세지 않음
-if [ "${NO_WSL:-0}" != 1 ] && . "$HERE/wsl-run.sh" && _wsl_platform && [ -z "$(_wsl_distro 2>/dev/null)" ]; then
+if [ "${_AX_GITBASH_INNER:-0}" != 1 ] && . "$HERE/wsl-run.sh" && _wsl_platform && [ -z "$(_wsl_distro 2>/dev/null)" ]; then
   echo "참고: WSL 없음(선택 · 없어도 됨) — 자세히: bash scripts/wsl-run.sh check"
 fi
 

@@ -1,5 +1,6 @@
 package demo.board.comment;
 
+import demo.board.TextRules;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 
@@ -10,6 +11,18 @@ import jakarta.validation.constraints.NotBlank;
 public record CommentRequest(@NotBlank(message = "댓글을 입력하세요") String content, Long parentId) {
 
     public static final int MAX = 300;
+
+    // @NotBlank 는 전각 공백(U+3000) 같은 공백을 빈 글로 보지 않는다 (#1244). 눈에 보이지 않는 다른 글자(U+00A0 · U+200B · U+3164 등)뿐인
+    // 글도 빈 글이다 — 그런 글자를 품은 정상 글(이모지 등)은 막지 않는다 (#1295)
+    @AssertTrue(message = "댓글을 입력하세요")
+    boolean isContentNotOnlySpaces() {
+        return content == null || !TextRules.looksEmpty(content); // null 은 @NotBlank 가 막는다
+    }
+
+    @AssertTrue(message = TextRules.NUL_MESSAGE)
+    boolean isContentWithoutNul() {
+        return !TextRules.hasNul(content);
+    }
 
     @AssertTrue(message = "댓글은 " + MAX + "자 이하로 입력하세요")
     boolean isContentWithinLimit() {

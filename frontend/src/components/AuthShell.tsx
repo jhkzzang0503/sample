@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { MessageCircle } from 'lucide-react';
+import { ThemeToggle } from '@/components/ThemeToggle';
 
 /** 로그인 · 가입 화면의 틀 — 시안의 둘로 나뉜 모양(왼쪽 소개 · 오른쪽 폼). 1000px 아래에서는 소개가 위로 올라온다 (#1071).
     intro 로 왼쪽 글을 바꾸고(가입), cards 로 떠다니는 카드를 둔다(로그인 · 꾸밈이라 1000px 아래에서는 숨는다) (#1159). */
@@ -13,9 +14,18 @@ export function AuthShell({ children, intro, cards, phoneCards }: { children: Re
         }`}
       >
         {/* 1000px 아래(소개가 위로 올라온 좁은 화면)에서는 빛을 그 상자에 맞게 줄이고 더 크게 움직여 움직임이 보이게 한다 (#1189) */}
-        <div aria-hidden="true" className="drift pointer-events-none absolute -left-40 -top-32 size-[520px] rounded-full bg-accent opacity-70 blur-[110px] max-fold2:-left-20 max-fold2:-top-20 max-fold2:size-[260px] max-fold2:blur-[60px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]" />
-        <div aria-hidden="true" className="drift pointer-events-none absolute -bottom-20 -right-36 size-[440px] rounded-full bg-[#ff6fa5] opacity-55 blur-[120px] [--anim-delay:-4s] max-fold2:-bottom-12 max-fold2:-right-16 max-fold2:size-[220px] max-fold2:blur-[60px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]" />
-        <div aria-hidden="true" className="drift pointer-events-none absolute left-[40%] top-[40%] size-[300px] rounded-full bg-[#36d6c3] opacity-35 blur-[110px] [--anim-delay:-8s] max-fold2:size-[160px] max-fold2:blur-[50px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]" />
+        <div
+          aria-hidden="true"
+          className="drift pointer-events-none absolute -left-40 -top-32 size-[520px] rounded-full bg-accent opacity-70 blur-[110px] max-fold2:-left-20 max-fold2:-top-20 max-fold2:size-[260px] max-fold2:blur-[60px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]"
+        />
+        <div
+          aria-hidden="true"
+          className="drift pointer-events-none absolute -bottom-20 -right-36 size-[440px] rounded-full bg-[#ff6fa5] opacity-55 blur-[120px] [--anim-delay:-4s] max-fold2:-bottom-12 max-fold2:-right-16 max-fold2:size-[220px] max-fold2:blur-[60px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]"
+        />
+        <div
+          aria-hidden="true"
+          className="drift pointer-events-none absolute left-[40%] top-[40%] size-[300px] rounded-full bg-[#36d6c3] opacity-35 blur-[110px] [--anim-delay:-8s] max-fold2:size-[160px] max-fold2:blur-[50px] max-fold2:[--drift-x:90px] max-fold2:[--drift-y:50px]"
+        />
         <div className="relative flex items-center gap-2.5 text-[22px] font-black tracking-tight">
           <span className="inline-flex size-10 items-center justify-center rounded-[14px] border border-white/30 bg-white/15">
             <MessageCircle size={20} aria-hidden="true" />
@@ -52,9 +62,10 @@ export function AuthShell({ children, intro, cards, phoneCards }: { children: Re
           <p className="relative hidden text-sm text-white/70 fold2:block">회원만 글을 읽고 쓸 수 있는 공간이에요</p>
         )}
       </section>
-      <section className="flex flex-1 items-center justify-center px-5 py-7 fold2:px-6 fold2:py-12">
+      <main className="relative flex flex-1 items-center justify-center px-5 py-7 fold2:px-6 fold2:py-12">
+        <ThemeToggle className="absolute right-3 top-3" />
         <div className="flex w-full max-w-[400px] flex-col gap-[18px]">{children}</div>
-      </section>
+      </main>
     </div>
   );
 }
@@ -78,7 +89,7 @@ export function LoginCards() {
         </div>
       </div>
       <div
-        className={`${glass} left-[clamp(0px,calc(100%-270px),190px)] top-[150px] box-border w-[270px] rounded-[20px] bg-white/90 px-4 py-3.5 text-ink shadow-[0_20px_50px_rgba(0,0,0,0.3)] [--anim-delay:-2s]`}
+        className={`${glass} left-[clamp(0px,calc(100%-270px),190px)] top-[150px] box-border w-[270px] rounded-[20px] on-light bg-white/90 px-4 py-3.5 text-ink shadow-[0_20px_50px_rgba(0,0,0,0.3)] [--anim-delay:-2s]`}
       >
         <div className="text-xs font-extrabold text-[#c2410c]">오늘의 투표</div>
         <div className="mt-2 text-sm font-bold">연말 회식, 어떤 메뉴?</div>
@@ -90,7 +101,9 @@ export function LoginCards() {
           </span>
         </div>
       </div>
-      <div className={`${glass} left-[30px] top-[250px] inline-flex items-center gap-2 rounded-[14px] border border-white/25 bg-white/15 px-3.5 py-2.5 text-[13px] [--anim-delay:-4s]`}>
+      <div
+        className={`${glass} left-[30px] top-[250px] inline-flex items-center gap-2 rounded-[14px] border border-white/25 bg-white/15 px-3.5 py-2.5 text-[13px] [--anim-delay:-4s]`}
+      >
         <span className="size-2 rounded-full bg-[#5cf2c8] shadow-[0_0_0_4px_rgba(92,242,200,0.3)]" />
         지금 동료들이 이야기 중
       </div>
@@ -128,7 +141,7 @@ export function SignupIntro({ nickname }: { nickname: string }) {
         <br />
         이렇게 보여요
       </h2>
-      <div className="mt-7 flex items-center gap-3.5 rounded-[22px] bg-white/95 p-5 text-ink backdrop-blur-[18px]">
+      <div className="mt-7 flex items-center gap-3.5 rounded-[22px] on-light bg-white/95 p-5 text-ink backdrop-blur-[18px]">
         <span className="inline-flex size-[54px] flex-none items-center justify-center rounded-full bg-gradient-to-br from-[#ffd9a0] to-[#ffb4c6] text-[21px] font-black text-[#7a3d00]">
           {name ? Array.from(name)[0] : '나'}
         </span>
@@ -154,7 +167,7 @@ export function AuthSwitch({ lead, to, label, state }: { lead: string; to: strin
       <Link
         to={to}
         state={state}
-        className="inline-flex h-[52px] items-center justify-center rounded-2xl border-[1.5px] border-ink/10 bg-white text-[15px] font-bold hover:bg-accent-soft"
+        className="inline-flex h-[52px] items-center justify-center rounded-2xl border-[1.5px] border-ink/10 bg-surface text-[15px] font-bold hover:bg-accent-soft"
       >
         {label}
       </Link>

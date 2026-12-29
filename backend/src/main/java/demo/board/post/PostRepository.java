@@ -1,7 +1,7 @@
 package demo.board.post;
 
 import jakarta.persistence.LockModeType;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -98,18 +98,33 @@ public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificat
     @EntityGraph(attributePaths = {"member", "board"})
     @Query("select p from Post p where p.board.hidden = false and p.board.adminOnly = false and p.createdAt >= :since "
             + "order by (p.likeCount + p.commentCount) desc, p.id desc")
-    List<Post> homePopular(@Param("since") LocalDateTime since, Pageable pageable);
+    List<Post> homePopular(@Param("since") Instant since, Pageable pageable);
 
     /** 홈의 「댓글 많은」 (#1122) — since 이후 글 중 댓글이 많은 순, 동점은 최신 글 먼저. */
     @EntityGraph(attributePaths = {"member", "board"})
     @Query("select p from Post p where p.board.hidden = false and p.board.adminOnly = false and p.createdAt >= :since "
             + "order by p.commentCount desc, p.id desc")
-    List<Post> homeMostCommented(@Param("since") LocalDateTime since, Pageable pageable);
+    List<Post> homeMostCommented(@Param("since") Instant since, Pageable pageable);
 
     /** 홈의 「최신」 (#1122) — 숨긴 · 공지 게시판을 뺀 최신 글. */
     @EntityGraph(attributePaths = {"member", "board"})
     @Query("select p from Post p where p.board.hidden = false and p.board.adminOnly = false order by p.id desc")
     List<Post> homeLatest(Pageable pageable);
+
+    /** 홈 목록에 나올 수 있는 글 번호를 큰 것부터 (#1123) — max() 는 글 전체를 읽어, 한 쪽(1건)만 기본 키 뒤에서부터 읽는다. */
+    @Query("select p.id from Post p where p.board.hidden = false and p.board.adminOnly = false order by p.id desc")
+    List<Long> homeLatestIds(Pageable pageable);
+
+    /** 새 글 확인 (#1123) — [번호, 닉네임]. 기본 키 범위 조회라 읽는 양은 after 뒤의 글 수만큼이다. 내 글은 뺀다. */
+    @Query("select p.id, p.member.nickname from Post p where p.id > :after and p.board.hidden = false and p.board.adminOnly = false "
+            + "and p.member.id <> :me order by p.id desc")
+    List<Object[]> homeNew(@Param("after") long after, @Param("me") Long me, Pageable pageable);
+
+    /** 위와 같은 조건의 글 (#1123 · 알림을 눌렀을 때). */
+    @EntityGraph(attributePaths = {"member", "board"})
+    @Query("select p from Post p where p.id > :after and p.board.hidden = false and p.board.adminOnly = false "
+            + "and p.member.id <> :me order by p.id desc")
+    List<Post> homeAfter(@Param("after") long after, @Param("me") Long me, Pageable pageable);
 
     /** 홈의 공지 (#1122) — 관리자만 쓰는 게시판(숨기지 않은 것)의 최신 글. 이름이 아니라 표시로 알아본다. */
     @EntityGraph(attributePaths = {"member", "board"})
@@ -117,10 +132,10 @@ public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificat
     List<Post> homeNotice(Pageable pageable);
 
     /** since 이후에 올라온 글 수 — 숨긴 게시판은 세지 않는다 (#1122 · 홈 인사 카드). */
-    long countByBoardHiddenFalseAndCreatedAtGreaterThanEqual(LocalDateTime since);
+    long countByBoardHiddenFalseAndCreatedAtGreaterThanEqual(Instant since);
 
     /** 한 회원이 since 이후에 쓴 글 수 — 숨긴 게시판은 세지 않는다 (#1122 · 이번 주 내 활동). */
-    long countByMember_IdAndBoardHiddenFalseAndCreatedAtGreaterThanEqual(Long memberId, LocalDateTime since);
+    long countByMember_IdAndBoardHiddenFalseAndCreatedAtGreaterThanEqual(Long memberId, Instant since);
 
     /** 내가 쓴 글의 최신 글부터 한 쪽 (#1125) — 숨긴 게시판의 글은 뺀다. */
     @EntityGraph(attributePaths = {"member", "board"})

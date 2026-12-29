@@ -6,10 +6,11 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth';
 import { useFlash } from '@/lib/flash';
 import { Avatar } from '@/components/Avatar';
-import { AlertBell } from '@/components/AlertBell';
+import { AlertBell, CountBadge } from '@/components/AlertBell';
 import { HeaderSearchBox, SearchButton } from '@/components/HeaderSearch';
-import { AlertsProvider, useAlerts } from '@/lib/alerts';
+import { AlertsProvider, adminName, alertsName, useAlerts } from '@/lib/alerts';
 import { Button } from '@/components/ui/button';
+import { ThemeToggle } from '@/components/ThemeToggle';
 import { GLOWS, glowIdFor, lightStyle, trimSlash } from '@/lib/glow';
 
 type Item = { label: string; icon: ReactNode; to?: string; match?: (path: string) => boolean };
@@ -32,6 +33,8 @@ const base = 'inline-flex h-10 items-center justify-center gap-2 whitespace-nowr
 const icon = 'inline-flex';
 
 function MenuItem({ item, path, to, className }: { item: Item; path: string; to?: string; className?: string }) {
+  const { reports } = useAlerts();
+  const waiting = item.to === '/admin' ? reports : 0;
   if (!item.to) {
     return (
       <span aria-disabled="true" title="준비 중" className={cn(base, 'cursor-not-allowed text-ink-mute/70', className)}>
@@ -45,23 +48,37 @@ function MenuItem({ item, path, to, className }: { item: Item; path: string; to?
     <Link
       to={to ?? item.to}
       aria-current={active ? 'page' : undefined}
-      className={cn(base, className, active ? 'bg-white font-extrabold text-ink shadow-sm' : 'text-ink-sub hover:bg-white/70')}
+      aria-label={waiting > 0 ? adminName(item.label, waiting) : undefined}
+      className={cn(base, 'relative', className, active ? 'bg-raised font-extrabold text-ink shadow-sm' : 'text-ink-sub hover:bg-surface/70')}
     >
-      <span className={icon}>{item.icon}</span>
+      {/* 숫자는 위 한 줄 메뉴에서는 아이콘에 겹치고(마지막 칸이 좁은 폭에서 잘려도 보인다), 왼쪽 메뉴에서는 줄의 오른쪽 끝 (#1363) */}
+      <span className={cn(icon, waiting > 0 && 'relative md:static')}>
+        {item.icon}
+        <CountBadge n={waiting} className="-right-1.5 -top-2.5 md:right-3 md:top-[11px]" />
+      </span>
       {item.label}
     </Link>
   );
 }
 
-// 휴대폰(560px 미만)의 아래 메뉴 — 홈 · 게시판 · 알림 · 내 정보 (글쓰기는 떠 있는 단추 · 관리자는 내 정보 화면에서). 휴대폰 시안 (#1189)
+// 휴대폰(560px 미만)의 아래 메뉴 — 홈 · 게시판 · 알림 · 내 정보 (글쓰기는 떠 있는 단추). 휴대폰 시안 (#1189)
+// 관리자에게만 「관리자」 칸이 하나 더 있다 — 내 정보 화면의 단추도 그대로 (#1457)
 const DOCK: Item[] = [MENU[0], MENU[1], MENU[3], MENU[4]];
 
 function DockItem({ item, path }: { item: Item; path: string }) {
-  const { unread } = useAlerts();
+  const { unread, reports } = useAlerts();
+  const waiting = item.to === '/admin' ? reports : 0;
   const cls = 'relative flex min-h-11 flex-col items-center justify-center gap-1 text-[11px]';
   const inner = (
     <>
-      {item.icon}
+      {waiting > 0 ? (
+        <span className="relative">
+          {item.icon}
+          <CountBadge n={waiting} className="-right-2.5 -top-2" />
+        </span>
+      ) : (
+        item.icon
+      )}
       {item.label}
     </>
   );
@@ -78,8 +95,8 @@ function DockItem({ item, path }: { item: Item; path: string }) {
     <Link
       to={item.to}
       aria-current={active ? 'page' : undefined}
-      aria-label={isAlert && unread > 0 ? `알림 ${unread > 99 ? '99개 이상' : `${unread}개`}` : undefined}
-      className={cn(cls, active ? 'font-extrabold text-accent' : 'text-ink-mute')}
+      aria-label={isAlert && unread > 0 ? alertsName(unread) : waiting > 0 ? adminName(item.label, waiting) : undefined}
+      className={cn(cls, active ? 'font-extrabold text-accent-text' : 'text-ink-mute')}
     >
       {inner}
       {isAlert && unread > 0 && <span aria-hidden="true" className="absolute left-[54%] top-2 size-2 rounded-full bg-[#f04452]" />}
@@ -113,7 +130,7 @@ function Frame() {
   const pageParam = new URLSearchParams(search).get('page') ?? '';
   useEffect(() => {
     if (navType !== 'POP') window.scrollTo(0, 0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 경로 · ?page= 가 바뀔 때만 맨 위로 간다 — 안에서 읽는 navType 이 바뀌었다고 다시 올리면 안 된다
   }, [pathname, pageParam]);
   // 글쓰기 · 고치기 화면에서는 떠 있는 글쓰기 단추를 숨기고, 글 상세에서도 숨긴다(아래 댓글 입력줄을 가린다). 관리자 화면에서도 숨긴다(표의 처리 단추를 가린다 · #1128)
   const showFab = pathname !== '/write' && pathname !== '/admin' && !/^\/posts\/[^/]+(\/edit)?$/.test(pathname);
@@ -142,7 +159,7 @@ function Frame() {
         ))}
       </div>
 
-      <header className="sticky top-0 z-10 border-b border-line bg-white/70 backdrop-blur">
+      <header className="sticky top-0 z-10 border-b border-line bg-bar/70 backdrop-blur">
         <div className="mx-auto flex max-w-[1180px] items-center gap-3 px-4 py-3 fold:px-6">
           <Link to="/" className="flex items-center gap-2.5 text-xl font-black tracking-tight">
             <span className="inline-flex size-9 items-center justify-center rounded-xl bg-gradient-to-br from-accent to-violet-500 text-white shadow-md shadow-accent/30">
@@ -153,7 +170,8 @@ function Frame() {
           <HeaderSearchBox />
           <div className="ml-auto flex min-w-0 items-center gap-2">
             <SearchButton />
-            {/* 휴대폰의 머리는 로고 + 돋보기뿐 — 알림은 아래 메뉴 · 로그아웃은 내 정보 화면에서 (#1189) */}
+            <ThemeToggle />
+            {/* 휴대폰의 머리는 로고 + 돋보기 + 테마 단추(#1129)뿐 — 알림은 아래 메뉴 · 로그아웃은 내 정보 화면에서 (#1189) */}
             <div className="contents max-xs:hidden">
               <AlertBell />
               {member && (
@@ -174,12 +192,10 @@ function Frame() {
             {outError}
           </p>
         )}
-        <nav
-          aria-label="메뉴"
-          className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] max-xs:hidden md:hidden [&::-webkit-scrollbar]:hidden"
-        >
+        <nav aria-label="메뉴" className="mx-auto flex max-w-[1180px] gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] max-xs:hidden md:hidden [&::-webkit-scrollbar]:hidden">
+          {/* 관리자는 칸이 하나 더 있어 560px 에서 넘친다 — 칸 안의 여백을 줄인다 (#1457) */}
           {menu.map((it) => (
-            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className="flex-1" />
+            <MenuItem key={it.label} item={it} path={pathname} to={it.to === '/write' ? writeTo : undefined} className={cn('flex-1', member?.admin && 'gap-1.5 px-2')} />
           ))}
         </nav>
       </header>
@@ -206,15 +222,18 @@ function Frame() {
       )}
       <nav
         aria-label="하단 메뉴"
-        className="fixed inset-x-0 bottom-0 z-20 grid h-[var(--dock)] grid-cols-4 items-stretch border-t border-ink/5 bg-white/85 pb-[calc(8px+env(safe-area-inset-bottom,0px))] backdrop-blur-lg xs:hidden"
+        className={cn(
+          'fixed inset-x-0 bottom-0 z-20 grid h-[var(--dock)] items-stretch border-t border-ink/5 bg-bar/85 pb-[calc(8px+env(safe-area-inset-bottom,0px))] backdrop-blur-lg xs:hidden',
+          member?.admin ? 'grid-cols-5' : 'grid-cols-4',
+        )}
       >
-        {DOCK.map((it) => (
+        {(member?.admin ? [...DOCK, ADMIN_ITEM] : DOCK).map((it) => (
           <DockItem key={it.label} item={it} path={pathname} />
         ))}
       </nav>
       {flash && (
         <div role="status" className="toast pointer-events-none fixed inset-x-0 bottom-[calc(6rem+var(--dock))] z-30 flex justify-center fold:bottom-9">
-          <span className="rounded-[14px] bg-ink/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{flash}</span>
+          <span className="rounded-[14px] bg-toast/90 px-[18px] py-3 text-sm font-semibold text-white shadow-[0_12px_30px_rgba(0,0,0,0.25)]">{flash}</span>
         </div>
       )}
     </div>

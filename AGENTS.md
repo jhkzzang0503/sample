@@ -56,9 +56,9 @@ AI 도구가 이 레포에서 작업을 시작할 때 읽는 안내다. 어떤 A
     - 보고에는 두 칸을 둔다(없으면 「없음」): 「스스로 정한 것」 — 정한 것과 이유 · 「지우거나 합친 것」 — 기존 규칙 · 기능을 지움 · 합침 · 줄임 · 옮김으로 뜻이 달라질 수 있으면 전 · 후 문장을 그대로(개수만 적지 않음 · 많으면 레포 밖 파일로 만들어 경로). 사람이 정한 규칙이면 지우기 **전에** 원래 세션에 묻는다.
     - 원래 세션은 이 두 칸을 실제 diff 와 맞춰 보고, 사람이 정한 것이 걸려 있으면 승인 카드 **전에** 질문 창으로 묻는다.
 17. **세션을 시작할 때와 대화가 압축될 때마다, 아래 파일을 통째로 읽고 일을 잇는다.** 대화가 앞 내용의 요약으로 시작하면 압축된 것이다. 요약에 지침 내용이 있어도 다시 읽는다 — 요약은 원문이 아니다. 읽은 뒤 사람 창에 한 줄 「지침 다시 읽음: <파일>」.
-    - 원래 세션: `docs/ai-work-guide.md` · `docs/guide/origin-session.md` 전부 (`docs/guide/issue-admin.md` 는 아래 「그 일이 생겼을 때만」 — 압축 뒤 다시 읽기 안내(reset)가 오지 않으면 issue-admin 도 통째로 읽는다)
+    - 원래 세션: `docs/ai-work-guide.md` · `docs/guide/origin-session.md` 전부 (`docs/guide/issue-admin.md` · `docs/guide/origin-start.md` 는 아래 「그 일이 생겼을 때만」 — 장치 연결이 없는 도구는 시작 · 압축 때 모두, 연결이 있어도 압축 뒤 다시 읽기 안내(reset)가 오지 않으면 그때 그 두 파일도 통째로 읽는다)
     - 이슈 세션: 첫 지시 파일 `first-<번호>.txt` 와 거기 적힌 「읽을 파일」 · 마지막 지시 파일 `prompt-<번호>.txt` (원래 세션용 파일은 읽지 않는다)
-    - 그 일이 생겼을 때만: `conflict.md` · `script-test.md` · `thread.md` · `secure-coding.md` · `pm-guide.md` · `sample-ops.md` · 원래 세션은 `release.md`(릴리스 · 빌드 · 핫픽스 · 브리핑 · 승인 — 명령 직전 장치가 절을 보이지만 그 일이 생기면 읽는다) · `issue-admin.md`(이슈 등록 · 조회 · 담당 · 마일스톤 · 완료 처리 · 주간 보고 — 사람 요청 말이 방아쇠이고 쓰는 명령 직전에는 장치가 절을 보인다) · `issue-work.md` · `issue-session.md` 도(이슈 작업을 직접 하거나 그 절을 볼 때)
+    - 그 일이 생겼을 때만: `conflict.md` · `script-test.md` · `thread.md` · `secure-coding.md` · `pm-guide.md` · `sample-ops.md` · 원래 세션은 `release.md`(릴리스 · 빌드 · 핫픽스 · 브리핑 · 승인 — 명령 직전 장치가 절을 보이지만 그 일이 생기면 읽는다) · `issue-admin.md`(이슈 등록 · 조회 · 담당 · 마일스톤 · 완료 처리 · 주간 보고 — 사람 요청 말이 방아쇠이고 쓰는 명령 직전에는 장치가 절을 보인다) · `origin-start.md`(시작 · 열기 · 단계 지시 · 장치 — `start.sh` 직전에는 장치가 절을 보인다) · `issue-work.md` · `issue-session.md` 도(이슈 작업을 직접 하거나 그 절을 볼 때)
 18. **의도하지 않은 영향을 없앤다** — 바꿀 것은 바꾸되 의도하지 않은 영향을 없앤다(지침 0장 「개발 방향」). 기존 기능 · 지침이 함께 바뀌면 계획에서 이유와 함께 밝힌다(계획 보고의 「영향받는 기존 기능 · 지침」 · 「확인 방법」 칸 — 지침 3.16-3).
 
 ## 할 일과 명령
@@ -73,7 +73,7 @@ AI 도구가 이 레포에서 작업을 시작할 때 읽는 안내다. 어떤 A
 | 작업 시작 · 이어서 열기 · 단계 지시 (원래 세션) | `start.sh` · `start.sh open` · `start.sh next` | 3.16-1 · 3 |
 | PR — dev 는 머지까지 · qa · prod 는 올리기만 | `pr.sh <이슈 브랜치> <번호> dev --merge` · `qa` · `prod` · AI 도구 변경은 `qa+prod` | 3.3 · 3.4 · 3.7 |
 | 충돌 해결 | `conflict-merge.sh <번호> <dev 또는 qa>` | 3.15 |
-| PR 브리핑 · 승인 (릴리스 담당이 고른 것만) | `review.sh brief --dialog` 출력을 그대로 질문 창에 → `review.sh approve` | 3.10 |
+| PR 브리핑 · 승인 (릴리스 담당이 고른 것만) | `card-ready.sh <번호>` → 카드 그대로 질문 창 → `review.sh approve` | 3.10 |
 | 검수 · 운영 릴리스 (**따로 요청받았을 때만**) | `release.sh QAS [번호]` · `release.sh PROD [번호]` (번호 = 그 이슈가 머지된 시점으로) | 3.5 · 3.7 |
 | 핫픽스 · 원복 기록 | 핫픽스 PR `pr.sh … --base <분기한 PROD- 태그>` | 3.8 · 3.9 |
 | 빌드 · 태그 번호 | `build.sh <브랜치 또는 태그>` · `next-tag.sh` | 3.6 · 3.5 |

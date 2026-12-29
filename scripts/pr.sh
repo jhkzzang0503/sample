@@ -10,6 +10,8 @@
 #   --base <기준>    혼입 검사 기준 (기본 origin/prod · 핫픽스는 분기한 PROD- 태그) — origin/prod 의 조상만 · 그 밖(이슈 브랜치 중간 커밋 · qa · dev)은 거부 (#503)
 #   --title <요약>   PR 제목 요약 (기본: 이슈 제목) → 「#<번호> <요약> → <대상>」
 #   --dry-run        GitHub 을 바꾸지 않음 — 혼입 검사 · 빌드 판정 · PR 내용만 출력 (빌드도 안 함)
+#   --bundle         (prod · 앱 이슈 브랜치만 · 사람이 묶으라고 했을 때만 — 지침 3.7-1 · #1456) 앞 이슈 위에 쌓은 이슈를 맨 위 PR 한 장으로: 선행이 prod 에 아직 없어도 멈추지 않고
+#                    본문 「함께 들어가는 이슈」 절에 품은 이슈의 번호 · 제목을 모두 적는다. 최신 QAS 포함 · 혼입 · 보안 · prod 충돌 확인은 그대로 멈춤 · 승인은 review.sh 가 그 목록을 다시 세어 같을 때만
 #   --decided <글> · --removed <글>   이슈 세션 보고의 「스스로 정한 것」 · 「지우거나 합친 것」(없으면 「없음」) — PR 본문의 「이슈 세션 보고」 절에 쓰고 승인 카드에 보임 (#559 · 지침 3.4-2)
 #   --decided-file <파일> · --removed-file <파일>   긴 글은 파일로 · 다시 실행할 때 안 주면 앞의 내용을 남김 · 「<!--」 · 닫는 키워드 + #번호는 거부
 #   (본문 확인 #381) 이슈 세션을 연 뒤 이슈 본문(댓글 제외)이 바뀌었으면 PR 을 만들지 않고 멈춤 → 다시 읽고 bash scripts/start.sh ack <번호> 후 다시. 기록이 없거나 조회 실패면 경고만 하고 진행
@@ -35,7 +37,10 @@
 #   --temp 는 시작 전에 그 conflict 브랜치가 어느 작업 폴더에 체크아웃돼 있는지 보고, 있으면 멈춰 되돌리는 명령을 안내 (#100)
 # 보고 틀 (#382): 끝나면(성공 · 도중 멈춤 모두 · --dry-run 제외) 원래 세션에 보낼 보고 틀을 출력 — HEAD 전체 SHA · PR · 검사 결과는 채워져 있고 「한 일」 · 「확인한 것」 · 「못 한 것」 · 「스스로 정한 것」 · 「지우거나 합친 것」만 채워 보냄
 #   (검사 출처 #503) 혼입 · 보안 검사 · 스크립트 시험 실행기 · AI 도구 변경 판정은 origin/prod 의 scripts/ 판으로 실행 — 이슈 브랜치가 고친 검사의 새 판정은 시험 묶음으로만 확인
+#   (도구 판 #1356) 이슈가 scripts/ 를 고치지 않았는데 실행한 판이 origin/prod 와 다르면 origin/prod 판으로 한 번 다시 실행(「도구 판: …」 한 줄) · 고친 이슈는 실행한 판 그대로
+#   (GitHub 예상 충돌 #1356) dev · qa 사전 확인이 깨끗해도 공통 조상이 여럿이고 그 하나만 기준으로 합치면 충돌이면 PR 을 만들지 않고 conflict-merge.sh 로 안내(종료 1 · 표본으로 맞춘 추정 · PR_PREDICT_MAX_BASES 기본 10)
 # 종료 코드: 0 성공 · 1 혼입 검사 · 보안 검사 · 빌드 · 머지 실패 (보고하고 멈춤) · 2 인자 · git · GitHub 오류
+# 종류: 일하는 명령
 set -uo pipefail
 # WSL 에서 실행하면 git 로그인 · 경로가 달라 엉뚱한 결과가 난다 → 멈춤 (Git Bash 로 실행)
 if [ "$(uname -s)" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null && [ "${ALLOW_WSL:-0}" != 1 ]; then
@@ -44,9 +49,10 @@ fi
 
 die()  { R_WHY="$1"; printf 'ERROR: %s\n' "$1" >&2; exit "${2:-2}"; }
 glog() { [ "$DRY" = 0 ] && [ -f "$HERE/gate-log.sh" ] && bash "$HERE/gate-log.sh" add pr.sh "$1" "${N:-}" 막음 "$2" || true; }   # 잡은 것 기록 (#891) — 검사로 멈출 때 한 줄 · 실패해도 멈추지 않음
-usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; }
 
-B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0 DECIDED="" REMOVED=""
+B="" N="" TGT="" T="" BASE="" TITLE="" MERGE=0 DRY=0 DECIDED="" REMOVED="" BUNDLE=0
+ARGS=("$@")   # 도구 판 맞춤(#1356)이 같은 인자로 다시 실행할 때 쓴다
 report_text() {   # report_text <옵션> <글> → 글 (PR 본문에 넣으면 안 되는 것이 있으면 멈춤)
   local low="${2,,}"
   [ -n "${2//[[:space:]]/}" ] || die "$1 의 글이 비었습니다 — 없으면 「없음」"
@@ -59,6 +65,7 @@ while [ $# -gt 0 ]; do
     -h|--help) usage; exit 0 ;;
     --merge) MERGE=1; shift ;;
     --dry-run) DRY=1; shift ;;
+    --bundle) BUNDLE=1; shift ;;
     --temp) [ $# -ge 2 ] || die "--temp 뒤에 임시 브랜치를 적으세요"; T="${2#origin/}"; shift 2 ;;
     --base) [ $# -ge 2 ] || die "--base 뒤에 기준을 적으세요"; BASE="$2"; shift 2 ;;
     --title) [ $# -ge 2 ] || die "--title 뒤에 요약을 적으세요"; TITLE="$2"; shift 2 ;;
@@ -76,6 +83,11 @@ done
 [[ "$N" =~ ^[0-9]+$ ]] || die "이슈 번호는 숫자만: $N"
 case "$TGT" in dev|qa|prod|qa+prod) ;; *) die "대상은 dev · qa · prod · qa+prod: $TGT" ;; esac
 [ -z "$T" ] || [ "$TGT" != prod ] || die "--temp 는 dev · qa 대상에만 씁니다"
+if [ "$BUNDLE" = 1 ]; then   # 묶음(#1456) — prod · 이슈 브랜치 · 기준 prod 일 때만
+  [ "$TGT" = prod ] || die "--bundle 은 prod 대상에만 씁니다 (qa · dev · qa+prod 는 묶지 않음 — 지침 3.7-1)"
+  case "$B" in issue/*) ;; *) die "--bundle 은 이슈 브랜치(issue/…)에만 씁니다 — $B" ;; esac
+  [ -z "$BASE" ] || die "--bundle 에는 --base 를 쓰지 않습니다"
+fi
 if [ "$MERGE" = 1 ] && [ "$TGT" != dev ]; then
   die "$TGT 머지는 릴리스 담당이 합니다 — PR 만 올리고(--merge 빼고) 「PR 브리핑해」 → review.sh approve --merge (지침 3.10)"
 fi
@@ -102,9 +114,11 @@ report_rows() {   # report_rows <종료 코드>
 }
 report() {   # report <종료 코드>
   [ "$DRY" = 0 ] || return 0
+  [ "${REEXEC:-0}" = 0 ] || return 0   # origin/prod 판으로 다시 실행했으면 보고 틀은 그 실행이 이미 냈다 (#1356)
   if [ -n "${PR_REPORT_OUT:-}" ]; then report_rows "$1" > "$PR_REPORT_OUT"; return 0; fi
   local head="${SHA:-$(git rev-parse --verify --quiet "origin/${T:-$B}")}"
   echo
+  echo "걸린 시간: $((SECONDS / 60))분 $((SECONDS % 60))초"   # (#1291) 보고 틀 앞 한 줄 — 틀 · 마지막 줄 · 종료 코드는 그대로 (qa+prod 의 하위 실행 · --dry-run 은 내지 않음)
   echo "---- 원래 세션에 보낼 보고 (「한 일」 · 「확인한 것」 · 「못 한 것」 · 「스스로 정한 것」 · 「지우거나 합친 것」만 채워 그대로 보냄 · 지침 3.16) ----"
   echo "#$N 보고 — 대상 $TGT · $([ "$1" = 0 ] && echo 완료 || echo 멈춤)"
   echo "- HEAD: ${head:-확인 못 함} (origin/${T:-$B})"
@@ -134,6 +148,63 @@ fi
 if [ -n "$(git ls-tree --name-only origin/prod scripts/)" ]; then
   mkdir -p "$TMP/prod" && git archive origin/prod scripts > "$TMP/prod.tar" && tar -xf "$TMP/prod.tar" -C "$TMP/prod" || die "origin/prod 의 scripts/ 를 내려받지 못했습니다"
 fi
+SCR="scripts"   # 안내에 적는 pr.sh · conflict-merge.sh 의 자리 — 판 맞춤이 정한다(고치지 않은 이슈는 원래 레포 폴더)
+scr() { if [ "$SCR" = scripts ]; then printf 'scripts/%s' "$1"; else printf '"%s"/%s' "$SCR" "$1"; fi; }   # 안내에 적는 명령의 스크립트 자리 — 원래 레포 폴더 경로는 빈칸이 있어도 되게 따옴표로
+# ---- 도구 판 맞춤 (#1356) — scripts/ 를 고치지 않은 이슈는 origin/prod 판 pr.sh 로 돈다 ----
+# 앞 이슈 위에 쌓은 이슈의 작업 폴더는 갈라진 때의 scripts/ 를 그대로 들고 있어 이미 고친 문제로 멈춘다(#1254). 검사는 전부터 prod 판이고(#503) 여기서는 pr.sh 자신을 맞춘다.
+#   이 이슈가 scripts/ 를 고쳤으면(이 이슈 번호의 커밋이 scripts/ 를 건드림 — 머지 커밋 · 앞 이슈의 커밋은 세지 않음 · 실행한 폴더의 scripts/ 에 커밋 안 한 변경) 실행한 판 그대로 돌고 한 줄로 알린다.
+#   아니고 실행한 판이 origin/prod 와 다르면 위에서 푼 prod 판을 같은 인자로 한 번 다시 실행한다(표준 입력 · 종료 코드 · 보고 틀은 그 실행 것 그대로 · 임시 폴더는 이 실행이 끝나며 지움).
+#   다시 실행된 쪽은 그 폴더에 적힌 커밋(.prod-version)과 표시(AX_TOOL_PROD)가 둘 다 지금의 origin/prod 일 때만 그대로 간다 — 표시만 밖에서 들어와 있으면 믿지 않는다.
+#   prod 판을 읽지 못하면 위의 fetch · 내려받기에서 멈춘다(옛 판으로 넘어가지 않음).
+tool_align() {
+  local psha ptree st chg="" pre cur="" ref c main
+  psha="$(git rev-parse --verify --quiet "origin/prod^{commit}")" || die "origin/prod 를 찾을 수 없습니다"
+  ptree="$(git rev-parse --verify --quiet "origin/prod:scripts")" || return 0   # origin/prod 에 scripts/ 가 없으면 맞출 판이 없다
+  [ -f "$TMP/prod/scripts/pr.sh" ] || return 0
+  # 이 이슈가 scripts/ 를 고쳤나 — 이 이슈 번호의 커밋(「#<번호> 」 로 시작 · 머지 빼고)이 scripts/ 를 건드렸을 때만. prod 를 받은 머지 커밋 · 앞 이슈의 커밋은 세지 않는다
+  #   (앞 이슈의 도구 변경은 아직 승인 전이라 그 위에 쌓은 이슈가 그것으로 돌 까닭이 없다). push 전 커밋도 보려고 로컬 이슈 브랜치도 함께 본다.
+  for ref in "origin/$B" "refs/heads/$B"; do
+    git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || continue
+    c="$(git log --no-merges -E --grep="^#$N( |\$)" --format=%h -1 "origin/prod..$ref" -- :/scripts 2>/dev/null)" || die "도구 판을 확인하지 못했습니다 — 이슈 브랜치의 커밋을 읽지 못함 (옛 판으로 진행하지 않음)" 2
+    [ -z "$c" ] || chg="이 이슈(#$N)의 커밋이 scripts/ 를 고침"
+  done
+  if [ -z "$chg" ]; then   # 고치지 않은 이슈의 안내는 start.sh 의 단계 지시와 같은 자리(원래 레포 폴더)의 것으로 적는다 — 작업 폴더의 옛 판 · 임시 폴더 경로가 안내에 나오지 않게
+    main="$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" 2>/dev/null && pwd)" && [ -f "$main/scripts/pr.sh" ] && SCR="$(cygpath -m "$main" 2>/dev/null || printf '%s' "$main")/scripts"
+  fi
+  if [ -f "$HERE/.prod-version" ]; then
+    st="$(head -1 "$HERE/.prod-version" 2>/dev/null)"
+    if [ "$st" = "$psha" ] && [ "${AX_TOOL_PROD:-}" = "$psha" ] && [ -z "$chg" ]; then return 0; fi
+    die "도구 판을 확인하지 못했습니다 — 다시 실행된 판(${st:0:9})이 지금의 origin/prod(${psha:0:9})와 다르거나 표시가 없음 · 옛 판으로 진행하지 않음 · 같은 명령을 다시 실행" 2
+  fi
+  pre="$(git -C "$HERE" rev-parse --show-prefix 2>/dev/null)" || pre=""
+  if [ "$pre" = scripts/ ]; then
+    [ -n "$chg" ] || [ -z "$(git -C "$HERE" status --porcelain --untracked-files=no -- . 2>/dev/null)" ] || chg="실행한 폴더의 scripts/ 에 커밋 안 한 변경이 있음"
+    cur="$(git -C "$HERE" rev-parse --verify --quiet HEAD:scripts)" || cur=""
+  fi
+  if [ -n "$chg" ]; then
+    SCR="scripts"
+    [ -n "${PR_REPORT_OUT:-}" ] || echo "도구 판: 실행한 폴더의 것 그대로 ($HERE) — $chg"
+    return 0
+  fi
+  [ -z "$cur" ] || [ "$cur" != "$ptree" ] || return 0
+  printf '%s\n' "$psha" > "$TMP/prod/scripts/.prod-version" || die "도구 판 표시를 쓰지 못했습니다 — 옛 판으로 진행하지 않음"
+  echo "도구 판: origin/prod ${psha:0:9} 판으로 다시 실행 — 실행한 판($HERE)이 origin/prod 와 다르고 이 이슈는 scripts/ 를 고치지 않음"
+  REEXEC=1
+  trap 'exit 130' INT TERM HUP
+  AX_TOOL_PROD="$psha" bash "$TMP/prod/scripts/pr.sh" "${ARGS[@]+"${ARGS[@]}"}"
+  exit $?
+}
+tool_align
+# ---- /도구 판 맞춤 ----
+# temp_next <dev|qa> — 임시 브랜치로 갈 때 이슈 세션이 할 일을 끝까지 적는다 (#1356 · 명령은 판 맞춤이 정한 자리 SCR 의 것으로)
+temp_next() {
+  echo "  다음(이슈 세션): ① bash $(scr conflict-merge.sh) $N $1 — 자동 머지가 깨끗하면 풀 것 없이 바로 임시 브랜치 PR 까지 감(conflict/$N-$1 · 지침 3.15)$([ "$1" = dev ] || echo ' → 임시 PR 번호를 보고')" >&2
+  if [ "$1" = dev ]; then echo "    ② 이어서 머지: bash $(scr pr.sh) $B $N dev --temp conflict/$N-dev --merge" >&2
+  else
+    echo "    ② 보고 두 칸을 임시 PR 에도 붙임(안 붙이면 카드에 「⚠ 비어 있음」): bash $(scr pr.sh) $B $N qa --temp conflict/$N-qa --decided \"없음\" --removed \"없음\" (「없음」 자리에 보고 두 칸의 글)" >&2
+    [ -z "${PR_REPORT_OUT:-}" ] || echo "    ③ qa+prod 로 올리던 것이면 prod PR 은 따로 올림: bash $(scr pr.sh) $B $N prod --decided \"없음\" --removed \"없음\" (「없음」 자리에 보고 두 칸의 글)" >&2
+  fi
+}
 # origin/prod 에 그 파일이 아예 없을 때만 실행 폴더 것
 prod_script() { if [ -f "$TMP/prod/scripts/$1" ]; then echo "$TMP/prod/scripts/$1"; else echo "$HERE/$1"; fi; }
 # 판정 함수(gh-lib.sh)만 prod 판을 하위 셸에서 부른다 — 그 밖의 함수는 실행 폴더 것 그대로. 읽지 못하면 「아님」(엄격한 쪽). 이유는 TOOL_WHY
@@ -243,6 +314,9 @@ fi
 # ---- 1. 혼입 검사 ----
 CM=("$B" "$N"); [ -z "$BASE" ] || CM+=(--base "$BASE"); [ -z "$T" ] || CM+=(--temp "$T" --target "$TGT")
 R_STAGE="혼입 검사"
+# 이 레포의 origin/… (이슈 브랜치 · dev · qa)을 여기서 스스로 받는다 (#1404) — 아래의 선행 확인 · 충돌 사전 확인 · 커밋 목록이 이어 읽는다.
+# 전에는 혼입 검사가 받아 주는 것에 기대고 있었다. 검사가 WSL 복사본에서 돌아도 · 어느 판의 검사가 돌아도 여기서 받은 것을 본다.
+[ "${NO_FETCH:-}" = 1 ] || git fetch --quiet --prune origin || die "git fetch 실패 (GitHub 연결 확인) — origin 의 지금 것을 받지 못해 검사 · 충돌 확인을 하지 않음"
 bash "$(prod_script check-mix.sh)" "${CM[@]}" | tee "$TMP/mix.txt"; rc="${PIPESTATUS[0]}"
 case "$rc" in 0) ;; 1) MIXLINE="$(tail -1 "$TMP/mix.txt")"; R_WHY="혼입 검사 실패"; glog 혼입 "$TGT PR · 혼입 검사 실패"; exit 1 ;; *) die "혼입 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
 MIXLINE="$(tail -1 "$TMP/mix.txt")"
@@ -251,7 +325,7 @@ SHA="$(git rev-parse "origin/$SRC")" || die "origin/$SRC 를 찾을 수 없습�
 
 # ---- 1-1. 이어 쌓기 (#1141) — 혼입 검사가 「이어 쌓기 허용」을 보였으면 선행 이슈 커밋이 대상 브랜치에 먼저 있어야 한다 (dev 는 머지할 때 · qa · prod 는 PR 을 올릴 때) ----
 # 선행이 대상에 없거나 읽지 못하면 멈춘다 — dev 머지(--merge) · prod PR 은 PR 을 만들지 않고, qa PR 은 예외로 미리 올린다(#1205 · 본문에 「승인 때 확인」 · 승인 · 머지는 review.sh 가 앞 장이 qa 에 든 뒤에만). 읽지 못하면 qa 도 멈춘다. 이어 쌓지 않은 이슈는 이 단계가 아무것도 하지 않는다.
-STACKED=""; STACKTIPS=""; STACKWAIT=""
+STACKED=""; STACKTIPS=""; STACKWAIT=""; BUNDLEWITH=""
 case "$MIXLINE" in *"이어 쌓기 허용"*) STACKED=1 ;; esac
 if [ -n "$STACKED" ]; then
   R_STAGE="이어 쌓기 선행 확인"
@@ -264,6 +338,16 @@ if [ -n "$STACKED" ]; then
            # 앞 이슈 위에 쌓은 이슈의 qa PR 은 앞 장이 qa 에 들기 전에도 미리 올린다(#1205) — 승인 · 머지는 review.sh 가 앞 장이 든 뒤에만 한다
            STACKWAIT="$(printf '%s' "$pend" | tr '\n' ' ')"; STACKWAIT="${STACKWAIT% }"
            echo "이어 쌓기: 선행 #${STACKWAIT// / #}의 커밋이 origin/qa 에 아직 없음 — qa PR 은 미리 올림(승인 · 머지는 앞 장이 qa 에 든 뒤 · 충돌 확인 · 빌드 확인은 승인 때 · 지침 3.2-3)"
+         elif [ "$BUNDLE" = 1 ]; then
+           # 묶음(#1456) — 사람이 지정했을 때만: 선행이 prod 에 없어도 멈추지 않고 이 한 장에 함께 넣는다. 아래 최신 QAS 포함 · prod 모의 머지는 그대로 멈춘다(브랜치 끝이 최신 QAS 안이면 품은 커밋도 모두 안)
+           if prod_judge is_tool_only "$B" origin/prod; then R_WHY="AI 도구 변경은 묶지 않음"; echo "묶음: AI 도구 변경은 묶지 않습니다 (최신 QAS 확인이 없는 이슈 — 지침 3.4-7 · 3.7-1)" >&2; exit 1; fi
+           # 품은 이슈는 커밋으로 센다(gh-lib.sh bundle_now) — 승인 재확인 · 카드가 같은 함수로 다시 센다. 본문 「선행:」 글로 세지 않아 자기 커밋이 없는 이슈는 들어가지 않는다
+           # shellcheck disable=SC1091
+           . "$HERE/gh-lib.sh" || die "GitHub 준비 실패"
+           BUNDLEWITH="$(bundle_now "origin/$B" "$N")" || { R_WHY="묶음 목록을 읽지 못함"; echo "묶음: 품은 이슈를 커밋으로 세지 못해 통과시키지 않음 (위 커밋 — 제목이 「#번호 」로 시작해야 어느 이슈인지 안다)" >&2; exit 1; }
+           BUNDLEWITH="$(tr '\n' ' ' <<< "$BUNDLEWITH")"; BUNDLEWITH="${BUNDLEWITH% }"
+           [ -n "$BUNDLEWITH" ] || { R_WHY="묶음 목록을 읽지 못함"; echo "묶음: 품은 이슈 번호를 읽지 못해 통과시키지 않음" >&2; exit 1; }
+           echo "묶음: 이 한 장에 앞 이슈 $(wc -w <<< "$BUNDLEWITH" | tr -d ' ')건이 함께 들어감 — #${BUNDLEWITH// / #} (선행이 origin/prod 에 아직 없음 · 사람이 묶으라고 지정했을 때만 · 지침 3.7-1)"
          else
          R_WHY="선행 이슈가 $TGT 에 아직 없음"; glog 이어쌓기 "$TGT PR · 선행 #$(printf '%s' "$pend" | tr '\n' ' ')미반영"
          echo "이어 쌓기: 선행 #$(printf '%s' "$pend" | tr '\n' ' ')의 커밋이 origin/$TGT 에 아직 없음 — 그 이슈를 $TGT 에 먼저 반영한 뒤 다시 ($TGT PR 올리기 · 머지 전 · 지침 3.2)" >&2; exit 1
@@ -273,12 +357,15 @@ if [ -n "$STACKED" ]; then
   else echo "이어 쌓기: dev PR 은 올리지만 머지(--merge)는 선행 이슈가 dev 에 있어야 함"; fi
   STACKTIPS="$( . "$(prod_script gh-lib.sh)" >/dev/null 2>&1 || exit 2; type stack_tips >/dev/null 2>&1 || exit 2; stack_tips "origin/$B" "$N" "${BASE:-origin/prod}" | tr '\n' ' ' )" || die "이어 쌓기 선행을 다시 읽지 못했습니다"
 fi
+[ "$BUNDLE" = 0 ] || [ -n "$BUNDLEWITH" ] || echo "묶음: 함께 넣을 앞 이슈가 없음(쌓지 않았거나 선행이 이미 prod 에 있음) — 보통의 prod PR 로 진행"
 
 # ---- 1-2. 보안 검사 (이슈 브랜치의 추가된 줄만 · 임시 브랜치는 dev · qa 내용이 섞여 이슈 브랜치로 본다) ----
 R_STAGE="보안 검사"
 CS="$(prod_script check-security.sh)"
 if [ -f "$CS" ]; then
-  NO_FETCH=1 bash "$CS" "$B" --base "${BASE:-origin/prod}" | tee "$TMP/sec.txt"; rc="${PIPESTATUS[0]}"
+  # 이어 쌓은 이슈(#1284) — 앞 이슈 끝 커밋을 넘겨 「확인」 가운데 앞 이슈에서 본 것을 따로 세게 한다(「실패」 · 검사 범위는 그대로 prod 기준 전체). 그 판 검사에 옵션이 없으면 넘기지 않는다(지금과 같은 결과)
+  PRI=(); if [ -n "${STACKTIPS// /}" ] && grep -qF -- '--prior)' "$CS"; then PRI=(--prior "$STACKTIPS"); fi
+  NO_FETCH=1 bash "$CS" "$B" --base "${BASE:-origin/prod}" "${PRI[@]+"${PRI[@]}"}" | tee "$TMP/sec.txt"; rc="${PIPESTATUS[0]}"
   case "$rc" in 0) ;; 1) SECLINE="$(tail -1 "$TMP/sec.txt")"; R_WHY="보안 검사 실패"; glog 보안 "$TGT PR · 보안 검사 실패"; echo "보안 검사 실패 — PR 을 만들지 않고 보고 (docs/secure-coding.md)" >&2; exit 1 ;;
     *) die "보안 검사를 실행하지 못했습니다 (종료 코드 $rc)" ;; esac
   SECLINE="$(tail -1 "$TMP/sec.txt")"
@@ -334,7 +421,7 @@ COMMITS="$(git log --no-merges --format='- %s' "${BASE:-origin/prod}..origin/$B"
 if [ -n "$STACKED" ]; then   # 이어 쌓기 — 이 이슈의 커밋만 (앞 이슈 커밋은 뺌 · 섞여 보이는 자리는 아래에 적음)
   EXT=(); for t in $STACKTIPS; do EXT+=("^$t"); done
   COMMITS="$(git log --no-merges --format='- %s' "origin/$B" "^${BASE:-origin/prod}" "${EXT[@]}")"
-  COMMITS="$COMMITS"$'\n\n'"(앞 이슈 위에 이어 쌓음 — 위는 이 이슈의 커밋만. GitHub 의 「Files changed」 · 보안 검사는 기준(prod) 전체를 보므로 앞 이슈의 변경 · 항목이 함께 보일 수 있음)"
+  COMMITS="$COMMITS"$'\n\n'"(앞 이슈 위에 이어 쌓음 — 위는 이 이슈의 커밋만. GitHub 의 「Files changed」 · 보안 검사는 기준(prod) 전체를 보므로 앞 이슈의 변경 · 항목이 함께 보일 수 있음 — 보안 「확인」 가운데 앞 이슈 것은 「앞 이슈에서 본 것」으로 따로 셈)"
 fi
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
 
@@ -351,6 +438,32 @@ elif [ "$TGT" != prod ] && [ -z "$T" ]; then
     echo "Git 2.38 이상으로 올려야 함 (지금 $(git --version)) — 충돌 사전 확인을 못 해 PR 을 만들지 않고 멈춤" >&2; exit 2
   fi
   if mt="$(git merge-tree --write-tree --name-only "origin/$TGT" "origin/$SRC" 2>&1)"; then
+    # GitHub 예상 충돌 (#1356) — 자동 머지는 깨끗한데 GitHub 만 충돌로 보는 경우를 PR 을 만들기 전에 가려, 초안으로 남는 처음 PR 없이 임시 브랜치 PR 하나로 간다.
+    #   규칙: 공통 조상이 둘 이상이고 그 가운데 하나만 기준으로 합치면 충돌. 근거는 표본뿐이다(2026-12-27 · 실제 충돌 없이 임시 PR 로 간 7건 모두 해당 · 바로 머지된 공통 조상 둘 이상 39건은 해당 없음) —
+    #   GitHub 의 안쪽 동작은 확인하지 못한 추정. 틀려서 필요 없이 임시 브랜치로 가도 검사(4.2)는 그대로 받고, 놓치면 아래 PR 뒤 GitHub 판정 · 빌드 확인이 지금처럼 잡는다.
+    #   공통 조상이 PR_PREDICT_MAX_BASES(기본 10)개를 넘으면 예상을 건너뛴다(지금 흐름 그대로). PR_PREDICT_MAX_SECS(기본 20)초는 공통 조상 하나를 계산하기 전에만 본다 — 한 번의 계산은 끊지 않음. git 이 --merge-base 를 모르면(2.40 미만)도 건너뛴다.
+    pb="$(git merge-base --all "origin/$TGT" "origin/$SRC" 2>/dev/null)" || pb=""
+    pn="$(grep -c . <<< "$pb")"; pred=0; pskip=""
+    case "$B" in issue/*) ;; *) pn=0 ;; esac   # 핫픽스 등 issue/ 가 아닌 브랜치에는 적용하지 않는다 — conflict-merge.sh 는 issue/ 브랜치만 찾는다 · 지금 흐름 그대로
+    if [ "$pn" -ge 2 ]; then
+      if [ "$pn" -gt "${PR_PREDICT_MAX_BASES:-10}" ]; then pskip="공통 조상 ${pn}개 — 상한 ${PR_PREDICT_MAX_BASES:-10}개를 넘음"
+      else
+        pt0=$SECONDS
+        for b1 in $pb; do
+          if [ $((SECONDS - pt0)) -gt "${PR_PREDICT_MAX_SECS:-20}" ]; then pskip="${PR_PREDICT_MAX_SECS:-20}초를 넘김"; break; fi
+          git merge-tree --write-tree --merge-base="$b1" "origin/$TGT" "origin/$SRC" >/dev/null 2>&1; prc=$?
+          case "$prc" in 0) ;; 1) pred=1; break ;; *) pskip="git merge-tree --merge-base 를 실행하지 못함(종료 코드 $prc)"; break ;; esac
+        done
+      fi
+    fi
+    if [ "$pred" = 1 ]; then
+      R_CONF="GitHub 예상 충돌 (자동 머지는 깨끗 · 공통 조상 ${pn}개)"; R_WHY="origin/$TGT 와 GitHub 예상 충돌 — 임시 브랜치 PR 로"
+      echo "충돌 사전 확인: GitHub 가 충돌로 볼 것으로 예상 — 공통 조상이 여럿(${pn}개)이고 그 하나만 기준으로 합치면 충돌. 자동 머지 결과는 깨끗해 풀 것은 없음 · 이슈 브랜치 PR 을 만들지 않음" >&2
+      temp_next "$TGT"
+      echo "  이미 올린 이슈 브랜치 PR 이 있으면 닫지 않고 그대로 둠 — 임시 PR 이 머지되면 함께 머지됨(임시 브랜치가 이슈 브랜치를 품음)" >&2
+      exit 1
+    fi
+    [ -z "$pskip" ] || echo "GitHub 예상 충돌 확인: 건너뜀 — $pskip (PR 뒤 GitHub 판정으로 확인)"
     R_CONF="없음 (origin/$TGT)"; echo "충돌 사전 확인: 없음 (origin/$TGT)"
   else
     mrc=$?
@@ -359,7 +472,7 @@ elif [ "$TGT" != prod ] && [ -z "$T" ]; then
       echo "충돌 사전 확인: origin/$TGT 와 충돌 — 이슈 브랜치 PR 을 만들지 않음" >&2
       printf '%s\n' "$mt" | sed -n '2,$p' | sed '/^$/,$d' | sed 's/^/  충돌 파일: /' >&2
       if git merge-tree --write-tree origin/prod "origin/$SRC" >/dev/null 2>&1; then
-        echo "  origin/prod 와는 충돌 없음 → 상대는 dev · qa 에만 있음: bash scripts/conflict-merge.sh $N $TGT (임시 브랜치 conflict/$N-$TGT · 지침 3.15)" >&2
+        echo "  origin/prod 와는 충돌 없음 → 상대는 dev · qa 에만 있음 — 임시 브랜치로 (지침 3.15)" >&2; temp_next "$TGT"
       else
         echo "  origin/prod 와도 충돌 → 이슈 브랜치에 origin/prod 를 머지해 이슈 브랜치에서 풀고 다시 (지침 3.2의 5번 · 3.15)" >&2
       fi
@@ -413,6 +526,20 @@ GUIDELINES=""; { [ "$TGT" = prod ] || [ -n "${GUIDE_CHECK_LINES:-}" ]; } && case
 TESTCHG=""; { [ "$TGT" = prod ] || [ -n "${GUIDE_CHECK_LINES:-}" ]; } && case "$B" in issue/*) test_change_lines "$B" ;; esac
 # 본문에는 「연결 이슈: #번호」 만 쓴다 — 닫는 키워드(Closes · Fixes · Resolves + #번호)는 쓰지 않는다: 머지만으로 이슈가 닫히면 배포 완료 처리(지침 3.14)가 깨진다
 DESC="연결 이슈: #$N"$'\n\n'"## 변경"$'\n'"$COMMITS"$'\n\n'"## 검사 결과"$'\n'"- $MIXLINE"$'\n'"- $SECLINE${BUILDLINE:+$'\n'- $BUILDLINE}${TESTLINES:+$'\n'$(printf '%s\n' "$TESTLINES" | sed 's/^/- /')}${DEVVERLINE:+$'\n'- $DEVVERLINE}${GUIDELINES:+$'\n'$(printf '%s\n' "$GUIDELINES" | sed 's/^/- /')}${TESTCHG:+$'\n'- $TESTCHG}${PR_EXTRA:+$'\n\n'$PR_EXTRA}"
+# 「함께 들어가는 이슈」 절 (#1456 · --bundle) — 시작 · 끝 표시 사이의 「- #번호 제목」 줄이 이 PR 이 품은 이슈다. review.sh(카드 · 승인 재확인) · release.sh PROD 가 이 줄의 번호를 읽는다
+BB='<!-- 묶음 -->' BE='<!-- /묶음 -->'
+BUNDLESEC=""
+if [ -n "$BUNDLEWITH" ]; then
+  R_STAGE="묶음 목록"
+  bl=""; bn=0
+  for x in $BUNDLEWITH; do
+    tt="$(gh issue view "$x" --json title --jq .title 2>/dev/null | head -1)"; tt="${tt//#/}"; tt="${tt//<!--/}"; tt="${tt%$'\r'}"
+    [ -n "$tt" ] || die "묶음: #$x 의 제목을 읽지 못했습니다 (GitHub 연결 확인) — 목록을 다 적지 못해 PR 을 만들지 않음"
+    bl="$bl- #$x $tt"$'\n'; bn=$((bn+1))
+  done
+  BUNDLESEC="$BB"$'\n'"## 함께 들어가는 이슈 (${bn}건)"$'\n'"이 PR 한 장에 아래 앞 이슈가 함께 들어간다 — 사람이 묶으라고 지정함(pr.sh --bundle). 승인 직전에 다시 세어 이 목록과 다르면 머지하지 않는다."$'\n'"$bl$BE"
+  DESC="$DESC"$'\n\n'"$BUNDLESEC"
+fi
 REPSEC="$(rep_section "$(rep_quote "$DECIDED")" "$(rep_quote "$REMOVED")")"
 [ -z "$REPSEC" ] || DESC="$DESC"$'\n\n'"$REPSEC"
 
@@ -497,6 +624,28 @@ report_refresh() {   # 「이슈 세션 보고」 절 — 옵션으로 준 칸�
   echo "PR #$PRN 본문의 「이슈 세션 보고」 절을 바꿔 씀"
 }
 
+bundle_refresh() {   # 「함께 들어가는 이슈」 절 (#1456) — --bundle 일 때만 이번 목록으로 바꿔 쓴다(품을 것이 없어졌으면 절을 뺌) · 그 밖의 본문은 그대로
+  [ "$BUNDLE" = 1 ] || return 0
+  gh_ pr view "$PRN" --json body --jq '.body // ""' > "$TMP/old.md" || return 1
+  printf '%s' "$BUNDLESEC" > "$TMP/bsec.md"
+  awk -v b="$BB" -v e="$BE" -v rb="$RB" '
+    function put(x) { print x; last = x }
+    function sec(   i) { for (i = 1; i <= k; i++) put(S[i]) }
+    FILENAME == ARGV[1] { S[++k] = $0; next }
+    { l = $0; sub(/\r$/, "", l) }
+    l == b { s = 1; next }
+    l == e { s = 0; skip = 1; next }
+    s { next }
+    skip && l == "" { next }
+    { skip = 0 }
+    l == rb && k && !done { sec(); put(""); done = 1 }
+    { put($0) }
+    END { if (k && !done) { if (last != "") put(""); sec() } }' "$TMP/bsec.md" "$TMP/old.md" > "$TMP/body.md" || return 1
+  if cmp -s "$TMP/old.md" "$TMP/body.md"; then return 0; fi
+  gh_ pr edit "$PRN" --body-file "$TMP/body.md" >/dev/null || return 1
+  echo "PR #$PRN 본문의 「함께 들어가는 이슈」 절을 이번 목록으로 바꿔 씀"
+}
+
 # 같은 소스 → 대상의 열린 PR 이 있으면 그것을 쓴다
 PRN="$(gh_ pr list --head "$SRC" --base "$TGT" --state open --json number --jq '.[0].number // empty')"
 if [ -n "$PRN" ]; then
@@ -511,6 +660,7 @@ if [ -n "$PRN" ]; then
   [ -z "$TESTCHG" ] || LINES_NOW="$LINES_NOW"$'\n'"- $TESTCHG"
   body_refresh "$LINES_NOW" || die "PR #$PRN 본문의 검사 · 시험 줄을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
   report_refresh || die "PR #$PRN 본문의 「이슈 세션 보고」 절을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
+  bundle_refresh || die "PR #$PRN 본문의 「함께 들어가는 이슈」 절을 바꾸지 못했습니다 — 같은 명령을 다시 실행"
 else
   printf '%s\n' "$DESC" > "$TMP/body.md"
   DRAFT=(); [ "$TGT" = qa ] && [ -z "$STACKWAIT" ] && DRAFT=(--draft)   # qa 는 머지 결과 빌드가 통과할 때까지 초안 — 앞 장을 기다리는 쌓은 이슈는 초안으로 두지 않음(#1205)
@@ -540,7 +690,8 @@ if [ "$TGT" != qa ]; then
       if [ "$TGT" = prod ]; then
         echo "  다음: 이슈 브랜치에 origin/prod 머지 → qa 재반영 → QAS → prod PR 다시 (지침 3.15-5)" >&2
       else
-        echo "  다음: bash scripts/conflict-merge.sh $N $TGT — 임시 브랜치 conflict/$N-$TGT 에서 풀고 다시 (지침 3.15 · 상대 이슈는 issues.sh overlap $N)" >&2
+        temp_next "$TGT"; echo "  상대 이슈: bash scripts/issues.sh overlap $N" >&2
+        echo "  처음 PR #$PRN 은 닫지 않고 그대로 둠 — 임시 PR 이 머지되면 함께 머지됨(임시 브랜치가 이슈 브랜치를 품음)" >&2
       fi
       exit 1 ;;
     *) echo "GitHub 판정: 못 함(${mg:-응답 없음}) — 사전 확인 결과만 믿음 · PR 화면의 충돌 표시를 직접 확인" >&2 ;;
@@ -559,7 +710,10 @@ elif [ "$TGT" = qa ]; then
   if [ "$mg" = CONFLICTING ]; then
     R_CONF="origin/qa 와 충돌"; R_WHY="qa 와 충돌"
     note "PR #$PRN ($SRC → qa) 초안 · qa 와 충돌 — conflict/$N-qa 임시 브랜치로 (지침 3.15)"
-    echo "빌드 확인: qa 와 충돌 — PR 은 초안으로 둠 · conflict/$N-qa 임시 브랜치로" >&2; exit 1
+    echo "빌드 확인: qa 와 충돌 — PR 은 초안으로 둠 · conflict/$N-qa 임시 브랜치로" >&2
+    temp_next qa
+    echo "  처음 PR #$PRN(초안)은 닫지 않고 그대로 둠 — 임시 PR 이 머지되면 함께 머지됨(임시 브랜치가 이슈 브랜치를 품음)" >&2
+    exit 1
   fi
   echo "[빌드 확인] PR #$PRN 의 qa 머지 결과(GitHub 계산 · refs/pull/$PRN/merge) · 바뀐 쪽만 → 고정 검사 폴더"
   if bash "$HERE/check-build.sh" "refs/pull/$PRN/merge" origin/qa > "$TMP/build.log" 2>&1; then
@@ -584,7 +738,7 @@ if [ "$MERGE" != 1 ]; then
   # AI 도구 변경이면 qa+prod 로 올릴 수 있다는 안내 한 줄만 (qa 동작은 그대로 · #327)
   if [ "$TGT" = qa ] && [ -z "$T" ]; then
     if prod_judge is_tool_only "$B" "${BASE:-origin/prod}"; then
-      echo "안내: AI 도구 변경 — bash scripts/pr.sh $B $N qa+prod 로 qa · prod PR 을 함께 올릴 수 있음 (QAS · PROD 릴리스 없이 카드 한 장 승인 · 지침 3.4-7)"
+      echo "안내: AI 도구 변경 — bash $(scr pr.sh) $B $N qa+prod 로 qa · prod PR 을 함께 올릴 수 있음 (QAS · PROD 릴리스 없이 카드 한 장 승인 · 지침 3.4-7)"
     fi
   fi
   # 다음 할 일은 지시한 계정의 권한으로 정한다 — AI 가 승인하지 않는다 (지침 0장 · 3.10)

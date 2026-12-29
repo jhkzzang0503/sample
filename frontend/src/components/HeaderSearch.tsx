@@ -16,7 +16,7 @@ export function HeaderSearchBox() {
   return (
     <Link
       to="/search"
-      aria-label="검색"
+      aria-label="글, 사람을 찾아보세요 Ctrl K 검색"
       className="mx-auto hidden h-11 max-w-[520px] flex-1 items-center gap-2.5 rounded-[14px] border border-ink/[0.08] bg-ink/[0.045] px-4 text-[15px] text-ink-mute fold:flex"
     >
       <Search size={18} strokeWidth={2.2} aria-hidden="true" />
@@ -55,7 +55,7 @@ export function SearchButton() {
       aria-current={here ? 'page' : undefined}
       className={cn(
         'relative inline-flex size-11 shrink-0 items-center justify-center rounded-[14px] text-ink-sub transition-colors',
-        here ? 'bg-white text-ink shadow-sm' : 'bg-white/70 hover:bg-white/90',
+        here ? 'bg-raised text-ink shadow-sm' : 'bg-surface/70 hover:bg-surface/90',
         pathname === '/' && 'fold:hidden',
       )}
     >

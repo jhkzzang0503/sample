@@ -1,60 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Send } from 'lucide-react';
-import { ApiError, COMMENT_MAX, Comment, CommentLikeState, createComment, deleteComment, listComments, reportComment, TimeoutError, type ReportReason } from '@/api';
-import { formatAgo, formatDate } from '@/formatDate';
+import { ApiError, Comment, CommentLikeState, createComment, deleteComment, listComments, reportComment, TimeoutError, type ReportReason } from '@/api';
 import { useAuth } from '@/lib/auth';
 import { addRescue, dropNote, peekNote, saveNote } from '@/lib/draft';
 import { cn } from '@/lib/utils';
-import { Avatar } from '@/components/Avatar';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ReportDialog } from '@/components/ReportDialog';
-import { LikeButton } from '@/components/LikeButton';
-import { CommentLikeButton } from '@/components/CommentLikeButton';
-
-const grad = 'bg-[linear-gradient(135deg,#5b5bf7_0%,#a35bf7_60%,#ff6fa5_120%)]';
-const len = (s: string) => Array.from(s).length;
-/** 글자 수는 코드포인트로 — 이모지 · 한글도 한 글자 (서버와 같다) */
-const clamp = (s: string) => (len(s) > COMMENT_MAX ? Array.from(s).slice(0, COMMENT_MAX).join('') : s);
-const textBtn = 'h-9 rounded-[10px] px-2.5 text-[13px] font-bold text-ink-sub hover:bg-ink/5';
-
-type Sort = '인기' | '최신';
-
-/** 줄 차례의 기억 (#1119) — 최상위 댓글의 차례와 베스트. 다시 정하는 때(처음 불러옴 · 정렬 단추 뒤 새 목록 · 최상위 댓글을 새로 씀)에만 만든다. */
-type Layout = { sort: Sort; tops: number[]; bestId: number | null };
-
-/**
- * 차례를 새로 정한다 — 인기: 최상위 댓글을 공감 수 많은 순(같으면 먼저 쓴 것)으로, 최신: 늦게 쓴 것부터. 지운 줄(대댓글이 남은 것)은 공감이 없으므로 인기에서 뒤로 간다.
- * 베스트는 인기순일 때 지우지 않은 최상위 중 공감 1 이상의 가장 많은 한 건(같으면 먼저 쓴 것). 서버가 준 공감 수로만 정한다.
- */
-export function makeLayout(list: Comment[], sort: Sort): Layout {
-  const tops = list.filter((c) => c.parentId === null);
-  const live = tops.filter((c) => !c.deleted).sort((a, b) => b.likeCount - a.likeCount || a.id - b.id);
-  const best = live[0] && live[0].likeCount >= 1 ? live[0].id : null;
-  const order =
-    sort === '인기'
-      ? [...live, ...tops.filter((c) => c.deleted).sort((a, b) => a.id - b.id)]
-      : [...tops].sort((a, b) => b.id - a.id);
-  return { sort, tops: order.map((c) => c.id), bestId: sort === '인기' ? best : null };
-}
-
-/**
- * 기억해 둔 차례대로 줄을 놓는다 — 새로 받은 목록에 없는 줄(지운 것)은 빠지고, 새 최상위 댓글(남이 쓴 것)은 맨 아래, 대댓글은 부모 아래에 오래된 순.
- * 베스트는 기억해 둔 것이 아직 지우지 않은 줄일 때만 남는다.
- */
-export function placeRows(list: Comment[], layout: Layout): { rows: Comment[]; bestId: number | null } {
-  const byId = new Map(list.map((c) => [c.id, c]));
-  const known = new Set(layout.tops);
-  const fresh = list.filter((c) => c.parentId === null && !known.has(c.id)).sort((a, b) => a.id - b.id).map((c) => c.id);
-  const rows: Comment[] = [];
-  for (const id of [...layout.tops, ...fresh]) {
-    const t = byId.get(id);
-    if (!t) continue;
-    rows.push(t);
-    list.filter((r) => r.parentId === id).sort((a, b) => a.id - b.id).forEach((r) => rows.push(r));
-  }
-  const best = layout.bestId !== null && byId.get(layout.bestId) && !byId.get(layout.bestId)!.deleted ? layout.bestId : null;
-  return { rows, bestId: layout.sort === '인기' ? best : null };
-}
+import { CommentDock, CommentForm } from '@/components/comments/CommentInputs';
+import { CommentItem } from '@/components/comments/CommentItem';
+import { makeLayout, placeRows, type Layout, type Sort } from '@/components/comments/order';
 
 /**
  * 글 상세의 댓글 (#1117) — 확정 시안의 「글 상세의 댓글」. 댓글 · 대댓글(한 단계) · 본인 삭제.
@@ -71,15 +24,20 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const reportKey = `report-comment:${postId}`;
   const [kept] = useState(() =>
     member
-      ? { top: peekNote<string>(member.loginId, topKey), reply: peekNote<{ parentId: number; text: string }>(member.loginId, replyKey), report: peekNote<{ commentId: number; why: ReportReason; text: string }>(member.loginId, reportKey) }
+      ? {
+          top: peekNote<string>(member.loginId, topKey),
+          reply: peekNote<{ parentId: number | null; texts: Record<number, string> }>(member.loginId, replyKey),
+          report: peekNote<{ commentId: number; why: ReportReason; text: string }>(member.loginId, reportKey),
+        }
       : { top: null, reply: null, report: null },
   );
   const [draft, setDraft] = useState(kept.top ?? '');
   const restoredReport = useRef(kept.report); // 목록이 오면 그 댓글의 신고 창을 다시 연다 · 한 번만
-  const [focus, setFocus] = useState(false);
   const [error, setError] = useState('');
   const [replyTo, setReplyTo] = useState<number | null>(kept.reply?.parentId ?? null);
-  const [replyDraft, setReplyDraft] = useState(kept.reply?.text ?? '');
+  // 답글은 댓글마다 따로 둔다 — 칸을 닫았다 열거나 다른 댓글의 답글을 눌러도 쓰던 것이 남는다 (#1287)
+  const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>(kept.reply?.texts ?? {});
+  const replyDraft = replyTo === null ? '' : (replyDrafts[replyTo] ?? '');
   const [replyError, setReplyError] = useState('');
   const [sending, setSending] = useState(false);
   const [asking, setAsking] = useState<Comment | null>(null);
@@ -101,8 +59,8 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
   const touched = useRef(new Map<number, number>()); // 댓글 → 마지막으로 공감을 건드린 눈금
   const confirmed = useRef(new Map<number, CommentLikeState>()); // 댓글 → 서버가 마지막으로 알려 준 공감 상태
   // 응답이 올 때의 칸 상태를 보기 위한 최신 값 — 보내는 사이 새로 쓴 글 · 다른 답글 칸을 지우지 않는다
-  const latest = useRef({ draft: '', replyTo: null as number | null, replyDraft: '' });
-  latest.current = { draft, replyTo, replyDraft };
+  const latest = useRef({ draft: '', replyTo: null as number | null, replyDrafts: {} as Record<number, string> });
+  latest.current = { draft, replyTo, replyDrafts };
   // 로그인이 풀리면(보내기 · 공감 · 정렬 · 삭제 · 신고 · 어떤 요청의 401 이든) 쓰던 댓글 · 답글을 맡긴다 — 한 곳에서 (#1243)
   const loginId = member?.loginId;
   useEffect(
@@ -111,7 +69,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
         if (!loginId) return;
         const l = latest.current;
         if (l.draft.trim()) saveNote(loginId, topKey, l.draft);
-        if (l.replyTo !== null && l.replyDraft.trim()) saveNote(loginId, replyKey, { parentId: l.replyTo, text: l.replyDraft });
+        if (Object.values(l.replyDrafts).some((t) => t.trim())) saveNote(loginId, replyKey, { parentId: l.replyTo, texts: l.replyDrafts });
       }),
     [loginId, topKey, replyKey],
   );
@@ -129,6 +87,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     return () => {
       alive.current = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 열 때 한 번만 되살린다 — 키(topKey · replyKey · reportKey)가 바뀌었다고 다시 지우면 안 된다
   }, []);
 
   const load = (nextSort?: Sort, byButton = false) => {
@@ -173,7 +132,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     touched.current.set(id, ++clock.current);
     if (res) confirmed.current.set(id, res);
   };
-  useEffect(load, [postId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [postId]);
   useEffect(() => {
     const r = restoredReport.current;
     if (!r || !list) return;
@@ -198,10 +157,10 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
       // 보낸 글과 지금 칸의 글이 같을 때만 비운다 — 기다리는 사이 새로 쓴 글을 지우지 않는다. 답글 칸도 보낸 그 칸일 때만 닫는다.
       if (parentId === undefined) {
         if (latest.current.draft === content) setDraft('');
-      } else if (latest.current.replyTo === parentId && latest.current.replyDraft === content) {
-        // 그 칸이 아직 열려 있고 보낸 글 그대로일 때만 비우고 닫는다 — 보내는 사이 같은 칸에 이어 쓴 글은 남긴다
-        setReplyDraft('');
-        setReplyTo(null);
+      } else if (latest.current.replyDrafts[parentId] === content) {
+        // 보낸 글 그대로일 때만 비우고(닫아 둔 칸이어도) 그 칸이 열려 있으면 닫는다 — 보내는 사이 같은 칸에 이어 쓴 글은 남긴다
+        setReplyDrafts((d) => Object.fromEntries(Object.entries(d).filter(([id]) => Number(id) !== parentId)));
+        setReplyTo((open) => (open === parentId ? null : open));
       }
       setFresh(c.id);
       say(parentId === undefined ? '댓글을 남겼어요' : '답글을 남겼어요');
@@ -213,7 +172,10 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     } catch (e) {
       if (!alive.current) return;
       // 시간 안에 응답이 없었다 — 올라갔을 수 있다. 자동으로 다시 보내지 않고 목록을 새로 받아 확인하게 한다 (#1243)
-      const message = e instanceof TimeoutError ? `서버 응답이 늦어요. ${parentId === undefined ? '댓글' : '답글'}이 올라갔을 수 있으니 목록을 확인한 뒤 다시 등록해 주세요` : (e as Error).message;
+      const message =
+        e instanceof TimeoutError
+          ? `서버 응답이 늦어요. ${parentId === undefined ? '댓글' : '답글'}이 올라갔을 수 있으니 목록을 확인한 뒤 다시 등록해 주세요`
+          : (e as Error).message;
       setErr(message);
       say(message); // 아래 입력줄에서 보냈거나 아래쪽 칸이면 위의 문구가 안 보인다 — 늘 보이는 자리에도 알린다
       // 그사이 글 · 댓글이 지워졌으면 보이는 목록이 틀린 것이다 — 다시 불러온다
@@ -265,23 +227,13 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
     }
   };
 
-  // 한글 조합 중의 Enter 는 글자를 마치는 키다 — 등록으로 보지 않는다
-  const enter = (fn: () => void) => (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      fn();
-    }
-  };
-
-  const hasDraft = draft.trim().length > 0;
-  const me = member?.nickname ?? '';
   const askReplies = asking ? (list ?? []).some((x) => x.parentId === asking.id) : false;
   return (
     <>
       <section className="glass-card flex flex-col gap-4 rounded-[28px] px-[18px] py-5 xs:px-8 xs:py-[26px]" aria-label="댓글">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-black tracking-[-0.02em]">
-            댓글 <span className="text-accent">{total}</span>
+            댓글 <span className="text-accent-text">{total}</span>
           </h2>
           <div role="group" aria-label="댓글 정렬" className="inline-flex rounded-xl bg-ink/5 p-[3px]">
             {(['인기', '최신'] as const).map((label) => (
@@ -294,7 +246,7 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
                   setSort(label);
                   load(label, true); // 새 목록이 오면 한 번만 다시 줄을 세운다 — 그 전에는 지금 차례 그대로
                 }}
-                className={cn('h-[34px] rounded-[9px] px-3.5 text-sm', sort === label ? 'bg-white font-extrabold shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'font-medium text-ink')}
+                className={cn('h-[34px] rounded-[9px] px-3.5 text-sm', sort === label ? 'bg-raised font-extrabold shadow-[0_2px_8px_rgba(0,0,0,0.08)]' : 'font-medium text-ink')}
               >
                 {label}
               </button>
@@ -302,166 +254,49 @@ export function Comments({ postId, say, onChanged }: { postId: number; say: (tex
           </div>
         </div>
 
-        <div className="flex items-start gap-2.5">
-          <Avatar name={me || '?'} className="size-10 text-[15px]" />
-          <div
-            className={cn(
-              'flex min-w-0 flex-1 flex-col gap-2 rounded-[18px] border-[1.5px] bg-white px-3.5 py-3 transition-all duration-200',
-              focus ? 'border-accent shadow-[0_0_0_4px_rgba(91,91,247,0.13)]' : 'border-ink/10',
-            )}
-          >
-            <textarea
-              aria-label="댓글 쓰기"
-              rows={2}
-              placeholder="댓글을 남겨 보세요"
-              value={draft}
-              disabled={list === null}
-              onChange={(e) => setDraft(clamp(e.target.value))}
-              onFocus={() => setFocus(true)}
-              onBlur={() => setFocus(false)}
-              className="resize-none border-0 bg-transparent text-[15px] leading-[1.6] outline-none"
-            />
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs text-ink-mute">
-                {len(draft)} / {COMMENT_MAX}
-              </span>
-              <button
-                type="button"
-                disabled={!hasDraft || sending || list === null}
-                onClick={() => send(draft)}
-                className={cn('ml-auto h-10 rounded-xl px-[18px] text-sm font-extrabold transition-all duration-200', hasDraft ? `${grad} text-white` : 'bg-ink/[0.06] text-ink-mute', 'disabled:opacity-70')}
-              >
-                등록
-              </button>
-            </div>
-          </div>
-        </div>
-        {error && <p role="alert" className="break-words text-sm text-danger">{error}</p>}
+        <CommentForm draft={draft} onChange={setDraft} onSend={() => send(draft)} sending={sending} disabled={list === null} error={error} />
 
         {loadError && (
-          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-red-50 px-4 py-3 text-danger">
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-danger-soft px-4 py-3 text-danger">
             <span className="min-w-0 flex-1 break-words">{loadError}</span>
-            <button type="button" onClick={() => load()} className="h-9 rounded-lg bg-white px-3 text-sm font-bold text-ink">다시 시도</button>
+            <button type="button" onClick={() => load()} className="h-9 rounded-lg bg-surface px-3 text-sm font-bold text-ink">
+              다시 시도
+            </button>
           </div>
         )}
         {list === null && !loadError && <p className="py-4 text-center text-sm text-ink-mute">댓글을 불러오는 중…</p>}
         {list !== null && list.length === 0 && <p className="py-4 text-center text-sm text-ink-mute">아직 댓글이 없어요. 첫 댓글을 남겨 보세요.</p>}
 
-        {rows.map((c) => {
-          const reply = c.parentId !== null;
-          const best = c.id === bestId;
-          return (
-            <div key={c.id} className={cn('flex gap-2.5 rounded-[18px]', best ? 'bg-[linear-gradient(135deg,rgba(255,154,60,0.08),rgba(255,92,138,0.08))] p-3.5' : 'py-1', fresh === c.id && 'pop', reply && 'ml-9 xs:ml-12')}>
-              {c.deleted ? (
-                <span aria-hidden="true" className="inline-flex size-[38px] shrink-0 rounded-full bg-ink/5" />
-              ) : (
-                <Avatar name={c.author} photo={c.authorPhoto} className="size-[38px] text-sm" />
-              )}
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                {c.deleted ? (
-                  <p className="py-1.5 text-[15px] text-ink-mute">삭제된 댓글입니다</p>
-                ) : (
-                  <>
-                    <div className="flex flex-wrap items-center gap-1.5 text-sm">
-                      <b className="break-words">{c.author}</b>
-                      {c.postAuthor && <span className="rounded-md bg-[#e8f3ff] px-[7px] py-0.5 text-[11px] font-extrabold text-[#1b64da]">작성자</span>}
-                      {best && <span className="rounded-md bg-[linear-gradient(135deg,#ff9a3c,#ff5c8a)] px-[7px] py-0.5 text-[11px] font-extrabold text-white">베스트</span>}
-                      <span className="text-[13px] text-ink-mute" title={formatDate(c.createdAt).full}>
-                        {formatAgo(c.createdAt)}
-                      </span>
-                    </div>
-                    <p className="whitespace-pre-wrap break-words text-[15px] leading-[1.65] text-[#333d4b]">{c.content}</p>
-                    <div className="-ml-2.5 flex gap-0.5">
-                      <CommentLikeButton commentId={c.id} liked={c.liked} count={c.likeCount} source={list} onNotice={say} onTouch={onLikeTouch} onTimeout={() => load()} />
-                      {!reply && (
-                        <button
-                          type="button"
-                          className={textBtn}
-                          onClick={() => {
-                            setReplyTo(replyTo === c.id ? null : c.id);
-                            setReplyDraft('');
-                            setReplyError('');
-                          }}
-                        >
-                          답글
-                        </button>
-                      )}
-                      {c.mine ? (
-                        <button type="button" className={cn(textBtn, 'hover:text-[#b4232f]')} onClick={() => {
-                            setAskError('');
-                            setAsking(c);
-                          }}>
-                          삭제
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className={textBtn}
-                          aria-label={`${c.author}님의 댓글 신고`}
-                          onClick={() => (reported.includes(c.id) ? say('이미 신고했어요') : setReporting(c))}
-                        >
-                          신고
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-                {replyTo === c.id && !c.deleted && (
-                  <>
-                    <div className="pop mt-1 flex gap-2">
-                      <label className="flex h-11 flex-1 items-center rounded-xl border-[1.5px] border-accent bg-white px-3">
-                        <input
-                          autoFocus
-                          aria-label="답글 쓰기"
-                          placeholder={`${c.author}님에게 답글`}
-                          value={replyDraft}
-                          onChange={(e) => setReplyDraft(clamp(e.target.value))}
-                          onKeyDown={enter(() => send(replyDraft, c.id))}
-                          className="w-full min-w-0 scroll-mb-28 border-0 bg-transparent text-sm outline-none"
-                        />
-                      </label>
-                      <button
-                        type="button"
-                        disabled={!replyDraft.trim() || sending}
-                        onClick={() => send(replyDraft, c.id)}
-                        className={cn('h-11 rounded-xl px-3.5 text-sm font-extrabold text-white disabled:opacity-60', grad)}
-                      >
-                        답글
-                      </button>
-                    </div>
-                    {replyError && <p role="alert" className="break-words text-sm text-danger">{replyError}</p>}
-                  </>
-                )}
-              </div>
-            </div>
-          );
-        })}
+        {rows.map((c) => (
+          <CommentItem
+            key={c.id}
+            c={c}
+            best={c.id === bestId}
+            fresh={fresh === c.id}
+            list={list}
+            say={say}
+            onLikeTouch={onLikeTouch}
+            onTimeout={() => load()}
+            onToggleReply={() => {
+              setReplyTo(replyTo === c.id ? null : c.id);
+              setReplyError('');
+            }}
+            onDelete={() => {
+              setAskError('');
+              setAsking(c);
+            }}
+            onReport={() => (reported.includes(c.id) ? say('이미 신고했어요') : setReporting(c))}
+            replyOpen={replyTo === c.id}
+            replyDraft={replyDraft}
+            replyError={replyError}
+            sending={sending}
+            onReplyChange={(text) => setReplyDrafts((d) => ({ ...d, [c.id]: text }))}
+            onReplySend={() => send(replyDraft, c.id)}
+          />
+        ))}
       </section>
 
-      {/* 좁은 화면 아래에 붙는 입력줄 — 시안의 모바일 바(공감 · 입력 · 보내기). 공감 단추는 시안대로 공감 전용이고 본문의 공감 단추와 같은 상태를 나눈다 */}
-      <div className="glass-card fixed inset-x-0 bottom-[var(--dock)] z-[5] flex items-center gap-2 !rounded-none border-0 border-t !border-[rgba(25,31,40,0.08)] !bg-[rgba(255,255,255,0.88)] px-3.5 pb-[18px] pt-2.5 fold:hidden">
-        <LikeButton kind="LIKE" size="md" />
-        <label className="flex h-12 min-w-0 flex-1 items-center rounded-[14px] bg-ink/5 px-3.5">
-          <input
-            aria-label="댓글 쓰기 (아래 입력줄)"
-            placeholder="댓글 남기기"
-            value={draft}
-            disabled={list === null}
-            onChange={(e) => setDraft(clamp(e.target.value))}
-            onKeyDown={enter(() => send(draft))}
-            className="w-full min-w-0 border-0 bg-transparent text-[15px] outline-none"
-          />
-        </label>
-        <button
-          type="button"
-          aria-label="댓글 등록"
-          disabled={!hasDraft || sending || list === null}
-          onClick={() => send(draft)}
-          className={cn('inline-flex size-12 items-center justify-center rounded-[14px] text-white disabled:opacity-60', grad)}
-        >
-          <Send size={20} strokeWidth={2.4} aria-hidden="true" />
-        </button>
-      </div>
+      <CommentDock draft={draft} onChange={setDraft} onSend={() => send(draft)} sending={sending} disabled={list === null} />
 
       {reporting && (
         <ReportDialog
