@@ -1,5 +1,16 @@
 // 옛 이름을 다시 내보내기만 한다 (#1248). 앞으로 새 기능은 여기에 줄을 더하지 않고 api/<기능>.ts 를 바로 가져다 쓴다.
-export { PAGE_SIZE, ApiError, currentAuthGen, bumpAuthGen, setHumanOkHandler, setUnauthorizedHandler, REQUEST_TIMEOUT_MS, UPLOAD_TIMEOUT_MS, TimeoutError } from './api/http';
+export {
+  PAGE_SIZE,
+  ApiError,
+  currentAuthGen,
+  bumpAuthGen,
+  setHumanOkHandler,
+  setUnauthorizedHandler,
+  setSuspendedHandler,
+  REQUEST_TIMEOUT_MS,
+  UPLOAD_TIMEOUT_MS,
+  TimeoutError,
+} from './api/http';
 export { listBoards, listPosts, searchPosts, getPost, createPost, updatePost, reactPost, unreactPost, savePost, unsavePost, deletePost, setSolved, answerStats } from './api/post';
 export type { Post, ReactionKind, ReactionState, Board, PostPage, NewPost, QuestionStatus, AnswerStats } from './api/post';
 export { COMMENT_MAX, listComments, createComment, likeComment, unlikeComment, deleteComment } from './api/comment';

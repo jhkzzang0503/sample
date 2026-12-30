@@ -133,7 +133,7 @@ test('신고 — 회원이 신고한 글을 관리자가 숨기면 다른 회원
     assert.equal(await viewer.getByRole('link', { name: new RegExp(`${token} 신고할 글`) }).count(), 0, '숨긴 글이 검색에 나온다');
   }));
 
-test('이용 정지 — 정지된 회원은 글을 쓸 수 없고 다시 로그인하면 이유가 보인다', () =>
+test('이용 정지 — 정지된 회원은 글을 쓸 수 없고 로그인 화면에 정지 안내가 보인다', () =>
   scenario(async ({ open, api }) => {
     const me = mkUser();
     await api(me);
@@ -153,9 +153,10 @@ test('이용 정지 — 정지된 회원은 글을 쓸 수 없고 다시 로그�
 
     await page.getByRole('button', { name: '올리기' }).click();
     await page.waitForURL(/\/login$/);
-    await expect(page.getByText('로그인이 끝나 다시 로그인해 주세요')).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: '이용이 정지된 계정입니다' })).toBeVisible();
+    assert.equal(await page.getByText('로그인이 끝나 다시 로그인해 주세요').count(), 0, '정지인데 다시 로그인하라는 안내가 나온다');
     await login(page, me);
-    await expect(page.getByText('이용이 정지된 계정입니다')).toBeVisible();
+    await expect(page.getByRole('alert').filter({ hasText: '이용이 정지된 계정입니다' })).toBeVisible();
     const check = await api(adminUser(), { join: false });
     const found = await check.send('GET', `/api/posts/search?q=${encodeURIComponent(title)}`);
     assert.equal(found.content.length, 0, '정지된 회원의 글이 올라갔다');

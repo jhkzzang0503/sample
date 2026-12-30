@@ -29,6 +29,14 @@ export const setUnauthorizedHandler = (fn: (gen: number) => void) => {
   onUnauthorized = fn;
 };
 
+// 정지된 회원의 401 (#1503) — 서버(SecurityConfig.SuspendedFilter.MESSAGE)의 글과 같아야 한다. 서버는 첫 요청에서 세션을 끝내므로
+// 스스로 보낸 확인이 이 답을 먼저 받을 수 있다 — 그래서 background 도 알린다(화면은 옮기지 않는다).
+const SUSPENDED_MESSAGE = '이용이 정지된 계정입니다';
+let onSuspended: (gen: number) => void = () => {};
+export const setSuspendedHandler = (fn: (gen: number) => void) => {
+  onSuspended = fn;
+};
+
 /** 서버가 내려 준 XSRF-TOKEN 쿠키 값 — 쓰기 요청의 X-XSRF-TOKEN 머리글로 되돌려 보낸다 (요청 위조 방어). */
 function xsrfToken(): string | null {
   const m = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);
@@ -92,7 +100,10 @@ export async function call<T>(path: string, init?: RequestInit, background = fal
       // JSON 이 아닌 5xx 는 서버 앞단(프록시 등)이 서버에 못 닿은 응답으로 본다 (#554)
       if (res.status >= 500 && body === null) throw new Error(OFFLINE);
       // 로그인 중에 온 401 은 세션이 끝난 것 — 로그인 시도 자체의 401(틀린 비밀번호)은 화면이 문구로 보인다
-      if (res.status === 401 && path !== '/api/auth/login' && !background) onUnauthorized(gen);
+      if (res.status === 401 && path !== '/api/auth/login') {
+        if (body?.message === SUSPENDED_MESSAGE) onSuspended(gen);
+        if (!background) onUnauthorized(gen);
+      }
       throw new ApiError(body?.message ?? `요청 실패 (${res.status})`, res.status);
     }
     const out = res.status === 204 ? (undefined as T) : ((await res.json()) as T);
