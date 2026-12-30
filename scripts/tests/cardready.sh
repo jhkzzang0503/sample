@@ -67,8 +67,33 @@ EOF
   check "기준에 PR HEAD · qa · dev" 0 "" "" -- bash -c 'grep -qF "PR #11 → qa $2" "$1/basis.txt" && grep -q "^qa " "$1/basis.txt" && grep -q "^dev " "$1/basis.txt"' _ "$out" "$sha60"
   check "--check — 그대로" 0 "그대로" "" -- run 60 --check
 
+  # 카드에 닿는 것만 (#1491)
   printf '11\tissue/60-a\t%s\n12\tissue/61-b\t%s\n' "$sha60" "$sha61" > "$stub/qa.tsv"
+  check "--check — (정상 #1491) 다른 이슈 PR 만 움직이면 그대로" 0 "그대로" "참고: dev" -- run 60 --check
+  moveref() { git push -q -f origin "$1" 2>/dev/null || bad "준비: push 실패 ($1) — 다음 사례를 믿을 수 없음"; }
+  moveref "$sha63:refs/heads/prod"
+  check "--check — (#1491) 대상이 아닌 브랜치(prod)만 움직이면 그대로 · 한 줄 알림" 0 "참고: prod 가 카드 만든 때와 다름" "달라짐" -- run 60 --check
+  moveref prod:prod
+  moveref "$sha63:refs/heads/dev"
+  check "--check — (#1491) dev 만 움직이면 종료 0 · 한 줄 알림" 0 "참고: dev 가 화면 시험 때의 dev 와 다름" "달라짐" -- run 60 --check
+  moveref dev:dev
+  moveref "$sha63:refs/heads/qa"
+  check "--check — (예외 #1491) 대상 브랜치(qa)가 움직이면 달라짐" 1 "달라짐" "" -- run 60 --check
+  moveref prod:qa
+  printf '11\tissue/60-a\t%s\n' "$sha63" > "$stub/qa.tsv"
+  check "--check — (예외 #1491) 이 이슈의 PR HEAD 가 바뀌면 달라짐" 1 "달라짐" "" -- run 60 --check
+  printf '12\tissue/61-b\t%s\n' "$sha61" > "$stub/qa.tsv"
   check "--check — PR 이 달라짐" 1 "달라짐" "" -- run 60 --check
+  printf '11\tissue/60-a\t%s\n' "$(printf '%040d' 1)" > "$stub/qa.tsv"
+  check "--check — (예외 #1491) PR 커밋을 읽지 못하면 그대로라고 하지 않음" 2 "읽지 못함" "카드 그대로" -- run 60 --check
+  # 쌓은 앞 이슈의 PR (#1491) — #64 는 #61 위에 쌓음
+  git checkout -q -b issue/64-e origin/issue/61-b && mkdir -p docs && echo e > docs/e.md && git add docs/e.md && git commit -qm "#64 뒤" && git push -q origin issue/64-e 2>/dev/null || bad "준비: issue/64-e 실패"; git checkout -q prod
+  printf '15\tissue/64-e\t%s\n12\tissue/61-b\t%s\n' "$(git rev-parse origin/issue/64-e)" "$sha61" > "$stub/qa.tsv"
+  run 64 > /dev/null 2>&1
+  check "--check — (#1491) 쌓은 이슈 카드 그대로" 0 "그대로" "" -- run 64 --check
+  printf '15\tissue/64-e\t%s\n12\tissue/61-b\t%s\n' "$(git rev-parse origin/issue/64-e)" "$sha63" > "$stub/qa.tsv"
+  check "--check — (예외 #1491) 앞 이슈의 PR 이 바뀌면 달라짐" 1 "달라짐" "" -- run 64 --check
+  printf '11\tissue/60-a\t%s\n12\tissue/61-b\t%s\n' "$sha60" "$sha61" > "$stub/qa.tsv"
   check "같은 dev 판은 다시 돌리지 않음 · 부딪힘 없으면 종료 0" 0 "같은 dev 판을" "npm ci" -- run 60
   check "다시 쓴 때는 npm 을 부르지 않음" 1 "" "" -- grep -q npm "$stub/calls"
   check "--add — 다시 돌리고 덧붙인 것을 적음" 0 "덧붙인 시험 있음 — my.mjs" "" -- run 60 --add "$d/my.mjs"
@@ -138,7 +163,7 @@ EOF
   kill -TERM "$pid" 2>/dev/null; wait "$pid"
   unset STUB_SLEEP
   [ -e "$stub/started" ] && [ "$(left)" = "card-ready-other " ] && [ ! -e "$out/card.json" ] && ok "끊겨도 임시 폴더가 남지 않고 카드를 만들지 않음" || bad "끊김 뒤 남음" "$(left) $(cat "$d/int.log")"
-  unset -f run left
+  unset -f run left moveref
   cd "$HERE" || true
 }
 bundle_cardready() { t_cardready; }
