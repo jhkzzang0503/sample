@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useLayoutEffect } from 'react';
 import { useLocation, useNavigationType } from 'react-router-dom';
 
 // 화면(주소 기록 한 칸)마다 보던 세로 자리 — 뒤로 가기 때 되돌린다 (#1243). 메모리에만 두고 오래된 것부터 버린다.
@@ -13,7 +13,8 @@ export function useScrollMemory(ready: boolean) {
   const { key } = useLocation();
   const navType = useNavigationType();
   // 기억: 스크롤할 때마다 최신 값만 들고 있다가 화면을 떠날 때 적는다
-  useEffect(() => {
+  // useLayoutEffect — 화면이 바뀌는 바로 그때 리스너를 뗀다. useEffect 면 늦게 떼어, 새 화면이 짧아 0 으로 줄며 난 스크롤 알림이 자리를 덮는다(느린 기기 · #1498)
+  useLayoutEffect(() => {
     let last: number | null = null; // 스크롤 · 누름이 있었을 때만 적는다 — 개발 모드의 가짜 떠남 · 다시 띄움이 적어 둔 자리를 0 으로 덮지 않게
     const onScroll = () => {
       last = window.scrollY;
