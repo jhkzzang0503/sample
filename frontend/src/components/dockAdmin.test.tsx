@@ -35,7 +35,7 @@ describe('아래 메뉴의 관리자 칸', () => {
     const dock = open(true, 120, '/admin');
     const link = await dock.findByRole('link', { name: '관리자, 처리할 신고 99+' });
     expect(link.getAttribute('aria-current')).toBe('page');
-    expect(link.textContent).toContain('99+');
+    expect(link.querySelector('[data-n]')?.getAttribute('data-n')).toBe('99+');
     expect(dock.getAllByRole('link')).toHaveLength(5);
   });
 

@@ -40,7 +40,7 @@ function AdminEntry() {
     >
       <Lock size={16} aria-hidden="true" />
       관리자 화면
-      <CountBadge n={reports} className="right-3 top-[13px]" />
+      <CountBadge drawn n={reports} className="right-3 top-[13px]" />
     </Link>
   );
 }
