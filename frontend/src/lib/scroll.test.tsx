@@ -29,6 +29,7 @@ function List() {
     <>
       <Link to="/post">글 열기</Link>
       <Link to="/list?page=2">다음 쪽</Link>
+      <Link to="/other">다른 화면</Link>
     </>
   );
 }
@@ -54,6 +55,38 @@ const go = async (name: string) => {
   });
 };
 
+/** 공통 틀(Layout) 안의 목록에서 시작한다 — 맨 위로 올리는 것은 Layout 이 맡는다. */
+async function openInLayout(key: string) {
+  server.use(
+    http.get('*/api/auth/me', () => HttpResponse.json({ loginId: 'a', nickname: '연습', bio: '' })),
+    http.get('*/api/alerts/count', () => HttpResponse.json({ unread: 0 })),
+  );
+  function Page() {
+    const nav = useNavigate();
+    return (
+      <>
+        <List />
+        <button onClick={() => nav(-1)}>뒤로</button>
+      </>
+    );
+  }
+  render(
+    <MemoryRouter initialEntries={[{ pathname: '/list', key }]}>
+      <QueryClientProvider client={createQueryClient()}>
+        <AuthProvider>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route path="/list" element={<Page />} />
+              <Route path="/other" element={<p>다른 곳</p>} />
+            </Route>
+          </Routes>
+        </AuthProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  await screen.findAllByText('연습');
+}
+
 describe('보던 자리', () => {
   it('화면을 떠나는 도중에 맨 위 스크롤 알림이 와도 적어 둔 자리로 되돌린다', async () => {
     open('leave');
@@ -74,37 +107,18 @@ describe('보던 자리', () => {
   });
 
   it('쪽을 넘기면 맨 위에서 시작하고, 뒤로 오면 앞 쪽의 보던 자리다', async () => {
-    server.use(
-      http.get('*/api/auth/me', () => HttpResponse.json({ loginId: 'a', nickname: '연습', bio: '' })),
-      http.get('*/api/alerts/count', () => HttpResponse.json({ unread: 0 })),
-    );
-    function Page() {
-      const nav = useNavigate();
-      return (
-        <>
-          <List />
-          <button onClick={() => nav(-1)}>뒤로</button>
-        </>
-      );
-    }
-    render(
-      <MemoryRouter initialEntries={[{ pathname: '/list', key: 'paging' }]}>
-        <QueryClientProvider client={createQueryClient()}>
-          <AuthProvider>
-            <Routes>
-              <Route element={<Layout />}>
-                <Route path="/list" element={<Page />} />
-              </Route>
-            </Routes>
-          </AuthProvider>
-        </QueryClientProvider>
-      </MemoryRouter>,
-    );
-    await screen.findAllByText('연습');
+    await openInLayout('paging');
     act(() => scrolled(300));
     await go('다음 쪽');
     expect(window.scrollTo).toHaveBeenLastCalledWith(0, 0);
     await go('뒤로');
     expect(window.scrollTo).toHaveBeenLastCalledWith(0, 300);
+  });
+
+  it('다른 화면을 새로 열면 맨 위에서 시작한다', async () => {
+    await openInLayout('push');
+    act(() => scrolled(300));
+    await go('다른 화면');
+    expect(window.scrollTo).toHaveBeenLastCalledWith(0, 0);
   });
 });
