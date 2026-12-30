@@ -547,7 +547,7 @@ case "\$1 \$2" in
   "api graphql")
     case "\$*" in
       *issueOrPullRequest*) printf '@@@@ISS 21\nititle=뒤\n@@\n목적\n선행: #20\n@@@@ISS 31\nititle=뒤 문서\n@@\n목적\n선행: #30\n' ;;
-      *pullRequests*) printf '@@@@PR qa 21\ntitle=#21 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/21\ndemo=false\nmix=혼입 검사: 통과%s\nsec=%s\nbuild=빌드 확인: 승인 때 확인 (앞 장 #20 이 qa 에 든 뒤)\nhold=\ncommits=변경\nfile=backend/src/main/java/api/New.java\n' "\${STUB_HEAD:-issue/21-b}" "\${STUB_SHA:-$sha}" "\$STUB_MIXX" "\${STUB_SEC:-보안 검사: 통과 · 실패 0건 · 확인 0건}"
+      *pullRequests*) [ -n "\$STUB_NOORIG" ] || printf '@@@@PR qa 21\ntitle=#21 제목\nauthor=dev\ndate=12/16\nhead=%s\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/21\ndemo=false\nmix=혼입 검사: 통과%s\nsec=%s\nbuild=빌드 확인: 승인 때 확인 (앞 장 #20 이 qa 에 든 뒤)\nhold=\ncommits=변경\nfile=backend/src/main/java/api/New.java\n' "\${STUB_HEAD:-issue/21-b}" "\${STUB_SHA:-$sha}" "\$STUB_MIXX" "\${STUB_SEC:-보안 검사: 통과 · 실패 0건 · 확인 0건}"
         [ -z "\$STUB_CONF" ] || printf '@@@@PR qa 99\ntitle=#31 제목\nauthor=dev\ndate=12/16\nhead=conflict/31-qa\nsha=%s\nmg=MERGEABLE\ndraft=false\nadd=1\ndel=0\nurl=https://github.com/test/sample/pull/99\ndemo=false\nmix=혼입 검사: 통과\nsec=%s\nbuild=빌드 확인: 성공\nhold=\ncommits=변경\nfile=docs/q31.md\n' "\$STUB_CONF" "\$STUB_SEC" ;;
     esac ;;
   "pr diff") : ;;
@@ -580,6 +580,11 @@ STUBEOF
     # 충돌 임시 PR(conflict/31-qa = 이슈 HEAD + qa 머지) — 원 PR 의 브랜치로 판정해 앞 이슈가 qa 에 있으면 ⚠ 가 아님 (#1284 재작업)
     git checkout -q -b conflict/31-qa origin/issue/31-b && git merge -q --no-ff origin/qa -m "#31 qa 받음" && git push -q origin conflict/31-qa 2>/dev/null || exit 1
     check "카드 — (정상 #1284) 충돌 임시 PR 도 앞 이슈가 qa 에 있으면 「앞 이슈에서 본 것」만으로 ⚠ 가 아님" 0 "ℹ 보안 「확인」 가운데 앞 이슈에서 본 것 3건" "⚠ 보안 「확인」 가운데" -- "${P31[@]}" STUB_SEC="$SECP" STUB_CONF="$(git rev-parse origin/conflict/31-qa)" bash scripts/review.sh brief qa
+    # 원 qa PR 이 없는 충돌 임시 PR(올리기 전에 충돌) — 이슈 브랜치로 판정한다 (#1491)
+    check "카드 — (정상 #1491) 원 PR 없는 충돌 임시 PR 도 앞 이슈가 qa 에 있으면 ⚠ 가 아님" 0 "ℹ 보안 「확인」 가운데 앞 이슈에서 본 것 3건" "⚠ 보안 「확인」 가운데" -- env STUB_NOORIG=1 STUB_SEC="$SECP" STUB_CONF="$(git rev-parse origin/conflict/31-qa)" bash scripts/review.sh brief qa
+    git push -q origin "$(git rev-parse origin/qa):refs/heads/keep-qa" 2>/dev/null && git push -q -f origin prod:qa 2>/dev/null && git fetch -q origin || exit 1
+    check "카드 — (예외 #1491) 원 PR 없는 충돌 임시 PR · 앞 이슈가 qa 에 없으면 전과 같이 ⚠" 0 "⚠ 보안 「확인」 가운데 앞 이슈에서 본 것 3건" "ℹ 보안 「확인」 가운데" -- env STUB_NOORIG=1 STUB_SEC="$SECP" STUB_CONF="$(git rev-parse origin/conflict/31-qa)" bash scripts/review.sh brief qa
+    git push -q -f origin origin/keep-qa:qa 2>/dev/null && git push -q origin --delete keep-qa 2>/dev/null && git fetch -q --prune origin || exit 1
     # 앞 이슈가 prod 까지 들어감 — 이 브랜치가 쌓은 것으로 안 보여도 ⚠ 가 아님
     git checkout -q prod && git merge -q --no-ff -m "#30 prod" origin/issue/30-a && git push -q origin prod 2>/dev/null || exit 1
     check "카드 — (정상 #1284) 앞 이슈가 prod 까지 들어간 뒤에도 「앞 이슈에서 본 것」만으로 🟡 이 아님" 0 "ℹ 보안 「확인」 가운데 앞 이슈에서 본 것 3건" "⚠ 보안 「확인」 가운데" -- "${P31[@]}" STUB_SEC="$SECP" bash scripts/review.sh brief qa

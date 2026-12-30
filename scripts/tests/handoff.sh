@@ -190,8 +190,17 @@ FAKE
     grep -qF "짧은 결정 두 번째 줄" "$stub/comments.log" && ok "next --note-file — 짧으면 댓글도 --note 와 같음" || bad "짧은 --note-file 댓글" "$(cat "$stub/comments.log")"
     { echo "요약 한 줄"; for i in $(seq 1 60); do echo "자세한 결정 내용 줄 $i 입니다 입니다"; done; } > "$nf"; rm -f "$stub/comments.log"
     mo="$(bash scripts/start.sh next 5 dev --note-file "$nf" --msg-only 2>/dev/null)"
-    [ "$(head -1 <<< "$mo")" = "원래 세션 확인($today): 요약 한 줄 (전문은 이슈 #5 댓글 「원래 세션 결정」)" ] && ! grep -qF "줄 30" <<< "$mo" && ok "next --note-file — 400자 초과면 첫 줄 요약만 메시지에 (#668)" || bad "--note-file 긴 경우 메시지" "$mo"
+    [ "$(head -1 <<< "$mo")" = "원래 세션 확인($today): 요약 한 줄 (전문은 지시 파일 4장)" ] && ! grep -qF "줄 30" <<< "$mo" && ok "next --note-file — 400자 초과면 첫 줄 요약만 메시지에 (#668)" || bad "--note-file 긴 경우 메시지" "$mo"
     grep -qF "자세한 결정 내용 줄 60" "$stub/comments.log" && grep -qF "요약 한 줄" "$stub/comments.log" && ok "next --note-file — 전문은 이슈 댓글에" || bad "긴 --note-file 댓글에 전문 없음" "$(cat "$stub/comments.log")"
+    # 긴 결정은 지시 파일에 전문 그대로 (#1491)
+    { echo "요약 두 문단"; echo; echo "## 둘째 문단 제목"; for i in $(seq 1 20); do echo "  결정 $i — 시험 결과를 본 뒤 qa PR 을 올린다"; done; } > "$nf"
+    mo="$(bash scripts/start.sh next 5 dev --note-file "$nf" --msg-only 2>/dev/null)"
+    local PF5="${HF5%/*}/prompt-5.txt"
+    [ "$(grep -xFf <(grep . "$nf") "$PF5" | wc -l)" = "$(grep -c . "$nf")" ] && ok "(정상 #1491) 400자 초과 --note-file — 지시 파일에 전문이 줄 그대로" || bad "(#1491) 지시 파일에 전문 없음" "$(cat "$PF5")"
+    [ "$(grep -A1 -xF "$(tail -1 "$nf")" "$PF5" | tail -1)" = "--- 전문 끝 · 아래는 이 단계의 고정 지시 ---" ] && ok "(#1491) 지시 파일 — 전문 바로 뒤에 구분 한 줄" || bad "(#1491) 전문 끝 구분 없음" "$(cat "$PF5")"
+    grep -qxF "> ## 둘째 문단 제목" "$HF5" && grep -qxF ">   결정 20 — 시험 결과를 본 뒤 qa PR 을 올린다" "$HF5" && ok "(#1491) 작업지시서 4장에는 줄마다 「> 」" || bad "(#1491) 4장에 전문 없음" "$(cat "$HF5")"
+    bash scripts/start.sh next 5 dev >/dev/null 2>&1
+    ! grep -qF "둘째 문단" "$HF5" && ! grep -qF "둘째 문단" "$PF5" && [ "$(grep -c '^## 5\. ' "$HF5")" = 1 ] && ok "(#1491) 「## 」 줄이 든 전문 뒤의 next 도 4장이 통째로 바뀜" || bad "(#1491) 앞 전문이 남음" "$(cat "$HF5")"
     printf '%0500d\n' 0 > "$nf"
     check "next --note-file — 첫 줄 요약도 400자를 넘으면 거절" 2 "첫 줄 요약도 400자를 넘습니다" "" -- bash scripts/start.sh next 5 dev --note-file "$nf"
     check "next — --note 와 --note-file 은 같이 못 씀" 2 "같이 쓰지 않습니다" "" -- bash scripts/start.sh next 5 dev --note a --note-file "$nf"

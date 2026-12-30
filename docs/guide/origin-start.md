@@ -44,7 +44,7 @@ bash scripts/start.sh open 3                                                   #
 
 **3. 단계 지시 — `start.sh next`**
 
-- (단계 지시를 `start.sh next` 로 만드는 줄은 `docs/guide/origin-session.md` 「늘 읽는 줄」) 보낼 메시지만 필요하면 `--msg-only`(구분선 안의 줄만 출력 — `awk` 로 자르지 않는다) · 결정이 400자를 넘으면 `--note-file <파일>`(첫 줄을 요약으로 메시지에 넣고 전문은 이슈 댓글로 남김 · `--note` 와 같이 쓰지 않음).
+- (단계 지시를 `start.sh next` 로 만드는 줄은 `docs/guide/origin-session.md` 「늘 읽는 줄」) 보낼 메시지만 필요하면 `--msg-only`(구분선 안의 줄만 출력 — `awk` 로 자르지 않는다) · 결정이 400자를 넘으면 `--note-file <파일>`(첫 줄을 요약으로 메시지에 넣고 전문은 지시 파일 4장과 이슈 댓글로 남김 · `--note` 와 같이 쓰지 않음).
 
 | 단계 | 시키는 일 |
 |---|---|

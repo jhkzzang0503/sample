@@ -1246,7 +1246,15 @@ if [ "$CMD" = brief ]; then
         # prod 뒤에 다른 이슈 커밋이 없음(앞 이슈가 prod 까지 듦 · 1) 또는 있어도 모두 대상에 있음(stack_pending 0)이면 있음. 읽지 못하면(2 · 원 PR 없음) 없음으로 — 노란색 그대로
         ph="$head" ps="$sha"
         if [[ "$head" =~ ^conflict/ ]]; then
-          ph="" ps=""; [ -z "${ORIG[$iss]:-}" ] || { ph="$(grep -m1 '^head=' "$TMP/pr-${ORIG[$iss]}.kv" 2>/dev/null | cut -d= -f2-)"; ps="$(grep -m1 '^sha=' "$TMP/pr-${ORIG[$iss]}.kv" 2>/dev/null | cut -d= -f2-)"; }
+          ph="" ps=""
+          if [ -n "${ORIG[$iss]:-}" ]; then ph="$(grep -m1 '^head=' "$TMP/pr-${ORIG[$iss]}.kv" 2>/dev/null | cut -d= -f2-)"; ps="$(grep -m1 '^sha=' "$TMP/pr-${ORIG[$iss]}.kv" 2>/dev/null | cut -d= -f2-)"
+          elif [ -n "$iss" ]; then
+            # 원 qa PR 이 없음(올리기 전에 충돌이면 만들지 않는다 · #1491) — 이슈 브랜치가 하나이고 임시 브랜치의 이슈 쪽 부모를 품을 때만 그 브랜치로
+            git fetch --quiet origin "+refs/heads/issue/$iss-*:refs/remotes/origin/issue/$iss-*" 2>/dev/null || true
+            ib="$(git for-each-ref --format='%(refname:short)' "refs/remotes/origin/issue/$iss-*" 2>/dev/null)"
+            fetch_pr_commit "$n" "$sha"
+            if [ -n "$ib" ] && [[ "$ib" != *$'\n'* ]] && git merge-base --is-ancestor "$sha^1" "$ib" 2>/dev/null; then ph="${ib#origin/}"; ps="$(git rev-parse --verify --quiet "$ib")" || ps=""; fi
+          fi
         fi
         if [ -n "$iss" ] && [ -n "$ps" ] && [ "${ph#issue/}" != "$ph" ]; then
           fetch_pr_commit "${ORIG[$iss]:-$n}" "$ps"; sfr=0; stack_foreign "$ps" origin/prod "$iss" || sfr=$?
@@ -1290,10 +1298,20 @@ if [ "$CMD" = brief ]; then
         [ "$CORE_CHG" = 0 ] || { add_chk "⚠ 핵심 규칙 목록 변경 ${CORE_CHG}줄 — 지운 · 더한 줄을 보고 일부러 바꾼 것인지 확인: ${CORE_CHGTXT}"; warn=1; }
       fi
       # 기존 시험 지움 · 고침 (#698) — scripts/tests 를 건드린 PR 만 test-change.sh 를 부른다(글만 비교 · 시험을 돌리지 않음). 🟡 확인만 하고 막지 않음
-      tcmb="$(git merge-base origin/prod "$sha" 2>/dev/null)" || tcmb=""
-      if [ -n "$tcmb" ] && ! git diff --quiet "$tcmb" "$sha" -- scripts/tests 2>/dev/null; then
-        tcl="$(bash "$HERE/test-change.sh" "$sha" --base origin/prod 2>/dev/null)" || tcl=""
+      # 충돌 임시 PR(#1491)은 두 가지로 본다 — ① 이슈 쪽 부모(sha^1)를 prod 부터: 그 이슈가 바꾼 것(앞 판이 대상에 이미 있어도 보임)
+      # ② 임시 브랜치를 대상과의 공통 조상(합친 때의 대상)부터: 충돌을 풀며 대상의 시험을 지운 것. 임시 브랜치를 prod 부터 보면 대상에 든 남의 변경까지 세어 쓰지 않는다
+      tcsha="$sha"; [[ "$head" != conflict/* ]] || tcsha="$sha^1"
+      tcl=""; tcmb="$(git merge-base origin/prod "$tcsha" 2>/dev/null)" || tcmb=""
+      if [ -n "$tcmb" ] && ! git diff --quiet "$tcmb" "$tcsha" -- scripts/tests 2>/dev/null; then
+        tcl="$(bash "$HERE/test-change.sh" "$tcsha" --base origin/prod 2>/dev/null)" || tcl=""
         [ -z "$tcl" ] || { add_chk "⚠ ${tcl} — 정당한 수정인지 확인 (막지 않음)"; warn=1; }
+      fi
+      if [[ "$head" == conflict/* ]]; then
+        tcmb="$(git merge-base "origin/$t" "$sha" 2>/dev/null)" || tcmb=""
+        if [ -n "$tcmb" ] && ! git diff --quiet "$tcmb" "$sha" -- scripts/tests 2>/dev/null; then
+          tcm="$(bash "$HERE/test-change.sh" "$sha" --base "origin/$t" 2>/dev/null)" || tcm=""
+          [ -z "$tcm" ] || [ "$tcm" = "$tcl" ] || { add_chk "⚠ $t 에 견줘 ${tcm} — 정당한 수정인지 확인 (막지 않음)"; warn=1; }
+        fi
       fi
       # dev 판 시험 (#920) — PR 본문의 「dev 판 시험(dev …)」 줄(pr.sh 가 dev 판으로 돌려 씀). 새 실패 · 확인 못 함은 🟡 확인만 하고 막지 않음(앞 이슈 탓일 수 있음)
       if [ -n "$devv" ]; then
