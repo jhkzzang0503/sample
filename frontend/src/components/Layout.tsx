@@ -54,7 +54,7 @@ function MenuItem({ item, path, to, className }: { item: Item; path: string; to?
       {/* 숫자는 위 한 줄 메뉴에서는 아이콘에 겹치고(마지막 칸이 좁은 폭에서 잘려도 보인다), 왼쪽 메뉴에서는 줄의 오른쪽 끝 (#1363) */}
       <span className={cn(icon, waiting > 0 && 'relative md:static')}>
         {item.icon}
-        <CountBadge n={waiting} className="-right-1.5 -top-2.5 md:right-3 md:top-[11px]" />
+        <CountBadge drawn n={waiting} className="-right-1.5 -top-2.5 md:right-3 md:top-[11px]" />
       </span>
       {item.label}
     </Link>
@@ -74,7 +74,7 @@ function DockItem({ item, path }: { item: Item; path: string }) {
       {waiting > 0 ? (
         <span className="relative">
           {item.icon}
-          <CountBadge n={waiting} className="-right-2.5 -top-2" />
+          <CountBadge drawn n={waiting} className="-right-2.5 -top-2" />
         </span>
       ) : (
         item.icon

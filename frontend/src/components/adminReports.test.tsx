@@ -65,6 +65,8 @@ const again = async (state: { asked: number }) => {
   await tick();
 };
 const named = (name: string) => screen.queryAllByRole('link', { name });
+/** 그려진 배지의 숫자 — 배지가 없으면 undefined */
+const badge = (el: HTMLElement) => el.querySelector('[data-n]')?.getAttribute('data-n') ?? undefined;
 const tick = () => new Promise((r) => setTimeout(r, 30));
 /** 개수 답을 붙잡아 둔다 — 돌려준 목록의 함수를 부르는 차례대로 답이 나간다 */
 function hold() {
@@ -104,7 +106,9 @@ describe('처리할 신고 수', () => {
     app('/x');
     const links = await screen.findAllByRole('link', { name: `관리자, 처리할 신고 ${shown}` });
     expect(links).toHaveLength(3); // 위 한 줄 메뉴 · 왼쪽 메뉴 · 휴대폰 아래 메뉴(#1457)
-    expect(links[0].textContent).toBe(`${shown}관리자`);
+    expect(links[0].textContent).toBe('관리자'); // 숫자는 글자가 아니라 CSS 로 그린다 (#1503)
+    expect(badge(links[0])).toBe(shown);
+    expect(links[0].querySelector('[data-n]')?.className).toContain('after:content-[attr(data-n)]'); // 이 클래스가 숫자를 그린다
   });
 
   it('없으면 숫자가 없고, 새로 들어오면 붙고, 확인에 실패하면 앞 숫자를 둔다', async () => {
@@ -113,6 +117,7 @@ describe('처리할 신고 수', () => {
     await screen.findAllByRole('link', { name: '관리자' });
     await again(state);
     expect(named('관리자')[0].textContent).toBe('관리자');
+    expect(badge(named('관리자')[0])).toBeUndefined();
     state.reports = 2;
     await again(state);
     expect(named('관리자, 처리할 신고 2')).toHaveLength(3);
@@ -141,6 +146,7 @@ describe('처리할 신고 수', () => {
     await again(state);
     expect(screen.queryByRole('link', { name: /처리할 신고/ })).toBeNull();
     expect(named('관리자')[0].textContent).toBe('관리자');
+    expect(badge(named('관리자')[0])).toBeUndefined();
   });
 
   it('늦게 온 옛 답은 새 수를 덮지 않는다', async () => {
@@ -190,7 +196,8 @@ describe('처리할 신고 수', () => {
     server.use(http.get('*/api/me/*', () => HttpResponse.json(empty)));
     app('/profile');
     const link = await screen.findByRole('link', { name: '관리자 화면, 처리할 신고 2' });
-    expect(link.textContent).toBe('관리자 화면2');
+    expect(link.textContent).toBe('관리자 화면');
+    expect(badge(link)).toBe('2');
   });
 
   it('신고를 처리하면 30초를 기다리지 않고 메뉴의 수가 준다', async () => {

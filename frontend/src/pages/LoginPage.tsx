@@ -9,7 +9,7 @@ import { Field } from '@/components/Field';
 import { Button } from '@/components/ui/button';
 
 export default function LoginPage() {
-  const { member, ready, sessionEnded, login } = useAuth();
+  const { member, ready, sessionEnded, suspended, login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: unknown } | null)?.from;
@@ -71,7 +71,7 @@ export default function LoginPage() {
       </div>
       {sessionEnded && (
         <p role="status" className="rounded-[14px] bg-amber-50 px-3.5 py-3 text-sm font-semibold text-amber-800">
-          로그인이 끝나 다시 로그인해 주세요
+          {suspended ? '이용이 정지된 계정입니다' : '로그인이 끝나 다시 로그인해 주세요'}
         </p>
       )}
       <form onSubmit={submit} className={`flex flex-col gap-[18px] ${shakes === 0 ? '' : shakes % 2 ? 'shake' : 'shake2'}`} noValidate>

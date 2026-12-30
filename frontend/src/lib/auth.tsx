@@ -1,6 +1,6 @@
 import { useQueryClient, type Query } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ApiError, bumpAuthGen, currentAuthGen, login as apiLogin, logout as apiLogout, me, setUnauthorizedHandler, type Member } from '@/api';
+import { ApiError, bumpAuthGen, currentAuthGen, login as apiLogin, logout as apiLogout, me, setSuspendedHandler, setUnauthorizedHandler, type Member } from '@/api';
 import { dropDraftExcept, dropNotesExcept, forgetDrafts, runRescues } from '@/lib/draft';
 
 type Auth = {
@@ -11,6 +11,8 @@ type Auth = {
   loadError: string;
   /** 로그인해 있다가 세션이 끝나 로그인 화면으로 온 경우 true — 안내 한 줄을 보인다. */
   sessionEnded: boolean;
+  /** 세션이 끝난 까닭이 이용 정지인가 — 스스로 보낸 확인이 먼저 안 것도 기억한다 (#1503). sessionEnded 일 때만 보인다. */
+  suspended: boolean;
   /** 스스로 로그아웃한 것인가 — 로그인 화면에 보던 주소를 싣지 않는다 (#1287). 세션이 끝난 것은 false */
   signedOut: boolean;
   retry: () => void;
@@ -31,6 +33,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loadError, setLoadError] = useState('');
   const [sessionEnded, setSessionEnded] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
+  const [suspended, setSuspended] = useState(false);
   const [tick, setTick] = useState(0);
   // 회원이 바뀌는 세 자리(로그인 · 로그아웃 · 세션 끝)에서 받아 둔 서버 자료를 지운다 (#1250) — 앞 회원의 자료가 뒤 회원에게도, 메모리에도 남지 않게.
   // 화면이 보고 있지 않은 것은 바로 지운다. 보고 있는 것은 그 화면이 내려갈 때 지운다:
@@ -65,9 +68,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMember(null);
       dropCached();
     });
+    // 보통의 401 보다 늦게 와도 안내가 바뀌도록 state 로 둔다
+    setSuspendedHandler((gen, on) => {
+      if (alive && gen === currentAuthGen()) setSuspended(on);
+    });
     return () => {
       alive = false;
       setUnauthorizedHandler(() => {});
+      setSuspendedHandler(() => {});
     };
   }, [setMember, dropCached]);
 
@@ -101,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       dropDraftExcept(m.loginId);
       dropNotesExcept(m.loginId);
       setSessionEnded(false);
+      setSuspended(false);
       setSignedOut(false);
       setReady(true); // 첫 /me 가 아직 오지 않았어도 로그인했으니 「불러오는 중」을 끝낸다
       setLoadError('');
@@ -128,6 +137,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     dropCached();
     forgetDrafts(); // 스스로 나간 것 — 맡긴 글을 남기지 않는다 (#1287)
     setSessionEnded(false);
+    setSuspended(false);
     setMember(null);
   }, [setMember, dropCached]);
 
@@ -139,8 +149,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ member, ready, loadError, sessionEnded, signedOut, retry, login, logout, setProfile }),
-    [member, ready, loadError, sessionEnded, signedOut, retry, login, logout, setProfile],
+    () => ({ member, ready, loadError, sessionEnded, suspended, signedOut, retry, login, logout, setProfile }),
+    [member, ready, loadError, sessionEnded, suspended, signedOut, retry, login, logout, setProfile],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
