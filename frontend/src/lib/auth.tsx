@@ -69,8 +69,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       dropCached();
     });
     // 보통의 401 보다 늦게 와도 안내가 바뀌도록 state 로 둔다
-    setSuspendedHandler((gen) => {
-      if (alive && gen === currentAuthGen()) setSuspended(true);
+    setSuspendedHandler((gen, on) => {
+      if (alive && gen === currentAuthGen()) setSuspended(on);
     });
     return () => {
       alive = false;

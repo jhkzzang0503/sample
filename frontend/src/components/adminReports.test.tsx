@@ -108,6 +108,7 @@ describe('처리할 신고 수', () => {
     expect(links).toHaveLength(3); // 위 한 줄 메뉴 · 왼쪽 메뉴 · 휴대폰 아래 메뉴(#1457)
     expect(links[0].textContent).toBe('관리자'); // 숫자는 글자가 아니라 CSS 로 그린다 (#1503)
     expect(badge(links[0])).toBe(shown);
+    expect(links[0].querySelector('[data-n]')?.className).toContain('after:content-[attr(data-n)]'); // 이 클래스가 숫자를 그린다
   });
 
   it('없으면 숫자가 없고, 새로 들어오면 붙고, 확인에 실패하면 앞 숫자를 둔다', async () => {

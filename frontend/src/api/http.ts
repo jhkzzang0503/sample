@@ -32,8 +32,10 @@ export const setUnauthorizedHandler = (fn: (gen: number) => void) => {
 // 정지된 회원의 401 (#1503) — 서버(SecurityConfig.SuspendedFilter.MESSAGE)의 글과 같아야 한다. 서버는 첫 요청에서 세션을 끝내므로
 // 스스로 보낸 확인이 이 답을 먼저 받을 수 있다 — 그래서 background 도 알린다(화면은 옮기지 않는다).
 const SUSPENDED_MESSAGE = '이용이 정지된 계정입니다';
-let onSuspended: (gen: number) => void = () => {};
-export const setSuspendedHandler = (fn: (gen: number) => void) => {
+// 뒤에 보낸 요청이 성공하면 끈다(다른 탭에서 로그인한 것) — 정지를 알기 전에 보낸 요청의 늦은 성공은 suspendedSeen 으로 거른다.
+let suspendedSeen = 0;
+let onSuspended: (gen: number, suspended: boolean) => void = () => {};
+export const setSuspendedHandler = (fn: (gen: number, suspended: boolean) => void) => {
   onSuspended = fn;
 };
 
@@ -63,6 +65,7 @@ export class TimeoutError extends Error {
 /** background — 화면이 스스로 보내는 확인(알림 30초 확인 · #1120). 서버가 로그인 만료를 늘리지 않게 표시하고, 401 이 와도 로그인 화면으로 옮기지 않는다. */
 export async function call<T>(path: string, init?: RequestInit, background = false): Promise<T> {
   const gen = authGen;
+  const seen = suspendedSeen;
   const method = (init?.method ?? 'GET').toUpperCase();
   const write = method !== 'GET' && method !== 'HEAD';
   // 시간 제한 — 넘으면 요청을 끊는다. 부르는 쪽이 준 signal(검색의 취소)도 함께 따른다.
@@ -101,12 +104,17 @@ export async function call<T>(path: string, init?: RequestInit, background = fal
       if (res.status >= 500 && body === null) throw new Error(OFFLINE);
       // 로그인 중에 온 401 은 세션이 끝난 것 — 로그인 시도 자체의 401(틀린 비밀번호)은 화면이 문구로 보인다
       if (res.status === 401 && path !== '/api/auth/login') {
-        if (body?.message === SUSPENDED_MESSAGE) onSuspended(gen);
+        if (body?.message === SUSPENDED_MESSAGE) {
+          suspendedSeen++;
+          onSuspended(gen, true);
+        }
         if (!background) onUnauthorized(gen);
       }
       throw new ApiError(body?.message ?? `요청 실패 (${res.status})`, res.status);
     }
     const out = res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+    // 가입은 로그인 없이도 성공하므로 끄는 근거가 아니다
+    if (seen === suspendedSeen && path !== '/api/auth/signup') onSuspended(gen, false);
     if (!background) onHumanOk();
     return out;
   } catch (e) {

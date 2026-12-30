@@ -101,16 +101,69 @@ describe('정지 안내', () => {
     expect((await screen.findByRole('status')).textContent).toBe(ENDED);
   });
 
+  /** 답을 붙잡아 둔 /me 하나를 보낸다 — release 를 부르면 그 답이 나간다 */
+  async function held(answers: ReturnType<typeof serve>, answer: () => Response) {
+    let release = () => {};
+    const wait = new Promise<void>((r) => (release = r));
+    answers.push(async () => {
+      await wait;
+      return answer();
+    });
+    const sent = ask();
+    await waitFor(() => expect(answers).toHaveLength(0));
+    return async () => {
+      release();
+      await sent;
+      await tick();
+    };
+  }
+
+  const logIn = async () => {
+    fireEvent.change(screen.getByLabelText('아이디'), { target: { value: 'lee' } });
+    fireEvent.change(screen.getByLabelText('비밀번호'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: '로그인' }));
+    await screen.findByText('본문');
+  };
+
+  it('정지를 안 뒤에 보낸 요청이 성공하면(다른 탭에서 로그인) 뒤의 만료는 다시 로그인 안내', async () => {
+    const answers = serve();
+    await show();
+    await alertCount(true).catch(() => undefined);
+    answers.push(() => HttpResponse.json(KIM));
+    await ask();
+    await ask();
+    expect((await screen.findByRole('status')).textContent).toBe(ENDED);
+  });
+
+  it('정지를 알기 전에 보낸 요청의 성공이 늦게 와도 정지 안내가 남는다', async () => {
+    const answers = serve();
+    await show();
+    const release = await held(answers, () => HttpResponse.json(KIM));
+    await alertCount(true).catch(() => undefined);
+    await release();
+    await ask();
+    expect((await screen.findByRole('status')).textContent).toBe(SUSPENDED);
+  });
+
+  it('로그인하기 전에 보낸 요청의 정지 답이 로그인한 뒤에 늦게 와도 정지 안내를 켜지 않는다', async () => {
+    const answers = serve();
+    await show();
+    const release = await held(answers, () => no(SUSPENDED));
+    await ask();
+    await screen.findByRole('status');
+    await logIn();
+    await release();
+    await ask();
+    expect((await screen.findByRole('status')).textContent).toBe(ENDED);
+  });
+
   it('정지 안내 뒤 다시 로그인했다가 끝나면 앞의 정지 안내가 남지 않는다', async () => {
     const answers = serve();
     await show();
     answers.push(() => no(SUSPENDED));
     await ask();
     await screen.findByText(SUSPENDED);
-    fireEvent.change(screen.getByLabelText('아이디'), { target: { value: 'lee' } });
-    fireEvent.change(screen.getByLabelText('비밀번호'), { target: { value: 'x' } });
-    fireEvent.click(screen.getByRole('button', { name: '로그인' }));
-    await screen.findByText('본문');
+    await logIn();
     await ask();
     expect((await screen.findByRole('status')).textContent).toBe(ENDED);
   });
